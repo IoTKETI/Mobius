@@ -26,7 +26,6 @@ var ip = require('ip');
 var crypto = require('crypto');
 var fileStreamRotator = require('file-stream-rotator');
 var https = require('https');
-var moment = require('moment');
 
 const cors = require('cors');
 
@@ -50,6 +49,7 @@ var type_resolver = require('./mobius/type_resolver');
 // Last line of defence for uncaught exceptions: the primary survives, a worker exits.
 var backstop = require('./mobius/backstop');
 var EXIT = require('./mobius/exit_codes');
+var admin_child = require('./mobius/admin_child');
 var port_guard = require('./mobius/port_guard');
 
 // Outbound request timeouts.
@@ -361,9 +361,9 @@ function reconcile_counters(is_continuation) {
     }, 'reconcile_counters getConnection'));
 }
 
-// Orphan row cleanup is not run automatically: delete_orphan_lookup scans the whole lookup table in batches and holds a connection for the duration. Functions for the admin UI:
-//   db_sql.count_orphan_lookup(conn, cb)          count (read-only)
-//   db_sql.delete_orphan_lookup(conn, cb)         delete after review
+// Orphan row cleanup is not run automatically. An interrupted background subtree delete (delete_descendants_background) leaves lookup rows without a parent, but delete_orphan_lookup scans the whole lookup table in batches, two queries per batch, over several passes, and holds a pool connection the whole time, so it is not a periodic job.
+//
+// The admin console reads candidates with db_sql.select_orphan_page and deletes them by sending DELETE requests to the CSE, not by deleting rows. db_sql.count_orphan_lookup and db_sql.delete_orphan_lookup (which deletes lookup rows directly) are not used by the console.
 
 var cluster = require('cluster');
 var os = require('os');
@@ -417,6 +417,15 @@ if (use_clustering) {
                             console.log('CPU Count:', cpuCount);
                             for (var i = 0; i < cpuCount; i++) {
                                 worker[i] = cluster.fork();
+                            }
+
+                            // Admin console as a child process: when adminAutoStart is on, the master forks admin/server.js. It does not run inside the master because the master is the accept loop and slow console requests would hold up new connections. The console is restarted when it dies, and exits with the master when the IPC channel closes (the disconnect handler in admin/server.js). If it dies right after starting (no adminPassword, port in use) it is not restarted and Mobius keeps running. The policy is in mobius/admin_child.js.
+                            if (global.admin_auto_start === 'on') {
+                                admin_child.start({
+                                    script: require('path').join(__dirname, 'admin', 'server.js'),
+                                    // Ask the facade for the backend name: mobius/db/index.js is the only core file that reads the selector global.
+                                    args: [db.backendName()]
+                                });
                             }
 
                             cb.create(connection, (rsp) => {
@@ -1223,105 +1232,6 @@ function get_resource_from_url(connection, ri, sri, option, callback) {
     });
 }
 
-function extra_api_action(connection, url, callback) {
-    if (url == '/hit') {
-        // for backup hit count
-        if (0) {
-            var _hit_old = JSON.parse(fs.readFileSync('hit.json', 'utf-8'));
-            var _http = 0;
-            var _mqtt = 0;
-            var _coap = 0;
-            var _ws = 0;
-
-            for (var dd in _hit_old) {
-                if (_hit_old.hasOwnProperty(dd)) {
-                    for (var ff in _hit_old[dd]) {
-                        if (_hit_old[dd].hasOwnProperty(ff)) {
-                            if (Object.keys(_hit_old[dd][ff]).length > 0) {
-                                for (var gg in _hit_old[dd][ff]) {
-                                    if (_hit_old[dd][ff].hasOwnProperty(gg)) {
-                                        if (_hit_old[dd][ff][gg] == null) {
-                                            _hit_old[dd][ff][gg] = 0;
-                                        }
-                                        if (gg == 'H') {
-                                            _http = _hit_old[dd][ff][gg];
-                                        }
-                                        else if (gg == 'M') {
-                                            _mqtt = _hit_old[dd][ff][gg];
-                                        }
-                                        else if (gg == 'C') {
-                                            _coap = _hit_old[dd][ff][gg];
-                                        }
-                                        else if (gg == 'W') {
-                                            _ws = _hit_old[dd][ff][gg];
-                                        }
-                                    }
-                                }
-
-                                db_sql.set_hit_n(connection, dd, _http, _mqtt, _coap, _ws, (err, results) => {
-                                    results = null;
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (0) {
-            var count = 0;
-            setTimeout((count) => {
-                if (count > 250) {
-                    return;
-                }
-                var dd = moment().utc().subtract(count, 'days').format('YYYYMMDD');
-                var _http = 5000 + Math.random() * 50000;
-                var _mqtt = 1000 + Math.random() * 9000;
-                var _coap = 0;
-                var _ws = 0;
-
-                db_sql.set_hit_n(connection, dd, _http, _mqtt, _coap, _ws, (err, results) => {
-                    results = null;
-                    console.log(count);
-                    setTimeout(random_hit, 100, ++count);
-                });
-            }, 100, count);
-        }
-
-        db_sql.get_hit_all(connection, (err, result) => {
-            if (err) {
-                callback('500-1');
-            }
-            else {
-                callback('201', result);
-            }
-        });
-    }
-    else if (url == '/total_ae') {
-        db_sql.select_sum_ae(connection, function (err, result) {
-            if (err) {
-                callback('500-1');
-            }
-            else {
-                callback('201', result);
-            }
-        });
-    }
-    else if (url == '/total_cbs') {
-        db_sql.select_sum_cbs(connection, function (err, result) {
-            if (err) {
-                callback('500-1');
-            }
-            else {
-                callback('201', result);
-            }
-        });
-    }
-    else {
-        callback('200');
-    }
-}
-
 function check_xm2m_headers(request, callback) {
     // Check X-M2M-RI Header
     if (request.headers.hasOwnProperty('x-m2m-ri')) {
@@ -1737,41 +1647,27 @@ app.post('*', onem2mParser, (request, response) => {
 
 app.get('*', onem2mParser, (request, response) => {
     with_connection(request, response, (settle) => {
-        extra_api_action(request.db_connection, request.url, (code, result) => {
+        // /hit, /total_ae and /total_cbs are not served by the core. The admin console provides them as /api/stats/hit, /api/stats/total-ae and /api/stats/total-cbs behind its session; the three URLs fall through to ordinary resource retrieval (404).
+        check_xm2m_headers(request, (code) => {
             if (code === '200') {
-                check_xm2m_headers(request, (code) => {
-                    if (code === '200') {
-                        // Count only requests that passed header validation; the extra API paths were excluded above.
-                        count_hit(request.headers['binding'] || 'H');
+                // Count only requests that passed header validation.
+                count_hit(request.headers['binding'] || 'H');
 
-                        get_target_url(request, response, (code) => {
-                            if (code === '200') {
-                                if (request.option !== '/fopt') {
-                                    run_operation(request, response, settle, 'GET', lookup_retrieve);
-                                }
-                                else {
-                                    run_fanout(request, response, settle, (request.query.fu == 1) ? security.ACOP.DISCOVERY : security.ACOP.RETRIEVE, false);
-                                }
-                            }
-                            else if (code === '301-1') {
-                                forward_to_csr(request, response, settle);
-                            }
-                            else {
-                                settle.error(code);
-                            }
-                        });
+                get_target_url(request, response, (code) => {
+                    if (code === '200') {
+                        if (request.option !== '/fopt') {
+                            run_operation(request, response, settle, 'GET', lookup_retrieve);
+                        }
+                        else { //if (request.option === '/fopt') {
+                            run_fanout(request, response, settle, (request.query.fu == 1) ? security.ACOP.DISCOVERY : security.ACOP.RETRIEVE, false);
+                        }
+                    }
+                    else if (code === '301-1') {
+                        forward_to_csr(request, response, settle);
                     }
                     else {
                         settle.error(code);
                     }
-                });
-            }
-            else if (code === '201') {
-                // Response of /hit, /total_ae and /total_cbs: server statistics, not oneM2M resources, so they do not fit the responder shape and are sent with settle.raw, which releases the connection after the response and goes through claim().
-                settle.raw('extra api ' + request.url, function () {
-                    response.header('Content-Type', 'application/json');
-                    response.status(200).end(JSON.stringify(result, null, 4));
-                    result = null;
                 });
             }
             else {
