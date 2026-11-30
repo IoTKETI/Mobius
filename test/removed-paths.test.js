@@ -13,6 +13,10 @@
  *    남은 일 §8. 배포 3년치 ws nu 0건(sub 3,463 · ae/csr poa 모두 0). 101 을 안 주는 상대에
  *    타임아웃이 없어 소켓이 남는 결함이 있었고, 타임아웃을 넣었다가(7fed365) 사용자 결정으로
  *    경로째 지웠다. ws:// nu 는 이제 "받을 놈이 없는" 구독이다(unsupported scheme).
+ * 5. npm ip · merge — 2026-11-30, Dependabot 높음 2건(ip CVE-2024-29415 · merge CVE-2020-28499).
+ *    둘 다 취약한 함수(ip.isPublic · merge.recursive)는 부르지 않았지만 의존성이 있는 한 알림이
+ *    닫히지 않는다(ip 는 고친 판이 없다). ip.address() 는 mobius/local_ip.js(같은 규칙,
+ *    test/local-ip) 로, 얕은 merge() 네 곳은 Object.assign 으로 바꿨다.
  *
  * 이 시험은 그 경로가 조용히 되살아나는 것을 막는다. 되살리려면 이 파일을 고쳐야 하고,
  * 그때 위 근거를 다시 본다.
@@ -59,6 +63,17 @@ test('remoteCSE 포워딩이 상류 무응답을 AE 알림의 사유로 내지 �
     const at = app.indexOf('function forward_http(');
     assert.ok(at > 0);
     assert.ok(/callback\('404-10'\)/.test(app.slice(at, at + 3000)), 'forward_http 가 404-10 을 쓰지 않는다');
+});
+
+test('npm ip · merge 를 쓰지 않는다 — package.json 에도 없다', () => {
+    const deps = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).dependencies || {};
+    ['ip', 'merge'].forEach((name) => {
+        assert.strictEqual(deps[name], undefined, 'npm 의존성 ' + name + ' 이 되살아났다');
+    });
+    ['app.js', 'mobius/cb.js', 'mobius/security.js'].forEach((f) => {
+        assert.strictEqual(/\bip\.address\(/.test(live(f).replace(/local_ip\.address\(/g, '')), false,
+            f + ' 에서 ip.address() 가 되살아났다 — local_ip.address() 를 쓴다');
+    });
 });
 
 // sgn_man 을 실제로 로드한다 — require 만으로 MQTT 클라이언트를 열어 브로커가 없으면

@@ -16,7 +16,7 @@
 
 var url = require('url');
 var db_sql = require('./sql_action');
-var ip = require("ip");
+var local_ip = require('./local_ip');
 var acp_observe = require('./acp_observe');
 
 var moment = require('moment');
@@ -167,7 +167,7 @@ function client_ipv4_of(request, use_ra) {
         return request.headers.remoteaddress;
     }
     if (request.connection.remoteAddress == '::1') {
-        return ip.address();
+        return local_ip.address();
     }
     return request.connection.remoteAddress.replace('::ffff:', '');
 }

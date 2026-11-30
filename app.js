@@ -23,7 +23,7 @@ var express = require('express');
 var morgan = require('morgan');
 var util = require('util');
 var url = require('url');
-var ip = require('ip');
+var local_ip = require('./mobius/local_ip');
 var crypto = require('crypto');
 var fileStreamRotator = require('file-stream-rotator');
 var https = require('https');
@@ -910,7 +910,7 @@ if (use_clustering) {
                             // 안 걸린다 — 튜닝처럼 보이지만 아무 일도 안 하는 줄이었다.
                             // 진짜 역압이 필요하면 실측으로 값을 정한다(test/outbound-timeout.test.js).
                             http.createServer(app).listen({port: usecsebaseport, agent: false}, () => {
-                                console.log('mobius server (' + ip.address() + ') running at ' + usecsebaseport + ' port');
+                                console.log('mobius server (' + local_ip.address() + ') running at ' + usecsebaseport + ' port');
                                 cb.create(connection, (rsp) => {
                                     console.log(JSON.stringify(rsp));
                                     //noti_mqtt_begin();
@@ -926,7 +926,7 @@ if (use_clustering) {
                                 ca: fs.readFileSync('ca-crt.pem')
                             };
                             https.createServer(options, app).listen({port: usecsebaseport, agent: false}, () => {
-                                console.log('mobius server (' + ip.address() + ') running at ' + usecsebaseport + ' port');
+                                console.log('mobius server (' + local_ip.address() + ') running at ' + usecsebaseport + ' port');
                                 cb.create(connection, (rsp) => {
                                     console.log(JSON.stringify(rsp));
                                     //noti_mqtt_begin();
@@ -968,7 +968,7 @@ else {
 
                         if (use_secure === 'disable') {
                             http.createServer(app).listen({port: usecsebaseport, agent: false}, () => {
-                                console.log('mobius server (' + ip.address() + ') running at ' + usecsebaseport + ' port');
+                                console.log('mobius server (' + local_ip.address() + ') running at ' + usecsebaseport + ' port');
                                 //noti_mqtt_begin();
                             }).on('error', port_guard.onListenError(usecsebaseport));
                         }
@@ -979,7 +979,7 @@ else {
                                 ca: fs.readFileSync('ca-crt.pem')
                             };
                             https.createServer(options, app).listen({port: usecsebaseport, agent: false}, () => {
-                                console.log('mobius server (' + ip.address() + ') running at ' + usecsebaseport + ' port');
+                                console.log('mobius server (' + local_ip.address() + ') running at ' + usecsebaseport + ' port');
                                 //noti_mqtt_begin();
                             }).on('error', port_guard.onListenError(usecsebaseport));
                         }

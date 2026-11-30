@@ -23,7 +23,6 @@ var fs = require('fs');
 // DB 파사드. 예전에는 db_action.js 라는 껍데기를 한 겹 거쳤다.
 var db = require('./db');
 var db_sql = require('./sql_action');
-var merge = require('merge');
 
 var responder = require('./responder');
 // 접두 규칙의 단일 진실원. 아래 nev.rep 의 키를 이것으로 만든다.
@@ -217,7 +216,7 @@ function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, 
         return;
     }
 
-    var notiObj = merge({}, noti_Obj);
+    var notiObj = Object.assign({}, noti_Obj);
 
     var nct = results_ss.nct;
     var net_arr = JSON.parse(JSON.stringify(results_ss.net));

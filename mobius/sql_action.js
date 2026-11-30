@@ -15,7 +15,6 @@
 var responder = require('./responder');
 var moment = require('moment');
 var util = require('util');
-var merge = require('merge');
 
 // var db = require('./db_action') 이 여기 있었다. 마지막 db.getResult 호출이
 // 사라지면서(손으로 쓴 SQL 0개) 죽은 require 가 되어 지웠다. db_action.js 와
@@ -687,7 +686,7 @@ exports.select_resource_from_url = function (connection, ri, sri, callback) {
                 }
                 var resource_Obj = [];
                 resource_Obj.push(spec_Obj.length > 0
-                    ? merge(comm_Obj[0], spec_Obj[0])
+                    ? Object.assign(comm_Obj[0], spec_Obj[0])
                     : comm_Obj[0]);
                 callback(null, resource_Obj);
             });
@@ -728,7 +727,7 @@ exports.select_resources_in = function (connection, ri_list, sri_list, callback)
         (function next(i) {
             if (i >= tables.length) {
                 callback(null, (comm || []).map(function (row) {
-                    return spec[row.ri] ? merge(row, spec[row.ri]) : row;
+                    return spec[row.ri] ? Object.assign(row, spec[row.ri]) : row;
                 }));
                 return;
             }
@@ -1201,7 +1200,7 @@ exports.select_spec_ri = function (connection, found_Obj, count, callback) {
     function done() {
         for (var k = 0; k < ris.length; k++) {
             var ri = ris[k];
-            if (spec_by_ri[ri]) { found_Obj[ri] = merge(found_Obj[ri], spec_by_ri[ri]); }
+            if (spec_by_ri[ri]) { found_Obj[ri] = Object.assign(found_Obj[ri], spec_by_ri[ri]); }
             else { delete found_Obj[ri]; }
         }
         callback('200');
