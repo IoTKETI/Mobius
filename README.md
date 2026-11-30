@@ -2,7 +2,7 @@
 oneM2M IoT Server Platform
 
 ## Version
-3.1.1
+3.1.2
 
 Mobius is actively maintained and keeps being updated. [Mobius4](https://github.com/iotketi/mobius4) is a **separate edition** of Mobius built for AI integration; it is not the successor of this project. Use Mobius for a standard oneM2M IN-CSE, and Mobius4 when you need the AI integration layer on top of oneM2M.
 
@@ -17,6 +17,15 @@ A single page per language covering the whole path from first install to daily u
 - **Installation** — the two routes, MySQL and SQLite, and what each one needs
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
+
+## What's New in 3.1.2
+
+### Configuration
+- The default backend is SQLite. A `conf.json` without a `db` key starts on SQLite, `npm run conf -- unset db` returns to SQLite, and the first-start wizard lists SQLite first so pressing Enter picks it.
+
+### Upgrading from 3.1.1
+1. There is no schema change; restarting on the new code is enough.
+2. A MySQL installation whose `conf.json` has no `db` key would now start on an empty SQLite database. Set it before restarting: `npm run conf -- set db mysql`.
 
 ## What's New in 3.1.1
 
