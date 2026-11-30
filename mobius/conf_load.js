@@ -33,7 +33,7 @@ var DEFAULT_FILE = path.join(ROOT, 'conf.json');
 var DEFAULT_CONF = {
     csebaseport: "7579",
     dbpass: "dksdlfduq2",
-    db: "mysql"
+    db: "sqlite"
 };
 
 // Port value as a string; the default when empty.
@@ -42,13 +42,12 @@ function port_of(v, dflt) {
 }
 
 // The only place that sets the backend selector. The adapter is mobius/db/<name>.js.
-// The backend is chosen by "db" in conf.json only; mysql when it is not set.
-// An unknown name is logged by the facade, which falls back to mysql (mobius/db/index.js).
+// The backend is chosen by "db" in conf.json only; a missing or unknown name falls back to the default backend (sqlite, DEFAULT_BACKEND in mobius/db/index.js).
 //
 // Must run before any code that requires conf_schema: that table merges the keys of
 // the backend selected at require time, and the facade caches the selection.
 function select_backend(conf) {
-    var usedb = conf.db || 'mysql';
+    var usedb = conf.db || 'sqlite';
     global.usedb = usedb;
     return usedb;
 }
@@ -246,6 +245,7 @@ function first_run(file, opts, callback) {
     // The backend is always asked; nothing chooses it in advance.
     require('./setup_prompt').run({
         backends: backends,
+        defaultBackend: db.defaultBackend(),
         onBackend: function (name) {
             select_backend({ db: name });                  // the usedb global is set here for the first time
             return { schema: require('./conf_schema'), needsDbpass: !!db.confSchema().dbpass };

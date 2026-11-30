@@ -3,9 +3,10 @@
  * Prompts of the first-run wizard. Uses readline and stream only; lives in the core and knows nothing about tools/. Called by node mobius.js (conf_load) and npm run setup (tools/setup.js).
  *
  * run(deps, cb)
- *   deps.backends   adapter names, require('./db').backends()
- *   deps.onBackend  (name) -> the caller sets global.usedb and returns { schema, needsDbpass }; the key table depends on the backend, so db is asked first
- *   deps.io         { stdin, stdout }
+ *   deps.backends        adapter names, require('./db').backends()
+ *   deps.defaultBackend  name of the default backend, require('./db').defaultBackend(); listed first, and Enter picks it
+ *   deps.onBackend       (name) -> the caller sets global.usedb and returns { schema, needsDbpass }; the key table depends on the backend, so db is asked first
+ *   deps.io              { stdin, stdout }
  *   cb(err, answers)   err.code === 'CANCELLED' on cancel or EOF; answers holds up to seven keys
  *
  * Every input goes through schema.checkValue(); on failure validHint is shown and the item is asked again. dbpass is asked only when the backend uses it. superUser is always asked, hidden, and defaults to the table's value when left empty.
@@ -114,7 +115,11 @@ exports.run = function (deps, cb) {
     });
 
     function step_db(done) {
-        var list = deps.backends;
+        // The default backend is listed first so Enter picks it; the rest keep name order.
+        var dflt = deps.defaultBackend;
+        var list = (dflt && deps.backends.indexOf(dflt) >= 0)
+            ? [dflt].concat(deps.backends.filter(function (n) { return n !== dflt; }))
+            : deps.backends;
         var menu = list.map(function (n, i) { return '[' + (i + 1) + '] ' + n; }).join('  ');
         (function again() {
             p.ask('DB', menu, false, function (err, ans) {

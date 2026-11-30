@@ -134,7 +134,7 @@ function main() {
     // The selector is the db key alone; the old usesqlite key is not read (a silent translation would keep two configuration keys alive; mobius.js reports it).
     //
     // In a tool the argument wins over the configuration: a migration is where a person states explicitly which backend to apply to.
-    global.usedb = backendArg || conf.db || 'mysql';
+    global.usedb = backendArg || conf.db || 'sqlite';
 
     var db = require(path.join(__dirname, '..', 'mobius', 'db'));
     var backend = global.usedb;

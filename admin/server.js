@@ -49,8 +49,8 @@ if (process.send) {
     });
 }
 
-// The DB backend follows the same rule as Mobius: db in conf.json only, as select_backend in mobius/conf_load.js does. An unknown name falls back to the facade's default, so the console and the Mobius master use the same backend.
-global.usedb = conf.db || 'mysql';
+// The DB backend follows the same rule as Mobius: db in conf.json only, as select_backend in mobius/conf_load.js does, sqlite when it is not set. An unknown name falls back to the facade's default, so the console and the Mobius master use the same backend.
+global.usedb = conf.db || 'sqlite';
 
 
 // CSE identity. In Mobius itself mobius/conf_load.js sets it.

@@ -133,7 +133,7 @@ var SCHEMA = {
     },
     db: {
         group: '저장소',
-        type: 'enum', dflt: 'mysql',
+        type: 'enum', dflt: 'sqlite',
         tier: 'user',
         // Valid values are not hard-coded: adding an adapter file (mobius/db/<name>.js) extends the list.
         valid: function () { return require('./db').backends(); },

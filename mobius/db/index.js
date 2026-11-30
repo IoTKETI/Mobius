@@ -31,7 +31,7 @@ var knexInstance = null;
 var connectCalled = false;
 
 // Default backend when global.usedb is missing or unknown.
-var DEFAULT_BACKEND = 'mysql';
+var DEFAULT_BACKEND = 'sqlite';
 
 function pick() {
     // The selector is a name, global.usedb, set from conf.json's db key (or the command-line argument). An unknown name falls back to the default with a log line so a typo does not block the boot.
@@ -46,6 +46,11 @@ function pick() {
 // Backend names this facade knows; used by tools and tests.
 exports.backends = function () {
     return Object.keys(ADAPTERS).sort();
+};
+
+// Name of the default backend. The first-run wizard uses it as the answer to Enter; pick() is not called.
+exports.defaultBackend = function () {
+    return DEFAULT_BACKEND;
 };
 
 // knex is a pure SQL generator: knexFactory() opens no connection and only needs the dialect name, which pick() decides. So the builder can exist before connect(), and k()/raw() never throw synchronously (a throw there would bypass run()'s try and kill the worker).
