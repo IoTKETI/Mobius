@@ -2,7 +2,7 @@
 oneM2M IoT Server Platform
 
 ## Version
-3.1.0
+3.1.1
 
 Mobius is actively maintained and keeps being updated. [Mobius4](https://github.com/iotketi/mobius4) is a **separate edition** of Mobius built for AI integration; it is not the successor of this project. Use Mobius for a standard oneM2M IN-CSE, and Mobius4 when you need the AI integration layer on top of oneM2M.
 
@@ -17,6 +17,16 @@ A single page per language covering the whole path from first install to daily u
 - **Installation** — the two routes, MySQL and SQLite, and what each one needs
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
+
+## What's New in 3.1.1
+
+### Configuration
+- The database backend is chosen by the `db` key in `conf.json` only. A backend argument (`node mobius.js sqlite`, `node mobius.js mysql`) no longer overrides it, and the admin console (`node admin/server.js`) follows the same key. To switch, run `npm run conf -- set db sqlite` (or `mysql`) and start Mobius again.
+- The first-start wizard always asks for the database, whatever arguments are given.
+
+### Upgrading from 3.1.0
+1. There is no schema change; restarting on the new code is enough.
+2. If you start Mobius with a backend argument, set `db` in `conf.json` to that backend before restarting, because the argument is now ignored.
 
 ## What's New in 3.1
 
@@ -52,7 +62,7 @@ Mobius 3.0 is a rewrite of the server core on the same oneM2M resource model and
 - Identifiers and names are compared byte for byte (binary collation), as oneM2M requires; `rn`, `sri` and `spi` are 200 characters wide.
 
 ### SQLite support
-Mobius runs on SQLite as well as MySQL. SQLite requires no separate database server and creates its schema automatically at startup, which makes it suitable for embedded gateways, development and small deployments. Select the backend at launch (`node mobius.js sqlite`) or through the `db` option in `conf.json`. See [Configuration](#configuration).
+Mobius runs on SQLite as well as MySQL. SQLite requires no separate database server and creates its schema automatically at startup, which makes it suitable for embedded gateways, development and small deployments. The backend is chosen by the `db` option in `conf.json` and by nothing else. See [Configuration](#configuration).
 
 The SQLite backend currently covers six resource types: CSEBase, AE, accessControlPolicy, container, contentInstance and subscription. Creating any other type while running on SQLite is rejected with `501 Not Implemented` (`X-M2M-RSC: 5001`) instead of being attempted, so the resource tree is never left in a partial state. Deployments that need group, flexContainer, node, remoteCSE, mgmtObj or semanticDescriptor should run on MySQL.
 
@@ -267,11 +277,10 @@ The first matching rule wins, so array order is priority order. A rule that is m
 ## Run
 ```bash
 node mobius.js          # npm start does the same
-node mobius.js sqlite   # force SQLite for this run
-node mobius.js mysql    # force MySQL for this run
 ```
 
-Without an argument the backend follows the `db` key in `conf.json`.
+The backend follows the `db` key in `conf.json`. To switch, change that key, for example with
+`npm run conf -- set db sqlite`, and start Mobius again.
 
 When `conf.json` is missing and the terminal is interactive, `node mobius.js` runs the setup
 questions itself. When it is missing and the output is not a terminal, which is what happens
