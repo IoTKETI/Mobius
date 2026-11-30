@@ -2,7 +2,7 @@
 oneM2M IoT Server Platform
 
 ## Version
-3.0.1
+3.1.0
 
 Mobius is actively maintained and keeps being updated. [Mobius4](https://github.com/iotketi/mobius4) is a **separate edition** of Mobius built for AI integration; it is not the successor of this project. Use Mobius for a standard oneM2M IN-CSE, and Mobius4 when you need the AI integration layer on top of oneM2M.
 
@@ -17,6 +17,29 @@ A single page per language covering the whole path from first install to daily u
 - **Installation** — the two routes, MySQL and SQLite, and what each one needs
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
+
+## What's New in 3.1
+
+### Admin console
+- The console can run together with Mobius. With `adminAutoStart` set to `on`, `node mobius.js` starts `admin/server.js` as a child process of the master, starts it again when it dies and stops it when Mobius stops. A console that fails right after starting (no `adminPassword`, port in use) is not restarted, and Mobius keeps running.
+- The screens are reorganised under one navigation: status, resource management, access control, subscriptions and verification.
+- Access control: create an ACP under an AE and attach or detach `acpi` by picking from a list, with the verdict matrix previewed before saving.
+- Subscriptions are grouped by notification endpoint with the core's reachability verdict; broken subscriptions can be deleted as a batch.
+- Detection of unconnected (orphan) resources runs as a background job that scans in chunks, keeps a sample and can continue where the previous run stopped. contentInstance rows left only in `lookup` ("data without content") can be reviewed and deleted.
+- A statistics screen shows the daily request counts, the number of AEs and the stored contentInstance bytes.
+- Batch jobs report skipped items by kind (nothing to do, excluded, needs another look), so a finished job says whether the cleanup is complete.
+
+### Core
+- `/hit`, `/total_ae` and `/total_cbs` are no longer served by the core. They answered without authentication, ahead of the header and access control checks; the console now provides them behind its session (`/api/stats/*`), and the three URLs return 404 from the core.
+- The attribute lists per resource type moved from `mobius/resource.js` to `mobius/attr_lists.js`. `mobius/expiry_policy.js` derives from them which types accept an `et` update, and the console's expiry screen reads that instead of keeping its own constants.
+
+### Configuration
+- New key `adminAutoStart` (`on` / `off`, default `off`).
+- A port written as a JSON number in `conf.json` (`"csebaseport": 7579`) is accepted by `npm run conf` the same way the server accepts it.
+
+### Upgrading from 3.0
+1. There is no schema change; restarting on the new code is enough.
+2. The console front end (`admin/web`) now depends on `vue-router`. If you build it yourself, run `npm install` in `admin/web` again before building.
 
 ## What's New in 3.0
 
@@ -64,7 +87,6 @@ The SQLite backend currently covers six resource types: CSEBase, AE, accessContr
 
 ### Admin console
 - `admin/` is an operator console that runs as a separate process (`node admin/server.js`): expired resources, orphan rows, access control policy review and simulation, batch deletion. It uses the core database facade and the core policy tables. Configuration and process control are deliberately not part of the web UI.
-- `/hit`, `/total_ae` and `/total_cbs` are no longer served by the core; the console provides them behind its session.
 
 ### Removed
 - The MQTT, CoAP and WebSocket request bindings (the protocol proxies). HTTP is the only request binding; three years of traffic showed http 124,988,941 / mqtt 32 / coap 0 / ws 0.
@@ -72,7 +94,7 @@ The SQLite backend currently covers six resource types: CSEBase, AE, accessContr
 - The per-worker resource cache and the legacy database paths.
 
 ### Tests
-- `npm test` runs 1,359 tests under the Node.js test runner without MySQL. `npm run test:mysql` installs the schema into a scratch database, runs the request-path queries for real and checks their execution plans.
+- `npm test` runs 1,418 tests under the Node.js test runner without MySQL. `npm run test:mysql` installs the schema into a scratch database, runs the request-path queries for real and checks their execution plans.
 
 ### Upgrading from 2.x
 1. Apply pending migrations before starting the new core: `node tools/migrate.js --check mysql`, then `--apply`. Migration 018 rewrites the identifier columns and blocks writes for hours on a large database, so schedule it. For an existing SQLite file use `--check sqlite` / `--apply sqlite`.
