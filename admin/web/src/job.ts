@@ -7,7 +7,7 @@ const POLL_MS = 700
 /**
  * Holds one batch job and polls until it ends.
  *
- * The server runs one job at a time, so this hook holds one. Both screens (expired, orphans) use it, and attach() re-finds a running job when the screen changes, so progress is not lost when leaving and returning.
+ * The server runs one job at a time, so this hook holds one. Both screens (expired, unconnected resources) use it, and attach() re-finds a running job when the screen changes, so progress is not lost when leaving and returning.
  */
 /** @param onDone called when the job ends; the place to re-read the list. Read here, not right after start(): start() returns when the job is created (202), and reading then shows the list while the delete is running. */
 export function useJobRunner(onDone?: (job: Job) => void) {

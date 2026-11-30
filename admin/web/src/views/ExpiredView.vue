@@ -3,14 +3,14 @@ import { ref, computed, onMounted } from 'vue'
 import {
   expiredSummary,
   expiredPage,
+  expiredPolicy,
   fmtTime,
   daysSince,
   etAfterDays,
   startExpiredDelete,
   startExpiredExtend,
 } from '../api'
-import { NEVER_AUTO_DELETED, AUTO_DELETED_RISKY, ET_EXTENDABLE, UNDELETABLE } from '../types'
-import type { ExpiredRow, ExpiredSummary, WriteInfo } from '../types'
+import type { ExpiredRow, ExpiredSummary, ExpiryPolicy, WriteInfo } from '../types'
 import { useJobRunner } from '../job'
 import JobPanel from '../components/JobPanel.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -26,6 +26,9 @@ const nextRi = ref<string | null>(null)
 const loading = ref(false)
 const error = ref('')
 const selectedTypes = ref<number[]>([])
+const policy = ref<ExpiryPolicy | null>(null)
+/** Whether the query button has been pressed at least once. Before that there is no list and no type filter. */
+const queried = ref(false)
 
 const PAGE = 50
 
@@ -33,9 +36,11 @@ const PAGE = 50
 const selected = ref<Set<string>>(new Set())
 const byRi = computed(() => new Map(rows.value.map((r) => [r.ri, r])))
 
-/** The CSEBase is the root of the tree and cannot be deleted (405-9); it cannot be selected either. */
+/** The CSEBase is the root of the tree and cannot be deleted (405-9), so it cannot be selected either; the core decides (expiry_policy.undeletableTypes). */
 function selectable(r: ExpiredRow): boolean {
-  return !UNDELETABLE.has(r.ty)
+  // Until the policy has arrived (including a failed request) nothing can be selected; no constants stand in for it.
+  if (!policy.value) return false
+  return !policy.value.undeletableTypes.includes(r.ty)
 }
 
 function toggle(ri: string) {
@@ -58,13 +63,14 @@ function toggleAll() {
 
 const selectedList = computed(() => [...selected.value])
 
-/** The selected rows whose et can actually be extended. CIN cannot be updated under oneM2M. */
-const extendable = computed(() =>
-  selectedList.value.filter((ri) => {
+/** The selected items whose et can actually be extended; the core decides (expiry_policy.etExtendableTypes). */
+const extendable = computed(() => {
+  const ok = new Set(policy.value?.etExtendableTypes ?? [])
+  return selectedList.value.filter((ri) => {
     const ty = byRi.value.get(ri)?.ty
-    return ty !== undefined && ET_EXTENDABLE.has(ty)
-  }),
-)
+    return ty !== undefined && ok.has(ty)
+  })
+})
 
 /** Whether the selection includes rows whose deletion removes a whole subtree. */
 const hasSubtree = computed(() =>
@@ -77,6 +83,8 @@ const hasSubtree = computed(() =>
 // ── Jobs ──
 // The list is re-read after the job ends. Reading right after start would capture the state while the delete is running, showing deleted rows as still present.
 const runner = useJobRunner(() => {
+  // A screen that has not been queried (it only attached to a job started elsewhere) is left as is.
+  if (!queried.value) return
   void loadFirst()
   void loadSummary()
 })
@@ -104,11 +112,11 @@ function typeLabel(ty: number): string {
   return bare.toUpperCase()
 }
 
-/** How automatic cleanup treats this type; the key signal for the delete decision. */
+/** How this type is handled by automatic cleanup, from the core's expiry policy. */
 function fate(ty: number): { text: string; cls: string } {
-  if (NEVER_AUTO_DELETED.has(ty)) return { text: '자동 삭제 안 됨', cls: 'never' }
-  if (AUTO_DELETED_RISKY.has(ty)) return { text: '만료 시 자동 삭제', cls: 'risky' }
-  return { text: '수동 정리 대상', cls: 'manual' }
+  if (!policy.value) return { text: '…', cls: 'manual' }
+  if (policy.value.autoDeletedTypes.includes(ty)) return { text: '만료 시 자동 삭제', cls: 'risky' }
+  return { text: '자동 삭제 안 됨 — 수동 정리', cls: 'never' }
 }
 
 const typeChips = computed(() => {
@@ -167,6 +175,15 @@ async function loadMore() {
   }
 }
 
+/** The query button. Reads the summary and the first page together; both come from the same scan. */
+async function runQuery() {
+  queried.value = true
+  error.value = ''
+  // The type filter stays: querying again re-reads what is being viewed rather than resetting the screen. 'Show all' clears the filter.
+  await loadSummary()
+  await loadFirst()
+}
+
 function toggleType(ty: number) {
   const i = selectedTypes.value.indexOf(ty)
   if (i >= 0) selectedTypes.value.splice(i, 1)
@@ -177,18 +194,35 @@ function toggleType(ty: number) {
 onMounted(async () => {
   // Attach first to a job started from another screen.
   void runner.attach()
-  await loadSummary()
-  await loadFirst()
+  // The policy is a constant list, not a scan, so it is fetched on open (whether items can be selected depends on it).
+  try {
+    policy.value = await expiredPolicy()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  }
+  // The list and summary are not read here; the person who presses the query button calls runQuery.
 })
 </script>
 
 <template>
   <section>
-    <h2>만료된 리소스</h2>
+    <h2>만료 리소스</h2>
     <p class="lead">
-      <code>et</code>(expirationTime)가 이미 지난 리소스입니다. 만료 스윕은
-      <strong>주기 실행이 걸려 있지 않아</strong> 이 목록은 저절로 줄어들지 않습니다.
+      전체 리소스들 중에 <code>et</code>(expirationTime)가 이미 지난 리소스들입니다.
+      만료된 리소스들은 자동으로 지우지 않습니다. 여기서 만료된 리소스들을 확인하고,
+      삭제할지, 연장할지를 결정해서 정리할 수 있습니다.
     </p>
+
+    <!-- Opening the screen does not scan. Without an et index the query is a scan of lookup, so it runs only when someone asks for it. -->
+    <div class="queryline">
+      <button class="primary" :disabled="loading" @click="runQuery">
+        {{ loading ? '조회 중…' : queried ? '다시 조회' : '만료 리소스 조회' }}
+      </button>
+      <span v-if="!queried" class="muted">
+        누르면 Mobius 에서 <code>et</code> 가 지난 리소스를 찾습니다.
+      </span>
+      <span v-else-if="asOf" class="muted">조회 시각 {{ fmtTime(asOf) }} (UTC)</span>
+    </div>
 
     <div v-if="summary" class="tiles">
       <div class="tile">
@@ -213,7 +247,7 @@ onMounted(async () => {
       <code>et</code> 인덱스가 없어, 끝까지 세면 풀스캔이 됩니다.
     </p>
 
-    <div class="filters">
+    <div v-if="queried" class="filters">
       <span class="flabel">타입 필터</span>
       <button
         v-for="c in typeChips"
@@ -279,7 +313,7 @@ onMounted(async () => {
                 @change="toggleAll"
               />
             </th>
-            <th>경로 (ri)</th>
+            <th>URI (ri)</th>
             <th>타입</th>
             <th>만료 (et)</th>
             <th>경과</th>
@@ -317,9 +351,9 @@ onMounted(async () => {
       </table>
     </div>
 
-    <p v-else-if="!loading" class="empty">만료된 리소스가 없습니다.</p>
+    <p v-else-if="queried && !loading" class="empty">만료된 리소스가 없습니다.</p>
 
-    <div class="footer">
+    <div v-if="queried" class="footer">
       <button v-if="more" :disabled="loading" @click="loadMore">
         {{ loading ? '불러오는 중…' : `다음 ${PAGE}건` }}
       </button>
@@ -361,7 +395,7 @@ onMounted(async () => {
       <p v-if="extendable.length < selected.size" class="dlg warn">
         선택 {{ selected.size.toLocaleString() }}건 중
         {{ (selected.size - extendable.length).toLocaleString() }}건은 제외했습니다 —
-        CIN 은 oneM2M 상 수정할 수 없습니다.
+        et 를 수정할 수 없는 타입입니다(코어의 만료 정책 기준).
       </p>
     </ConfirmDialog>
   </section>
@@ -374,7 +408,10 @@ h2 {
   letter-spacing: -0.02em;
   color: var(--text-strong);
 }
-.lead { margin: 0 0 1.5rem; color: var(--muted); font-size: 1.02rem; max-width: 72ch; }
+.lead { margin: 0 0 1.1rem; color: var(--muted); font-size: 1.02rem; max-width: 72ch; }
+.queryline { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; margin: 0 0 1.5rem; }
+.queryline .muted { font-size: 0.92rem; }
+/* The colour of button.primary lives in style.css and is not repeated here. */
 .note { color: var(--muted); font-size: 0.92rem; margin: 0.7rem 0 0; max-width: 72ch; }
 .err { color: var(--danger); font-size: 1rem; }
 .empty { color: var(--muted); padding: 3rem 0; text-align: center; font-size: 1.05rem; }

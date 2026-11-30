@@ -38,52 +38,57 @@ export interface ExpiredSummary {
 
 export interface OrphanRow {
   ri: string
-  /** Parent path; the row is an orphan because this value is not in lookup. */
+  /** Parent path. It is not in lookup, which is what makes the row unconnected. */
   pi: string
   ty: number
   rn: string
   ct: string
-  lt: string
-  et: string
 }
 
-export interface OrphanPage {
-  rows: OrphanRow[]
-  more: boolean
-  nextRi: string | null
-  /** Rows scanned to build this response. */
+/** The result file of one unconnected-resource detection job. Not a count; a sample. */
+export interface OrphanScanResult {
+  runId: string
+  startedAt: string
+  endedAt: string | null
+  cancelled: boolean
+  scanCap: number
+  sampleCap: number
+  /** Scanned rows, accumulated across resumed scans. scanCapped is whether this run stopped at the cap. */
   scanned: number
-  /** Whether the scan cap was hit; if so there may be more. */
   scanCapped: boolean
+  orphans: OrphanRow[]
+  sampleTruncated: boolean
+  lookupOnlyCin: { rows: { ri: string; pi: string; rn: string; ct: string }[]; scanned: number; scanCapped: boolean; sampleTruncated: boolean }
+  /** Whether the previous result was continued; runs is the length of that chain. */
+  continued: boolean
+  runs: number
+  /** Whether the whole table has been scanned. */
+  complete: boolean
+  /** Whether a stopping point remains so the scan can be continued; the screen's resume button reads this. */
+  resumable: boolean
+  resume: { s1: { cursor: string | null; done: boolean }; s2: { cursor: string | null; done: boolean } }
   typeNames: Record<string, string>
 }
 
-export interface OrphanSummary {
-  cap: number
-  count: number
-  capped: boolean
-}
-
-/** Types excluded from automatic cleanup; the ones that keep accumulating. */
-export const NEVER_AUTO_DELETED = new Set([2, 3, 5])
-
-/** Types the server deletes automatically on expiry. When an ACP disappears, the permissions of the resources referencing it change. */
-export const AUTO_DELETED_RISKY = new Set([1])
-
-/** Types whose et can be modified. CIN(4) cannot be UPDATEd at all under oneM2M (405); CSEBase(5) cannot be modified either (405-9). */
-export const ET_EXTENDABLE = new Set([1, 2, 3, 9, 23])
-
-/** Types that cannot be deleted; the CSEBase is the root of the tree. */
-export const UNDELETABLE = new Set([5])
-
 // ── Batch jobs ──
 
-export type JobKind = 'expired-delete' | 'expired-extend' | 'orphan-delete'
+export type JobKind = 'expired-delete' | 'expired-extend' | 'orphan-delete' | 'orphan-scan' | 'cin-missing-delete' | 'sub-delete' | 'selftest'
 export type JobState = 'running' | 'done' | 'cancelled' | 'failed'
+
+/**
+ * Kinds of skipped targets (SKIP_CATEGORIES in jobs.js).
+ *
+ *   settled     nothing to do (already gone); done
+ *   excluded    judged not to be deleted and left in place; correct to keep
+ *   unresolved  could not be decided; needs another look
+ */
+export type JobSkipCategory = 'settled' | 'excluded' | 'unresolved'
 
 export interface JobOutcome {
   ri: string
   reason: string
+  /** Only on skips; older job records may lack it. */
+  category?: JobSkipCategory
 }
 
 export interface Job {
@@ -92,11 +97,22 @@ export interface Job {
   title: string
   note: string
   state: JobState
+  /** The engine's target count. Meaningful only for jobs whose targets are resources (delete, extend). */
   total: number
   processed: number
+  /** Progress in the job's own unit, filled in by jobs whose targets are chunks, such as unconnected-resource detection. Without it the screen uses processed/total. */
+  progress: { label: string; done: number; total: number | null } | null
+  /** One line after the job ends; only the job knows what it found. May be empty. */
+  summary: string
   ok: number
-  /** Filtered out by the preflight: already gone, condition changed, or an ineligible type. */
+  /** Filtered out by the preflight; the sum of the three below. */
   skipped: number
+  /** Nothing to do (already gone). */
+  settled: number
+  /** Judged not to be deleted and left in place. */
+  excluded: number
+  /** Could not be decided; needs another look. */
+  unresolved: number
   failed: number
   failures: JobOutcome[]
   failuresTruncated: boolean
@@ -124,6 +140,57 @@ export interface AcpConfig {
   defaultPolicy: string
   audit: string
   denyLog: string
+  /** When 'off', the paths of locked containers appear as is in parent discovery and the simulator overstates the protection. */
+  discoveryFilter: string
+}
+
+/** The expiry policy decided by the core. The screen reads only this and keeps no constants. */
+export interface ExpiryPolicy {
+  autoDeletedTypes: number[]
+  etExtendableTypes: number[]
+  undeletableTypes: number[]
+  typeNames: Record<string, string>
+}
+
+export interface HitRow { ct: string; http: number; mqtt: number; coap: number; ws: number }
+
+// ── Subscriptions (endpoint rollup) ──
+
+/** One row of subscriptions grouped by nu endpoint (scheme://host). */
+export interface SubsEndpoint {
+  endpoint: string
+  total: number
+  /** Subscriptions that cannot be notified; candidates for batch deletion. */
+  broken: number
+  /** Subscriptions that can be sent to but whose receiver is unconfirmed; a person picks them one by one. */
+  suspect: number
+  sample: string[]
+}
+
+export interface SubsEndpointsPage {
+  endpoints: SubsEndpoint[]
+  endpointsTruncated: boolean
+  scanned: number
+  capped: boolean
+  audit: { scanned: number; capped: boolean; findingsTruncated: boolean; bySeverity: Record<string, number>; byReason: Record<string, number> }
+}
+
+/** One subscription row carrying the verdict of the core subscription audit (audit_subscriptions). */
+export interface SubsSampleRow {
+  ri: string
+  pi: string
+  nu: string[]
+  enc: unknown
+  cr: string
+  severity: 'broken' | 'suspect' | null
+  reason: string | null
+}
+
+export interface SubsSamplePage {
+  rows: SubsSampleRow[]
+  more: boolean
+  scanned: number
+  capped: boolean
 }
 
 export interface SessionInfo {
@@ -180,6 +247,12 @@ export interface AcpPrivileges {
   acr?: AcpRule[]
 }
 
+/** One rule line in the editor. acor is a comma-separated string, acop the sum of bits. */
+export interface EditRule {
+  acor: string
+  acop: number
+}
+
 export interface AcpRef {
   ri: string
   ty: number
@@ -197,7 +270,7 @@ export interface AcpRefs {
   capped: boolean
   broken: number
   unresolved: string[]
-  nextRi: string | null
+  nextRi?: string | null
 }
 
 export interface AcpMacpRefs {
