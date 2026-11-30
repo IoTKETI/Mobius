@@ -62,7 +62,7 @@ if (flags.length === 1) {
         console.error('conf.json 을 읽지 못했다: ' + e.message + '\n덮어쓰지 않는다. 파일을 고칠 것: ' + FILE);
         process.exit(2);
     }
-    global.usedb = conf.db || db.backends()[0];
+    global.usedb = conf.db || db.defaultBackend();
     if (re.needsBackendKey && !db.confSchema()[re.key]) {
         console.error('지금 백엔드(' + global.usedb + ')는 ' + re.key + ' 를 쓰지 않는다.');
         process.exit(1);
@@ -98,6 +98,7 @@ if (fs.existsSync(FILE)) {
 
 setup_prompt.run({
     backends: db.backends(),
+    defaultBackend: db.defaultBackend(),
     onBackend: function (name) {
         global.usedb = name;
         return { schema: require(path.join(ROOT, 'mobius', 'conf_schema')), needsDbpass: !!db.confSchema().dbpass };

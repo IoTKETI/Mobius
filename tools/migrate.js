@@ -144,7 +144,7 @@ function main() {
     //
     // 도구에서는 인자가 먼저다. 마이그레이션은 "이 백엔드에 적용하겠다" 를
     // 사람이 명시적으로 말하는 자리라, 설정보다 손으로 준 것이 이긴다.
-    global.usedb = backendArg || conf.db || 'mysql';
+    global.usedb = backendArg || conf.db || 'sqlite';
 
     var db = require(path.join(__dirname, '..', 'mobius', 'db'));
     var backend = global.usedb;

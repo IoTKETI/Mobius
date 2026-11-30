@@ -66,7 +66,7 @@ if (process.send) {
 // **global.usesqlite 를 쓰고 있었다. 그 전역은 이제 없다.**
 // 'sqlite' / 'mysql' 이 아닌 이름을 줘도 파사드가 기본값으로 떨어뜨린다 — Mobius 마스터와 같은
 // 파사드라 둘이 같은 백엔드로 뜬다.
-global.usedb = conf.db || 'mysql';
+global.usedb = conf.db || 'sqlite';
 
 // global.usedbhost / global.usedbpass 가 여기 있었다. **둘 다 지웠다.**
 //

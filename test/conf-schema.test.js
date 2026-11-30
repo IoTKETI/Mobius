@@ -14,6 +14,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
+// 이 파일은 mysql 키 표(dbpass 포함)를 본다. 기본 백엔드는 sqlite 라 표를 고르기 전에 명시한다.
+global.usedb = 'mysql';
 const schema = require('../mobius/conf_schema');
 
 // mobius.js 가 conf.<키> 로 읽는 것 전부. conf.json 은 파일 이름이라 뺀다.

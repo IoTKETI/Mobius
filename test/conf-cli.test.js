@@ -8,6 +8,8 @@ const path = require('node:path');
 const { PassThrough } = require('node:stream');
 
 const ROOT = path.join(__dirname, '..');
+// 이 파일은 mysql 키 표(dbpass 포함)를 본다. 기본 백엔드는 sqlite 라 표를 고르기 전에 명시한다.
+global.usedb = 'mysql';
 const schema = require('../mobius/conf_schema');
 const { ConfStore } = require('../tools/conf_store');
 const cli = require('../tools/conf_cli');
@@ -45,7 +47,7 @@ const ALIVE_REC = (conf) => ({ master: { role: 'master', pid: process.pid, at: '
 test('C4 argv[2] 는 하위 명령이다 — 백엔드로 읽지 않는다. 강제는 --db=', function () {
     assert.strictEqual(cli.resolveBackend(['status'], { db: 'sqlite' }), 'sqlite');
     assert.strictEqual(cli.resolveBackend(['set', 'mqttPort', '1884'], { db: 'sqlite' }), 'sqlite');
-    assert.strictEqual(cli.resolveBackend([], {}), 'mysql');
+    assert.strictEqual(cli.resolveBackend([], {}), 'sqlite');
     assert.strictEqual(cli.resolveBackend(['--db=sqlite', 'status'], { db: 'mysql' }), 'sqlite');
 });
 

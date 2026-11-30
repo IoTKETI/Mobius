@@ -71,7 +71,7 @@ function has(o, k) { return Object.prototype.hasOwnProperty.call(o || {}, k); }
 exports.resolveBackend = function (argv, conf) {
     var opt = argv.filter(function (a) { return a.indexOf('--db=') === 0; })[0];
     if (opt) { return opt.slice('--db='.length); }
-    return conf.db || 'mysql';
+    return conf.db || 'sqlite';
 };
 
 // 명령줄은 전부 문자열이다.

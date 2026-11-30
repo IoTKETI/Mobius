@@ -39,7 +39,7 @@ var knexInstance = null;
 var connectCalled = false;
 
 // 기본 백엔드. global.usedb 가 없거나 모르는 이름이면 이것을 쓴다.
-var DEFAULT_BACKEND = 'mysql';
+var DEFAULT_BACKEND = 'sqlite';
 
 function pick() {
     // 선택자는 **이름**이다. 그리고 이제 이름 하나뿐이다.
@@ -72,6 +72,11 @@ function pick() {
 // 이 파사드가 아는 백엔드 이름들. 도구와 테스트가 쓴다.
 exports.backends = function () {
     return Object.keys(ADAPTERS).sort();
+};
+
+// 기본 백엔드 이름. 첫 실행 마법사가 Enter 의 답으로 쓴다 — pick() 을 부르지 않는다.
+exports.defaultBackend = function () {
+    return DEFAULT_BACKEND;
 };
 
 // Knex 는 순수 SQL 생성기다 — knexFactory() 는 DB 에 접속하지 않는다.

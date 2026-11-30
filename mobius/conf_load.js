@@ -33,7 +33,7 @@ var DEFAULT_FILE = path.join(ROOT, 'conf.json');
 var DEFAULT_CONF = {
     csebaseport: "7579",
     dbpass: "dksdlfduq2",
-    db: "mysql"
+    db: "sqlite"
 };
 
 // 문자열 포트 값. 비어 있으면 기본값.
@@ -44,13 +44,13 @@ function port_of(v, dflt) {
 // 백엔드 선택자를 세우는 **유일한** 곳. 어댑터는 mobius/db/<이름>.js 다.
 // **conf.json 의 "db" 하나로만 고른다.** 실행 인자(node mobius.js sqlite)로 고르던 길은
 // 임시 편의였고 지웠다(사용자 결정 2026-11-30, test/conf-load · core-invariants).
-// 모르는 이름이면 파사드가 로그를 남기고 mysql 로 간다(mobius/db/index.js).
+// 없거나 모르는 이름이면 기본 백엔드(sqlite, mobius/db/index.js 의 DEFAULT_BACKEND)로 간다.
 // usesqlite 는 완전히 사라졌다 — 그 자리를 db 키가 대신한다.
 //
 // **conf_schema 를 require 하는 어떤 코드보다 앞이어야 한다.** 그 표가
 // require 시점에 고른 백엔드의 키를 합치고, 파사드가 그 선택을 캐시한다.
 function select_backend(conf) {
-    var usedb = conf.db || 'mysql';
+    var usedb = conf.db || 'sqlite';
     global.usedb = usedb;
     return usedb;
 }
@@ -288,6 +288,7 @@ function first_run(file, opts, callback) {
     // DB 는 언제나 묻는다 — 실행 인자로 미리 정하는 길은 없다(select_backend 주석).
     require('./setup_prompt').run({
         backends: backends,
+        defaultBackend: db.defaultBackend(),
         onBackend: function (name) {
             select_backend({ db: name });                  // 여기서 처음 usedb 전역이 선다
             return { schema: require('./conf_schema'), needsDbpass: !!db.confSchema().dbpass };

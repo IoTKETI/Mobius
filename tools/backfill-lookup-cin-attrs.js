@@ -61,7 +61,7 @@ var conf = {};
 try { conf = JSON.parse(fs.readFileSync(path.join(ROOT, 'conf.json'), 'utf8')); }
 catch (e) { /* 없으면 기본값 */ }
 
-global.usedb = conf.db || 'mysql';
+global.usedb = conf.db || 'sqlite';
 var db = require(path.join(ROOT, 'mobius', 'db'));
 
 if (db.backendName && db.backendName() !== 'mysql') {

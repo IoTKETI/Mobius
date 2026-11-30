@@ -172,7 +172,7 @@ var SCHEMA = {
     },
     db: {
         group: '저장소',
-        type: 'enum', dflt: 'mysql',
+        type: 'enum', dflt: 'sqlite',
         tier: 'user',
         // 유효값을 하드코딩하지 않는다. 어댑터 파일(mobius/db/<이름>.js)을 두면
         // 이 목록이 자동으로 늘어난다 — 화면 선택지도 같이 늘어난다.

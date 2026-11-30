@@ -6,6 +6,7 @@
  * run(deps, cb)
  *   deps.backends   어댑터 이름 목록. require('./db').backends() — **pick() 을 부르지 않는다.**
  *                   conf_schema.choices('db') 로 대체하면 표가 mysql 로 굳는다(§4.5).
+ *   deps.defaultBackend  기본 백엔드 이름(require('./db').defaultBackend()). 1번에 두고 Enter 가 고른다.
  *   deps.onBackend  (name) → 호출자가 global.usedb 를 세우고 { schema, needsDbpass } 를 돌려준다.
  *                   표가 백엔드를 따라가므로 db 를 먼저 받아야 나머지를 검사할 수 있다
  *   deps.io         { stdin, stdout }
@@ -129,7 +130,11 @@ exports.run = function (deps, cb) {
     });
 
     function step_db(done) {
-        var list = deps.backends;
+        // 기본 백엔드를 1번에 둔다 — Enter 가 그것을 고른다. 나머지는 이름순 그대로.
+        var dflt = deps.defaultBackend;
+        var list = (dflt && deps.backends.indexOf(dflt) >= 0)
+            ? [dflt].concat(deps.backends.filter(function (n) { return n !== dflt; }))
+            : deps.backends;
         var menu = list.map(function (n, i) { return '[' + (i + 1) + '] ' + n; }).join('  ');
         (function again() {
             p.ask('DB', menu, false, function (err, ans) {

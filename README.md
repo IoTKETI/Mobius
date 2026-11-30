@@ -282,8 +282,9 @@ The first matching rule wins, so array order is priority order. A rule that is m
 node mobius.js          # npm start does the same
 ```
 
-The backend follows the `db` key in `conf.json`. To switch, change that key, for example with
-`npm run conf -- set db sqlite`, and start Mobius again.
+The backend follows the `db` key in `conf.json`; without the key it is SQLite, and the setup
+questions offer SQLite first, so pressing Enter picks it. To switch, change that key, for example
+with `npm run conf -- set db mysql`, and start Mobius again.
 
 When `conf.json` is missing and the terminal is interactive, `node mobius.js` runs the setup
 questions itself. When it is missing and the output is not a terminal, which is what happens

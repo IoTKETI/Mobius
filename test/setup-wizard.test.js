@@ -59,8 +59,8 @@ test('W2 답을 다 받으면 일곱 키 이하의 answers — sqlite 면 dbpass
     const backends = db.backends();
     const t1 = io();
     // 순서: DB · (dbpass) · CSE 이름 · CSE ID · SP-ID · 수퍼유저 Origin · HTTP 포트
-    script(t1, [String(backends.indexOf('sqlite') + 1), 'Vita', '', '//example.com', '', '']);
-    setup_prompt.run({ backends, onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
+    script(t1, ['', 'Vita', '', '//example.com', '', '']);
+    setup_prompt.run({ backends, defaultBackend: db.defaultBackend(), onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
         assert.ifError(err);
         assert.deepStrictEqual(answers, { db: 'sqlite', cseBase: 'Vita', cseId: '/Mobius2', spId: '//example.com', superUser: 'Sponde', csebaseport: '7579' });
         assert.deepStrictEqual(Object.keys(answers).sort(), require('../mobius/conf_schema').userKeys(), '마법사가 만든 키 집합이 사용자 키와 다르다');
@@ -69,7 +69,8 @@ test('W2 답을 다 받으면 일곱 키 이하의 answers — sqlite 면 dbpass
         const seen = t1.seen();
         assert.ok(seen.indexOf('SP-ID') < seen.indexOf('수퍼유저 Origin') && seen.indexOf('수퍼유저 Origin') < seen.indexOf('HTTP 포트'), '수퍼유저 질문의 자리가 다르다');
         assert.ok(seen.indexOf('비우면 Sponde') >= 0, '수퍼유저 기본값 안내가 없다');
-        assert.ok(t1.seen().indexOf('[1] ' + backends[0]) >= 0, '선택지가 backends() 에서 오지 않았다');
+        assert.ok(backends.every((n) => t1.seen().indexOf('] ' + n) >= 0), '선택지가 backends() 에서 오지 않았다');
+        assert.ok(t1.seen().indexOf('[1] ' + db.defaultBackend()) >= 0, '기본 백엔드가 1번이 아니다 — Enter 가 그것을 고른다');
         assert.strictEqual(t1.stdin.isRaw, false, 'raw 모드가 안 돌아왔다');
         done();
     });
@@ -78,8 +79,8 @@ test('W2 답을 다 받으면 일곱 키 이하의 answers — sqlite 면 dbpass
 test('W2 유효하지 않은 답은 validHint 를 보이고 같은 항목을 다시 묻는다', function (t, done) {
     const backends = db.backends();
     const t1 = io();
-    script(t1, [String(backends.indexOf('sqlite') + 1), 'la', 'Mo/bius', 'Vita', '', '', '', '99999', '7580']);
-    setup_prompt.run({ backends, onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
+    script(t1, ['', 'la', 'Mo/bius', 'Vita', '', '', '', '99999', '7580']);
+    setup_prompt.run({ backends, defaultBackend: db.defaultBackend(), onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
         assert.ifError(err);
         assert.strictEqual(answers.cseBase, 'Vita');
         assert.strictEqual(answers.csebaseport, '7580');
@@ -91,8 +92,8 @@ test('W2 유효하지 않은 답은 validHint 를 보이고 같은 항목을 다
 test('W2 mysql 이면 dbpass 를 묻고 화면에 안 보인다 — superUser 도 안 보인다', function (t, done) {
     const backends = db.backends();
     const t1 = io();
-    script(t1, [String(backends.indexOf('mysql') + 1), 'hunter2', '', '', '', 'Vader', '']);
-    setup_prompt.run({ backends, onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
+    script(t1, ['mysql', 'hunter2', '', '', '', 'Vader', '']);
+    setup_prompt.run({ backends, defaultBackend: db.defaultBackend(), onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
         assert.ifError(err);
         assert.strictEqual(answers.dbpass, 'hunter2');
         assert.ok(t1.seen().indexOf('hunter2') < 0, '비밀번호가 화면에 찍혔다');
@@ -108,7 +109,7 @@ test('W1 취소(EOF) — CANCELLED, raw 모드가 돌아온다', function (t, do
     const backends = db.backends();
     const t1 = io();
     script(t1, [String(backends.indexOf('sqlite') + 1)]);   // 한 답 뒤 EOF
-    setup_prompt.run({ backends, onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
+    setup_prompt.run({ backends, defaultBackend: db.defaultBackend(), onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
         assert.ok(err && err.code === 'CANCELLED', '취소가 오류로 오지 않았다');
         assert.strictEqual(t1.stdin.isRaw, false, 'raw 모드가 안 돌아왔다 — 뒤이어 뜬 서버가 Ctrl-C 를 못 받는다');
         done();
@@ -119,7 +120,7 @@ test('W2 conf_load 가 마법사를 돌려 파일을 만들고 그대로 읽는�
     const backends = db.backends();
     const file = path.join(tmpDir(), 'conf.json');
     const t1 = io();
-    script(t1, [String(backends.indexOf('sqlite') + 1), 'Vita', '', '', 'Vader', '']);
+    script(t1, ['', 'Vita', '', '', 'Vader', '']);
     fresh();
     conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, applied) {
         assert.ifError(err);
@@ -147,7 +148,7 @@ test('S1 마법사가 봉인을 만들고, dbpass 를 손으로 고치면 다음
     const backends = db.backends();
     const file = path.join(tmpDir(), 'conf.json');
     const t1 = io();
-    script(t1, [String(backends.indexOf('mysql') + 1), 'hunter2', '', '', '', 'Vader', '']);
+    script(t1, ['mysql', 'hunter2', '', '', '', 'Vader', '']);
     fresh();
     conf_load({ file, wizard: true, seal: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
         assert.ifError(err);
@@ -166,7 +167,7 @@ test('W2 취소하면 파일이 안 생긴다 — 부분 저장 금지', functio
     const backends = db.backends();
     const file = path.join(tmpDir(), 'conf.json');
     const t1 = io();
-    script(t1, [String(backends.indexOf('sqlite') + 1), 'Vita']);
+    script(t1, ['', 'Vita']);
     fresh();
     conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
         assert.ok(err && err.code === 'CANCELLED');
@@ -240,12 +241,12 @@ test('실행 인자가 있어도 첫 기동 마법사는 DB 를 묻고 그 답�
     process.argv[2] = 'mysql';
     const file = path.join(tmpDir(), 'conf.json');
     const t1 = io();
-    script(t1, [String(backends.indexOf('sqlite') + 1), '', '', '', '', '']);
+    script(t1, ['', '', '', '', '', '']);
     fresh();
     conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, applied) {
         process.argv = saved;
         assert.ifError(err);
-        assert.ok(t1.seen().indexOf('[1] ' + backends[0]) >= 0, 'DB 를 묻지 않았다 — 실행 인자를 답으로 썼다');
+        assert.ok(t1.seen().indexOf('[1] ' + db.defaultBackend()) >= 0, 'DB 를 묻지 않았다 — 실행 인자를 답으로 썼다 (기본 백엔드가 1번이어야 한다)');
         assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).db, 'sqlite');
         assert.strictEqual(applied.db, 'sqlite', '실행 인자가 마법사의 답을 이겼다');
         assert.strictEqual(global.usedb, 'sqlite');

@@ -11,6 +11,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// 이 파일은 mysql 키 표(dbpass 포함)를 본다. 기본 백엔드는 sqlite 라 표를 고르기 전에 명시한다.
+global.usedb = 'mysql';
 const { ConfStore, APPLY, SECRET, WIZARD_KEYS } = require(path.join(__dirname, '..', 'tools', 'conf_store.js'));
 const seal = require(path.join(__dirname, '..', 'mobius', 'conf_seal.js'));
 
