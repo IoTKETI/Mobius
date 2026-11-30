@@ -2,7 +2,7 @@
 oneM2M IoT Server Platform
 
 ## Version
-3.1.0
+3.1.1
 
 Mobius is actively maintained and keeps being updated. [Mobius4](https://github.com/iotketi/mobius4) is a **separate edition** of Mobius built for AI integration; it is not the successor of this project. Use Mobius for a standard oneM2M IN-CSE, and Mobius4 when you need the AI integration layer on top of oneM2M.
 
@@ -17,6 +17,16 @@ A single page per language covering the whole path from first install to daily u
 - **Installation** — the two routes, MySQL and SQLite, and what each one needs
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
+
+## What's New in 3.1.1
+
+### Configuration
+- The database backend is chosen by the `db` key in `conf.json` only. A backend argument (`node mobius.js sqlite`, `node mobius.js mysql`) no longer overrides it, and the admin console (`node admin/server.js`) follows the same key. To switch, run `npm run conf -- set db sqlite` (or `mysql`) and start Mobius again.
+- The first-start wizard always asks for the database, whatever arguments are given.
+
+### Upgrading from 3.1.0
+1. There is no schema change; restarting on the new code is enough.
+2. If you start Mobius with a backend argument, set `db` in `conf.json` to that backend before restarting, because the argument is now ignored.
 
 ## What's New in 3.1
 
@@ -94,7 +104,7 @@ The SQLite backend currently covers six resource types: CSEBase, AE, accessContr
 - The per-worker resource cache and the legacy database paths.
 
 ### Tests
-- `npm test` runs 1,418 tests under the Node.js test runner without MySQL. `npm run test:mysql` installs the schema into a scratch database, runs the request-path queries for real and checks their execution plans.
+- `npm test` runs 1,419 tests under the Node.js test runner without MySQL. `npm run test:mysql` installs the schema into a scratch database, runs the request-path queries for real and checks their execution plans.
 
 ### Upgrading from 2.x
 1. Apply pending migrations before starting the new core: `node tools/migrate.js --check mysql`, then `--apply`. Migration 018 rewrites the identifier columns and blocks writes for hours on a large database, so schedule it. For an existing SQLite file use `--check sqlite` / `--apply sqlite`.
