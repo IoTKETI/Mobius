@@ -16,7 +16,6 @@
 
 var url = require('url');
 var util = require('util');
-var merge = require('merge');
 
 var responder = require('./responder');
 var short_ri = require('./short_ri');

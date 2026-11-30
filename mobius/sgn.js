@@ -23,7 +23,6 @@ var fs = require('fs');
 // DB facade.
 var db = require('./db');
 var db_sql = require('./sql_action');
-var merge = require('merge');
 
 var responder = require('./responder');
 // Single source of truth for the root-key prefix rule; the nev.rep key below is built with it.
@@ -177,7 +176,7 @@ function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, 
         return;
     }
 
-    var notiObj = merge({}, noti_Obj);
+    var notiObj = Object.assign({}, noti_Obj);
 
     var nct = results_ss.nct;
     var net_arr = JSON.parse(JSON.stringify(results_ss.net));

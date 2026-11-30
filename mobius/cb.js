@@ -15,9 +15,8 @@
  */
 
 var util = require('util');
-var ip = require('ip');
+var local_ip = require('./local_ip');
 var http = require('http');
-var merge = require('merge');
 var moment = require('moment');
 
 var db_sql = require('./sql_action');
@@ -57,7 +56,7 @@ function cb_create_action(connection, callback) {
     resource_Obj[rootnm].srt = ty_list.slice();
 
     resource_Obj[rootnm].poa = [];
-    resource_Obj[rootnm].poa.push('http://' + ip.address() + ':' + usecsebaseport);
+    resource_Obj[rootnm].poa.push('http://' + local_ip.address() + ':' + usecsebaseport);
 
     resource_Obj[rootnm].nl = '';
     resource_Obj[rootnm].ncp = '';

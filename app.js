@@ -22,7 +22,7 @@ var express = require('express');
 var morgan = require('morgan');
 var util = require('util');
 var url = require('url');
-var ip = require('ip');
+var local_ip = require('./mobius/local_ip');
 var crypto = require('crypto');
 var fileStreamRotator = require('file-stream-rotator');
 var https = require('https');
@@ -470,7 +470,7 @@ if (use_clustering) {
                     if (code === '200') {
                         if (use_secure === 'disable') {
                             http.createServer(app).listen({port: usecsebaseport, agent: false}, () => {
-                                console.log('mobius server (' + ip.address() + ') running at ' + usecsebaseport + ' port');
+                                console.log('mobius server (' + local_ip.address() + ') running at ' + usecsebaseport + ' port');
                                 cb.create(connection, (rsp) => {
                                     console.log(JSON.stringify(rsp));
 
@@ -485,7 +485,7 @@ if (use_clustering) {
                                 ca: fs.readFileSync('ca-crt.pem')
                             };
                             https.createServer(options, app).listen({port: usecsebaseport, agent: false}, () => {
-                                console.log('mobius server (' + ip.address() + ') running at ' + usecsebaseport + ' port');
+                                console.log('mobius server (' + local_ip.address() + ') running at ' + usecsebaseport + ' port');
                                 cb.create(connection, (rsp) => {
                                     console.log(JSON.stringify(rsp));
 
@@ -519,7 +519,7 @@ else {
 
                         if (use_secure === 'disable') {
                             http.createServer(app).listen({port: usecsebaseport, agent: false}, () => {
-                                console.log('mobius server (' + ip.address() + ') running at ' + usecsebaseport + ' port');
+                                console.log('mobius server (' + local_ip.address() + ') running at ' + usecsebaseport + ' port');
                             }).on('error', port_guard.onListenError(usecsebaseport));
                         }
                         else {
@@ -529,7 +529,7 @@ else {
                                 ca: fs.readFileSync('ca-crt.pem')
                             };
                             https.createServer(options, app).listen({port: usecsebaseport, agent: false}, () => {
-                                console.log('mobius server (' + ip.address() + ') running at ' + usecsebaseport + ' port');
+                                console.log('mobius server (' + local_ip.address() + ') running at ' + usecsebaseport + ' port');
                             }).on('error', port_guard.onListenError(usecsebaseport));
                         }
 
