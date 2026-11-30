@@ -172,6 +172,10 @@ function apply_conf(conf) {
     global.allowed_app_ids = Array.isArray(conf.allowedAppIds) ? conf.allowedAppIds : [];
     applied.allowedAppIds = global.allowed_app_ids;
 
+    // Console. The only console key the core reads: when on, the master runs admin/server.js as a child process (app.js, mobius/admin_child.js). The other admin* keys are read by the console itself.
+    global.admin_auto_start = (conf.adminAutoStart === 'on') ? 'on' : 'off';
+    applied.adminAutoStart = global.admin_auto_start;
+
     return applied;
 }
 
