@@ -47,12 +47,15 @@ Client.prototype._ri = function () {
 /**
  * Sends one request. Never throws: a failure is one kind of result, and in a batch job one failure must not stop the rest.
  *
- * @returns callback({ ok, status, rsc, body, error })
+ * @param opts.headers  overrides the default headers; a key whose value is undefined is removed from the headers.
+ * @returns callback({ ok, status, rsc, body, error, elapsedMs })
  *   rsc is the string Mobius returns ('2002', '4004' ...), not reinterpreted, so it can be matched against the server console log.
+ *   elapsedMs runs from sending the request until the result is settled, timeouts included.
  */
-Client.prototype.request = function (method, path, body, callback) {
+Client.prototype.request = function (method, path, body, callback, opts) {
     var self = this;
     var payload = body ? JSON.stringify(body.content) : null;
+    var extra = (opts && opts.headers) || {};
 
     var headers = {
         'X-M2M-RI': this._ri(),
@@ -64,11 +67,17 @@ Client.prototype.request = function (method, path, body, callback) {
         headers['Content-Type'] = 'application/json' + (body.ty ? ';ty=' + body.ty : '');
         headers['Content-Length'] = Buffer.byteLength(payload);
     }
+    Object.keys(extra).forEach(function (k) {
+        if (extra[k] === undefined) { delete headers[k]; }
+        else { headers[k] = extra[k]; }
+    });
 
+    var t0 = process.hrtime.bigint();
     var settled = false;
     function settle(result) {
         if (settled) { return; }
         settled = true;
+        result.elapsedMs = Math.round(Number(process.hrtime.bigint() - t0) / 1e5) / 10;
         callback(result);
     }
 
@@ -164,6 +173,13 @@ Client.prototype.update = function (ri, rootName, attrs, callback) {
 /** Changes et. */
 Client.prototype.setExpiry = function (ri, rootName, et, callback) {
     this.update(ri, rootName, { et: et }, callback);
+};
+
+/** Creates a child resource. ty goes out as ;ty= in the Content-Type, which is how Mobius picks the type (mobius/type_resolver.js). */
+Client.prototype.create = function (parentPath, ty, rootName, attrs, callback, opts) {
+    var content = {};
+    content[rootName] = attrs;
+    this.request('POST', parentPath, { content: content, ty: ty }, callback, opts);
 };
 
 exports.Client = Client;

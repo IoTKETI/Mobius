@@ -1,0 +1,970 @@
+'use strict';
+/**
+ * The admin console's /api/* routes.
+ *
+ * server.js reads conf, connects to the DB and listens; the routes are here, so tests can mount the same routes on a scratch port with an adapter stand-in and a fake CSE.
+ *
+ * The console keys of conf.json (admin*) are read by server.js; here they arrive through ctx.
+ */
+var crypto = require('crypto');
+var express = require('express');
+var moment = require('moment');
+
+/** Number of targets one job may handle; larger sets are split. */
+var MAX_TARGETS = 5000;
+var SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+var SCAN_MAX_PASSES = 50;
+
+exports.install = function (app, ctx) {
+    var conf = ctx.conf;
+    var db = ctx.db;
+    var db_sql = ctx.db_sql;
+    var responder = ctx.responder;
+    var acp_simulate = ctx.acp_simulate;
+    var acp_lint = ctx.acp_lint;
+    var acp_rules = ctx.acp_rules;
+    var jobs = ctx.jobs;
+    var cse = ctx.cse;
+
+    app.use(express.json({ limit: '256kb' }));
+
+    // ── Sessions ──
+    // In memory only; a console restart requires a new login. One administrator, so no separate session store.
+    var sessions = Object.create(null);
+
+    function new_session() {
+        var token = crypto.randomBytes(32).toString('hex');
+        sessions[token] = { created: Date.now() };
+        return token;
+    }
+
+    function valid_session(token) {
+        if (!token) { return false; }
+        var s = sessions[token];
+        if (!s) { return false; }
+        if (Date.now() - s.created > SESSION_TTL_MS) {
+            delete sessions[token];
+            return false;
+        }
+        return true;
+    }
+
+    // timingSafeEqual throws on different lengths, so both sides are hashed to the same length first.
+    function password_matches(given) {
+        var a = crypto.createHash('sha256').update(String(given)).digest();
+        var b = crypto.createHash('sha256').update(ctx.password).digest();
+        return crypto.timingSafeEqual(a, b);
+    }
+
+    function parse_cookie(header) {
+        var out = {};
+        if (!header) { return out; }
+        header.split(';').forEach(function (part) {
+            var i = part.indexOf('=');
+            if (i < 0) { return; }
+            out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+        });
+        return out;
+    }
+
+    app.post('/api/login', function (req, res) {
+        var pw = (req.body && req.body.password) || '';
+        if (!password_matches(pw)) {
+            // Does not say which part was wrong.
+            return res.status(401).json({ error: 'invalid credentials' });
+        }
+        var token = new_session();
+        res.setHeader('Set-Cookie',
+            'mobius_admin=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' +
+            Math.floor(SESSION_TTL_MS / 1000));
+        res.json({ ok: true });
+    });
+
+    app.post('/api/logout', function (req, res) {
+        var c = parse_cookie(req.headers.cookie);
+        if (c.mobius_admin) { delete sessions[c.mobius_admin]; }
+        res.setHeader('Set-Cookie', 'mobius_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+        res.json({ ok: true });
+    });
+
+    // Every API after login passes through this gate.
+    app.use('/api', function (req, res, next) {
+        if (req.path === '/login' || req.path === '/logout') { return next(); }
+        var c = parse_cookie(req.headers.cookie);
+        if (!valid_session(c.mobius_admin)) {
+            return res.status(401).json({ error: 'not authenticated' });
+        }
+        next();
+    });
+
+    // Borrows one DB connection for the handler and always returns it.
+    function with_connection(res, fn) {
+        db.getConnection(function (code, connection) {
+            if (code !== '200') {
+                return res.status(503).json({ error: 'database unavailable', code: code });
+            }
+            var released = false;
+            function done() {
+                if (released) { return; }
+                released = true;
+                db.release(connection);
+            }
+            try {
+                fn(connection, done);
+            } catch (e) {
+                done();
+                res.status(500).json({ error: String(e.message || e) });
+            }
+        });
+    }
+
+    function now_et() {
+        return moment().utc().format('YYYYMMDDTHHmmss');
+    }
+
+    app.get('/api/session', function (req, res) {
+        res.json({
+            ok: true,
+            // The name the facade chose, passed as is; the screen relies on it.
+            backend: db.backendName(),
+            // The screen needs to know whether writes are possible and where that authority comes from. The origin value itself is not sent: superUser is a shared secret.
+            write: {
+                enabled: cse !== null,
+                target: cse ? (ctx.cseHost + ':' + ctx.csePort) : null,
+                superuser: ctx.cseOrigin === ctx.superUser
+            },
+            // ACP settings. What the console reads is conf.json, not the workers' actual state: workers hold these values in their own process memory, which the console cannot reach, so the two differ until a restart after editing conf. The screen says the values are from the configuration.
+            acp: {
+                observeMode: conf.acpObserveMode || 'off',
+                attachPolicy: conf.acpiAttachPolicy || 'open',
+                defaultPolicy: conf.defaultAccessPolicy || 'disable',
+                audit: conf.acpAudit || 'on',
+                denyLog: conf.acpDenyLog || 'sample',
+                // When 'off', the paths of locked containers appear as is in parent discovery and the simulator's "deny" overstates the real protection; the screen shows a warning.
+                discoveryFilter: conf.acpDiscoveryFilter || 'on'
+            }
+        });
+    });
+
+    /** Expiry policy, taken from the core functions (mobius/expiry_policy.js). undeletableTypes is structure, not policy: the CSEBase is the root of the tree and cannot be deleted (405-9). */
+    app.get('/api/expired/policy', function (req, res) {
+        res.json({
+            autoDeletedTypes: ctx.expiry_policy.autoDeletedTypes(),
+            etExtendableTypes: ctx.expiry_policy.etExtendableTypes(),
+            undeletableTypes: [5],
+            typeNames: responder.typeRsrc
+        });
+    });
+
+    /**
+     * Expired resource summary: counts per type, up to a cap.
+     *
+     * No global COUNT(*): the MySQL lookup table has no et index and can be very large. The screen only needs to know that there are many, so the count stops at the cap and reports capped.
+     */
+    app.get('/api/expired/summary', function (req, res) {
+        var cap = Math.min(parseInt(req.query.cap, 10) || 5000, 20000);
+        with_connection(res, function (conn, done) {
+            db_sql.count_expired_by_type(conn, now_et(), cap, function (err, result) {
+                done();
+                if (err) { return res.status(500).json({ error: String((result && result.message) || err) }); }
+                res.json({
+                    asOf: now_et(),
+                    cap: cap,
+                    capped: result.capped,
+                    counted: result.count,
+                    byType: result.byType,
+                    typeNames: responder.typeRsrc
+                });
+            });
+        });
+    });
+
+    /**
+     * Expired resource list, (et, ri) keyset paging.
+     *
+     * Without types every type is shown, AE and CNT included: those are the ones that keep piling up because they are not cleaned up automatically, and they are what the administrator wants to see.
+     */
+    app.get('/api/expired', function (req, res) {
+        var limit = Math.min(parseInt(req.query.limit, 10) || 50, 500);
+        var types = null;
+        if (req.query.types) {
+            types = String(req.query.types).split(',')
+                .map(function (s) { return parseInt(s, 10); })
+                .filter(function (n) { return !isNaN(n); });
+        }
+        with_connection(res, function (conn, done) {
+            db_sql.select_expired_page(conn, now_et(), {
+                limit: limit,
+                types: types,
+                afterEt: req.query.afterEt || null,
+                afterRi: req.query.afterRi || null
+            }, function (err, page) {
+                done();
+                if (err) { return res.status(500).json({ error: String((page && page.message) || err) }); }
+                res.json({
+                    asOf: now_et(),
+                    rows: page.rows,
+                    more: page.more,
+                    nextEt: page.nextEt,
+                    nextRi: page.nextRi,
+                    typeNames: responder.typeRsrc
+                });
+            });
+        });
+    });
+
+    // ── Orphans (batch results); the screen calls them unconnected resources, the code calls them orphans ──
+    //
+    // There is no live scan. Detection runs as a job through POST /api/jobs/orphan-scan and the screen reads only the last result file (admin/data/orphans/). See admin/orphan_scan.js.
+    var orphan_scan = require('./orphan_scan');
+    var data_dir = require('./data_dir');
+
+    app.post('/api/jobs/orphan-scan', function (req, res) {
+        var b = req.body || {};
+        // resume:true continues from the cursor of the last result; without one, or with nothing to continue, the scan starts from the beginning. result.resumable decides when the screen offers to continue.
+        var job = orphan_scan.start(ctx, { scanCap: b.scanCap, sampleCap: b.sampleCap, resume: !!b.resume });
+        if (!job) {
+            return res.status(409).json({ error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.', active: jobs.active().view() });
+        }
+        res.status(202).json(job.view());
+    });
+
+    app.get('/api/orphans/last', function (req, res) {
+        var list = data_dir.listJson(ctx.dataDir, 'orphans').filter(function (x) { return !x.broken; });
+        if (!list.length) { return res.json({ none: true }); }
+        var r = data_dir.readJson(list[0].path);
+        r.typeNames = responder.typeRsrc;
+        res.json(r);
+    });
+
+    // ── No configuration or process control here ──
+    //
+    // Configuration holds the master keys (dbpass, superUser) and belongs to whoever logs in over SSH (npm run conf); starting and stopping belongs to the environment (pm2, a terminal). The web console handles resources only. That boundary is the privilege boundary.
+
+    // ── ACP (access control) ──
+    //
+    // The purpose of these screens is to find policies that are attached wrongly and to preview the result before locking something, not to display permissions.
+
+    /**
+     * Runs a cursor-paged scan to the end.
+     *
+     * These results are the evidence for whether an ACP can be deleted; a truncated list would report no references where there are some, so the screen must never present a partial result as complete.
+     *
+     * The cursor is one opaque string (result.next -> opts.after). The core keeps it as a single value so it cannot be split; the old two-part arguments are refused with BAD_CURSOR.
+     *
+     * @param call   call(after, cb); after is null for the first page
+     * @param merge  merge(acc, page); adds a page to the accumulator
+     */
+    function drain(call, acc, merge, callback) {
+        var passes = 0;
+        function step(after) {
+            call(after, function (err, page) {
+                if (err) { return callback(err, page); }
+                merge(acc, page);
+                if (!page.next) { return callback(null, acc); }
+                if (++passes >= SCAN_MAX_PASSES) {
+                    // The loop ends on !page.next. This cap is insurance against the core failing to advance the cursor, and hitting it is reported, not hidden.
+                    acc.capped = true;
+                    return callback(null, acc);
+                }
+                step(page.next);
+            });
+        }
+        step(null);
+    }
+
+    /** Every resource that references this ACP. */
+    function scan_refs_all(conn, acpRi, callback) {
+        var acc = { refs: [], refsTruncated: false, byAcp: {}, scanned: 0,
+                    capped: false, broken: 0, unresolved: {} };
+        drain(
+            function (after, cb) {
+                var o = { acpRi: acpRi };
+                if (after) { o.after = after; }
+                db_sql.scan_acpi_refs(conn, o, cb);
+            },
+            acc,
+            function (a, p) {
+                a.refs = a.refs.concat(p.refs);
+                a.refsTruncated = a.refsTruncated || p.refsTruncated;
+                a.scanned += p.scanned;
+                a.broken += p.broken;
+                (p.unresolved || []).forEach(function (u) { a.unresolved[u] = 1; });
+                Object.keys(p.byAcp || {}).forEach(function (k) {
+                    a.byAcp[k] = (a.byAcp[k] || 0) + p.byAcp[k];
+                });
+            },
+            function (err, a) {
+                if (err) { return callback(err, a); }
+                a.unresolved = Object.keys(a.unresolved);
+                callback(null, a);
+            });
+    }
+
+    /** All acpi reference checks. This is the first screen, so it especially must not look complete when it is not. */
+    function lint_refs_all(conn, opts, callback) {
+        var acc = { rows: [], counts: { error: 0, warn: 0, clean: 0 }, scanned: 0,
+                    capped: false, broken: 0, refsTruncated: false, unresolved: {} };
+        drain(
+            function (after, cb) {
+                var o = { batch: opts.batch, scanCap: opts.scanCap, maxRefs: opts.maxRefs };
+                if (after) { o.after = after; }
+                acp_lint.lint_acpi_refs(conn, o, cb);
+            },
+            acc,
+            function (a, p) {
+                a.rows = a.rows.concat(p.rows);
+                a.counts.error += p.counts.error;
+                a.counts.warn += p.counts.warn;
+                a.counts.clean += p.counts.clean;
+                a.scanned += p.scanned;
+                a.broken += p.broken;
+                a.refsTruncated = a.refsTruncated || p.refsTruncated;
+                (p.unresolved || []).forEach(function (u) { a.unresolved[u] = 1; });
+            },
+            function (err, a) {
+                if (err) { return callback(err, a); }
+                a.unresolved = Object.keys(a.unresolved);
+                callback(null, a);
+            });
+    }
+
+    /** ACP list. ty equality, so it uses idx_lookup_ty. */
+    app.get('/api/acp', function (req, res) {
+        var limit = Math.min(parseInt(req.query.limit, 10) || 100, 500);
+        with_connection(res, function (conn, done) {
+            db_sql.select_acp_list(conn, { limit: limit, afterRi: req.query.afterRi || '' },
+                function (err, r) {
+                    done();
+                    if (err) { return res.status(500).json({ error: String((r && r.message) || err) }); }
+                    res.json(r);
+                });
+        });
+    });
+
+    /**
+     * Everything about one ACP: its body, the resources that use it and the group macp references.
+     *
+     * scan_macp_refs is called as well because fanOutPoint decides by grp.macp, not acpi; leaving it out of the deletion impact would silently lock group fan-out.
+     */
+    app.get('/api/acp/detail', function (req, res) {
+        var ri = req.query.ri;
+        if (!ri) { return res.status(400).json({ error: 'ri 가 필요하다' }); }
+        with_connection(res, function (conn, done) {
+            db_sql.select_acp_detail(conn, ri, function (err, detail) {
+                if (err) { done(); return res.status(500).json({ error: String((detail && detail.message) || err) }); }
+                if (!detail) { done(); return res.status(404).json({ error: 'ACP 를 찾을 수 없다' }); }
+
+                // Each scan can fail on its own. One failure does not turn the whole page into a 500, but a failure is never shown as zero results either: "0 group references" reads as permission to delete the ACP, so something unchecked must not be reported as checked and absent. (The SQLite backend has no grp table, so this does fail there.)
+                scan_refs_all(conn, ri, function (err2, refs) {
+                    var refsErr = err2 ? String((refs && refs.message) || err2) : null;
+                    db_sql.scan_macp_refs(conn, { acpRi: ri }, function (err3, macp) {
+                        done();
+                        var macpErr = err3 ? String((macp && macp.message) || err3) : null;
+                        // The problems of this ACP come with the detail, so nobody has to go to another screen to find out why it does not take effect.
+                        var problems = acp_lint._problems_of(detail.pv, 'pv', ri)
+                            .concat(acp_lint._problems_of(detail.pvs, 'pvs', ri));
+                        res.json({
+                            detail: detail,
+                            refs: refsErr ? null : refs,
+                            refsError: refsErr,
+                            macpRefs: macpErr ? null : macp,
+                            macpError: macpErr,
+                            problems: problems
+                        });
+                    });
+                });
+            });
+        });
+    });
+
+    /** ACP body checks. This list is the console's first screen. */
+    app.get('/api/acp/lint', function (req, res) {
+        var limit = Math.min(parseInt(req.query.limit, 10) || 200, 500);
+        with_connection(res, function (conn, done) {
+            acp_lint.lint_acp(conn, { limit: limit, afterRi: req.query.afterRi || '' },
+                function (err, r) {
+                    done();
+                    if (err) { return res.status(500).json({ error: String((r && r.message) || err) }); }
+                    res.json(r);
+                });
+        });
+    });
+
+    /**
+     * acpi reference check: finds resources that point to an ACP that does not exist (dangling).
+     *
+     * Paging is not exposed to the screen; the server runs the scan to the end. This list is the console's first screen and must be the whole answer to what is attached wrongly. Looking complete while cut at a cap is the worst outcome.
+     */
+    app.get('/api/acp/lint-refs', function (req, res) {
+        with_connection(res, function (conn, done) {
+            lint_refs_all(conn, {
+                batch: Math.min(parseInt(req.query.batch, 10) || 5000, 20000),
+                scanCap: Math.min(parseInt(req.query.scanCap, 10) || 200000, 2000000),
+                maxRefs: Math.min(parseInt(req.query.maxRefs, 10) || 500, 2000)
+            }, function (err, r) {
+                done();
+                if (err) { return res.status(500).json({ error: String((r && r.message) || err) }); }
+                res.json(r);
+            });
+        });
+    });
+
+    /**
+     * Access simulator.
+     *
+     * The console cannot verify policies through itself: adminOrigin is superUser, which security.js always lets through, so an HTTP round trip proves nothing. The simulator uses the evaluation function of security.js directly.
+     */
+    app.post('/api/acp/simulate', function (req, res) {
+        var b = req.body || {};
+        if (!b.ri) { return res.status(400).json({ error: 'ri 가 필요하다' }); }
+        if (!Array.isArray(b.origins) || b.origins.length === 0) {
+            return res.status(400).json({ error: 'origins 가 필요하다' });
+        }
+        if (!Array.isArray(b.ops) || b.ops.length === 0) {
+            return res.status(400).json({ error: 'ops 가 필요하다' });
+        }
+        with_connection(res, function (conn, done) {
+            var opts = { ri: b.ri, origins: b.origins, ops: b.ops };
+            if (b.ip) { opts.ip = b.ip; }
+            // Ask with unsaved state. This is how a lock is previewed before it is applied.
+            if (Array.isArray(b.acpiOverride)) { opts.acpiOverride = b.acpiOverride; }
+            if (Array.isArray(b.acpRowsOverride)) { opts.acpRowsOverride = b.acpRowsOverride; }
+            // source / acpi / inherited_from / resolved are properties of the resource, not of an origin. The core reads them from the first result that actually resolved acpi, so the origin order does not matter. When every origin was short-circuited as super-user or creator, null comes back with a source_unknown warning instead of 'none', because 'none' reads as "no ACP", which would be false.
+            //
+            // The core guarantees this, so the console does not compute the value a second time.
+            acp_simulate.simulate_many(conn, opts, function (err, r) {
+                done();
+                if (err) {
+                    // Exceeding the limit is an input problem, not a server error. The refusal is passed on as is instead of silently truncating.
+                    if (r && r.code === 'TOO_MANY') { return res.status(400).json(r); }
+                    return res.status(500).json({ error: String((r && r.message) || err) });
+                }
+                res.json(r);
+            });
+        });
+    });
+
+    /** Check before saving. A synchronous pure function that does not touch the DB, so no connection is needed. */
+    app.post('/api/acp/validate', function (req, res) {
+        var b = req.body || {};
+        var field = (b.field === 'pvs') ? 'pvs' : 'pv';
+        if (!b.value || typeof b.value !== 'object') {
+            return res.status(400).json({ error: 'value 가 필요하다' });
+        }
+        // The server blocks with the same function, but its response msg is static and cannot say which value is wrong. Only this function returns path.
+        res.json(acp_rules.validate_privileges(b.value, field));
+    });
+
+    /**
+     * Saves an ACP body; only pv / pvs that were sent are changed.
+     *
+     * The server (Mobius) applies the same guard rails, but the check runs here first: the response msg is static and cannot say which value is wrong, and only validate_privileges returns the path. It is not a double check but a way for the screen to point at the place to fix.
+     *
+     * The write goes through a oneM2M PUT so that acp_audit records the change.
+     */
+    app.post('/api/acp/save', function (req, res) {
+        if (!require_write(res)) { return; }
+        var b = req.body || {};
+        if (typeof b.ri !== 'string' || b.ri.charAt(0) !== '/') {
+            return res.status(400).json({ error: 'ri 가 필요하다' });
+        }
+        var attrs = {};
+        var problems = [];
+        ['pv', 'pvs'].forEach(function (f) {
+            if (b[f] === undefined) { return; }
+            if (!b[f] || typeof b[f] !== 'object') {
+                problems.push({ field: f, code: '400-57', path: f, message: f + ' 가 객체가 아니다' });
+                return;
+            }
+            var v = acp_rules.validate_privileges(b[f], f);
+            if (v.code) { problems.push({ field: f, code: v.code, path: v.path, message: v.message || '' }); }
+            attrs[f] = b[f];
+        });
+        if (problems.length) { return res.status(400).json({ error: '값이 올바르지 않다', problems: problems }); }
+        if (Object.keys(attrs).length === 0) {
+            return res.status(400).json({ error: 'pv 또는 pvs 중 하나는 보내야 한다' });
+        }
+
+        cse.update(b.ri, 'm2m:acp', attrs, function (r) {
+            if (r.ok) { return res.json({ ok: true, status: r.status, rsc: r.rsc }); }
+            // The server's reason for refusing is passed on as is. If the server blocks a value the console accepted, that difference is itself worth knowing.
+            res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
+                error: describe(r),
+                status: r.status,
+                rsc: r.rsc,
+                body: r.body
+            });
+        });
+    });
+
+    /** The type of one ri in lookup; null when absent. */
+    function type_of(conn, ri, cb) {
+        db_sql.select_lookup(conn, ri, function (e, rows) {
+            if (e) { return cb('DB 조회 실패: ' + String((rows && rows.message) || e)); }
+            if (!rows || rows.length === 0) { return cb(null, null); }
+            cb(null, String(rows[0].ty));
+        });
+    }
+
+    function cse_failure(res, r) {
+        res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
+            error: describe(r), status: r.status, rsc: r.rsc, body: r.body
+        });
+    }
+
+    /** Creates a new ACP. The parent is an AE: the unit of locking is one AE, so there is no path to place an ACP under a container. Check, then one CSE POST; nothing is applied partially. */
+    app.post('/api/acp/create', function (req, res) {
+        if (!require_write(res)) { return; }
+        var b = req.body || {};
+        if (typeof b.parentRi !== 'string' || b.parentRi.charAt(0) !== '/') {
+            return res.status(400).json({ error: 'parentRi 가 필요하다' });
+        }
+        if (typeof b.rn !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(b.rn)) {
+            return res.status(400).json({ error: 'rn 은 영문·숫자·_·- 1~64자다' });
+        }
+        var problems = [];
+        ['pv', 'pvs'].forEach(function (f) {
+            if (!b[f] || typeof b[f] !== 'object') {
+                problems.push({ field: f, code: '400-57', path: f, message: f + ' 가 객체가 아니다' });
+                return;
+            }
+            var v = acp_rules.validate_privileges(b[f], f);
+            if (v.code) { problems.push({ field: f, code: v.code, path: v.path, message: v.message || '' }); }
+        });
+        if (problems.length) { return res.status(400).json({ error: '값이 올바르지 않다', problems: problems }); }
+
+        with_connection(res, function (conn, done) {
+            type_of(conn, b.parentRi, function (e, ty) {
+                done();
+                if (e) { return res.status(500).json({ error: e }); }
+                if (ty !== '2') { return res.status(400).json({ error: '부모는 AE 여야 한다 (잠금 단위는 AE 하나다)' }); }
+                cse.create(b.parentRi, 1, 'm2m:acp', { rn: b.rn, pv: b.pv, pvs: b.pvs }, function (r) {
+                    if (!r.ok) { return cse_failure(res, r); }
+                    res.status(201).json({ ok: true, ri: b.parentRi + '/' + b.rn, status: r.status, rsc: r.rsc });
+                });
+            });
+        });
+    });
+
+    /** Attaches or detaches acpi. Replaces the whole acpi of the AE (a oneM2M UPDATE changes only the attributes sent, so only acpi is sent). At most 7 entries, because lookup.acpi is varchar(200). No manual input: the screen picks from a list, and here each ri is checked to really be an ACP. */
+    app.post('/api/acp/attach', function (req, res) {
+        if (!require_write(res)) { return; }
+        var b = req.body || {};
+        if (typeof b.targetRi !== 'string' || b.targetRi.charAt(0) !== '/') {
+            return res.status(400).json({ error: 'targetRi 가 필요하다' });
+        }
+        if (!Array.isArray(b.acpi) || b.acpi.length > 7) {
+            return res.status(400).json({ error: 'acpi 는 0~7개의 배열이다 (컬럼 폭 200)' });
+        }
+        for (var i = 0; i < b.acpi.length; i++) {
+            if (typeof b.acpi[i] !== 'string' || b.acpi[i].charAt(0) !== '/') {
+                return res.status(400).json({ error: 'acpi 원소가 리소스 경로가 아니다: ' + String(b.acpi[i]).slice(0, 80) });
+            }
+        }
+        with_connection(res, function (conn, done) {
+            type_of(conn, b.targetRi, function (e, ty) {
+                if (e) { done(); return res.status(500).json({ error: e }); }
+                if (ty !== '2') { done(); return res.status(400).json({ error: '대상은 AE 여야 한다 (잠금 단위는 AE 하나다)' }); }
+                var idx = 0;
+                (function check() {
+                    if (idx >= b.acpi.length) {
+                        done();
+                        return cse.update(b.targetRi, 'm2m:ae', { acpi: b.acpi }, function (r) {
+                            if (!r.ok) { return cse_failure(res, r); }
+                            res.json({ ok: true, status: r.status, rsc: r.rsc });
+                        });
+                    }
+                    var ri = b.acpi[idx++];
+                    type_of(conn, ri, function (e2, t) {
+                        if (e2) { done(); return res.status(500).json({ error: e2 }); }
+                        if (t !== '1') { done(); return res.status(400).json({ error: 'ACP 가 아니거나 없다: ' + ri }); }
+                        check();
+                    });
+                }());
+            });
+        });
+    });
+
+    /** Change history. Newest first, so the cursor means "ids below this one". */
+    app.get('/api/acp/audit', function (req, res) {
+        var limit = Math.min(parseInt(req.query.limit, 10) || 50, 200);
+        with_connection(res, function (conn, done) {
+            db_sql.select_acp_audit(conn, {
+                ri: req.query.ri || undefined,
+                op: req.query.op || undefined,
+                limit: limit,
+                afterId: req.query.afterId ? parseInt(req.query.afterId, 10) : undefined
+            }, function (err, r) {
+                done();
+                if (err) {
+                    // Before migration 007 the table does not exist. A 500 would read as a broken server, so the response says what to do.
+                    return res.status(503).json({
+                        error: 'acp_audit 테이블을 읽을 수 없다. ' +
+                               '마이그레이션이 적용되지 않았을 수 있다: ' +
+                               'node tools/migrate.js --apply mysql --only 007-acp-audit-table',
+                        detail: String((r && r.message) || err)
+                    });
+                }
+                res.json(r);
+            });
+        });
+    });
+
+    // ── Statistics (observation) ──
+    //
+    // The core's former /hit, /total_ae and /total_cbs, served here behind the session gate. The queries are the core's own.
+
+    function first_value(rows) {
+        if (!rows || !rows.length) { return 0; }
+        var r = rows[0];
+        var k = Object.keys(r)[0];
+        return Number(r[k]) || 0;
+    }
+
+    app.get('/api/stats/hit', function (req, res) {
+        with_connection(res, function (conn, done) {
+            db_sql.get_hit_all(conn, function (err, rows) {
+                done();
+                if (err) { return res.status(500).json({ error: String((rows && rows.message) || err) }); }
+                res.json({ asOf: now_et(), rows: rows });
+            });
+        });
+    });
+    app.get('/api/stats/total-ae', function (req, res) {
+        with_connection(res, function (conn, done) {
+            db_sql.select_sum_ae(conn, function (err, rows) {
+                done();
+                if (err) { return res.status(500).json({ error: String((rows && rows.message) || err) }); }
+                res.json({ total: first_value(rows) });
+            });
+        });
+    });
+    app.get('/api/stats/total-cbs', function (req, res) {
+        with_connection(res, function (conn, done) {
+            db_sql.select_sum_cbs(conn, function (err, rows) {
+                done();
+                if (err) { return res.status(500).json({ error: String((rows && rows.message) || err) }); }
+                res.json({ total: first_value(rows) });
+            });
+        });
+    });
+
+    // ── Subscriptions (endpoint rollup) ──
+    //
+    // The first screen groups subscriptions by the endpoint of their nu, because the full list is too long to read. The verdict (broken/suspect) comes only from the core's audit_subscriptions; here its result is turned into a map by ri and passed to the rollup. The console does not define criteria of its own.
+
+    /** Runs the audit to the end and builds ri -> { severity, reason }. */
+    function audit_map(conn, callback) {
+        var map = {};
+        var acc = { scanned: 0, capped: false, findingsTruncated: false, bySeverity: {}, byReason: {} };
+        drain(
+            function (after, cb) {
+                var o = { batch: 500, scanCap: 20000, maxFindings: 2000 };
+                if (after) { o.after = after; }
+                db_sql.audit_subscriptions(conn, o, cb);
+            },
+            acc,
+            function (a, p) {
+                a.scanned += p.scanned;
+                a.capped = a.capped || p.capped;
+                a.findingsTruncated = a.findingsTruncated || !!p.findingsTruncated;
+                Object.keys(p.bySeverity || {}).forEach(function (k) { a.bySeverity[k] = (a.bySeverity[k] || 0) + p.bySeverity[k]; });
+                Object.keys(p.byReason || {}).forEach(function (k) { a.byReason[k] = (a.byReason[k] || 0) + p.byReason[k]; });
+                (p.findings || []).forEach(function (f) { map[f.ri] = { severity: f.severity, reason: f.reason }; });
+            },
+            function (err, a) { callback(err, map, a); });
+    }
+
+    app.get('/api/subs/endpoints', function (req, res) {
+        var limit = Math.min(parseInt(req.query.limit, 10) || 100, 500);
+        var scanCap = Math.min(parseInt(req.query.scanCap, 10) || 20000, 200000);
+        with_connection(res, function (conn, done) {
+            audit_map(conn, function (err, map, audit) {
+                if (err) { done(); return res.status(500).json({ error: String((audit && audit.message) || err) }); }
+                db_sql.select_sub_endpoint_rollup(conn, {
+                    limit: limit, scanCap: scanCap,
+                    severityOf: function (ri) { return map[ri] ? map[ri].severity : null; }
+                }, function (err2, r) {
+                    done();
+                    if (err2) { return res.status(500).json({ error: String((r && r.message) || err2) }); }
+                    r.audit = audit;
+                    res.json(r);
+                });
+            });
+        });
+    });
+
+    app.get('/api/subs/sample', function (req, res) {
+        var endpoint = req.query.endpoint;
+        if (!endpoint) { return res.status(400).json({ error: 'endpoint 가 필요하다' }); }
+        var limit = Math.min(parseInt(req.query.limit, 10) || 200, 1000);
+        with_connection(res, function (conn, done) {
+            audit_map(conn, function (err, map, audit) {
+                if (err) { done(); return res.status(500).json({ error: String((audit && audit.message) || err) }); }
+                db_sql.select_subs_by_endpoint(conn, { endpoint: String(endpoint), limit: limit }, function (err2, r) {
+                    done();
+                    if (err2) { return res.status(500).json({ error: String((r && r.message) || err2) }); }
+                    r.rows = r.rows.map(function (row) {
+                        var f = map[row.ri];
+                        row.severity = f ? f.severity : null;
+                        row.reason = f ? f.reason : null;
+                        return row;
+                    });
+                    res.json(r);
+                });
+            });
+        });
+    });
+
+    // ── Batch jobs ──
+
+    /** Borrows one connection for fn and always returns it. Borrowed briefly per job item. */
+    function borrow(fn) {
+        db.getConnection(function (code, connection) {
+            if (code !== '200') { return fn('database unavailable (' + code + ')', null, function () {}); }
+            var released = false;
+            fn(null, connection, function () {
+                if (released) { return; }
+                released = true;
+                db.release(connection);
+            });
+        });
+    }
+
+    /** Validates a target list; returns a string when something is wrong. */
+    function bad_targets(ris) {
+        if (!Array.isArray(ris) || ris.length === 0) { return '대상이 비어 있다'; }
+        if (ris.length > MAX_TARGETS) { return '한 번에 ' + MAX_TARGETS + '건까지 처리한다'; }
+        for (var i = 0; i < ris.length; i++) {
+            if (typeof ris[i] !== 'string' || ris[i][0] !== '/') {
+                return '리소스 경로가 아니다: ' + String(ris[i]).slice(0, 80);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Delete worker. Re-reads the current state from the DB before deleting.
+     *
+     * The list may be minutes old. If someone extended et in the meantime, deleting on the stale list cannot be undone, so one extra query per item is worth it.
+     */
+    function make_delete_worker(guard) {
+        return function (ri, cb) {
+            borrow(function (err, conn, done) {
+                if (err) { done(); return cb('failed', err); }
+                db_sql.select_lookup(conn, ri, function (e, rows) {
+                    if (e) { done(); return cb('failed', 'DB 조회 실패: ' + String((rows && rows.message) || e)); }
+                    if (!rows || rows.length === 0) { done(); return cb('skipped', '이미 없음', 'settled'); }
+                    var row = rows[0];
+                    // guard answers with next(reason, category). category is one of SKIP_CATEGORIES in jobs.js; without it the skip counts as unresolved (needs another look).
+                    guard(conn, row, function (reason, category) {
+                        done();
+                        if (reason) { return cb('skipped', reason, category); }
+                        cse.remove(ri, function (r) {
+                            if (r.ok) { return cb('ok'); }
+                            if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
+                            cb('failed', describe(r));
+                        });
+                    });
+                });
+            });
+        };
+    }
+
+    function describe(r) {
+        if (r.error) { return r.error; }
+        var msg = 'HTTP ' + r.status + (r.rsc ? ' rsc=' + r.rsc : '');
+        if (r.status === 403) { msg += ' (권한 없음 — adminOrigin 이 ACP 를 통과하지 못한다)'; }
+        return msg;
+    }
+
+    function require_write(res) {
+        if (!cse) {
+            res.status(503).json({
+                error: 'Mobius 주소가 설정되지 않아 쓰기를 할 수 없다. ' +
+                       'conf.json 에 csebaseport(또는 adminCsePort)를 넣는다.'
+            });
+            return false;
+        }
+        return true;
+    }
+
+    function start_or_conflict(res, spec) {
+        var job = jobs.start(spec);
+        if (!job) {
+            return res.status(409).json({
+                error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.',
+                active: jobs.active().view()
+            });
+        }
+        res.status(202).json(job.view());
+    }
+
+    /** Deletes expired resources. et is checked again right before running, and a resource is deleted only while it is still expired. */
+    app.post('/api/jobs/expired-delete', function (req, res) {
+        if (!require_write(res)) { return; }
+        var ris = req.body && req.body.ris;
+        var bad = bad_targets(ris);
+        if (bad) { return res.status(400).json({ error: bad }); }
+
+        var asOf = now_et();
+        start_or_conflict(res, {
+            kind: 'expired-delete',
+            title: '만료 리소스 삭제 ' + ris.length + '건',
+            note: '지우기 직전에 만료 시각(et)을 다시 확인합니다. 그사이 만료가 풀린 것은 건너뜁니다.',
+            targets: ris,
+            concurrency: 4,
+            worker: make_delete_worker(function (conn, row, next) {
+                // An empty et means the resource has no notion of expiry. Even if it came from the expiry screen, it is not expired now, so it is left alone.
+                if (!row.et) { return next('et 가 없음 — 만료 개념이 없는 리소스', 'excluded'); }
+                if (row.et >= asOf) { return next('만료가 해제됨 (et=' + row.et + ')', 'excluded'); }
+                next(null);
+            })
+        });
+    });
+
+    /**
+     * Deletes unconnected resources (orphans in the code). Right before running, it checks again that the parent really does not exist.
+     *
+     * If the parent has come back, the row is live data, not an orphan, and must not be deleted on a stale list.
+     */
+    app.post('/api/jobs/orphan-delete', function (req, res) {
+        if (!require_write(res)) { return; }
+        var ris = req.body && req.body.ris;
+        var bad = bad_targets(ris);
+        if (bad) { return res.status(400).json({ error: bad }); }
+
+        start_or_conflict(res, {
+            kind: 'orphan-delete',
+            title: '미연결 리소스 삭제 ' + ris.length + '건',
+            note: '지우기 직전에 부모가 여전히 없는지 다시 확인합니다. ' +
+                  '끊긴 지점을 지우면 그 자식들이 새 미연결 리소스가 되어 다음 탐지에 올라옵니다 — ' +
+                  '그중 일부는 배경 정리가 곧 지울 것들이니, 잠시 뒤 다시 탐지해 확인하세요.',
+            targets: ris,
+            concurrency: 4,
+            worker: make_delete_worker(function (conn, row, next) {
+                if (!row.pi) { return next('부모 경로가 비어 있음 (CSEBase) — 지울 수 없다', 'excluded'); }
+                db_sql.select_lookup(conn, row.pi, function (e, prows) {
+                    if (e) { return next('부모 확인 실패 — 안전을 위해 건너뜀', 'unresolved'); }
+                    if (prows && prows.length > 0) { return next('부모가 다시 생김 — 미연결이 아님', 'excluded'); }
+                    next(null);
+                });
+            })
+        });
+    });
+
+    /**
+     * Deletes "data without content": a lookup row with ty=4 that has no matching row in the cin table.
+     *
+     * Safe to delete because the content is already gone; only the list row pointing to it remains, so nothing is lost. A CSE DELETE answers 200 (2002) and cleans up the lookup row.
+     *
+     * These rows are not deleted automatically because the cause of the missing cin rows is unknown; here a person picks them one by one.
+     *
+     * Preflight: right before deleting, it checks again that the cin row is still missing. If it has come back, the row is normal data and is left alone.
+     */
+    app.post('/api/jobs/cin-missing-delete', function (req, res) {
+        if (!require_write(res)) { return; }
+        var ris = req.body && req.body.ris;
+        var bad = bad_targets(ris);
+        if (bad) { return res.status(400).json({ error: bad }); }
+
+        start_or_conflict(res, {
+            kind: 'cin-missing-delete',
+            title: '내용이 없는 데이터 삭제 ' + ris.length + '건',
+            note: '지우기 직전에 내용이 여전히 없는지 다시 확인합니다. ' +
+                  '그사이 내용이 되살아난 것은 정상 데이터이므로 건너뜁니다.',
+            targets: ris,
+            concurrency: 4,
+            worker: make_delete_worker(function (conn, row, next) {
+                if (String(row.ty) !== '4') { return next('데이터(CIN)가 아님 (ty=' + row.ty + ')', 'excluded'); }
+                db_sql.select_cin_by_ri(conn, row.ri, function (e, crows) {
+                    if (e) { return next('내용 확인 실패 — 안전을 위해 건너뜀', 'unresolved'); }
+                    if (crows && crows.length > 0) { return next('내용이 되살아남 — 정상 데이터다', 'excluded'); }
+                    next(null);
+                });
+            })
+        });
+    });
+
+    /** Deletes subscriptions. The subscription screen preselects only broken ones. Right before deleting, it checks that the ri is still a subscription (ty=23), since the list may be stale. */
+    app.post('/api/jobs/sub-delete', function (req, res) {
+        if (!require_write(res)) { return; }
+        var ris = req.body && req.body.ris;
+        var bad = bad_targets(ris);
+        if (bad) { return res.status(400).json({ error: bad }); }
+        start_or_conflict(res, {
+            kind: 'sub-delete',
+            title: '구독 삭제 ' + ris.length + '건',
+            note: '지우기 직전에 대상이 여전히 구독인지 다시 확인합니다.',
+            targets: ris,
+            concurrency: 4,
+            worker: make_delete_worker(function (conn, row, next) {
+                if (String(row.ty) !== '23') { return next('구독이 아님 (ty=' + row.ty + ')', 'excluded'); }
+                next(null);
+            })
+        });
+    });
+
+    /** Extends et. Takes an absolute time: computing "in N days" on the server could make the stored value differ from what the screen showed. */
+    app.post('/api/jobs/expired-extend', function (req, res) {
+        if (!require_write(res)) { return; }
+        var ris = req.body && req.body.ris;
+        var et = req.body && req.body.et;
+        var bad = bad_targets(ris);
+        if (bad) { return res.status(400).json({ error: bad }); }
+        if (typeof et !== 'string' || !/^\d{8}T\d{6}$/.test(et)) {
+            return res.status(400).json({ error: 'et 형식이 YYYYMMDDThhmmss 가 아니다' });
+        }
+        if (et <= now_et()) {
+            return res.status(400).json({ error: '새 et 가 현재보다 과거다 — 연장이 되지 않는다' });
+        }
+
+        start_or_conflict(res, {
+            kind: 'expired-extend',
+            title: 'et 연장 ' + ris.length + '건 → ' + et,
+            note: 'CIN 은 oneM2M 표준상 수정할 수 없어 건너뜁니다.',
+            targets: ris,
+            concurrency: 4,
+            worker: function (ri, cb) {
+                borrow(function (err, conn, done) {
+                    if (err) { done(); return cb('failed', err); }
+                    db_sql.select_lookup(conn, ri, function (e, rows) {
+                        done();
+                        if (e) { return cb('failed', 'DB 조회 실패: ' + String((rows && rows.message) || e)); }
+                        if (!rows || rows.length === 0) { return cb('skipped', '이미 없음', 'settled'); }
+                        var ty = String(rows[0].ty);
+                        var extendable = ctx.expiry_policy.etExtendableTypes();
+                        if (extendable.indexOf(parseInt(ty, 10)) < 0) {
+                            // The runtime message carries no Korean particle after the type name, since the right particle depends on the name's final sound.
+                            var nm = responder.typeRsrc[ty] || ('ty' + ty);
+                            return cb('skipped', nm.toUpperCase() + ' — et 를 수정할 수 없는 타입', 'excluded');
+                        }
+                        cse.setExpiry(ri, 'm2m:' + responder.typeRsrc[ty], et, function (r) {
+                            if (r.ok) { return cb('ok'); }
+                            if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
+                            cb('failed', describe(r));
+                        });
+                    });
+                });
+            }
+        });
+    });
+
+    app.get('/api/jobs', function (req, res) {
+        res.json({ jobs: jobs.list() });
+    });
+
+    app.get('/api/jobs/:id', function (req, res) {
+        var job = jobs.get(req.params.id);
+        if (!job) { return res.status(404).json({ error: 'no such job' }); }
+        res.json(job.view());
+    });
+
+    app.post('/api/jobs/:id/cancel', function (req, res) {
+        if (!jobs.cancel(req.params.id)) {
+            return res.status(409).json({ error: '취소할 수 없다 — 이미 끝났거나 없는 작업이다' });
+        }
+        res.json(jobs.get(req.params.id).view());
+    });
+};

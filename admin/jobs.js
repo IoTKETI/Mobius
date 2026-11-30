@@ -24,6 +24,17 @@ var DEFAULT_CONCURRENCY = 4;
  */
 var CANCEL_GRACE_MS = 45000;
 
+/**
+ * Kinds of skipped targets, decided by the worker that records them.
+ *
+ *   settled     nothing to do (already gone); same result as deleted, so the cleanup is done
+ *   excluded    judged not to be deleted and left in place; the cleanup is done
+ *   unresolved  could not be decided (lookup failed, or cancelled before the result); needs another look
+ *
+ * A skip without a kind counts as unresolved: an unknown outcome is never counted as done.
+ */
+var SKIP_CATEGORIES = ['settled', 'excluded', 'unresolved'];
+
 var active = null;          // the running job (only one)
 var finished = [];          // most recent first
 
@@ -40,7 +51,10 @@ function Job(spec) {
     this.state = 'running';             // running | done | cancelled | failed
     this.processed = 0;
     this.ok = 0;
-    this.skipped = 0;
+    this.skipped = 0;           // sum of the three below; older screens and tests read this name
+    this.settled = 0;
+    this.excluded = 0;
+    this.unresolved = 0;
     this.failed = 0;
     this.failures = [];                 // {ri, reason}; cut at MAX_FAILURES
     this.failuresTruncated = false;
@@ -50,7 +64,23 @@ function Job(spec) {
     this.finishedAt = null;
     this.error = null;
     this.cancelRequested = false;
+
+    /**
+     * Progress in the job's own unit: {label, done, total}.
+     *
+     * The engine's processed/total counts targets, which reads naturally when each target is a resource (delete, extend). Jobs whose targets are chunks (the orphan scan) fill in their own unit here.
+     */
+    this.progress = null;
+    /** One line after the job ends; only the job knows what it found. */
+    this.summary = '';
 }
+
+/** Progress in the job's own unit. done is cumulative, total is the upper bound (null when unknown). */
+Job.prototype.setProgress = function (label, done, total) {
+    this.progress = { label: String(label), done: done, total: (total === undefined) ? null : total };
+};
+
+Job.prototype.setSummary = function (text) { this.summary = String(text || ''); };
 
 /** The representation for the screen; internal fields are not exposed as is. */
 Job.prototype.view = function () {
@@ -62,8 +92,13 @@ Job.prototype.view = function () {
         state: this.state,
         total: this.total,
         processed: this.processed,
+        progress: this.progress,
+        summary: this.summary,
         ok: this.ok,
         skipped: this.skipped,
+        settled: this.settled,
+        excluded: this.excluded,
+        unresolved: this.unresolved,
         failed: this.failed,
         failures: this.failures,
         failuresTruncated: this.failuresTruncated,
@@ -76,15 +111,17 @@ Job.prototype.view = function () {
     };
 };
 
-Job.prototype._record = function (ri, outcome, reason) {
+Job.prototype._record = function (ri, outcome, reason, category) {
     this.processed++;
     if (outcome === 'ok') {
         this.ok++;
         return;
     }
     if (outcome === 'skipped') {
+        var cat = (SKIP_CATEGORIES.indexOf(category) >= 0) ? category : 'unresolved';
         this.skipped++;
-        if (this.skips.length < MAX_FAILURES) { this.skips.push({ ri: ri, reason: reason }); }
+        this[cat]++;
+        if (this.skips.length < MAX_FAILURES) { this.skips.push({ ri: ri, reason: reason, category: cat }); }
         else { this.skipsTruncated = true; }
         return;
     }
@@ -105,9 +142,13 @@ function retire(job) {
  *
  * @param spec.targets   array of targets; the worker decides their shape.
  * @param spec.keyOf     extracts a log identifier from a target.
- * @param spec.worker    worker(target, cb) -> cb(outcome, reason)
+ * @param spec.worker    worker(target, cb) -> cb(outcome, reason, category)
  *                       outcome: 'ok' | 'skipped' | 'failed'
+ *                       category: 'settled' | 'excluded' | 'unresolved' (skipped only, see SKIP_CATEGORIES)
  *                       Must not throw: one failure must not stop the rest.
+ * @param spec.doneEarly optional. () -> boolean; true ends the job without running the remaining targets.
+ *                       For jobs that cannot know their target count in advance and allocate generously (orphan scan chunks).
+ *                       The remaining targets are not counted as skipped; total is reduced to what was actually processed.
  * @returns {Job|null}   null when a job is already running
  */
 exports.start = function (spec) {
@@ -165,6 +206,13 @@ exports.start = function (spec) {
         if (job.cancelRequested && running === 0) { stopped = true; return finishJob(); }
         if (next >= targets.length && running === 0) { stopped = true; return finishJob(); }
 
+        // The job itself reports that the remaining targets have nothing to do. Checked only when nothing is running: an item still in flight has not reported yet.
+        if (!job.cancelRequested && running === 0 && typeof spec.doneEarly === 'function' && spec.doneEarly()) {
+            job.total = job.processed;
+            stopped = true;
+            return finishJob();
+        }
+
         // Cancelled while items are still running: wait for the answers, but not forever.
         if (job.cancelRequested && running > 0 && graceTimer === null) {
             graceTimer = setTimeout(abandonInflight, graceMs);
@@ -177,7 +225,7 @@ exports.start = function (spec) {
             inflight.push(target);
             (function (t) {
                 var settled = false;
-                worker(t, function (outcome, reason) {
+                worker(t, function (outcome, reason, category) {
                     // A worker calling back twice would push the counters past total and the progress past 100%; blocked here.
                     if (settled) { return; }
                     settled = true;
@@ -185,7 +233,7 @@ exports.start = function (spec) {
                     if (stopped) { return; }
                     var at = inflight.indexOf(t);
                     if (at >= 0) { inflight.splice(at, 1); }
-                    job._record(keyOf(t), outcome, reason);
+                    job._record(keyOf(t), outcome, reason, category);
                     running--;
                     // Next tick instead of recursion: when a worker finishes synchronously (e.g. an immediate skip in the preflight) the stack would grow with the number of targets.
                     setImmediate(pump);
@@ -237,3 +285,4 @@ exports._reset = function () {
 };
 
 exports.MAX_FAILURES = MAX_FAILURES;
+exports.SKIP_CATEGORIES = SKIP_CATEGORIES;
