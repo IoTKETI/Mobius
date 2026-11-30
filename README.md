@@ -2,7 +2,7 @@
 oneM2M IoT Server Platform
 
 ## Version
-3.1.2
+3.1.3
 
 Mobius is actively maintained and keeps being updated. [Mobius4](https://github.com/iotketi/mobius4) is a **separate edition** of Mobius built for AI integration; it is not the successor of this project. Use Mobius for a standard oneM2M IN-CSE, and Mobius4 when you need the AI integration layer on top of oneM2M.
 
@@ -17,6 +17,17 @@ A single page per language covering the whole path from first install to daily u
 - **Installation** — the two routes, MySQL and SQLite, and what each one needs
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
+
+## What's New in 3.1.3
+
+### Dependencies
+- The npm packages `ip` and `merge` are removed. Dependabot reported both (`ip` CVE-2024-29415, `merge` CVE-2020-28499); Mobius did not call the affected functions, but the alerts stay open while the packages are listed.
+- The host address in the CSEBase `poa` and in the startup log is read with Node's `os` module, using the rule `ip.address()` used: the first IPv4 address that is not a loopback, in interface order, or `127.0.0.1` when there is none.
+- Shallow object merges use `Object.assign`.
+
+### Upgrading from 3.1.2
+1. There is no schema change; restarting on the new code is enough.
+2. `npm prune` removes the two packages from an existing `node_modules`. Leaving them there does no harm, because nothing loads them.
 
 ## What's New in 3.1.2
 
@@ -113,7 +124,7 @@ The SQLite backend currently covers six resource types: CSEBase, AE, accessContr
 - The per-worker resource cache and the legacy database paths.
 
 ### Tests
-- `npm test` runs 1,419 tests under the Node.js test runner without MySQL. `npm run test:mysql` installs the schema into a scratch database, runs the request-path queries for real and checks their execution plans.
+- `npm test` runs 1,434 tests under the Node.js test runner without MySQL. `npm run test:mysql` installs the schema into a scratch database, runs the request-path queries for real and checks their execution plans.
 
 ### Upgrading from 2.x
 1. Apply pending migrations before starting the new core: `node tools/migrate.js --check mysql`, then `--apply`. Migration 018 rewrites the identifier columns and blocks writes for hours on a large database, so schedule it. For an existing SQLite file use `--check sqlite` / `--apply sqlite`.
