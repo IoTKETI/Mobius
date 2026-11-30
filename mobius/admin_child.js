@@ -21,16 +21,16 @@ exports.start = function (opts) {
     var log = opts.log || console;
     var grace = (opts.startupGraceMs > 0) ? opts.startupGraceMs : STARTUP_GRACE_MS;
     var delay = (opts.restartDelayMs >= 0) ? opts.restartDelayMs : RESTART_DELAY_MS;
-    var args = opts.args || [];
     var state = { child: null, stopped: false, starts: 0 };
 
     function spawn() {
         if (state.stopped) { return; }
         var startedAt = Date.now();
         state.starts += 1;
-        var child = fork(opts.script, args, { stdio: 'inherit', windowsHide: true });
+        // No arguments: the console picks the backend from the same db in conf.json.
+        var child = fork(opts.script, [], { stdio: 'inherit', windowsHide: true });
         state.child = child;
-        log.log('[admin] 관리 콘솔을 자식 프로세스로 띄운다 (pid=' + child.pid + ', backend=' + (args[0] || '-') + ')');
+        log.log('[admin] 관리 콘솔을 자식 프로세스로 띄운다 (pid=' + child.pid + ')');
 
         child.on('error', function (err) {
             // fork itself failed (ENOENT ...). 'exit' may never come, so finish here.

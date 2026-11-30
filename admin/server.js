@@ -8,7 +8,7 @@
  *
  * Writes never touch the DB; they go through Mobius's oneM2M HTTP API (admin/cse.js). As a separate process the console cannot take part in the workers' cache invalidation IPC, and subscription notifications and parent counters live in the application layer.
  *
- * Run:  node admin/server.js [sqlite|mysql]
+ * Run:  node admin/server.js   (the backend follows db in conf.json)
  */
 
 var fs = require('fs');
@@ -49,8 +49,8 @@ if (process.send) {
     });
 }
 
-// The DB backend follows the same rule as Mobius (argv wins over conf). The backend is chosen by name, as select_backend in mobius/conf_load.js does; an unknown name falls back to the facade's default.
-global.usedb = process.argv[2] || conf.db || 'mysql';
+// The DB backend follows the same rule as Mobius: db in conf.json only, as select_backend in mobius/conf_load.js does. An unknown name falls back to the facade's default, so the console and the Mobius master use the same backend.
+global.usedb = conf.db || 'mysql';
 
 
 // CSE identity. In Mobius itself mobius/conf_load.js sets it.

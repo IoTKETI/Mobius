@@ -421,10 +421,9 @@ if (use_clustering) {
 
                             // Admin console as a child process: when adminAutoStart is on, the master forks admin/server.js. It does not run inside the master because the master is the accept loop and slow console requests would hold up new connections. The console is restarted when it dies, and exits with the master when the IPC channel closes (the disconnect handler in admin/server.js). If it dies right after starting (no adminPassword, port in use) it is not restarted and Mobius keeps running. The policy is in mobius/admin_child.js.
                             if (global.admin_auto_start === 'on') {
+                                // No backend is passed: the console picks it from the same db in conf.json.
                                 admin_child.start({
-                                    script: require('path').join(__dirname, 'admin', 'server.js'),
-                                    // Ask the facade for the backend name: mobius/db/index.js is the only core file that reads the selector global.
-                                    args: [db.backendName()]
+                                    script: require('path').join(__dirname, 'admin', 'server.js')
                                 });
                             }
 
