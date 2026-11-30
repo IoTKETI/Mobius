@@ -42,15 +42,15 @@ function port_of(v, dflt) {
 }
 
 // 백엔드 선택자를 세우는 **유일한** 곳. 어댑터는 mobius/db/<이름>.js 다.
-//   node mobius.js postgres        인자로
-//   conf.json 의 "db": "postgres"  설정으로
+// **conf.json 의 "db" 하나로만 고른다.** 실행 인자(node mobius.js sqlite)로 고르던 길은
+// 임시 편의였고 지웠다(사용자 결정 2026-11-30, test/conf-load · core-invariants).
 // 모르는 이름이면 파사드가 로그를 남기고 mysql 로 간다(mobius/db/index.js).
 // usesqlite 는 완전히 사라졌다 — 그 자리를 db 키가 대신한다.
 //
 // **conf_schema 를 require 하는 어떤 코드보다 앞이어야 한다.** 그 표가
 // require 시점에 고른 백엔드의 키를 합치고, 파사드가 그 선택을 캐시한다.
 function select_backend(conf) {
-    var usedb = process.argv[2] || conf.db || 'mysql';
+    var usedb = conf.db || 'mysql';
     global.usedb = usedb;
     return usedb;
 }
@@ -285,17 +285,9 @@ function first_run(file, opts, callback) {
     }
     var db = require('./db');
     var backends = db.backends();                          // pick() 을 부르지 않는다
-    var forced = process.argv[2];
-    if (forced && backends.indexOf(forced) < 0) {
-        // 마법사가 물어 sqlite 를 골라도 select_backend 는 argv 를 이긴다 — 파일은 sqlite,
-        // 첫 기동은 mysql 폴백이 되는 자기모순. 모르는 이름은 묻기 전에 거부한다.
-        var bad = new Error('[설정] 모르는 백엔드 인자다: ' + forced + ' — 쓸 수 있는 것: ' + backends.join(', '));
-        bad.code = 'BAD_BACKEND';
-        return callback(bad);
-    }
+    // DB 는 언제나 묻는다 — 실행 인자로 미리 정하는 길은 없다(select_backend 주석).
     require('./setup_prompt').run({
         backends: backends,
-        preset: (backends.indexOf(forced) >= 0) ? { db: forced } : null,
         onBackend: function (name) {
             select_backend({ db: name });                  // 여기서 처음 usedb 전역이 선다
             return { schema: require('./conf_schema'), needsDbpass: !!db.confSchema().dbpass };

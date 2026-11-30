@@ -1,6 +1,6 @@
 'use strict';
 // 카운터/stateTag 유지의 모든 케이스를 실서버에 대고 검증한다.
-//   node mobius.js sqlite &        # 또는 mysql
+//   node mobius.js &               # 백엔드는 conf.json 의 db
 //   node tools/verify-counters.js
 //
 // 각 케이스는 HTTP 로 리소스를 조작한 뒤, 조회한 cni/cbs/st 가 기대와 맞는지 본다.

@@ -65,8 +65,9 @@ function fmt_at(iso) { return String(iso || '').replace('T', ' ').slice(0, 16); 
 function norm(v) { return (v !== null && typeof v === 'object') ? JSON.stringify(v) : String(v); }
 function has(o, k) { return Object.prototype.hasOwnProperty.call(o || {}, k); }
 
-// argv[2] 는 하위 명령이다. 백엔드로 읽지 않는다 — mobius.js 의 글자를 베끼면
+// argv[2] 는 하위 명령이다. 백엔드로 읽지 않는다 — 읽으면
 // `npm run conf -- set mqttPort 1884` 가 global.usedb='set' 을 만든다.
+// --db= 는 **보여 줄 키 표**만 고른다. 서버는 conf.json 의 db 로만 뜬다(mobius/conf_load.js).
 exports.resolveBackend = function (argv, conf) {
     var opt = argv.filter(function (a) { return a.indexOf('--db=') === 0; })[0];
     if (opt) { return opt.slice('--db='.length); }

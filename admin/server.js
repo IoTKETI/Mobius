@@ -14,7 +14,7 @@
  * 지우면 워커들이 지워진 리소스를 계속 200 으로 돌려준다. 구독 알림과 부모
  * 카운터도 앱 레이어에 있다.
  *
- * 실행:  node admin/server.js [sqlite|mysql]
+ * 실행:  node admin/server.js   (백엔드는 conf.json 의 db 를 따른다)
  */
 
 var fs = require('fs');
@@ -60,12 +60,13 @@ if (process.send) {
     });
 }
 
-// DB 백엔드는 Mobius 와 같은 규칙을 따른다 (argv 가 conf 를 이긴다).
+// DB 백엔드는 Mobius 와 같은 규칙이다 — conf.json 의 db 하나로 고른다
+// (mobius/conf_load.js 의 select_backend). 실행 인자로 고르던 길은 지웠다(사용자 결정 2026-11-30).
 //
 // **global.usesqlite 를 쓰고 있었다. 그 전역은 이제 없다.**
-// 백엔드는 이름으로 고른다 — mobius/conf_load.js 의 select_backend 와 같은 규칙이다.
-// 'sqlite' / 'mysql' 이 아닌 이름을 줘도 파사드가 기본값으로 떨어뜨린다.
-global.usedb = process.argv[2] || conf.db || 'mysql';
+// 'sqlite' / 'mysql' 이 아닌 이름을 줘도 파사드가 기본값으로 떨어뜨린다 — Mobius 마스터와 같은
+// 파사드라 둘이 같은 백엔드로 뜬다.
+global.usedb = conf.db || 'mysql';
 
 // global.usedbhost / global.usedbpass 가 여기 있었다. **둘 다 지웠다.**
 //

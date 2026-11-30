@@ -1,9 +1,11 @@
 // 팬아웃(fopt) 실측 골든. 정식 골든에는 **성공하는** 팬아웃 케이스가 없다(빈 그룹 404 만).
-// 서버를 sqlite 로 띄우고 AE → cnt 둘 → grp(mid 둘) 을 만든 뒤 /fopt 로 GET·POST·PUT·DELETE
+// 서버를 띄우고 AE → cnt 둘 → grp(mid 둘) 을 만든 뒤 /fopt 로 GET·POST·PUT·DELETE
 // 를 보내 (status, rsc, 본문 키 구조) 를 기록한다. 실행마다 다른 값(ri·시각·이름)은 지운다.
 //
 //   node fopt-check.js <tree-root> <out.json>
 //   node fopt-check.js --diff <a.json> <b.json>
+//
+// 백엔드는 <tree-root>/conf.json 의 db 를 따른다(./backend.js).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -22,15 +24,15 @@ if (process.argv[2] === '--diff') {
 }
 
 const ROOT = process.argv[2], OUT = process.argv[3];
-// sqlite 는 grp(ty=9) 를 501 로 막아 팬아웃을 못 밟는다 — 기본은 mysql(로컬 개발 DB) 이다.
-const BACKEND = process.argv[4] || process.env.FOPT_BACKEND || 'mysql';
-if (!ROOT || !OUT) { console.error('usage: fopt-check.js <tree-root> <out.json> [backend]'); process.exit(2); }
+if (!ROOT || !OUT) { console.error('usage: fopt-check.js <tree-root> <out.json>'); process.exit(2); }
+// sqlite 는 grp(ty=9) 를 501 로 막아 팬아웃을 못 밟는다 — mysql 로 도는 트리에서 쓴다.
+const BACKEND = require('./backend')(ROOT);
 const PORT = 7579;
 const DB = OUT + '.db';
 try { fs.unlinkSync(DB); } catch (e) { /* none */ }
 const LOG = OUT + '.server.log';
 const fd = fs.openSync(LOG, 'w');
-const server = spawn(process.execPath, ['mobius.js', BACKEND], {
+const server = spawn(process.execPath, ['mobius.js'], {
     cwd: ROOT, stdio: ['ignore', fd, fd],
     env: Object.assign({}, process.env, BACKEND === 'sqlite' ? { MOBIUS_SQLITE_PATH: DB } : {})
 });

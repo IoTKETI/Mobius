@@ -1,6 +1,8 @@
 // 알림 수신 실측 골든. 정식 골든(run-scenarios / headers)에는 알림을 **받는** 케이스가 없다.
 //
 // sqlite 새 DB 로 서버를 띄우고, 로컬 HTTP 리스너를 열어 알림을 받는다.
+// 그래서 <tree-root>/conf.json 의 db 가 sqlite 여야 돈다 — 아니면 개발 DB 에 시험 리소스를
+// 남기므로 띄우기 전에 그만둔다. 서버를 실행 인자로 sqlite 로 고르는 길은 없다(2026-11-30).
 //   AE(poa = 리스너/notify) → cnt → sub1(nu = 리스너/direct, net [1,3,4])
 //   → sub2(nu = AE 의 ri 응답값 = ID 형식, net [3], su 설정)
 //   → CIN 생성(기대: direct·notify) → cnt PUT(direct net=1) → CIN 삭제(direct net=4)
@@ -37,12 +39,18 @@ if (process.argv[2] === '--diff') {
 
 const ROOT = process.argv[2], OUT = process.argv[3];
 if (!ROOT || !OUT) { console.error('usage: noti-check.js <tree-root> <out.json>'); process.exit(2); }
+const BACKEND = require('./backend')(ROOT);
+if (BACKEND !== 'sqlite') {
+    console.error('noti-check 는 sqlite 새 DB 로만 돈다 — ' + path.join(ROOT, 'conf.json') +
+                  ' 의 db 가 "' + BACKEND + '" 다. "sqlite" 로 두고 다시 돌릴 것.');
+    process.exit(2);
+}
 const PORT = 7579;
 const DB = OUT + '.db';
 try { fs.unlinkSync(DB); } catch (e) { /* none */ }
 const LOG = OUT + '.server.log';
 const fd = fs.openSync(LOG, 'w');
-const server = spawn(process.execPath, ['mobius.js', 'sqlite'], {
+const server = spawn(process.execPath, ['mobius.js'], {
     cwd: ROOT, stdio: ['ignore', fd, fd],
     env: Object.assign({}, process.env, { MOBIUS_SQLITE_PATH: DB })
 });

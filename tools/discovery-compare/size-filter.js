@@ -1,7 +1,7 @@
 'use strict';
 // sza / szb / cty 가 실제로 맞는 결과를 주는지 서버를 띄워 확인한다.
 //
-//   node tools/discovery-compare/size-filter.js [sqlite|mysql]
+//   node tools/discovery-compare/size-filter.js      (백엔드는 conf.json 의 db)
 //
 // 크기가 서로 다른 CIN 을 만들고, 각 필터가 정확히 몇 건을 골라야 하는지
 // 계산해서 대조한다.
@@ -11,7 +11,6 @@ const http = require('http');
 const { spawn } = require('child_process');
 
 const ROOT = path.join(__dirname, '..', '..');
-const BACKEND = process.argv[2] || '';
 const HOST = '127.0.0.1', PORT = 7579, CB = '/Mobius';
 const AE = 'size_ae';
 const SU = 'Sponde';
@@ -119,7 +118,6 @@ async function removeTree() {
 
 async function main() {
     const args = [path.join(ROOT, 'mobius.js')];
-    if (BACKEND) { args.push(BACKEND); }
     const logFd = fs.openSync(path.join(__dirname, 'size-filter.log'), 'w');
     const srv = spawn(process.execPath, args, { cwd: ROOT, stdio: ['ignore', logFd, logFd] });
 

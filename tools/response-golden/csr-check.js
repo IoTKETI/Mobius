@@ -3,8 +3,10 @@
 // GET·POST·PUT·DELETE 를 보내 (status, rsc, content-type, 본문 키) 와 상류가 받은
 // (method, path) 를 기록한다. poa 없는 csr(301-5)과 없는 csr(404-3)도 밟는다.
 //
-//   node csr-check.js <tree-root> <out.json> [backend]
+//   node csr-check.js <tree-root> <out.json>
 //   node csr-check.js --diff <a.json> <b.json>
+//
+// 백엔드는 <tree-root>/conf.json 의 db 를 따른다(./backend.js).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -23,12 +25,12 @@ if (process.argv[2] === '--diff') {
 }
 
 const ROOT = process.argv[2], OUT = process.argv[3];
-const BACKEND = process.argv[4] || 'mysql';
-if (!ROOT || !OUT) { console.error('usage: csr-check.js <tree-root> <out.json> [backend]'); process.exit(2); }
+if (!ROOT || !OUT) { console.error('usage: csr-check.js <tree-root> <out.json>'); process.exit(2); }
+const BACKEND = require('./backend')(ROOT);
 const PORT = 7579, UP = 7590;
 const LOG = OUT + '.server.log';
 const fd = fs.openSync(LOG, 'w');
-const server = spawn(process.execPath, ['mobius.js', BACKEND], {
+const server = spawn(process.execPath, ['mobius.js'], {
     cwd: ROOT, stdio: ['ignore', fd, fd],
     env: Object.assign({}, process.env, BACKEND === 'sqlite' ? { MOBIUS_SQLITE_PATH: OUT + '.db' } : {})
 });

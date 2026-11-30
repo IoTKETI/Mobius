@@ -2,7 +2,9 @@
 // discovery 응답을 스냅샷으로 뜬다. 같은 트리를 만들고 같은 질의를 던져
 // 두 리비전의 결과를 그대로 비교하기 위한 것이다.
 //
-//   node tools/discovery-compare/run.js out.json [sqlite|mysql]
+//   node tools/discovery-compare/run.js out.json
+//
+// 백엔드는 conf.json 의 db 를 따른다 — 서버를 실행 인자로 고르는 길은 없다(2026-11-30).
 //
 // 리소스 이름이 고정이라 실행마다 같은 경로가 나오고, 시작과 끝에서
 // 지우므로 반복 실행해도 같은 결과가 나온다.
@@ -14,9 +16,8 @@ const { spawn } = require('child_process');
 
 const ROOT = path.join(__dirname, '..', '..');
 const OUT = process.argv[2];
-const BACKEND = process.argv[3] || '';
 if (!OUT) {
-    console.error('usage: node run.js <output.json> [sqlite|mysql]');
+    console.error('usage: node run.js <output.json>');
     process.exit(1);
 }
 
@@ -161,10 +162,9 @@ function normalize(status, body) {
 }
 
 async function main() {
-    // 진입점은 mobius.js 다. 백엔드는 argv[2] 로 넘긴다
+    // 진입점은 mobius.js 다. 백엔드는 conf.json 의 db 를 따른다
     // (tools/response-golden/run-scenarios.js 와 같은 방식).
     const args = [path.join(ROOT, 'mobius.js')];
-    if (BACKEND) { args.push(BACKEND); }
     const logFd = fs.openSync(path.join(__dirname, 'server.log'), 'w');
     const srv = spawn(process.execPath, args, { cwd: ROOT, stdio: ['ignore', logFd, logFd] });
 

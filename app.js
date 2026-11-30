@@ -804,11 +804,10 @@ if (use_clustering) {
                             // 기동 직후 죽으면(adminPassword 없음 · 포트 사용 중) 다시 띄우지 않고
                             // Mobius 는 계속 돈다. 정책과 근거는 mobius/admin_child.js.
                             if (global.admin_auto_start === 'on') {
+                                // 백엔드는 넘기지 않는다 — 콘솔도 같은 conf.json 의 db 로 고른다
+                                // (실행 인자로 고르는 길은 없다, test/admin-autostart).
                                 admin_child.start({
-                                    script: require('path').join(__dirname, 'admin', 'server.js'),
-                                    // 백엔드 이름은 파사드에게 묻는다 — 선택자 전역을 읽는 코어 파일은
-                                    // mobius/db/index.js 하나다(test/usesqlite-single-reader.test.js)
-                                    args: [db.backendName()]
+                                    script: require('path').join(__dirname, 'admin', 'server.js')
                                 });
                             }
 

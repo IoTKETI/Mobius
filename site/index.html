@@ -663,11 +663,13 @@
   <div class="code">
     <div class="code__head"><span class="dot"></span>터미널</div>
 <pre><span class="k">node</span> mobius.js          <span class="c"># conf.json 의 설정을 그대로 사용</span>
-<span class="k">npm</span> start               <span class="c"># 위와 같은 명령</span>
-
-<span class="k">node</span> mobius.js sqlite   <span class="c"># 이번 실행만 SQLite 로</span>
-<span class="k">node</span> mobius.js mysql    <span class="c"># 이번 실행만 MySQL 로</span></pre>
+<span class="k">npm</span> start               <span class="c"># 위와 같은 명령</span></pre>
   </div>
+
+  <p>
+    데이터베이스는 <code>conf.json</code>의 <code>db</code> 값으로만 정해집니다. 다른 데이터베이스로
+    바꾸려면 <code>npm run conf -- set db sqlite</code>처럼 그 값을 바꾼 뒤 다시 실행하시면 됩니다.
+  </p>
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>

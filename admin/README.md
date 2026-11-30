@@ -201,8 +201,8 @@ pm2·터미널의 것이다. 콘솔은 리소스만 다룬다.
 | `adminAutoStart` | `off` | `on` 이면 `node mobius.js` 가 콘솔을 **자식 프로세스**로 같이 띄운다 (아래) |
 
 **Mobius 와 한몸으로 띄우기** — `adminAutoStart` 를 `on` 으로 두면 따로 `node admin/server.js`
-를 칠 필요가 없다. 마스터가 워커를 띄운 뒤 콘솔을 자식 프로세스로 띄우고(백엔드 이름을
-argv 로 넘긴다), 죽으면 1초 뒤 다시 띄우며, Mobius 가 끝나면(pm2 stop 포함) IPC 채널이 닫혀
+를 칠 필요가 없다. 마스터가 워커를 띄운 뒤 콘솔을 자식 프로세스로 띄우고(콘솔도 같은
+`conf.json` 의 `db` 로 백엔드를 고른다), 죽으면 1초 뒤 다시 띄우며, Mobius 가 끝나면(pm2 stop 포함) IPC 채널이 닫혀
 콘솔이 따라 끝난다. **기동 직후**(5초 안에) 죽으면 — `adminPassword` 없음 · 포트 사용 중 ·
 DB 연결 실패 — 다시 띄우지 않고 로그만 남기며, Mobius 는 그대로 돈다. 같은 프로세스에
 넣지 않은 이유는 마스터가 accept 루프라서다 — 콘솔의 느린 요청이 새 연결 수락을 막는다
@@ -230,9 +230,8 @@ DB 연결 실패 — 다시 띄우지 않고 로그만 남기며, Mobius 는 그
 # 프런트엔드 빌드 (한 번)
 cd admin/web && npm install && npm run build
 
-# 콘솔 실행 (백엔드는 Mobius 와 같은 규칙 — argv 가 conf 를 이긴다)
-node admin/server.js sqlite
-node admin/server.js mysql
+# 콘솔 실행 (백엔드는 Mobius 와 같이 conf.json 의 db 를 따른다)
+node admin/server.js
 ```
 
 개발 중에는 Vite dev server 를 쓴다. `/api` 는 콘솔 서버(7580)로 프록시된다.

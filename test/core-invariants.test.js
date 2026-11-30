@@ -42,6 +42,8 @@ const INVARIANTS = [
       re: /console\.time\(\s*'select_latest/ },
     { name: 'MQTT 끊긴 동안 쌓기 (queueQoSZero: true) — test/sgn-connection',
       re: /queueQoSZero\s*:\s*true/ },
+    { name: '서버가 실행 인자를 읽음 (process.argv) — 백엔드도 conf.json 의 db 하나로 고른다 (사용자 결정 2026-11-30, test/conf-load)',
+      re: /process\.argv/, scope: 'runtime' },
 
     // ── 값이 오면 안 되는 곳 (보안·계약) ─────────────────────────────────
     { name: '생성자(cr)를 요청 본문에서 받음 — test/creator-assignment · body-insert-table',

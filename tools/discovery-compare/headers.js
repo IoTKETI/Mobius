@@ -1,7 +1,7 @@
 'use strict';
 // X-M2M-CTS / X-M2M-CTO 가 실제로 맞게 나가는지 서버를 띄워 확인한다.
 //
-//   node tools/discovery-compare/headers.js [sqlite|mysql]
+//   node tools/discovery-compare/headers.js      (백엔드는 conf.json 의 db)
 //
 // 트리는 run.js 와 같다 (컨테이너 4개 / CIN 8개).
 const fs = require('fs');
@@ -10,7 +10,6 @@ const http = require('http');
 const { spawn } = require('child_process');
 
 const ROOT = path.join(__dirname, '..', '..');
-const BACKEND = process.argv[2] || '';
 const HOST = '127.0.0.1', PORT = 7579, CB = '/Mobius';
 const AE = 'hdr_ae';
 const SU = 'Sponde';
@@ -115,7 +114,6 @@ async function removeTree() {
 
 async function main() {
     const args = [path.join(ROOT, 'mobius.js')];
-    if (BACKEND) { args.push(BACKEND); }
     const logFd = fs.openSync(path.join(__dirname, 'headers.log'), 'w');
     const srv = spawn(process.execPath, args, { cwd: ROOT, stdio: ['ignore', logFd, logFd] });
 

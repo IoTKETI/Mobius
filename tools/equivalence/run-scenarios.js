@@ -2,7 +2,7 @@
 // 떠 있는 Mobius 에 고정 시나리오를 돌려 "관측 가능한 동작"의 스냅샷을 만든다.
 // 리팩터링 전/후로 각각 돌리고 compare.js 로 비교한다.
 //
-//   node mobius.js sqlite &            # 서버를 먼저 띄운다
+//   node mobius.js &                   # 서버를 먼저 띄운다 (백엔드는 conf.json 의 db)
 //   node tools/equivalence/run-scenarios.js tools/equivalence/out/before.json
 //
 // 실행마다 달라지는 값(생성된 ri, 타임스탬프)은 자리표시자로 치환해
@@ -100,7 +100,7 @@ async function waitReady(timeoutMs) {
         await new Promise(function (r) { setTimeout(r, 1000); });
     }
     console.error('서버가 응답하지 않는다 (' + Math.round(timeoutMs / 1000) + 's 대기): ' + lastErr);
-    console.error('  BASE=' + BASE + '  서버를 먼저 띄우세요: node mobius.js sqlite');
+    console.error('  BASE=' + BASE + '  서버를 먼저 띄우세요: node mobius.js');
     process.exit(1);
 }
 

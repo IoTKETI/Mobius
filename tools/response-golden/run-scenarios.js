@@ -1,7 +1,9 @@
 'use strict';
 // 서버를 띄우고 응답 코드를 폭넓게 밟은 뒤, 탭이 남긴 조각을 스냅샷으로 모은다.
 //
-//   node tools/response-golden/run-scenarios.js tools/response-golden/out/runtime-before.json [sqlite|mysql]
+//   node tools/response-golden/run-scenarios.js tools/response-golden/out/runtime-before.json
+//
+// 백엔드는 conf.json 의 db 를 따른다 — 서버를 실행 인자로 고르는 길은 없다(2026-11-30).
 //
 // 케이스마다 X-Golden-Case 헤더를 붙인다. 리소스 이름은 고정이라 경로가 실행마다
 // 같고, 시작과 끝에서 정리하므로 반복 실행해도 같은 결과가 나온다.
@@ -14,10 +16,9 @@ const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..', '..');
 const OUT_DIR = path.join(__dirname, 'out');
 const OUT = process.argv[2];
-const BACKEND = process.argv[3] || '';
 
 if (!OUT) {
-    console.error('usage: node run-scenarios.js <output.json> [sqlite|mysql]');
+    console.error('usage: node run-scenarios.js <output.json>');
     process.exit(1);
 }
 
@@ -159,7 +160,6 @@ function waitForListen(logFile, timeoutMs) {
     const logFd = fs.openSync(logFile, 'w');
 
     const args = [path.join(__dirname, 'mobius-tapped.js')];
-    if (BACKEND) args.push(BACKEND);
     const server = spawn(process.execPath, args, { cwd: ROOT, stdio: ['ignore', logFd, logFd] });
 
     let failed = null;

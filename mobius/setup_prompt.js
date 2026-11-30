@@ -6,7 +6,6 @@
  * run(deps, cb)
  *   deps.backends   어댑터 이름 목록. require('./db').backends() — **pick() 을 부르지 않는다.**
  *                   conf_schema.choices('db') 로 대체하면 표가 mysql 로 굳는다(§4.5).
- *   deps.preset     { db } 미리 정해진 답 (node mobius.js <이름> 으로 띄운 경우). 없어도 된다
  *   deps.onBackend  (name) → 호출자가 global.usedb 를 세우고 { schema, needsDbpass } 를 돌려준다.
  *                   표가 백엔드를 따라가므로 db 를 먼저 받아야 나머지를 검사할 수 있다
  *   deps.io         { stdin, stdout }
@@ -131,11 +130,6 @@ exports.run = function (deps, cb) {
 
     function step_db(done) {
         var list = deps.backends;
-        if (deps.preset && deps.preset.db && list.indexOf(deps.preset.db) >= 0) {
-            answers.db = deps.preset.db;
-            io.stdout.write('  ' + pad('DB', 14) + ' ' + answers.db + ' (인자로 받음)\n');
-            return done(null);
-        }
         var menu = list.map(function (n, i) { return '[' + (i + 1) + '] ' + n; }).join('  ');
         (function again() {
             p.ask('DB', menu, false, function (err, ans) {

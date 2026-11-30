@@ -104,18 +104,6 @@ test('W2 mysql 이면 dbpass 를 묻고 화면에 안 보인다 — superUser �
     });
 });
 
-test('W2 preset(db) 이 있으면 DB 를 묻지 않는다 — node mobius.js <이름> 으로 띄운 경우', function (t, done) {
-    const backends = db.backends();
-    const t1 = io();
-    script(t1, ['', '', '', '', '']);
-    setup_prompt.run({ backends, preset: { db: 'sqlite' }, onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
-        assert.ifError(err);
-        assert.strictEqual(answers.db, 'sqlite');
-        assert.ok(t1.seen().indexOf('[1]') < 0, 'DB 선택지를 보였다');
-        done();
-    });
-});
-
 test('W1 취소(EOF) — CANCELLED, raw 모드가 돌아온다', function (t, done) {
     const backends = db.backends();
     const t1 = io();
@@ -244,18 +232,23 @@ test('npm 스크립트 — setup', function () {
     assert.strictEqual(pkg.scripts.setup, 'node tools/setup.js');
 });
 
-test('모르는 argv[2] 로 첫 기동하면 묻기 전에 거부한다 — 마법사의 답을 argv 가 이기는 자기모순을 막는다', function (t, done) {
+// 실행 인자로 백엔드를 고르는 길은 없다(사용자 결정 2026-11-30). 첫 기동에 인자가 붙어 있어도
+// 마법사는 DB 를 묻고, 고른 답이 파일에도 전역에도 그대로 간다.
+test('실행 인자가 있어도 첫 기동 마법사는 DB 를 묻고 그 답대로 뜬다', function (t, done) {
+    const backends = db.backends();
     const saved = process.argv.slice();
-    process.argv[2] = 'postgre';
+    process.argv[2] = 'mysql';
     const file = path.join(tmpDir(), 'conf.json');
     const t1 = io();
+    script(t1, [String(backends.indexOf('sqlite') + 1), '', '', '', '', '']);
     fresh();
-    conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
+    conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, applied) {
         process.argv = saved;
-        assert.ok(err && err.code === 'BAD_BACKEND', String(err && err.message));
-        assert.match(err.message, /postgre/);
-        assert.strictEqual(t1.seen(), '', '묻기 전에 거부해야 한다');
-        assert.strictEqual(fs.existsSync(file), false);
+        assert.ifError(err);
+        assert.ok(t1.seen().indexOf('[1] ' + backends[0]) >= 0, 'DB 를 묻지 않았다 — 실행 인자를 답으로 썼다');
+        assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).db, 'sqlite');
+        assert.strictEqual(applied.db, 'sqlite', '실행 인자가 마법사의 답을 이겼다');
+        assert.strictEqual(global.usedb, 'sqlite');
         done();
     });
 });

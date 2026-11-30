@@ -83,13 +83,13 @@ function quietLog() {
     return { lines, log: (s) => lines.push('L ' + s), error: (s) => lines.push('E ' + s) };
 }
 
-test('start — admin/server.js 를 백엔드 이름과 함께, 출력을 물려받게 띄운다', function () {
+test('start — admin/server.js 를 실행 인자 없이, 출력을 물려받게 띄운다 — 콘솔도 conf.json 의 db 로 고른다', function () {
     const fk = fakeFork();
-    const h = admin_child.start({ script: '/x/admin/server.js', args: ['sqlite'], fork: fk, log: quietLog() });
+    const h = admin_child.start({ script: '/x/admin/server.js', fork: fk, log: quietLog() });
     try {
         assert.strictEqual(fk.calls.length, 1);
         assert.strictEqual(fk.calls[0].script, '/x/admin/server.js');
-        assert.deepStrictEqual(fk.calls[0].args, ['sqlite']);
+        assert.deepStrictEqual(fk.calls[0].args, []);
         assert.strictEqual(fk.calls[0].opts.stdio, 'inherit', '콘솔 로그는 마스터의 stdout(pm2 로그)으로 나가야 한다');
         assert.strictEqual(fk.calls[0].opts.windowsHide, true);
     } finally { h.stop(); }
@@ -98,7 +98,7 @@ test('start — admin/server.js 를 백엔드 이름과 함께, 출력을 물려
 test('기동 직후 죽으면(설정 문제) 다시 띄우지 않는다 — Mobius 는 계속 돈다', async function () {
     const fk = fakeFork();
     const lg = quietLog();
-    const h = admin_child.start({ script: 's', args: [], fork: fk, log: lg, startupGraceMs: 200, restartDelayMs: 5 });
+    const h = admin_child.start({ script: 's', fork: fk, log: lg, startupGraceMs: 200, restartDelayMs: 5 });
     try {
         fk.calls[0].child.emit('exit', 1, null);
         await wait(40);
@@ -111,20 +111,20 @@ test('기동 직후 죽으면(설정 문제) 다시 띄우지 않는다 — Mobi
 test('돌다가 죽으면 잠깐 뒤 다시 띄운다', async function () {
     const fk = fakeFork();
     const lg = quietLog();
-    const h = admin_child.start({ script: 's', args: ['mysql'], fork: fk, log: lg, startupGraceMs: 10, restartDelayMs: 5 });
+    const h = admin_child.start({ script: 's', fork: fk, log: lg, startupGraceMs: 10, restartDelayMs: 5 });
     try {
         await wait(30);                       // 유예를 넘긴다
         fk.calls[0].child.emit('exit', null, 'SIGSEGV');
         await wait(40);
         assert.strictEqual(fk.calls.length, 2, '다시 띄우지 않았다');
-        assert.deepStrictEqual(fk.calls[1].args, ['mysql']);
+        assert.strictEqual(fk.calls[1].script, 's');
         assert.ok(lg.lines.some((l) => /다시 띄운다/.test(l)), lg.lines.join(' | '));
     } finally { h.stop(); }
 });
 
 test('stop 은 자식을 죽이고 그 뒤로는 다시 띄우지 않는다', async function () {
     const fk = fakeFork();
-    const h = admin_child.start({ script: 's', args: [], fork: fk, log: quietLog(), startupGraceMs: 10, restartDelayMs: 5 });
+    const h = admin_child.start({ script: 's', fork: fk, log: quietLog(), startupGraceMs: 10, restartDelayMs: 5 });
     await wait(30);
     h.stop();
     assert.strictEqual(fk.calls[0].child.killed, true);
@@ -136,7 +136,7 @@ test('stop 은 자식을 죽이고 그 뒤로는 다시 띄우지 않는다', as
 test('fork 자체가 실패하면(error) 사유를 찍고 다시 띄우지 않는다', async function () {
     const fk = fakeFork();
     const lg = quietLog();
-    const h = admin_child.start({ script: 's', args: [], fork: fk, log: lg, startupGraceMs: 10, restartDelayMs: 5 });
+    const h = admin_child.start({ script: 's', fork: fk, log: lg, startupGraceMs: 10, restartDelayMs: 5 });
     try {
         fk.calls[0].child.emit('error', new Error('spawn ENOENT'));
         await wait(30);
@@ -169,8 +169,10 @@ test('app.js — 워커를 띄운 뒤, adminAutoStart 가 on 일 때만 콘솔�
     const start = src.indexOf('admin_child.start(');
     assert.ok(forkLoop > 0 && start > forkLoop, '콘솔은 워커 다음에 띄운다');
     assert.ok(/global\.admin_auto_start === 'on'/.test(src), 'on 일 때만');
-    assert.ok(/admin_child\.start\(\{[\s\S]*?args:\s*\[db\.backendName\(\)\]/.test(src),
-        '백엔드 이름을 argv 로 넘긴다(콘솔의 argv[2] 가 conf 를 이긴다) — global.usedb 가 아니라 파사드에게 묻는다');
+    const call = /admin_child\.start\(\{[\s\S]*?\}\)/.exec(src);
+    assert.ok(call, 'admin_child.start({ ... }) 호출을 못 찾았다');
+    assert.ok(!/args\s*:/.test(call[0]),
+        '콘솔에 실행 인자를 넘긴다 — 콘솔도 같은 conf.json 의 db 로 고른다(사용자 결정 2026-11-30)');
 });
 
 test('admin/server.js — 마스터의 채널이 닫히면 따라 죽는다 (고아 콘솔 금지)', function () {

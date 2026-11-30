@@ -83,6 +83,24 @@ test('C11 깨진 conf.json 을 덮어쓰지도 종료하지도 않는다', funct
     });
 });
 
+// 실행 인자(node mobius.js sqlite)로 고르던 길은 임시 편의였고 지웠다(사용자 결정 2026-11-30).
+// 설정이 두 군데면 같은 conf.json 으로도 띄운 방법에 따라 백엔드가 갈린다.
+test('실행 인자는 백엔드를 고르지 않는다 — conf.json 의 db 만 본다', function (t, done) {
+    const saved = process.argv.slice();
+    process.argv[2] = 'sqlite';
+    conf_load({ file: tmpConf(JSON.stringify({ db: 'mysql' })) }, function (err, applied) {
+        conf_load({ file: tmpConf('{}') }, function (err2, applied2) {
+            process.argv = saved;
+            assert.ifError(err);
+            assert.strictEqual(applied.db, 'mysql', '실행 인자가 conf.json 의 db 를 이겼다');
+            assert.ifError(err2);
+            assert.strictEqual(applied2.db, 'mysql', 'db 가 없을 때 실행 인자를 읽었다 — 기본값이어야 한다');
+            assert.strictEqual(global.usedb, 'mysql');
+            done();
+        });
+    });
+});
+
 test('opts.file 이 가리키는 파일이 없으면 만들지 않고 오류다', function (t, done) {
     const file = path.join(tmpDir(), 'conf.json');
     conf_load({ file: file }, function (err) {

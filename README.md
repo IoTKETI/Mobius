@@ -52,7 +52,7 @@ Mobius 3.0 is a rewrite of the server core on the same oneM2M resource model and
 - Identifiers and names are compared byte for byte (binary collation), as oneM2M requires; `rn`, `sri` and `spi` are 200 characters wide.
 
 ### SQLite support
-Mobius runs on SQLite as well as MySQL. SQLite requires no separate database server and creates its schema automatically at startup, which makes it suitable for embedded gateways, development and small deployments. Select the backend at launch (`node mobius.js sqlite`) or through the `db` option in `conf.json`. See [Configuration](#configuration).
+Mobius runs on SQLite as well as MySQL. SQLite requires no separate database server and creates its schema automatically at startup, which makes it suitable for embedded gateways, development and small deployments. The backend is chosen by the `db` option in `conf.json` and by nothing else. See [Configuration](#configuration).
 
 The SQLite backend currently covers six resource types: CSEBase, AE, accessControlPolicy, container, contentInstance and subscription. Creating any other type while running on SQLite is rejected with `501 Not Implemented` (`X-M2M-RSC: 5001`) instead of being attempted, so the resource tree is never left in a partial state. Deployments that need group, flexContainer, node, remoteCSE, mgmtObj or semanticDescriptor should run on MySQL.
 
@@ -270,11 +270,10 @@ The first matching rule wins, so array order is priority order. A rule that is m
 ## Run
 ```bash
 node mobius.js          # npm start does the same
-node mobius.js sqlite   # force SQLite for this run
-node mobius.js mysql    # force MySQL for this run
 ```
 
-Without an argument the backend follows the `db` key in `conf.json`.
+The backend follows the `db` key in `conf.json`. To switch, change that key, for example with
+`npm run conf -- set db sqlite`, and start Mobius again.
 
 When `conf.json` is missing and the terminal is interactive, `node mobius.js` runs the setup
 questions itself. When it is missing and the output is not a terminal, which is what happens

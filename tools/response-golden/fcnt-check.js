@@ -2,8 +2,10 @@
 // 구독 알림의 접두(nev.rep 키)까지 받아 본다, (B) AE notify 경로(POST 본문 sgn → AE poa 로 중계).
 // 실행마다 다른 AE 이름. 값은 지우고 (status, rsc, 루트 키, 키 구조·타입) 만 남긴다.
 //
-//   node gap-check.js <tree-root> <out.json> [backend]
+//   node gap-check.js <tree-root> <out.json>
 //   node gap-check.js --diff <a.json> <b.json>
+//
+// 백엔드는 <tree-root>/conf.json 의 db 를 따른다(./backend.js).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -23,15 +25,15 @@ if (process.argv[2] === '--diff') {
 }
 
 const ROOT = process.argv[2], OUT = process.argv[3];
-const BACKEND = process.argv[4] || 'mysql';
-if (!ROOT || !OUT) { console.error('usage: gap-check.js <tree-root> <out.json> [backend]'); process.exit(2); }
+if (!ROOT || !OUT) { console.error('usage: gap-check.js <tree-root> <out.json>'); process.exit(2); }
+const BACKEND = require('./backend')(ROOT);
 const PORT = 7579, NOTI = 7591, AEPOA = 7592;
 // GAP_NOSPAWN=1 이면 이미 떠 있는 서버(127.0.0.1:7579)를 겨냥한다 — 운영 서버(pm2)에서 쓴다.
 // 새 프로세스를 띄우면 포트가 겹친다.
 const NOSPAWN = !!process.env.GAP_NOSPAWN;
 const LOG = OUT + '.server.log';
 const fd = NOSPAWN ? null : fs.openSync(LOG, 'w');
-const server = NOSPAWN ? null : spawn(process.execPath, ['mobius.js', BACKEND], {
+const server = NOSPAWN ? null : spawn(process.execPath, ['mobius.js'], {
     cwd: ROOT, stdio: ['ignore', fd, fd],
     env: Object.assign({}, process.env, BACKEND === 'sqlite' ? { MOBIUS_SQLITE_PATH: OUT + '.db' } : {})
 });
