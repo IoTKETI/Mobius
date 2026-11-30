@@ -4,7 +4,6 @@
  *
  * run(deps, cb)
  *   deps.backends   adapter names, require('./db').backends()
- *   deps.preset     { db } answers fixed in advance (node mobius.js <name>); optional
  *   deps.onBackend  (name) -> the caller sets global.usedb and returns { schema, needsDbpass }; the key table depends on the backend, so db is asked first
  *   deps.io         { stdin, stdout }
  *   cb(err, answers)   err.code === 'CANCELLED' on cancel or EOF; answers holds up to seven keys
@@ -116,11 +115,6 @@ exports.run = function (deps, cb) {
 
     function step_db(done) {
         var list = deps.backends;
-        if (deps.preset && deps.preset.db && list.indexOf(deps.preset.db) >= 0) {
-            answers.db = deps.preset.db;
-            io.stdout.write('  ' + pad('DB', 14) + ' ' + answers.db + ' (인자로 받음)\n');
-            return done(null);
-        }
         var menu = list.map(function (n, i) { return '[' + (i + 1) + '] ' + n; }).join('  ');
         (function again() {
             p.ask('DB', menu, false, function (err, ans) {

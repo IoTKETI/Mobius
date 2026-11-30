@@ -42,15 +42,13 @@ function port_of(v, dflt) {
 }
 
 // The only place that sets the backend selector. The adapter is mobius/db/<name>.js.
-//   node mobius.js postgres        by argument
-//   "db": "postgres" in conf.json  by configuration
+// The backend is chosen by "db" in conf.json only; mysql when it is not set.
 // An unknown name is logged by the facade, which falls back to mysql (mobius/db/index.js).
-// conf.db is used when no argument is given; mysql when neither is set.
 //
 // Must run before any code that requires conf_schema: that table merges the keys of
 // the backend selected at require time, and the facade caches the selection.
 function select_backend(conf) {
-    var usedb = process.argv[2] || conf.db || 'mysql';
+    var usedb = conf.db || 'mysql';
     global.usedb = usedb;
     return usedb;
 }
@@ -245,16 +243,9 @@ function first_run(file, opts, callback) {
     }
     var db = require('./db');
     var backends = db.backends();                          // pick() is not called
-    var forced = process.argv[2];
-    if (forced && backends.indexOf(forced) < 0) {
-        // An unknown backend argument is rejected before asking: select_backend prefers argv, so the file would say one backend and the boot would use another.
-        var bad = new Error('[설정] 모르는 백엔드 인자다: ' + forced + ' — 쓸 수 있는 것: ' + backends.join(', '));
-        bad.code = 'BAD_BACKEND';
-        return callback(bad);
-    }
+    // The backend is always asked; nothing chooses it in advance.
     require('./setup_prompt').run({
         backends: backends,
-        preset: (backends.indexOf(forced) >= 0) ? { db: forced } : null,
         onBackend: function (name) {
             select_backend({ db: name });                  // the usedb global is set here for the first time
             return { schema: require('./conf_schema'), needsDbpass: !!db.confSchema().dbpass };

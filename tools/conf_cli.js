@@ -61,7 +61,8 @@ function fmt_at(iso) { return String(iso || '').replace('T', ' ').slice(0, 16); 
 function norm(v) { return (v !== null && typeof v === 'object') ? JSON.stringify(v) : String(v); }
 function has(o, k) { return Object.prototype.hasOwnProperty.call(o || {}, k); }
 
-// argv[2] is the subcommand and is not read as a backend; copying mobius.js literally would turn `npm run conf -- set mqttPort 1884` into global.usedb='set'.
+// argv[2] is the subcommand and is not read as a backend; reading it would turn `npm run conf -- set mqttPort 1884` into global.usedb='set'.
+// --db= only selects the key table to show; the server always uses db in conf.json (mobius/conf_load.js).
 exports.resolveBackend = function (argv, conf) {
     var opt = argv.filter(function (a) { return a.indexOf('--db=') === 0; })[0];
     if (opt) { return opt.slice('--db='.length); }
