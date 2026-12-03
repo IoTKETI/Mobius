@@ -29,11 +29,14 @@ npx --yes serve site      # 또는: python -m http.server 8000 -d site
 **Settings → Pages → Source: `gh-pages` / `(root)`** 로 지정하면 그 뒤로는 푸시만 하면 된다.
 
 ```bash
-git subtree push --prefix site origin gh-pages
+git fetch origin gh-pages
+TREE=$(git rev-parse HEAD:site)
+COMMIT=$(git commit-tree "$TREE" -p origin/gh-pages -m "Publish the Mobius guide site")
+git push origin "$COMMIT:refs/heads/gh-pages"
 ```
 
-`git subtree` 는 site/ 만 잘라 gh-pages 로 올린다. 처음 한 번은 브랜치가 없으므로
-같은 명령이 만들면서 올린다.
+`site/` 트리를 그대로 gh-pages 의 새 커밋으로 얹는다. 부모를 `origin/gh-pages` 로 두므로
+fast-forward 다. `git subtree push` 는 이력 전체를 훑느라 5분 넘게 걸려서 쓰지 않는다.
 
 ## 고칠 때
 
