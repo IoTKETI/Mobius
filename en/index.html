@@ -150,7 +150,8 @@
   </p>
   <p>
     Mobius is written in Node.js and its source is open. It can store resources in either MySQL or
-    SQLite, and which one it uses comes down to a single setting.
+    SQLite, and which one it uses comes down to a single setting. When that setting is absent, it
+    uses SQLite.
   </p>
 
   <div class="note note--go">
@@ -394,7 +395,7 @@
       <tbody>
         <tr><td><code>mobius.js</code></td><td>The entry point. It only sequences the steps: read the configuration, check the port, write the boot record, start the server</td></tr>
         <tr><td><code>app.js</code></td><td>The HTTP server and the routing. It forks the workers and receives incoming requests</td></tr>
-        <tr><td><code>mobius/resource.js</code></td><td>The core of resource handling, including per-type attribute checks and the create and update paths</td></tr>
+        <tr><td><code>mobius/resource.js</code></td><td>The core of resource handling, including per-type attribute checks and the create and update paths. The attribute list of each type is kept separately in <code>attr_lists.js</code></td></tr>
         <tr><td><code>mobius/sql_action.js</code></td><td>Where every SQL statement is built, assembled by the query builder with values passed as bindings</td></tr>
         <tr><td><code>mobius/db/</code></td><td>The database facade together with the backend adapters and the schema files</td></tr>
         <tr><td><code>mobius/security.js</code></td><td>Checks the access policy to decide whether a requester may touch a resource</td></tr>
@@ -403,7 +404,7 @@
         <tr><td><code>mobius/settle.js</code></td><td>The per-request settler that guarantees the response and the connection return happen only once</td></tr>
         <tr><td><code>mobius/conf_load.js</code> · <code>conf_schema.js</code></td><td>Where the configuration is read, and the single source of truth for which settings exist</td></tr>
         <tr><td><code>tools/</code></td><td>The first-run wizard, the settings commands and the schema migration runner</td></tr>
-        <tr><td><code>admin/</code></td><td>The admin console, which runs as a process of its own</td></tr>
+        <tr><td><code>admin/</code></td><td>The admin console, which runs as a process of its own. Mobius can also start it as a child process</td></tr>
       </tbody>
     </table>
   </div>
@@ -491,7 +492,8 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
     <b>Trying it for the first time</b>
     <p>Start with SQLite. There is no database server to install, and the store is created for you
-    on the first start. Node.js is the only thing you need in place.</p>
+    on the first start. When the setup wizard asks for the database, pressing Enter picks SQLite, so
+    Node.js is the only thing you need in place.</p>
   </div>
 
   <h3 id="install-order">Order of work</h3>
@@ -575,6 +577,10 @@
     use <strong>Data Import → Import from Self-Contained File</strong> with
     <code>mobius/db/mobiusdb.sql</code>. The result is exactly the same.
   </p>
+  <p>
+    With the schema in place, choose <code>mysql</code> when the setup wizard asks for the database
+    on the first start. Pressing Enter there picks the default, SQLite.
+  </p>
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -638,7 +644,7 @@
     <table class="wrap-first">
       <thead><tr><th>Question</th><th>Default</th><th>Notes</th></tr></thead>
       <tbody>
-        <tr><td>Database</td><td>mysql</td><td>Choose either <code>mysql</code> or <code>sqlite</code></td></tr>
+        <tr><td>Database</td><td>sqlite</td><td><code>sqlite</code> is listed first, so pressing Enter picks SQLite. Choose <code>mysql</code> to use MySQL</td></tr>
         <tr><td>DB password</td><td>—</td><td>Asked only when you chose MySQL, and hidden while you type</td></tr>
         <tr><td>CSE name</td><td>Mobius</td><td>The name of the root. Every address begins with <code>/&lt;name&gt;</code></td></tr>
         <tr><td>CSE-ID</td><td>/Mobius2</td><td>The identifier of this CSE</td></tr>
@@ -671,10 +677,20 @@
   </div>
 
   <p>
-    The database is chosen by the <code>db</code> value in <code>conf.json</code> and by nothing else.
-    To switch to the other one, change that value, for example with
-    <code>npm run conf -- set db sqlite</code>, and start Mobius again.
+    The database is chosen by the <code>db</code> value in <code>conf.json</code> and by nothing else,
+    and without that value Mobius runs on SQLite. To switch to the other one, change the value, for
+    example with <code>npm run conf -- set db mysql</code>, and start Mobius again.
   </p>
+
+  <div class="note note--warn">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+    <b>Upgrading a MySQL server to 3.1.2 or later</b>
+    <p>Up to 3.1.1, a missing <code>db</code> value meant MySQL, so a server may have run on MySQL
+    without the value ever being written. Restarted on the new release, such a server comes up on an
+    empty SQLite store and its existing resources are no longer visible. Before restarting, check the
+    value with <code>npm run conf -- db</code>, and if it is empty, set it with
+    <code>npm run conf -- set db mysql</code>.</p>
+  </div>
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -755,20 +771,52 @@ Content-Type: application/json
   <h3 id="run-admin">Admin console</h3>
   <p>
     The admin console ships in the same repository as Mobius but runs as a separate process. It is
-    an operator screen: it finds and clears expired resources and resources whose parent is gone,
-    lets you review access policies, and shows subscription state and statistics.
+    an operator screen, organised under the menus below.
+  </p>
+  <div class="table-scroll">
+    <table class="wrap-first">
+      <thead><tr><th>Menu</th><th>Screens</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td>Status</td><td>Statistics · Jobs</td><td>Shows the daily request counts, the number of AEs and the stored contentInstance bytes, and the progress and outcome of batch jobs</td></tr>
+        <tr><td>Resource management</td><td>Expired resources · Unconnected resources</td><td>Finds and clears resources past their expiry time and resources whose parent is gone. Unconnected resources are scanned in chunks by a background job, which can continue where the previous run stopped</td></tr>
+        <tr><td>Access control</td><td>ACP problems · ACP list · ACP test</td><td>Reviews access policies, creates a policy under an AE and attaches or detaches it. Before saving you can see who will be allowed to do what</td></tr>
+        <tr><td>Subscriptions</td><td>Endpoints</td><td>Groups subscriptions by notification address together with whether that address can be reached. Subscriptions whose notifications never arrive can be deleted as a batch</td></tr>
+        <tr><td>Verification</td><td>Self test</td><td>Will check Mobius against standard test cases; this screen is not ready yet</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    The console will not start without a password. Because the password is a secret,
+    <code>npm run conf</code> does not write it; open <code>conf.json</code> in an editor and add it
+    by hand. Only the database password and the super-user origin are sealed, so editing this value
+    by hand does not stop the next start.
   </p>
   <div class="code">
+    <div class="code__head"><span class="dot"></span>conf.json</div>
+<pre>{
+  <span class="s">"adminPassword"</span>: <span class="s">"your-password"</span>
+}</pre>
+  </div>
+  <div class="code">
     <div class="code__head"><span class="dot"></span>terminal</div>
-<pre><span class="c"># set a password first; without one the console will not start</span>
-<span class="k">npm</span> run conf -- set adminPassword <span class="s">'your-password'</span>
-
-<span class="c"># start the console</span>
+<pre><span class="c"># start the console on its own</span>
 <span class="k">node</span> admin/server.js
 
-<span class="c"># or have Mobius start it as a child of the master process</span>
+<span class="c"># or have Mobius start it (takes effect when Mobius restarts)</span>
 <span class="k">npm</span> run conf -- set adminAutoStart on</pre>
   </div>
+  <p>
+    The console opens at <code>http://127.0.0.1:7580</code>. Even read-only access shows the whole
+    live resource tree, so by default it listens on the loopback address and can be reached only from
+    the server itself. Change the address and port with <code>adminHost</code> and
+    <code>adminPort</code>.
+  </p>
+  <p>
+    With <code>adminAutoStart</code> set to <code>on</code>, the Mobius master starts the console as a
+    child process. If the console exits it is started again a second later, and it stops when Mobius
+    stops. If it exits within five seconds of starting, because the password is missing or the port is
+    taken, it is not started again; the reason goes to the log and Mobius keeps running.
+  </p>
   <p>
     Changing settings and controlling the process were deliberately left out of the console. Both of
     those are done with the commands described above.

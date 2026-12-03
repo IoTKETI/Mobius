@@ -150,7 +150,8 @@
   </p>
   <p>
     Mobius는 Node.js로 개발되었으며 소스 코드가 공개되어 있습니다. 데이터 저장소로는 MySQL과
-    SQLite를 지원하고, 둘 중 무엇을 사용할지는 설정 항목 하나로 결정합니다.
+    SQLite를 지원하고, 둘 중 무엇을 사용할지는 설정 항목 하나로 결정합니다. 따로 정하지 않으면
+    SQLite를 사용합니다.
   </p>
 
   <div class="note note--go">
@@ -394,7 +395,7 @@
       <tbody>
         <tr><td><code>mobius.js</code></td><td>진입점입니다. 설정을 읽고, 포트를 확인하고, 부팅 기록을 남긴 뒤 서버를 실행하는 순서만 잡습니다</td></tr>
         <tr><td><code>app.js</code></td><td>HTTP 서버와 라우팅을 맡습니다. 워커를 만들고 들어오는 요청을 받습니다</td></tr>
-        <tr><td><code>mobius/resource.js</code></td><td>리소스 조작의 핵심입니다. 타입별 속성 검사와 생성·갱신 동작이 여기에 있습니다</td></tr>
+        <tr><td><code>mobius/resource.js</code></td><td>리소스 조작의 핵심입니다. 타입별 속성 검사와 생성·갱신 동작이 여기에 있고, 타입마다 다루는 속성 목록은 <code>attr_lists.js</code>에 따로 모아 두었습니다</td></tr>
         <tr><td><code>mobius/sql_action.js</code></td><td>모든 SQL을 만드는 곳입니다. 질의 빌더로 조립하고 값은 바인딩으로 넘깁니다</td></tr>
         <tr><td><code>mobius/db/</code></td><td>데이터베이스 파사드와 백엔드 어댑터, 스키마 파일이 모여 있습니다</td></tr>
         <tr><td><code>mobius/security.js</code></td><td>접근 정책을 검사해, 요청자가 그 리소스를 다룰 수 있는지 판단합니다</td></tr>
@@ -403,7 +404,7 @@
         <tr><td><code>mobius/settle.js</code></td><td>요청 하나의 정산기입니다. 응답 전송과 커넥션 반납이 한 번만 일어나도록 보장합니다</td></tr>
         <tr><td><code>mobius/conf_load.js</code> · <code>conf_schema.js</code></td><td>설정을 읽어 들이는 곳과, 어떤 설정 항목이 있는지에 대한 단일 기준입니다</td></tr>
         <tr><td><code>tools/</code></td><td>첫 설치 마법사와 설정 명령, 스키마 마이그레이션 러너가 들어 있습니다</td></tr>
-        <tr><td><code>admin/</code></td><td>관리 콘솔입니다. 별도 프로세스로 실행됩니다</td></tr>
+        <tr><td><code>admin/</code></td><td>관리 콘솔입니다. 별도 프로세스로 실행되며, Mobius가 자식 프로세스로 함께 띄우게 할 수도 있습니다</td></tr>
       </tbody>
     </table>
   </div>
@@ -488,7 +489,8 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
     <b>처음 사용해 보신다면</b>
     <p>SQLite로 시작하시길 권합니다. 별도의 데이터베이스 서버를 설치하지 않아도 되고, 처음
-    실행할 때 저장소가 자동으로 만들어집니다. Node.js 하나만 준비되어 있으면 됩니다.</p>
+    실행할 때 저장소가 자동으로 만들어집니다. 설정 마법사가 데이터베이스를 물을 때 Enter만 누르면
+    SQLite가 선택되므로, Node.js 하나만 준비되어 있으면 됩니다.</p>
   </div>
 
   <h3 id="install-order">설치 순서</h3>
@@ -572,6 +574,10 @@
     <strong>Data Import → Import from Self-Contained File</strong> 메뉴에서
     <code>mobius/db/mobiusdb.sql</code>을 선택해도 결과는 같습니다.
   </p>
+  <p>
+    스키마를 넣었다면 처음 실행할 때 설정 마법사가 데이터베이스를 물을 때 <code>mysql</code>을
+    고릅니다. Enter만 누르면 기본값인 SQLite가 선택됩니다.
+  </p>
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -635,7 +641,7 @@
     <table class="wrap-first">
       <thead><tr><th>묻는 항목</th><th>기본값</th><th>설명</th></tr></thead>
       <tbody>
-        <tr><td>데이터베이스</td><td>mysql</td><td><code>mysql</code> 또는 <code>sqlite</code> 중에서 고릅니다</td></tr>
+        <tr><td>데이터베이스</td><td>sqlite</td><td>목록의 첫 번째가 <code>sqlite</code>라서 Enter만 누르면 SQLite로 정해집니다. MySQL을 쓰려면 <code>mysql</code>을 고릅니다</td></tr>
         <tr><td>DB 비밀번호</td><td>—</td><td>MySQL을 골랐을 때만 묻습니다. 입력하는 동안 화면에 표시되지 않습니다</td></tr>
         <tr><td>CSE 이름</td><td>Mobius</td><td>트리의 뿌리 이름입니다. 모든 주소가 <code>/이름</code>으로 시작합니다</td></tr>
         <tr><td>CSE-ID</td><td>/Mobius2</td><td>이 CSE를 가리키는 식별자입니다</td></tr>
@@ -667,9 +673,19 @@
   </div>
 
   <p>
-    데이터베이스는 <code>conf.json</code>의 <code>db</code> 값으로만 정해집니다. 다른 데이터베이스로
-    바꾸려면 <code>npm run conf -- set db sqlite</code>처럼 그 값을 바꾼 뒤 다시 실행하시면 됩니다.
+    데이터베이스는 <code>conf.json</code>의 <code>db</code> 값으로만 정해지며, 이 값이 없으면
+    SQLite로 실행됩니다. 다른 데이터베이스로 바꾸려면 <code>npm run conf -- set db mysql</code>처럼
+    그 값을 바꾼 뒤 다시 실행하시면 됩니다.
   </p>
+
+  <div class="note note--warn">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+    <b>MySQL로 운영하던 서버를 3.1.2 이상으로 올릴 때</b>
+    <p>3.1.1까지는 <code>db</code> 값이 없으면 MySQL로 실행했기 때문에, 이 값을 적지 않은 채 MySQL로
+    운영해 온 서버가 있을 수 있습니다. 그런 서버를 새 판으로 재시작하면 비어 있는 SQLite 저장소로
+    실행되어 기존 리소스가 보이지 않습니다. 재시작하기 전에 <code>npm run conf -- db</code>로 값을
+    확인하고, 비어 있다면 <code>npm run conf -- set db mysql</code>로 적어 두시기 바랍니다.</p>
+  </div>
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -750,23 +766,53 @@ Content-Type: application/json
   <h3 id="run-admin">관리 콘솔</h3>
   <p>
     관리 콘솔은 Mobius와 같은 저장소에 들어 있지만 별도의 프로세스로 동작하는 운영자용
-    화면입니다. 만료된 리소스나 부모가 사라진 리소스를 찾아 정리하고, 접근 정책을 검토하며,
-    구독 현황과 통계를 확인할 수 있습니다.
+    화면입니다. 화면은 아래 메뉴로 나뉩니다.
+  </p>
+  <div class="table-scroll">
+    <table class="wrap-first">
+      <thead><tr><th>메뉴</th><th>화면</th><th>하는 일</th></tr></thead>
+      <tbody>
+        <tr><td>현황</td><td>통계 · 작업</td><td>날짜별 요청 수와 AE 수, 저장된 contentInstance 용량을 보여 주고, 일괄 작업의 진행 상황과 결과를 보여 줍니다</td></tr>
+        <tr><td>리소스 관리</td><td>만료 리소스 · 미연결 리소스</td><td>만료 시각이 지난 리소스와 부모가 사라진 리소스를 찾아 정리합니다. 미연결 리소스는 백그라운드 작업이 나누어 훑으며, 중단된 곳부터 이어서 찾을 수 있습니다</td></tr>
+        <tr><td>접근권한</td><td>ACP 문제 · ACP 목록 · ACP 테스트</td><td>접근 정책을 검토하고, AE 아래에 정책을 만들거나 리소스에 붙이고 뗍니다. 저장하기 전에 누가 어떤 동작을 할 수 있게 되는지 미리 확인할 수 있습니다</td></tr>
+        <tr><td>구독</td><td>엔드포인트</td><td>구독을 알림 주소별로 묶어 도달 여부와 함께 보여 줍니다. 알림이 닿지 않는 구독은 한꺼번에 지울 수 있습니다</td></tr>
+        <tr><td>검증</td><td>종합 테스트</td><td>표준 케이스로 Mobius를 검증하는 화면이며, 아직 준비 중입니다</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    콘솔은 비밀번호가 없으면 실행되지 않습니다. 비밀번호는 비밀 값이라 <code>npm run conf</code>로는
+    쓸 수 없으므로, <code>conf.json</code>을 편집기로 열어 직접 넣습니다. 봉인 대상은 데이터베이스
+    비밀번호와 수퍼유저 값 둘뿐이어서, 이 값은 손으로 고쳐도 실행이 거부되지 않습니다.
   </p>
   <div class="code">
+    <div class="code__head"><span class="dot"></span>conf.json</div>
+<pre>{
+  <span class="s">"adminPassword"</span>: <span class="s">"사용할-비밀번호"</span>
+}</pre>
+  </div>
+  <div class="code">
     <div class="code__head"><span class="dot"></span>터미널</div>
-<pre><span class="c"># 비밀번호를 먼저 정한다. 정하지 않으면 콘솔이 실행되지 않는다</span>
-<span class="k">npm</span> run conf -- set adminPassword <span class="s">'사용할-비밀번호'</span>
-
-<span class="c"># 콘솔을 실행한다</span>
+<pre><span class="c"># 콘솔만 따로 실행한다</span>
 <span class="k">node</span> admin/server.js
 
-<span class="c"># 또는 Mobius 가 함께 띄우게 한다 (마스터의 자식 프로세스로 실행된다)</span>
+<span class="c"># 또는 Mobius 가 함께 띄우게 한다 (Mobius 를 재시작하면 적용된다)</span>
 <span class="k">npm</span> run conf -- set adminAutoStart on</pre>
   </div>
   <p>
-    다만 설정 변경과 프로세스 제어 기능은 콘솔에 넣지 않았습니다. 이 두 가지는 앞서 설명한
-    명령으로만 다룹니다.
+    콘솔은 <code>http://127.0.0.1:7580</code>에서 열립니다. 조회만 해도 운영 중인 리소스 트리가
+    그대로 보이기 때문에, 기본값은 서버 안에서만 접속할 수 있는 루프백 주소입니다. 주소와 포트는
+    <code>adminHost</code>와 <code>adminPort</code>로 바꿀 수 있습니다.
+  </p>
+  <p>
+    <code>adminAutoStart</code>를 <code>on</code>으로 두면 Mobius의 마스터가 콘솔을 자식 프로세스로
+    띄웁니다. 콘솔이 종료되면 1초 뒤에 다시 띄우고, Mobius가 끝나면 콘솔도 함께 끝납니다. 다만
+    비밀번호가 없거나 포트가 이미 쓰이고 있어 실행 직후 5초 안에 종료되었다면 다시 띄우지 않고
+    로그만 남기며, Mobius는 그대로 실행됩니다.
+  </p>
+  <p>
+    설정 변경과 프로세스 제어 기능은 콘솔에 넣지 않았습니다. 이 두 가지는 앞서 설명한 명령으로만
+    다룹니다.
   </p>
 
   <h3 id="run-stop">실행되지 않을 때</h3>
