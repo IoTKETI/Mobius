@@ -402,19 +402,14 @@ test('can() 은 connect() 전에도 던지지 않는다', function () {
 
     const saved = global.usedb;
     try {
-        for (const [backend, limited] of [['sqlite', true], ['mysql', false]]) {
+        // 두 백엔드 모두 제한이 없다(SQLite 는 2026-12-08 부터). 목록을 선언한 어댑터가
+        // 목록을 그대로 돌려받는지는 아래 '501 게이트는 fail-open 이다' 가 본다.
+        for (const backend of ['sqlite', 'mysql']) {
             delete require.cache[require.resolve('../mobius/db')];
             global.usedb = backend;
             const db = require('../mobius/db');
-            const allowed = db.supportedResourceTypes();
-            if (limited) {
-                assert.ok(Array.isArray(allowed),
-                    backend + ' 이 지원 타입 목록을 안 준다');
-            }
-            else {
-                assert.strictEqual(allowed, null,
-                    backend + ' 이 제한을 선언했다 — null 이어야 한다');
-            }
+            assert.strictEqual(db.supportedResourceTypes(), null,
+                backend + ' 이 제한을 선언했다 — null 이어야 한다');
             assert.strictEqual(db.can('없는_능력'), false, '없는 키는 false 여야 한다');
         }
     } finally {
@@ -430,21 +425,25 @@ test('501 게이트는 fail-open 이다 — 제한을 선언한 백엔드만 거
     const sqlite = require('../mobius/db/sqlite');
     assert.strictEqual(mysql.supportedResourceTypes, null,
         'mysql 이 지원 타입 목록을 선언했다 — 제한 없음은 null 이다');
-    assert.ok(Array.isArray(sqlite.supportedResourceTypes),
-        'sqlite 가 지원 타입 목록을 선언하지 않았다');
+    assert.strictEqual(sqlite.supportedResourceTypes, null,
+        'sqlite 가 지원 타입 목록을 선언했다 — MySQL 과 같은 타입을 받으므로 null 이다');
 
-    // 값을 아예 안 적은 어댑터도 fail-open 이어야 한다.
+    // 값을 아예 안 적은 어댑터도 fail-open 이어야 하고, 목록을 적은 어댑터는 그 목록이
+    // 그대로 게이트까지 가야 한다. 지금은 목록을 적은 어댑터가 없어서 잠깐 심어 본다.
     delete require.cache[require.resolve('../mobius/db')];
     const saved = global.usedb;
+    const real = mysql.supportedResourceTypes;
     try {
         global.usedb = 'mysql';
         const db = require('../mobius/db');
-        const real = mysql.supportedResourceTypes;
         delete mysql.supportedResourceTypes;
         assert.strictEqual(db.supportedResourceTypes(), null,
             '선언을 빠뜨린 어댑터가 제한 있음으로 읽혔다 — 정상 CREATE 가 501 이 된다');
-        mysql.supportedResourceTypes = real;
+        mysql.supportedResourceTypes = ['1', '2'];
+        assert.deepStrictEqual(db.supportedResourceTypes(), ['1', '2'],
+            '어댑터가 적은 지원 목록이 파사드에서 사라졌다 — 목록 밖 타입이 501 대신 500 이 된다');
     } finally {
+        mysql.supportedResourceTypes = real;
         global.usedb = saved;
         delete require.cache[require.resolve('../mobius/db')];
     }
@@ -551,53 +550,56 @@ test('제한 없는 백엔드는 스키마에 모든 타입의 테이블이 있�
     }
 });
 
-test('SQLite 가 MySQL 과 같아지기까지 남은 타입을 센다', function () {
-    // SQLite 백엔드는 개발 중이고 **MySQL 과 같은 타입을 전부 받는 것이
-    // 목표**다(사용자 확인 2026-09-01). 지금의 부분집합은 임시 상태다.
-    //
-    // 이 테스트는 막지 않는다 — 남은 것을 **보여 준다.** 목록이 줄어드는 것이
-    // 진척이고, 0 이 되면 sqlite 의 supportedResourceTypes 를 null 로 바꾸면
-    // 된다(그러면 위의 '제한 없는 백엔드는...' 테스트가 스키마를 검사한다).
-    const responder = require('../mobius/responder');
+// 스키마 파일에서 표마다 컬럼 이름을 뽑는다. 인덱스·키·제약 줄과 주석은 뺀다.
+// MySQL 덤프는 `이름` 으로, SQLite 파일은 맨 이름이나 "이름"(예약어)으로 적는다.
+function tableColumns(sql) {
+    const out = {};
+    const re = /CREATE TABLE (?:IF NOT EXISTS )?`?(\w+)`?\s*\(([\s\S]*?)\n\)/g;
+    let m;
+    while ((m = re.exec(sql))) {
+        const cols = [];
+        for (const raw of m[2].split(/\r?\n/)) {
+            const line = raw.trim();
+            if (!line || line.startsWith('--')) { continue; }
+            if (/^(PRIMARY|UNIQUE|KEY|CONSTRAINT|FOREIGN|INDEX)\b/i.test(line)) { continue; }
+            const c = /^[`"]?(\w+)[`"]?\s/.exec(line);
+            if (c) { cols.push(c[1]); }
+        }
+        out[m[1]] = cols.sort();
+    }
+    return out;
+}
+
+test('SQLite 스키마는 MySQL 의 모든 표를 같은 컬럼으로 갖는다', function () {
+    // SQLite 백엔드가 MySQL 과 같은 리소스 타입을 받는다(supportedResourceTypes = null,
+    // 2026-12-08, 사용자 결정 2026-09-01). 본문 insert · update 는 sql_action 의
+    // BODY_TABLES / BODY_UPDATES 가 두 백엔드에 같은 문장으로 내므로, 컬럼이 하나라도
+    // 빠지면 그 타입이 SQLite 에서만 500 이 된다. 표가 통째로 빠지면 위의
+    // '제한 없는 백엔드는 스키마에 모든 타입의 테이블이 있다' 가 잡고, 컬럼은 여기서 잡는다.
     const sqlite = require('../mobius/db/sqlite');
-    const schema = fs.readFileSync(sqlite.schemaPath, 'utf8');
-    const mysqlSchema = fs.readFileSync(require('../mobius/db/mysql').schemaPath, 'utf8');
+    const lite = tableColumns(fs.readFileSync(sqlite.schemaPath, 'utf8'));
+    const my = tableColumns(fs.readFileSync(require('../mobius/db/mysql').schemaPath, 'utf8'));
 
-    const has = (s, t) =>
-        new RegExp('CREATE TABLE (IF NOT EXISTS )?\`?' + t + '\`?\\s*\\(', 'i').test(s);
+    // 일부러 다른 것 둘:
+    //   sri 표       레거시다. 어느 타입도 쓰지 않아 SQLite 에 만들지 않는다
+    //   not_cin      MySQL 의 INVISIBLE 가상 컬럼. SQLite 에는 INVISIBLE 이 없어 만들면
+    //                select * 응답에 샌다 — 파사드가 notCinPredicate 로 조건을 대신 낸다
+    const SKIP_TABLES = ['sri'];
+    const SKIP_COLUMNS = { lookup: ['not_cin'] };
 
-    // 타입 목록은 responder.typeRsrc 에서 뽑는다. global.ty_list 는 app.js 가
-    // 세우는데 이 테스트는 app.js 를 로드하지 않아 언제나 비어 있었다 —
-    // 그래서 "남은 것 0개" 라는 거짓 결과가 나왔다.
-    const missing = [];
-    const tables = new Set();
-    for (const ty of Object.keys(responder.typeRsrc)) {
-        if (sqlite.supportedResourceTypes.indexOf(String(ty)) >= 0) { continue; }
-        const table = bodyTable(ty, responder.typeRsrc[ty]);
-        if (!table) { continue; }                    // 응답 봉투 등 리소스가 아닌 것
-        if (!has(mysqlSchema, table)) { continue; }  // MySQL 에도 없으면 대상이 아니다
-        missing.push(ty + '(' + table + ')' + (has(schema, table) ? ' [테이블 있음]' : ''));
-        tables.add(table);
+    assert.strictEqual(sqlite.supportedResourceTypes, null,
+        'SQLite 가 지원 타입 목록을 다시 선언했다 — 이 시험의 전제가 바뀌었으니 함께 고친다');
+    assert.ok(Object.keys(my).length >= 15, 'mobiusdb.sql 에서 표를 못 읽었다 — 정규식을 본다');
+
+    const problems = [];
+    for (const t of Object.keys(my).sort()) {
+        if (SKIP_TABLES.includes(t)) { continue; }
+        if (!lite[t]) { problems.push(t + ': SQLite 에 표가 없다'); continue; }
+        const want = my[t].filter((c) => !(SKIP_COLUMNS[t] || []).includes(c));
+        const missing = want.filter((c) => !lite[t].includes(c));
+        const extra = lite[t].filter((c) => !want.includes(c));
+        if (missing.length) { problems.push(t + ': SQLite 에 없는 컬럼 ' + missing.join(', ')); }
+        if (extra.length) { problems.push(t + ': MySQL 에 없는 컬럼 ' + extra.join(', ')); }
     }
-
-    // 지금 알고 있는 상태. 줄면 이 두 수를 같이 내린다.
-    //
-    // 타입 수와 테이블 수가 다른 것은 hd_*(91~98) 여덟이 전부 fcnt 를 쓰기
-    // 때문이다 — fcnt 하나를 추가하면 아홉 타입이 한꺼번에 열린다.
-    const KNOWN_TYPES = 16;
-    const KNOWN_TABLES = 8;
-
-    assert.ok(missing.length <= KNOWN_TYPES,
-        'SQLite 미지원 타입이 늘었다 (' + missing.length + ' > ' + KNOWN_TYPES + '): ' +
-        missing.join(', '));
-
-    if (missing.length < KNOWN_TYPES) {
-        assert.fail('진척이다 — SQLite 미지원이 타입 ' + missing.length + '개 / 테이블 ' +
-            tables.size + '개로 줄었다. KNOWN_TYPES 를 ' + missing.length +
-            ', KNOWN_TABLES 를 ' + tables.size + ' 로 내려라.\n  남은 타입: ' +
-            missing.join(', ') + '\n  남은 테이블: ' + [...tables].sort().join(', '));
-    }
-    assert.strictEqual(tables.size, KNOWN_TABLES,
-        '추가해야 할 테이블 수가 ' + tables.size + ' 다 (알고 있던 값 ' + KNOWN_TABLES + '): ' +
-        [...tables].sort().join(', '));
+    assert.deepStrictEqual(problems, [], problems.join('\n'));
 });

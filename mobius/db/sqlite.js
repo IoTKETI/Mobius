@@ -90,31 +90,18 @@ exports.capabilities = {
     // 나뉘어 어긋난다 — 실제로 목록이 resource.js 에 있었다.
 };
 
-// 이 백엔드가 **아직** 다룰 수 있는 리소스 타입.
+// 이 백엔드가 다룰 수 있는 리소스 타입 — **제한 없음(null)**, MySQL 과 같다.
 //
-// **이 목록은 임시다.** SQLite 백엔드는 개발 중이고, 최종적으로는 MySQL 과
-// 같은 타입을 전부 받는 것이 목표다. 그때 이 값은 null 이 되고 아래
-// 미지원 목록도 사라진다.
+// 2026-12-08 까지는 ['1','2','3','4','5','23'](acp · ae · cnt · cin · cb · sub)만 받고
+// 나머지는 생성 전에 501-2 로 막았다. 본문 테이블이 mobiusdb_sqlite.sql 에 없었기
+// 때문이다. grp · lcp · mgo · nod · csr · smd · mms · fcnt 를 mobiusdb.sql 과 같은
+// 컬럼으로 넣어 그 이유가 없어졌다. mgmtObj(13) 는 type_resolver 가 백엔드와 무관하게
+// 400 으로 막는다 — 두 백엔드가 같은 답을 낸다.
 //
-// 등록 조건은 둘이다 — mobiusdb_sqlite.sql 에 본문 테이블이 있을 것, 그리고
-// 그 타입의 본문 insert 가 파사드를 탈 것. 지금은 후자가 전부 만족되므로
-// (sql_action 의 손으로 쓴 SQL 이 0개다) **남은 것은 스키마뿐이다.**
-//
-// 아직 없는 테이블 9개 = 아직 못 받는 타입:
-//   grp(9) lcp(10) mgo(13) nod(14) csr(16) smd(24) mms(27) fcnt(28)
-//   그리고 sri (레거시, 어느 타입도 안 씀)
-// mobiusdb.sql 과 대조해 하나씩 추가하면 그만큼 이 목록에 더하면 된다.
-//
-// **극성 주의**: 이 값을 **선언하지 않는 것**이 "제한 없음" 이다(MySQL 이
-// 그렇다). 반대로 모든 백엔드가 지원 목록을 적게 하면, 하나만 빠뜨려도
-// 정상 CREATE 가 501 로 나간다. 501 을 내보내는 게이트는 fail-open 이어야 한다.
-//
-// 예전에는 이 목록이 resource.js 에 SQLITE_SUPPORTED_TY 라는 이름으로 있었다.
-// 코어에, 그것도 한 백엔드 이름을 달고 있었으므로 다른 백엔드가 다른
-// 부분집합을 지원하려면 코어를 고쳐야 했다.
-//
-//   1=acp  2=ae  3=cnt  4=cin  5=cb  23=sub
-exports.supportedResourceTypes = ['1', '2', '3', '4', '5', '23'];
+// 목록을 다시 둘 수는 있다(새 타입을 MySQL 에만 먼저 넣을 때). 그때 극성을 지킨다 —
+// 이 값을 **선언하지 않거나 null 로 두는 것**이 "제한 없음" 이고, 목록을 적으면 그
+// 밖의 타입이 501-2 가 된다. 게이트는 fail-open 이어야 한다(test/usesqlite-single-reader).
+exports.supportedResourceTypes = null;
 
 exports.statementTimeoutHint = function () { return null; };
 

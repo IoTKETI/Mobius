@@ -145,6 +145,151 @@ CREATE TABLE IF NOT EXISTS sub (
 );
 
 -- ============================================================================
+-- 나머지 리소스 타입의 본문 테이블 (2026-12-08)
+--
+-- 컬럼 이름과 NOT NULL 여부는 mobiusdb.sql 의 같은 표를 그대로 따른다. 본문 insert ·
+-- update 는 sql_action 의 BODY_TABLES / BODY_UPDATES 가 두 백엔드에 같은 문장으로 내므로,
+-- 여기 컬럼이 하나라도 빠지면 그 타입의 CREATE 가 SQLite 에서만 500 이 된다.
+-- 타입은 SQLite 가 TEXT 친화라 전부 TEXT 로 적는다(cnt · sub 와 같은 이유).
+--
+-- 기존 DB 도 다음 기동에 이 표들을 갖는다 — 이 파일은 기동마다 돌고 IF NOT EXISTS 다.
+-- mobiusdb.sql 의 `sri` 표는 만들지 않는다. 어느 타입도 쓰지 않는 레거시다.
+-- ============================================================================
+
+-- grp (group, ty 9). mid · macp 는 JSON 배열 문자열이다.
+CREATE TABLE IF NOT EXISTS grp (
+  ri TEXT PRIMARY KEY,
+  cr TEXT NOT NULL,
+  mt TEXT NOT NULL,
+  cnm TEXT NOT NULL,
+  mnm TEXT NOT NULL,
+  mid TEXT NOT NULL,
+  macp TEXT NOT NULL,
+  mtv TEXT NOT NULL,
+  csy TEXT NOT NULL,
+  gn TEXT NOT NULL,
+  FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
+);
+
+-- lcp (locationPolicy, ty 10)
+CREATE TABLE IF NOT EXISTS lcp (
+  ri TEXT PRIMARY KEY,
+  los TEXT NOT NULL,
+  lou TEXT NOT NULL,
+  lot TEXT NOT NULL,
+  lor TEXT NOT NULL,
+  loi TEXT NOT NULL,
+  lon TEXT NOT NULL,
+  lost TEXT NOT NULL,
+  cr TEXT NOT NULL,
+  FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
+);
+
+-- mgo (mgmtObj, ty 13). fwr · bat · dvi · dvc · rbo 가 함께 쓴다.
+-- type_resolver 가 mgmtObj 생성을 400 으로 막고 있어 지금은 행이 들어오지 않는다 —
+-- 백엔드와 무관한 막음이다(MySQL 도 같다).
+CREATE TABLE IF NOT EXISTS mgo (
+  ri TEXT PRIMARY KEY,
+  mgd TEXT DEFAULT NULL,
+  objs TEXT DEFAULT NULL,
+  obps TEXT DEFAULT NULL,
+  dc TEXT DEFAULT NULL,
+  vr TEXT DEFAULT NULL,
+  fwnnam TEXT DEFAULT NULL,
+  url TEXT DEFAULT NULL,
+  ud TEXT DEFAULT NULL,
+  uds TEXT DEFAULT NULL,
+  btl TEXT DEFAULT NULL,
+  bts TEXT DEFAULT NULL,
+  dbl TEXT DEFAULT NULL,
+  man TEXT DEFAULT NULL,
+  mod TEXT DEFAULT NULL,
+  dty TEXT DEFAULT NULL,
+  fwv TEXT DEFAULT NULL,
+  swv TEXT DEFAULT NULL,
+  hwv TEXT DEFAULT NULL,
+  can TEXT DEFAULT NULL,
+  att TEXT DEFAULT NULL,
+  cas TEXT DEFAULT NULL,
+  cus TEXT DEFAULT NULL,
+  ena TEXT DEFAULT NULL,
+  dis TEXT DEFAULT NULL,
+  rbo TEXT DEFAULT NULL,
+  far TEXT DEFAULT NULL,
+  cr TEXT DEFAULT NULL,
+  FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
+);
+
+-- nod (node, ty 14)
+CREATE TABLE IF NOT EXISTS nod (
+  ri TEXT PRIMARY KEY,
+  ni TEXT NOT NULL,
+  hcl TEXT DEFAULT NULL,
+  mgca TEXT DEFAULT NULL,
+  cr TEXT DEFAULT NULL,
+  FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
+);
+
+-- csr (remoteCSE, ty 16). poa · srv 는 JSON 배열 문자열이다.
+CREATE TABLE IF NOT EXISTS csr (
+  ri TEXT PRIMARY KEY,
+  cst TEXT NOT NULL,
+  poa TEXT NOT NULL,
+  cb TEXT NOT NULL,
+  csi TEXT NOT NULL,
+  mei TEXT NOT NULL,
+  tri TEXT NOT NULL,
+  rr TEXT NOT NULL,
+  nl TEXT NOT NULL,
+  srv TEXT DEFAULT NULL,
+  FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
+);
+
+-- smd (semanticDescriptor, ty 24). "or" 는 SQLite 예약어라 따옴표로 감싼다(ae · cnt 와 같다).
+CREATE TABLE IF NOT EXISTS smd (
+  ri TEXT PRIMARY KEY,
+  cr TEXT DEFAULT NULL,
+  dsp TEXT,
+  "or" TEXT,
+  soe TEXT DEFAULT NULL,
+  rels TEXT DEFAULT NULL,
+  dcrp TEXT,
+  FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
+);
+
+-- mms (multimediaSession, ty 27)
+CREATE TABLE IF NOT EXISTS mms (
+  ri TEXT PRIMARY KEY,
+  sid TEXT DEFAULT NULL,
+  soid TEXT DEFAULT NULL,
+  stid TEXT DEFAULT NULL,
+  asd TEXT DEFAULT NULL,
+  osd TEXT DEFAULT NULL,
+  sst TEXT DEFAULT NULL,
+  cr TEXT DEFAULT NULL,
+  FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
+);
+
+-- fcnt (flexContainer, ty 28). hd_*(91~98) 여덟 moduleclass 도 이 표를 쓴다 —
+-- moduleclass 마다 자기 속성 컬럼(lock · lvl · curT0 …)을 채우고 나머지는 NULL 이다.
+CREATE TABLE IF NOT EXISTS fcnt (
+  ri TEXT PRIMARY KEY,
+  cnd TEXT DEFAULT NULL,
+  lock TEXT DEFAULT NULL,
+  lvl TEXT DEFAULT NULL,
+  curT0 TEXT DEFAULT NULL,
+  colSn TEXT DEFAULT NULL,
+  powerSe TEXT DEFAULT NULL,
+  sus TEXT DEFAULT NULL,
+  red TEXT DEFAULT NULL,
+  green TEXT DEFAULT NULL,
+  blue TEXT DEFAULT NULL,
+  brigs TEXT DEFAULT NULL,
+  cr TEXT DEFAULT NULL,
+  FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
+);
+
+-- ============================================================================
 -- 인덱스
 --
 -- 여기 있는 CREATE INDEX 는 기동할 때마다 다시 실행된다(IF NOT EXISTS).
