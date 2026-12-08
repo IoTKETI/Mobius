@@ -26,12 +26,10 @@ exports.build_cin = function(request, response, resource_Obj, body_Obj, callback
     var rootnm = request.headers.rootnm;
 
     // body
-    if(body_Obj[rootnm].con.hasOwnProperty('$')) {
-        resource_Obj[rootnm].con = body_Obj[rootnm].con['_'];
-    }
-    else {
-        resource_Obj[rootnm].con = body_Obj[rootnm].con;
-    }
+    // con 이 null 이면 여기 오기 전에 build_resource 가 400-26 으로 끝낸다.
+    // con['$'] 이면 con['_'] 를 꺼내던 분기가 여기 있었다 — xml 파서가 만들던 모양이고
+    // xml 은 지원하지 않는다(2026-08-31). null 이면 그 분기가 역참조로 워커를 죽였다.
+    resource_Obj[rootnm].con = body_Obj[rootnm].con;
     /*if (Array.isArray(body_Obj[rootnm].con)) {
         return 'array';
     }

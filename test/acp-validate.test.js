@@ -34,6 +34,13 @@ const DENY = [
     ['acop 이 음수다',           ok([rule({ acop: -1 })]),           '400-57', 'pv.acr[0].acop'],
     ['acop 이 소수다',           ok([rule({ acop: 1.5 })]),          '400-57', 'pv.acr[0].acop'],
     ['acop 이 숫자가 아니다',     ok([rule({ acop: 'all' })]),        '400-57', 'pv.acr[0].acop'],
+    // Number() 가 0·1 로 읽어 "권한 0/1" 로 통과하던 값들. null 은 저장된 뒤 평가에서
+    // null.toString() 으로 500 을 냈다(2026-12-08 실측).
+    ['acop 이 null 이다',        ok([rule({ acop: null })]),         '400-57', 'pv.acr[0].acop'],
+    ["acop 이 '' 이다",          ok([rule({ acop: '' })]),           '400-57', 'pv.acr[0].acop'],
+    ['acop 이 false 다',         ok([rule({ acop: false })]),        '400-57', 'pv.acr[0].acop'],
+    ['acop 이 true 다',          ok([rule({ acop: true })]),         '400-57', 'pv.acr[0].acop'],
+    ['acop 이 [] 다',            ok([rule({ acop: [] })]),           '400-57', 'pv.acr[0].acop'],
     ['acor 이 배열이 아니다',     ok([rule({ acor: 'C' })]),          '400-13', 'pv.acr[0].acor'],
     ['acor 원소가 숫자다',        ok([rule({ acor: [7] })]),          '400-58', 'pv.acr[0].acor[0]'],
     ['acco 가 배열이 아니다',     ok([rule({ acco: {} })]),           '400-14', 'pv.acr[0].acco'],

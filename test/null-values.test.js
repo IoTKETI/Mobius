@@ -1,0 +1,162 @@
+'use strict';
+// 본문의 null 이 워커를 죽이지 않는다.
+//
+// JSON 은 null 을 실어 나른다. 그것을 "값이 있다" 로 세고 안을 들여다보면 TypeError 가
+// 나는데, 그 자리가 db.getConnection 콜백 안이라 잡을 곳이 없다 — 워커가 죽고 빌린
+// 커넥션도 돌아오지 않는다. 2026-12-08 에 모든 타입의 속성을 하나씩 null 로 보내
+// 실측했더니 요청 한 건으로 워커가 죽는 자리가 열한 곳이었다:
+//
+//   생성  cin.con · fcnt.cnd                  build_resource 가 필수로 센 뒤 핸들러에서 역참조
+//   생성  acp.pv · acp.pvs · sub.enc            app.js 의 parse_body_format 이 모양을 보다 역참조
+//   갱신  acp.pv · acp.pvs · sub.enc            같은 자리
+//   생성  sub.nu=[null] · grp.mid=[null]        원소를 문자열로 읽다가(url.parse · charAt)
+//
+// 죽지 않고 망가지던 것도 막는다 — ae.api·rr=null 은 DB 에서 500, acop=null 은 "권한 0"
+// 으로 저장된 뒤 그 ACP 가 붙은 리소스에 남이 올 때마다 500 이었다(acp-validate 시험).
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const ROOT = path.join(__dirname, '..');
+const M = (n) => path.join(ROOT, 'mobius', n);
+
+global.NOPRINT = 'true';
+global.usecsebase = 'Mobius'; global.usecseid = '/Mobius'; global.usespid = '//sp.test'; global.uservi = '2a';
+global.usecsebaseport = 7579; global.usedb = 'mysql';
+
+// sgn.js 는 require 만으로 sgn_man 을 통해 MQTT 클라이언트를 연다 — 스텁을 먼저 심는다
+const smPath = require.resolve(M('sgn_man.js'));
+require.cache[smPath] = { id: smPath, filename: smPath, loaded: true, exports: { post: function () {} } };
+
+const resource = require(M('resource.js'));
+const reason = require(M('reason.js'));
+const rsc = require(M('rsc.js'));
+
+// 생성 경로를 실제로 돈다. 필수 속성 검사는 DB 를 부르기 전이라 커넥션이 필요 없다.
+function create(rootnm, ty, body) {
+    return new Promise(function (resolve) {
+        const request = {
+            ty: ty, url: '/Mobius/ae/c', method: 'POST',
+            bodyObj: { [rootnm]: body },
+            headers: { rootnm: rootnm, 'x-m2m-origin': 'Ctest' },
+            targetObject: { 'm2m:cnt': { sri: 'x' } }
+        };
+        const timer = setTimeout(function () { resolve('콜백 없음'); }, 2000);
+        try {
+            resource.create(request, {}, function (code) { clearTimeout(timer); resolve(code); });
+        }
+        catch (e) {
+            clearTimeout(timer);
+            resolve('던짐: ' + e.message);
+        }
+    });
+}
+
+// create_m_attr_list 의 키 → Content-Type 의 ty. fwr·bat·dvi·dvc·rbo(13)는 ty 해석이 막아
+// 여기까지 오지 않지만 검사 자체는 같은 자리라 함께 본다.
+const TY = {
+    acp: '1', ae: '2', cnt: '3', cin: '4', sub: '23', lcp: '10', grp: '9', nod: '14', smd: '24', mms: '27', csr: '16',
+    fwr: '13', bat: '13', dvi: '13', dvc: '13', rbo: '13', fcnt: '28'
+};
+
+test('필수 속성을 null 로 보내면 모든 타입에서 400-26 이다 — 던지지 않는다', async function () {
+    const lists = global.create_m_attr_list;
+    let seen = 0;
+    for (const rootnm of Object.keys(lists)) {
+        const ty = TY[rootnm] || (rootnm.indexOf('hd_') === 0 ? '28' : null);
+        assert.ok(ty, rootnm + ' 의 ty 를 시험이 모른다 — TY 표에 더한다');
+        for (const attr of lists[rootnm]) {
+            const got = await create(rootnm, ty, { [attr]: null });
+            assert.strictEqual(got, '400-26', rootnm + '.' + attr + '=null');
+            seen++;
+        }
+    }
+    // cin.con · fcnt.cnd · acp.pv/pvs · ae.api/rr 이 실측에서 죽거나 500 이던 것들이다
+    assert.ok(seen >= 40, '필수 속성이 ' + seen + '개뿐이다 — 표를 못 읽었나');
+});
+
+test('400-26 은 BAD_REQUEST 이고 필수 속성이라고 말한다', function () {
+    assert.strictEqual(reason.REASON['400-26'].code, rsc.RSC.BAD_REQUEST);
+    assert.match(reason.REASON['400-26'].msg, /Mandatory/);
+});
+
+test('cin 은 con 을 그대로 옮긴다 — xml 시절의 con["$"] 분기가 없다', function () {
+    const src = fs.readFileSync(M('cin.js'), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, ' ').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
+    assert.ok(src.indexOf("hasOwnProperty('$')") < 0, "con.hasOwnProperty('$') 가 돌아왔다 — con 이 null 이면 여기서 죽었다");
+    assert.match(src, /resource_Obj\[rootnm\]\.con = body_Obj\[rootnm\]\.con;/);
+});
+
+// ── app.js 의 parse_body_format ─────────────────────────────────────────
+//
+// app.js 는 require 하면 cluster.fork() 와 listen 이 돈다. has_null_entry 부터
+// parse_body_format 끝까지 소스로 떼어 내 parse_to_json 만 대역으로 준다.
+const parse_body_format = (function () {
+    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const s = src.indexOf('function has_null_entry(');
+    assert.ok(s > 0, 'app.js 에서 has_null_entry 를 못 찾았다');
+    const e = src.indexOf('\nfunction check_request_query_rt(', s);
+    assert.ok(e > s, 'parse_body_format 의 끝(check_request_query_rt)을 못 찾았다');
+    const tmp = path.join(os.tmpdir(), 'mobius-parse-body-' + process.pid + '.js');
+    fs.writeFileSync(tmp,
+        'function parse_to_json(request, response, callback) { callback(\'200\'); }\n' +
+        src.slice(s, e) + '\nmodule.exports = parse_body_format;\n', 'utf8');
+    try { return require(tmp); }
+    finally { fs.unlinkSync(tmp); }
+})();
+
+function parse(body) {
+    let code = '콜백 없음';
+    let calls = 0;
+    try {
+        parse_body_format({ bodyObj: body }, {}, function (c) { code = c; calls++; });
+    }
+    catch (e) {
+        return '던짐: ' + e.message;
+    }
+    assert.ok(calls <= 1, '콜백이 ' + calls + '번 불렸다');
+    return code;
+}
+
+const ok_acr = (rule) => ({ acr: [Object.assign({ acor: ['all'], acop: 63 }, rule)] });
+
+const PARSE = [
+    // 최상위가 null — 모양을 볼 것이 없으니 통과시키고 뒤 단계(400-26 · 기본값)가 정한다
+    ['enc=null',                  { sub: { enc: null } },                         '200'],
+    ['pv=null',                   { acp: { pv: null } },                          '200'],
+    ['pvs=null',                  { acp: { pvs: null } },                         '200'],
+    ['uds=null',                  { cnt: { uds: null } },                         '200'],
+    ['cas=null',                  { cnt: { cas: null } },                         '200'],
+    ['lbl=null 은 빈 목록',       { cnt: { lbl: null } },                         '200'],
+    // 안쪽이 null
+    ['acr=[null]',                { acp: { pv: { acr: [null] } } },               '400-56'],
+    ['acco=[null]',               { acp: { pv: ok_acr({ acco: [null] }) } },      '400-56'],
+    ['enc.net=[null]',            { sub: { enc: { net: [null] } } },              '400-71'],
+    // 목록의 원소가 null
+    ['nu=[null]',                 { sub: { nu: [null] } },                        '400-71'],
+    ['nu=[null, 주소]',           { sub: { nu: [null, 'http://h/x'] } },          '400-71'],
+    ['mid=[null]',                { grp: { mid: [null] } },                       '400-71'],
+    ['poa=[null]',                { ae: { poa: [null] } },                        '400-71'],
+    ['acpi=[null]',               { cnt: { acpi: [null] } },                      '400-71'],
+    ['lbl=[null]',                { cnt: { lbl: [null] } },                       '400-71'],
+    ['srv=[null]',                { ae: { srv: [null] } },                        '400-71'],
+    ['rels=[null]',               { smd: { rels: [null] } },                      '400-71'],
+    // 정상 값은 그대로 통과한다
+    ['lbl=[""] 는 원소가 있다',   { cnt: { lbl: [''] } },                         '200'],
+    ['nu 정상',                   { sub: { nu: ['http://h/x'], enc: { net: [1] } } }, '200'],
+    ['pv 정상',                   { acp: { pv: ok_acr({ acco: [{ actw: ['* * * * * *'] }] }) } }, '200']
+];
+
+PARSE.forEach(function ([label, body, want]) {
+    test('parse_body_format: ' + label + ' → ' + want, function () {
+        assert.strictEqual(parse(body), want);
+    });
+});
+
+test('400-71 은 BAD_REQUEST 다', function () {
+    assert.strictEqual(reason.REASON['400-71'].code, rsc.RSC.BAD_REQUEST);
+    assert.match(reason.REASON['400-71'].msg, /null/);
+});

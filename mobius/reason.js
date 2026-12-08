@@ -236,6 +236,11 @@ var REASON = {
                      LIMITS.PATH_MAX + " — the tree is too deep or the names too long)" },
     '400-70': { code: RSC.BAD_REQUEST,
                 msg: "AE-ID exceeds " + LIMITS.ID_MAX + " characters (this CSE stores identifiers up to " + LIMITS.ID_MAX + ")" },
+    // 목록 속성(lbl·nu·mid·poa·enc.net …)의 원소가 null. 원소를 문자열로 읽는 자리(sub 의
+    // nu 검증 · grp 의 멤버 확인)가 그 null 에서 워커를 죽였다(2026-12-08 실측). 받아서
+    // 저장하면 알림·주소 해석이 나중에 같은 값을 읽는다 — 그래서 입구(app.js 의
+    // parse_body_format)에서 끊는다.
+    '400-71': { code: RSC.BAD_REQUEST, msg: "list attribute must not contain null entries" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면

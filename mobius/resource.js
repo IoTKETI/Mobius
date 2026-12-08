@@ -698,6 +698,14 @@ function build_resource(request, response, callback) {
                     }
                     else {
                         if (create_m_attr_list[rootnm].includes(attr)) {
+                            // null 은 값이 아니다 — 필수 속성을 null 로 보낸 것은 안 보낸 것과 같다.
+                            // 거르지 않으면 null 이 필수로 세어져 타입 핸들러까지 가고, 거기서
+                            // 역참조로 워커가 죽었다(cin 의 con · fcnt 의 cnd, 2026-12-08 실측).
+                            // ae 의 api·rr 은 죽지 않고 DB 에서 500 이 났다.
+                            if (body_Obj[rootnm][attr] == null) {
+                                callback('400-26');
+                                return;
+                            }
                             if(attr === 'pvs') {
                                 if(body_Obj[rootnm][attr].hasOwnProperty('acr')) {
                                     if(body_Obj[rootnm][attr].acr.length == 0) {

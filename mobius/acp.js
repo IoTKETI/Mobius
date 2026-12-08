@@ -74,6 +74,12 @@ exports.validate_privileges = function (obj, attr) {
         if (!rule.hasOwnProperty('acop')) {
             return deny('400-57', at + '.acop');
         }
+        // Number() 는 null·''·false·[] 를 0 으로, true 를 1 로 읽는다. 그래서 acop:null 이
+        // "권한 0" 으로 통과해 저장됐고, 평가 때 null.toString() 으로 그 ACP 가 붙은 리소스에
+        // 남이 접근할 때마다 500 이 났다(2026-12-08 실측). 숫자나 숫자 문자열만 받는다.
+        if (typeof rule.acop !== 'number' && !(typeof rule.acop === 'string' && /^\d+$/.test(rule.acop))) {
+            return deny('400-57', at + '.acop');
+        }
         var acop = Number(rule.acop);
         if (!isFinite(acop) || Math.floor(acop) !== acop || acop < 0 || acop > ACOP_MAX) {
             return deny('400-57', at + '.acop');

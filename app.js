@@ -1203,6 +1203,17 @@ function parse_to_json(request, response, callback) {
     }
 }
 
+// 목록의 원소 중 null(또는 undefined)이 있는가. 원소를 문자열로 읽는 자리가 그 null 에서
+// 워커를 죽였다 — sub 의 nu 검증(url.parse), grp 의 멤버 확인(charAt). 2026-12-08 실측.
+function has_null_entry(list) {
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] == null) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function parse_body_format(request, response, callback) {
     parse_to_json(request, response, (code) => {
         if (code === '200') {
@@ -1217,6 +1228,10 @@ function parse_body_format(request, response, callback) {
                                     callback('400-8');
                                     return;
                                 }
+                                if (has_null_entry(body_Obj[prop][attr])) {
+                                    callback('400-71');
+                                    return;
+                                }
                             }
                             else if (attr == 'lbl') {
                                 if (body_Obj[prop][attr] == null) {
@@ -1226,11 +1241,25 @@ function parse_body_format(request, response, callback) {
                                     callback('400-9');
                                     return;
                                 }
+                                else if (has_null_entry(body_Obj[prop][attr])) {
+                                    callback('400-71');
+                                    return;
+                                }
+                            }
+                            // 아래 분기들은 값이 객체라고 보고 안을 들여다본다. null 이면 볼 모양이
+                            // 없다 — 그 판단(필수면 400-26, 생성의 선택 속성이면 기본값)은 뒤 단계가
+                            // 한다. 여기서 역참조하면 워커가 죽었다(enc·pv·pvs, 2026-12-08 실측,
+                            // 생성·갱신 모두). 위의 배열 속성과 lbl 은 null 을 이미 따로 다룬다.
+                            else if (body_Obj[prop][attr] == null) {
                             }
                             else if (attr == 'enc') {
                                 if (body_Obj[prop][attr].net) {
                                     if (!Array.isArray(body_Obj[prop][attr].net)) {
                                         callback('400-10');
+                                        return;
+                                    }
+                                    if (has_null_entry(body_Obj[prop][attr].net)) {
+                                        callback('400-71');
                                         return;
                                     }
                                 }
@@ -1248,6 +1277,13 @@ function parse_body_format(request, response, callback) {
                                     var acr = body_Obj[prop][attr].acr;
                                     for (var acr_idx in acr) {
                                         if (acr.hasOwnProperty(acr_idx)) {
+                                            // acr 의 원소·acco 의 원소가 null 이면 아래 역참조가 워커를
+                                            // 죽인다. 사유는 acp.validate_privileges 가 같은 경우에
+                                            // 내는 것(400-56)과 맞춘다.
+                                            if (acr[acr_idx] == null) {
+                                                callback('400-56');
+                                                return;
+                                            }
                                             if (acr[acr_idx].acor) {
                                                 if (!Array.isArray(acr[acr_idx].acor)) {
                                                     callback('400-13');
@@ -1262,6 +1298,10 @@ function parse_body_format(request, response, callback) {
                                                 for (var acco_idx in acr[acr_idx].acco) {
                                                     if (acr[acr_idx].acco.hasOwnProperty(acco_idx)) {
                                                         var acco = acr[acr_idx].acco[acco_idx];
+                                                        if (acco == null) {
+                                                            callback('400-56');
+                                                            return;
+                                                        }
                                                         if (acco.acip) {
                                                             if (acco.acip['ipv4']) {
                                                                 if (!Array.isArray(acco.acip['ipv4'])) {
