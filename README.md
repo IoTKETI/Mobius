@@ -84,7 +84,7 @@ Mobius 3.0 is a rewrite of the server core on the same oneM2M resource model and
 ### SQLite support
 Mobius runs on SQLite as well as MySQL. SQLite requires no separate database server and creates its schema automatically at startup, which makes it suitable for embedded gateways, development and small deployments. The backend is chosen by the `db` option in `conf.json` and by nothing else. See [Configuration](#configuration).
 
-The SQLite backend currently covers six resource types: CSEBase, AE, accessControlPolicy, container, contentInstance and subscription. Creating any other type while running on SQLite is rejected with `501 Not Implemented` (`X-M2M-RSC: 5001`) instead of being attempted, so the resource tree is never left in a partial state. Deployments that need group, flexContainer, node, remoteCSE, mgmtObj or semanticDescriptor should run on MySQL.
+The SQLite backend accepts the same resource types as MySQL and answers the same requests with the same responses: a second AE with an AE-ID that is already registered gets `409 Conflict`, and identifiers, names and labels are matched case-sensitively. An existing SQLite file gains the tables it lacks at its next start. If that file already holds two AEs with the same AE-ID, or two resources with the same short id, the uniqueness indexes are not created until the duplicates are removed; the startup log names the table and what to run.
 
 ### Configuration
 - `conf.json` is the only configuration; nothing is hard-coded in the source. `mobius/conf_schema.js` declares every key with its type, default, when it takes effect and help text.
@@ -217,8 +217,8 @@ starting the server once to answer the setup questions.
 | What | Needed | Why |
 |---|---|---|
 | [Node.js](https://nodejs.org/) | Always | The runtime Mobius executes on. An LTS release is recommended |
-| [MySQL](https://www.mysql.com/downloads/) | For a real deployment | Holds every resource type and carries the installations in the field |
-| SQLite | Comes with the modules | Nothing to install and no schema to import, which makes it the quickest way to try Mobius. See [SQLite support](#sqlite-support) for the resource types it covers |
+| [MySQL](https://www.mysql.com/downloads/) | For a large deployment | Carries the installations in the field, up to tens of millions of resources |
+| SQLite | Comes with the modules | Nothing to install and no schema to import, which makes it the quickest way to try Mobius. See [SQLite support](#sqlite-support) |
 | [Mosquitto](https://mosquitto.org/) | Only for MQTT notifications | Any MQTT broker will do. Skip it when notifications go over HTTP |
 
 Get the source and install the modules:
