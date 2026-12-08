@@ -28,6 +28,17 @@ exports.isAeiDuplicate = function (err) {
     return /(?:key '|failed:\s*)(?:[^'\s.]+\.)?aei(?:[^a-z]|$)/i.test(err.message);
 };
 
+// lookup.sri 중복인지 가린다. 제약 이름은 MySQL 'idx_lookup_sri_unique'(migrations/019),
+// SQLite 'sri'(스키마 맨 끝의 idx_lookup_sri_unique — SQLite 는 컬럼 이름을 준다).
+//
+// AE 는 sri 가 aei 다(resource.js build_and_create). insert_ae 는 lookup 을 먼저 넣으므로
+// sri 가 UNIQUE 인 DB 에서는 같은 aei 의 두 번째 등록이 ae.aei 보다 lookup.sri 에서 먼저
+// 막힌다 — 그래서 AE 분기는 이것도 aei 중복으로 본다.
+exports.isSriDuplicate = function (err) {
+    if (!err || !err.constraint) { return false; }
+    return /(^|[^a-z])sri([^a-z]|$)/i.test(err.constraint);
+};
+
 // 서버가 이 문장 하나를 시간 상한으로 끊었다.
 //
 // **DB 고장이 아니다.** "이 질의가 감당 못 할 범위" 라는 뜻이라 응답도 달라야

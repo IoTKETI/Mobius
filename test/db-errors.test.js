@@ -56,6 +56,38 @@ test('isAeiDuplicate: 다른 제약의 구 경로 메시지는 false', function 
     }), false);
 });
 
+// AE 는 sri 가 aei 라 같은 aei 재등록이 lookup.sri UNIQUE 에서 먼저 막힌다(배포 MySQL 은 019 적용,
+// SQLite 는 스키마 맨 끝). 실제 드라이버 메시지를 어댑터 정규화에 통과시켜 본다.
+test('isSriDuplicate: 두 어댑터가 정규화한 sri UNIQUE 위반을 알아본다', function () {
+    const mysql = require('../mobius/db/mysql.js').normalizeError({
+        code: 'ER_DUP_ENTRY', errno: 1062,
+        sqlMessage: "Duplicate entry 'Sdup' for key 'lookup.idx_lookup_sri_unique'"
+    });
+    assert.strictEqual(errors.isSriDuplicate(mysql), true, 'MySQL 8');
+    const mysql57 = require('../mobius/db/mysql.js').normalizeError({
+        code: 'ER_DUP_ENTRY', errno: 1062,
+        sqlMessage: "Duplicate entry 'Sdup' for key 'idx_lookup_sri_unique'"
+    });
+    assert.strictEqual(errors.isSriDuplicate(mysql57), true, 'MySQL 5.7');
+    const sqlite = require('../mobius/db/sqlite.js').normalizeError(
+        Object.assign(new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed: lookup.sri'), { code: 'SQLITE_CONSTRAINT', errno: 19 }));
+    assert.strictEqual(errors.isSriDuplicate(sqlite), true, 'SQLite');
+});
+
+test('isSriDuplicate: ri 중복(같은 rn)과 aei 는 sri 가 아니다', function () {
+    assert.strictEqual(errors.isSriDuplicate({ code: 'DUPLICATE_KEY', constraint: 'PRIMARY' }), false);
+    assert.strictEqual(errors.isSriDuplicate({ code: 'DUPLICATE_KEY', constraint: 'ri' }), false);
+    assert.strictEqual(errors.isSriDuplicate({ code: 'DUPLICATE_KEY', constraint: 'aei_UNIQUE' }), false);
+    assert.strictEqual(errors.isSriDuplicate({ code: 'DUPLICATE_KEY', constraint: 'spi' }), false);
+    assert.strictEqual(errors.isSriDuplicate(null), false);
+});
+
+test('AE 생성 분기는 sri 중복도 409-6 으로 낸다', function () {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'mobius', 'resource.js'), 'utf8');
+    assert.match(src, /isAeiDuplicate\(results\)\s*\|\|\s*db_errors\.isSriDuplicate\(results\)\)\s*\{\s*callback\('409-6'\)/,
+        '같은 AE-ID 재등록이 409-5(resource already exists)로 샌다');
+});
+
 test('isAeiDuplicate: null/undefined/빈 객체에 안 터진다', function () {
     assert.strictEqual(errors.isAeiDuplicate(null), false);
     assert.strictEqual(errors.isAeiDuplicate(undefined), false);

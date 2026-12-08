@@ -251,7 +251,8 @@ function create_action(request, response, callback) {
             }
             else {
                 if (db_errors.isDuplicateKey(results)) {
-                    if(db_errors.isAeiDuplicate(results)) {
+                    // AE 의 sri 는 aei 다 — sri UNIQUE(019)가 ae.aei 보다 먼저 막는다
+                    if(db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results)) {
                         callback('409-6');
                     }
                     else {
