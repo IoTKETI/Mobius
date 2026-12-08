@@ -19,15 +19,24 @@ const SCHEMA = require('../mobius/db/sqlite').schemaPath;
 
 const REQUIRED = [
     'idx_lookup_pi_ty_ct',
-    'idx_lookup_sri',
     'idx_lookup_et',
     'idx_cin_pi'
+];
+
+// MySQL 과 같은 유일성 둘 — 스키마 맨 끝에 있다(이유는 그 자리 주석).
+const REQUIRED_UNIQUE = [
+    'idx_ae_aei_unique',
+    'idx_lookup_sri_unique'
 ];
 
 test('스키마가 인덱스를 IF NOT EXISTS 로 선언한다', function () {
     const src = fs.readFileSync(SCHEMA, 'utf8');
     REQUIRED.forEach(function (name) {
         assert.match(src, new RegExp('CREATE INDEX IF NOT EXISTS ' + name + '\\b'),
+            name + ' 선언이 없다');
+    });
+    REQUIRED_UNIQUE.forEach(function (name) {
+        assert.match(src, new RegExp('CREATE UNIQUE INDEX IF NOT EXISTS ' + name + '\\b'),
             name + ' 선언이 없다');
     });
 });
@@ -37,7 +46,7 @@ test('인덱스 선언에 IF NOT EXISTS 가 빠진 것이 없다', function () {
     // 주석(-- ...) 은 뺀다. 설명에 적힌 'CREATE INDEX' 까지 세면 안 된다.
     const src = fs.readFileSync(SCHEMA, 'utf8')
         .split('\n').filter(function (l) { return !/^\s*--/.test(l); }).join('\n');
-    const bare = src.match(/CREATE INDEX (?!IF NOT EXISTS)/g) || [];
+    const bare = src.match(/CREATE (?:UNIQUE )?INDEX (?!IF NOT EXISTS)/g) || [];
     assert.deepStrictEqual(bare, [], 'IF NOT EXISTS 없는 CREATE INDEX 가 있다');
 });
 
@@ -54,7 +63,7 @@ test('스키마를 실행하면 인덱스가 생기고 질의가 그걸 쓴다',
             db.all("select name from sqlite_master where type='index'", function (err3, rows) {
                 assert.ok(!err3, String(err3));
                 const names = rows.map(function (r) { return r.name; });
-                REQUIRED.forEach(function (n) {
+                REQUIRED.concat(REQUIRED_UNIQUE).forEach(function (n) {
                     assert.ok(names.indexOf(n) !== -1, n + ' 이 생기지 않았다: ' + JSON.stringify(names));
                 });
 
@@ -62,7 +71,8 @@ test('스키마를 실행하면 인덱스가 생기고 질의가 그걸 쓴다',
                 const plans = [
                     ["la", "select * from lookup where pi = '/M/c' and ty = '4' order by ct desc, ri desc limit 1"],
                     ["부모로 자식 찾기", "select * from lookup where pi = '/M/c'"],
-                    ["cin 집계", "select count(*), sum(cs) from cin where pi = '/M/c'"]
+                    ["cin 집계", "select count(*), sum(cs) from cin where pi = '/M/c'"],
+                    ["sri 로 찾기", "select * from lookup where sri = 'abc'"]
                 ];
 
                 let i = 0;
@@ -153,8 +163,8 @@ test('connect 의 PRAGMA 는 전부 콜백을 준다', function () {
         '콜백 없는 db.run 이 있다 — 실패하면 미처리 예외로 워커가 죽는다: ' +
         bare.join(' / '));
 
-    // PRAGMA 세 개가 다 있어야 한다.
-    for (const p of ['foreign_keys', 'journal_mode', 'synchronous']) {
+    // PRAGMA 넷이 다 있어야 한다.
+    for (const p of ['foreign_keys', 'journal_mode', 'synchronous', 'case_sensitive_like']) {
         assert.ok(code.indexOf('PRAGMA ' + p) >= 0, 'PRAGMA ' + p + ' 가 없다');
     }
 });

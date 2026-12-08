@@ -320,11 +320,25 @@ exports.connect = function (callback) {
         pragma('PRAGMA foreign_keys = ON');
         pragma('PRAGMA journal_mode = ' + journal_mode());
         pragma('PRAGMA synchronous = ' + synchronous());
+        // LIKE 를 대소문자 구분으로. MySQL 은 식별자·lbl 컬럼이 utf8_bin(migrations/018)이라
+        // `lbl like '%"%tag1%"%'` 가 TAG1 을 찾지 않는데, SQLite LIKE 는 기본이 ASCII 대소문자
+        // 무시라 같은 ?lbl= 이 백엔드마다 다른 결과를 냈다. `=` 는 원래 둘 다 구분한다.
+        // 커넥션 설정이라 기동마다 건다(파일에 남지 않는다).
+        pragma('PRAGMA case_sensitive_like = ON');
 
         try {
             var schema = fs.readFileSync(exports.schemaPath, 'utf8');
             db.exec(schema, function (e) {
-                if (e) { console.error('[db/sqlite] schema init error: ' + e.message); }
+                if (e) {
+                    console.error('[db/sqlite] schema init error: ' + e.message);
+                    // 스키마 맨 끝의 유일성 절만 이렇게 실패한다 — 옛 DB 에 중복 행이 있다.
+                    // 표는 다 만들어졌고 기동은 계속된다. 무엇을 하면 되는지 같이 찍는다.
+                    if (/UNIQUE constraint failed/i.test(e.message)) {
+                        console.error('[db/sqlite] 중복 행이 있어 UNIQUE 인덱스를 못 만들었다 — ' +
+                            'lookup.sri 면 node tools/migrate.js --apply sqlite --only 017-dedupe-lookup-sri, ' +
+                            'ae.aei 면 같은 aei 의 AE 를 하나만 남기고 재기동');
+                    }
+                }
                 else { console.log('[db/sqlite] schema initialized'); }
                 callback('1');
             });

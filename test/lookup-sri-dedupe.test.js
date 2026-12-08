@@ -45,8 +45,12 @@ test.before((t, done) => {
     db.connect((rsc) => {
         assert.strictEqual(rsc, '1', 'SQLite 연결 실패 ' + rsc);
         db.getConnection(async (code, c) => {
+          try {
             assert.strictEqual(code, '200');
             ctx = { db: db, conn: c, backend: 'sqlite' };
+            // 017 이 정리하는 것은 UNIQUE 가 없던 옛 DB 다. 새 스키마는 sri 가 UNIQUE 라
+            // (mobiusdb_sqlite.sql 맨 끝) 그대로는 중복을 못 넣는다 — 옛 모양으로 되돌린다.
+            await run('drop index if exists idx_lookup_sri_unique');
             // 묶음 1: 서로 다른 컨테이너의 CIN 둘이 같은 ms 의 같은 sri (배포 실측 모양)
             await row('/Mobius/a/c1/x1', 4, '4-DUP1', '20260904T013656');
             await row('/Mobius/a/c2/x2', 4, '4-DUP1', '20260904T013656');
@@ -63,6 +67,10 @@ test.before((t, done) => {
             // 중복 아닌 행
             await row('/Mobius/a', 3, '3-OK', '20250101T000000');
             done();
+          } catch (e) {
+            // 여기서 던지면 done 이 영영 안 불려 npm test 전체가 멈춘다(2026-12-08 실제로 멈췄다)
+            done(e instanceof Error ? e : new Error(JSON.stringify(e)));
+          }
         });
     });
 });

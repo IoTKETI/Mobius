@@ -92,9 +92,114 @@ test('중복 sri 가 있는 옛 DB 에서는 017 을 적지 않는다 — 017 �
     await boot();   // 새 모양으로 깐다(017 이 기록된다)
     await direct((d) => {
         d.run("DELETE FROM schema_migrations WHERE id = '017-dedupe-lookup-sri'");   // 옛 DB 는 017 을 모른다
+        d.run('DROP INDEX idx_lookup_sri_unique');   // 옛 DB 에는 UNIQUE 가 없다 — 있으면 중복을 못 넣는다
         d.run("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri) VALUES " +
               "('/M', '/M/a', 3, '1', 0, 'a', '1', '1', 'dup'), ('/M', '/M/b', 3, '1', 0, 'b', '1', '1', 'dup')");
     });
     const r = await boot();
     assert.deepStrictEqual(r.pending, ['017-dedupe-lookup-sri']);
+});
+
+// 유일성 — MySQL 의 aei_UNIQUE · idx_lookup_sri_unique 와 같은 두 제약. 스키마 맨 끝에 있다.
+function indexes() {
+    return new Promise((resolve, reject) => {
+        const d = new sqlite3.Database(FILE);
+        // 닫힌 뒤에 넘긴다 — Windows 는 열린 파일을 못 지워 다음 시험의 wipe() 가 조용히 실패한다
+        d.all("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL", (e, rows) => {
+            d.close(() => {
+                if (e) { return reject(e); }
+                const m = {}; rows.forEach((r) => { m[r.name] = r; }); resolve(m);
+            });
+        });
+    });
+}
+
+function insertError(sql) {
+    return new Promise((resolve) => {
+        const d = new sqlite3.Database(FILE);
+        d.run(sql, (e) => { d.close(() => resolve(e || null)); });
+    });
+}
+
+test('새 DB 는 ae.aei 와 lookup.sri 가 UNIQUE 이고 비유일 sri 인덱스는 없다', async () => {
+    wipe();
+    await boot();
+    const ix = await indexes();
+    assert.match(ix.idx_ae_aei_unique && ix.idx_ae_aei_unique.sql, /CREATE UNIQUE INDEX .*ae \(aei\)/);
+    assert.match(ix.idx_lookup_sri_unique && ix.idx_lookup_sri_unique.sql, /CREATE UNIQUE INDEX .*lookup \(sri\)/);
+    assert.strictEqual(ix.idx_lookup_sri, undefined, '비유일 idx_lookup_sri 가 남았다');
+});
+
+test('같은 aei 두 번째 삽입은 409-6 으로 갈리는 에러가 된다 (MySQL 과 같다)', async () => {
+    wipe();
+    await boot();
+    await direct((d) => d.run("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri) VALUES " +
+        "('/M', '/M/a1', 2, '1', 0, 'a1', '1', '1', 'Sx1'), ('/M', '/M/a2', 2, '1', 0, 'a2', '1', '1', 'Sx2')"));
+    await direct((d) => d.run('INSERT INTO ae (ri, apn, api, aei, poa, "or", rr, nl) VALUES ' + "('/M/a1', 'x', 'Nx', 'Sdup', '[]', '', 'true', '')"));
+    const raw = await insertError('INSERT INTO ae (ri, apn, api, aei, poa, "or", rr, nl) VALUES ' + "('/M/a2', 'x', 'Nx', 'Sdup', '[]', '', 'true', '')");
+    assert.ok(raw, '중복 aei 가 들어갔다');
+    const err = require(path.join(DB, 'sqlite.js')).normalizeError(raw);
+    const errors = require(path.join(DB, 'errors.js'));
+    assert.strictEqual(errors.isDuplicateKey(err), true);
+    assert.strictEqual(errors.isAeiDuplicate(err), true, 'aei 중복으로 판정되지 않는다 — 409-5 가 된다');
+});
+
+test('같은 sri 두 번째 삽입은 중복 키다', async () => {
+    wipe();
+    await boot();
+    await direct((d) => d.run("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri) VALUES ('/M', '/M/a', 3, '1', 0, 'a', '1', '1', 'same')"));
+    const raw = await insertError("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri) VALUES ('/M', '/M/b', 3, '1', 0, 'b', '1', '1', 'same')");
+    assert.ok(raw, '중복 sri 가 들어갔다');
+    const errors = require(path.join(DB, 'errors.js'));
+    assert.strictEqual(errors.isDuplicateKey(require(path.join(DB, 'sqlite.js')).normalizeError(raw)), true);
+});
+
+test('중복이 있는 옛 DB 도 기동한다 — 유일성 절만 실패하고 표·이력은 다 선다', async () => {
+    wipe();
+    await boot();
+    await direct((d) => {
+        d.run('DROP INDEX idx_lookup_sri_unique');
+        d.run('DROP INDEX idx_ae_aei_unique');
+        d.run('CREATE INDEX idx_lookup_sri ON lookup (sri)');   // 옛 비유일 인덱스
+        d.run('DELETE FROM schema_migrations');   // 이력이 없는 옛 DB — 기동이 이력 절까지 가야 채워진다
+        d.run("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri) VALUES " +
+              "('/M', '/M/a', 2, '1', 0, 'a', '1', '1', 's1'), ('/M', '/M/b', 2, '1', 0, 'b', '1', '1', 's2')");
+        d.run('INSERT INTO ae (ri, apn, api, aei, poa, "or", rr, nl) VALUES ' + "('/M/a', 'x', 'Nx', 'Sdup', '[]', '', 'true', ''), ('/M/b', 'x', 'Nx', 'Sdup', '[]', '', 'true', '')");
+    });
+    const errs = [];
+    const orig = console.error; console.error = (m) => errs.push(String(m));
+    let r;
+    try { r = await boot(); } finally { console.error = orig; }
+    assert.deepStrictEqual(r.pending, [], '이력이 빠졌다 — 유일성 절이 파일 끝에 있지 않다');
+    assert.ok(errs.some((m) => /UNIQUE constraint failed: ae\.aei/.test(m)), '실패 원인이 안 찍혔다');
+    assert.ok(errs.some((m) => /중복 행이 있어 UNIQUE 인덱스를 못 만들었다/.test(m)), '할 일 안내가 안 찍혔다');
+    const ix = await indexes();
+    assert.ok(ix.idx_lookup_sri, '유일성을 못 건 DB 에서 비유일 sri 인덱스가 지워졌다 — 조회가 풀스캔이 된다');
+});
+
+// LIKE 대소문자 — MySQL 은 lbl 등이 utf8_bin 이라 LIKE 가 대소문자를 구분한다. 어댑터가 커넥션마다
+// PRAGMA case_sensitive_like 를 건다. 문장만 보지 않고 어댑터가 연 커넥션으로 실제로 묻는다.
+test('어댑터가 연 커넥션의 LIKE 는 대소문자를 구분한다 (MySQL utf8_bin 과 같다)', async () => {
+    wipe();
+    delete require.cache[require.resolve(DB)];
+    delete require.cache[require.resolve(path.join(DB, 'sqlite.js'))];
+    const db = require(DB);
+    const adapter = require(path.join(DB, 'sqlite.js'));
+    const quiet = console.log; console.log = () => {};
+    try {
+        const row = await new Promise((resolve, reject) => {
+            db.connect((rsc) => {
+                if (rsc !== '1') { return reject(new Error('connect ' + rsc)); }
+                db.getConnection((code, conn) => {
+                    if (code !== '200') { return reject(new Error('getConnection ' + code)); }
+                    db.run(db.raw("select 'TAG1' like 'tag1' as ci, 'tag1' like 'tag1' as same"), conn, (err, rows) => {
+                        try { db.release(conn); } catch (x) { /* */ }
+                        adapter.end(() => (err ? reject(rows || err) : resolve(rows[0])));
+                    });
+                });
+            });
+        });
+        assert.strictEqual(row.same, 1);
+        assert.strictEqual(row.ci, 0, 'TAG1 이 tag1 에 걸렸다 — ?lbl= 결과가 MySQL 과 갈린다');
+    } finally { console.log = quiet; }
 });

@@ -13,9 +13,9 @@
 // 지운다. INPLACE · LOCK=NONE 이라 쓰기를 막지 않는다 — 6,200만 행 인덱스 빌드는 수십 분.
 // 빌드 중에 중복이 들어오면 ALTER 가 실패한다(생성기가 막는다).
 //
-// autoApply 없음(DDL). SQLite 는 대상이 아니다 — 옛 개발 DB 에 중복이 있으면 기동 때
-// 스키마의 CREATE UNIQUE INDEX 가 실패해 뜨지 못하므로, 개발 DB 는 비유일 인덱스 그대로
-// 두고 생성기와 test/lookup-sri-dedupe 가 유일성을 지킨다.
+// autoApply 없음(DDL). SQLite 는 이 마이그레이션의 대상이 아니다 — mobiusdb_sqlite.sql 맨 끝의
+// 유일성 절이 기동마다 같은 UNIQUE 를 건다(2026-12-08). 옛 개발 DB 에 중복이 있으면 그 절만
+// 실패하고 기동은 계속되며, 017 로 중복을 지우면 다음 기동에 선다(test/sqlite-fresh-ledger).
 // 되돌리려면: ALTER TABLE lookup ADD INDEX idx_lookup_sri (sri), DROP INDEX idx_lookup_sri_unique
 
 function hasUnique(ctx, cb) {

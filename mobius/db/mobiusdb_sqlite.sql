@@ -322,9 +322,7 @@ CREATE INDEX IF NOT EXISTS idx_lookup_pi_ty_ct ON lookup (pi, ty, ct, ri);
 --   2. 임베디드 규모라 ty <> 4 를 필터로 처리해도 문제되지 않는다
 -- 파사드가 백엔드별 조건을 낸다 — mobius/db/sqlite.js 의 notCinPredicate.
 
--- select_resource_from_url 은 (ri = ?) or (sri = ?) 로 찾는다.
--- ri 는 PRIMARY KEY 라 이미 빠르고, sri 쪽만 없었다.
-CREATE INDEX IF NOT EXISTS idx_lookup_sri ON lookup (sri);
+-- sri 인덱스는 이 파일 맨 끝에 UNIQUE 로 있다(이유는 그 자리에).
 
 -- 만료 리소스 조회.
 CREATE INDEX IF NOT EXISTS idx_lookup_et ON lookup (et);
@@ -376,3 +374,24 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '017-dedupe-lookup-sri', '20260906T000000', NULL
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '017-dedupe-lookup-sri')
     AND NOT EXISTS (SELECT 1 FROM lookup GROUP BY sri HAVING count(*) > 1);
+
+-- ============================================================================
+-- 유일성 — MySQL 과 같은 두 제약 (2026-12-08)
+--
+--   ae.aei      MySQL aei_UNIQUE. 없으면 같은 AE-ID 로 두 번 등록해도 201 이었다
+--               (MySQL 은 409-6). 위반은 "UNIQUE constraint failed: ae.aei" 로 나오고
+--               db/errors.isAeiDuplicate 가 409-6 으로 가른다.
+--   lookup.sri  MySQL idx_lookup_sri_unique (migrations/019). sri 는 밖으로 나가는 ri 다.
+--               select_resource_from_url 의 (sri = ?) 도 이 인덱스를 탄다.
+--
+-- **이 절은 파일 맨 끝에 있어야 한다.** 옛 개발 DB 에 중복이 있으면 CREATE UNIQUE INDEX 가
+-- 실패하고, db.exec 는 실패한 문장에서 멈춘다 — 끝에 두어야 표·이력이 다 만들어진 뒤에 멈춘다.
+-- 기동은 계속된다(sqlite.js 가 원인과 할 일을 한 줄 더 찍는다). 중복을 지우면 다음 기동에
+-- 만들어진다: sri 는 `node tools/migrate.js --apply sqlite --only 017-dedupe-lookup-sri`,
+-- aei 는 손으로.
+--
+-- 비유일 idx_lookup_sri 는 UNIQUE 가 선 뒤에만 지운다 — 실패한 DB 에서는 남아 조회를 받친다.
+-- ============================================================================
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ae_aei_unique ON ae (aei);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_lookup_sri_unique ON lookup (sri);
+DROP INDEX IF EXISTS idx_lookup_sri;
