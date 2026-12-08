@@ -519,10 +519,10 @@ var BODY_TABLES = {
     insert_dvc:      ['mgo',  'ri mgd objs obps dc can att cas cus ena dis', 'cas'],
     insert_rbo:      ['mgo',  'ri mgd objs obps dc rbo far'],
 
-    insert_nod:      ['nod',  'ri ni hcl mgca'],
+    insert_nod:      ['nod',  'ri ni hcl mgca cr'],
     insert_csr:      ['csr',  'ri cst poa cb csi mei tri rr nl srv', 'poa srv'],
     insert_smd:      ['smd',  'ri cr dsp dcrp soe rels or', 'rels'],
-    insert_mms:      ['mms',  'ri sid soid stid asd osd sst']
+    insert_mms:      ['mms',  'ri sid soid stid asd osd sst cr']
 };
 
 function make_body_insert(name, table, cols, json_cols) {

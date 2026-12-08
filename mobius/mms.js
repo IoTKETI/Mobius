@@ -29,6 +29,9 @@ exports.build_mms = function(request, response, resource_Obj, body_Obj, callback
     resource_Obj[rootnm].sst = body_Obj[rootnm]['sst'] == null ? 'OFFLINE' : body_Obj[rootnm]['sst'];
 
     resource_Obj[rootnm].sid = resource_Obj[rootnm].ri;
+    // 생성자. security.check 가 이 값을 요청자와 대조한다 — 비어 있으면 만든 AE 도
+    // 자기 mms 를 갱신·삭제하지 못하고 403 을 받았다(2026-12-08 실측, 두 백엔드 모두).
+    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

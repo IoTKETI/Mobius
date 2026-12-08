@@ -114,7 +114,13 @@ const LEGACY_DIVERGENCE = {
     // 즉 이것은 전환이 낸 회귀가 아니라 **원래 있던 버그**이고, 옛것과 같게
     // 두면 고칠 수가 없다. 형제들(grp, fcnt, hd_* 여덟)은 전부 cr 을 갖고
     // 있었고 lcp 만 없었다.
-    insert_lcp: { added: ['cr'] }
+    insert_lcp: { added: ['cr'] },
+
+    // mms · nod 는 cr 컬럼이 있는데(DEFAULT NULL) 옛 코드가 넣지 않았다. 접근 검사가
+    // 대상의 cr 을 요청자와 대조하므로, 만든 AE 가 자기 mms 를 갱신·삭제하면 403 이었다
+    // (2026-12-08, MySQL 과 SQLite 에 같은 시나리오를 돌려 둘 다 403 인 것을 확인).
+    insert_mms: { added: ['cr'] },
+    insert_nod: { added: ['cr'] }
 };
 
 // **이름만 바뀐 자리.** 옛 소스의 이름으로 지금 export 를 찾을 때 여기를 거친다.
