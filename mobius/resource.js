@@ -139,13 +139,14 @@ exports.remove_no_value = function (request, resource_Obj) {
                     resource_Obj[rootnm][index] = resource_Obj[rootnm][index].toString();
                 }
                 else if (typeof resource_Obj[rootnm][index] === 'string') {
-                    if (resource_Obj[rootnm][index] == '' || resource_Obj[rootnm][index] == 'undefined' || resource_Obj[rootnm][index] == '[]') {
-                        if (resource_Obj[rootnm][index] == '' && index == 'pi') {
-                            resource_Obj[rootnm][index] = null;
-                        }
-                        else {
-                            delete resource_Obj[rootnm][index];
-                        }
+                    if (resource_Obj[rootnm][index] === '' && index == 'pi') {
+                        resource_Obj[rootnm][index] = null;
+                    }
+                    // 지울지는 responder 의 판정 하나로 정한다 — 필수 속성의
+                    // '' · '[]' 는 값이라 남긴다(cin con:""). 응답 직전의
+                    // typeCheckAction 도 같은 판정을 쓴다.
+                    else if (responder.is_no_value(shape.root_key(rootnm, resource_Obj[rootnm]), index, resource_Obj[rootnm][index])) {
+                        delete resource_Obj[rootnm][index];
                     }
                 }
                 else if (typeof resource_Obj[rootnm][index] === 'number') {

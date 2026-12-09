@@ -38,6 +38,7 @@ var _this = this;
 
 
 var shape = require('./shape');
+var attr_lists = require('./attr_lists');
 
 // 리소스 타입 표는 shape.js 로 갔다. 여기서 그대로 다시 export 한다 —
 // app.js·admin/server.js·resource.js·sql_action.js 가 `responder.typeRsrc`
@@ -138,10 +139,67 @@ function parse_db_array(raw, attr) {
     return parsed;
 }
 
+// ── 응답에서 뺄 "값 없음" ─────────────────────────────────────────────
+//
+// 저장소는 값이 없는 속성을 '' · '[]' · 'undefined' · '""' 로 적어 두고,
+// makeObject 가 목록 컬럼의 '' · '[]' 를 [] 로 푼다. 응답에서는 그 표시만 지운다.
+//
+// 예전 판정은 느슨한 `==` 였다. `0 == ''` · `false == ''` · `[] == ''` ·
+// `[""] == ''` 가 모두 참이라 실제 값까지 지웠다 — MySQL 의 묶음 응답(rcn=4)에서
+// 빈 컨테이너의 cni:0 · cbs:0 · st:0 이 빠지고(단건 조회에는 나왔다),
+// lbl:[""] 같은 원소 있는 목록이 사라졌다.
+//
+// 필수 속성(create_m_attr_list — 생성 검사가 쓰는 표 그대로)의 '' 와 빈 목록은
+// **값이다.** 필수 속성은 "없음" 일 수 없으므로 저장된 '' · [] 이 곧 보낸 값이다
+// (cin con:"" · grp mid:[]). 선택 속성의 '' 와 빈 목록은 "없음" 으로 본다 —
+// 저장소가 둘을 가르지 못한다.
+//
+// 0 · false · 원소가 있는 목록 · 객체는 언제나 낸다.
+var NO_VALUE_MARKS = ['', 'undefined', '[]', '""'];
+
+// 응답 루트 키('m2m:cin' · 'hd:bat' · 'm2m:fwr') → 속성 표의 키('cin' · 'hd_bat' · 'fwr')
+function attr_list_key(root_key) {
+    if (typeof root_key !== 'string') {
+        return null;
+    }
+    if (root_key.indexOf('hd:') === 0) {
+        return 'hd_' + root_key.slice(3);
+    }
+    if (root_key.indexOf('m2m:') === 0) {
+        return root_key.slice(4);
+    }
+    return root_key;
+}
+
+function is_mandatory(root_key, attr) {
+    var key = attr_list_key(root_key);
+    var table = attr_lists.create_m_attr_list;
+    if (key === null || !Object.prototype.hasOwnProperty.call(table, key)) {
+        return false;
+    }
+    return table[key].indexOf(attr) !== -1;
+}
+
+function is_no_value(root_key, attr, v) {
+    if (v === null || v === undefined) {
+        return true;
+    }
+    if (typeof v === 'string') {
+        return NO_VALUE_MARKS.indexOf(v) !== -1 && !is_mandatory(root_key, attr);
+    }
+    if (Array.isArray(v)) {
+        return v.length === 0 && !is_mandatory(root_key, attr);
+    }
+    return false;
+}
+
+exports.is_no_value = is_no_value;
+
 function typeCheckAction(index1, body_Obj) {
     for (var index2 in body_Obj) {
         if(body_Obj.hasOwnProperty(index2)) {
-            if (body_Obj[index2] == null || body_Obj[index2] == '' || body_Obj[index2] == 'undefined' || body_Obj[index2] == '[]' || body_Obj[index2] == '\"\"') {
+            var raw = body_Obj[index2];
+            if (is_no_value(index1, index2, raw)) {
                 //delete body_Obj[index2];
                 if(index2 == 'pi') {
                 }
@@ -363,6 +421,15 @@ function typeCheckAction(index1, body_Obj) {
                 else if (typeof body_Obj[index2] === 'string') {
                     console.error('[typeCheckAction] ' + index2 + ' 를 읽을 수 없어 원본 그대로 내보낸다');
                 }
+            }
+
+            // 필수 속성이라 남긴 '' 같은 표시가 위에서 숫자·불리언으로 바뀌었으면
+            // 그것은 값이 아니다 — parseInt('') 는 NaN(JSON 에서 null), '' 는 false 가
+            // 된다. 숫자·불리언 속성에는 '' 라는 값이 없으므로 뺀다.
+            if (typeof raw === 'string' && NO_VALUE_MARKS.indexOf(raw) !== -1 &&
+                body_Obj.hasOwnProperty(index2) &&
+                (typeof body_Obj[index2] === 'number' || typeof body_Obj[index2] === 'boolean')) {
+                delete body_Obj[index2];
             }
         }
     }

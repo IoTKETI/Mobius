@@ -178,7 +178,8 @@ test('resource.js 는 응답을 직접 보내지 않는다', function () {
     const src = code('mobius/resource.js');
 
     // 데이터 조회용 — 표를 읽을 뿐 응답을 만들지 않는다.
-    const DATA_ONLY = ['typeRsrc', 'mgoType', 'typeCheckforJson'];
+    // is_no_value 는 값 하나를 판정만 한다(응답에서 뺄 "값 없음"인가) — remove_no_value 가 쓴다.
+    const DATA_ONLY = ['typeRsrc', 'mgoType', 'typeCheckforJson', 'is_no_value'];
 
     const bad = [];
     src.split(/\r?\n/).forEach(function (l, i) {
