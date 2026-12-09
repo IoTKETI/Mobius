@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');
 
 //var _this = this;
 
@@ -26,7 +27,7 @@ exports.build_lcp = function(request, response, resource_Obj, body_Obj, callback
 
     // body
     resource_Obj[rootnm].los = body_Obj[rootnm].los;
-    resource_Obj[rootnm].lou = (body_Obj[rootnm].lou) ? body_Obj[rootnm].lou : '0';
+    resource_Obj[rootnm].lou = (body_Obj[rootnm].lou) ? body_Obj[rootnm].lou : attr_defaults.of('lcp', 'lou');
     resource_Obj[rootnm].lot = (body_Obj[rootnm].lot) ? body_Obj[rootnm].lot : '';
     resource_Obj[rootnm].lor = (body_Obj[rootnm].lor) ? body_Obj[rootnm].lor : '';
     resource_Obj[rootnm].loi = (body_Obj[rootnm].loi) ? body_Obj[rootnm].loi : '';

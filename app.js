@@ -1224,11 +1224,16 @@ function parse_body_format(request, response, callback) {
                         if (body_Obj[prop].hasOwnProperty(attr)) {
                             if (attr == 'aa' || attr == 'at' || attr == 'poa' || attr == 'acpi' || attr == 'srt' ||
                                 attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv') {
-                                if (!Array.isArray(body_Obj[prop][attr])) {
+                                // 갱신의 null 은 "그 속성을 지워라" 다(oneM2M). 지울 수 있는지·무엇으로
+                                // 돌아가는지는 resource.js 의 null_on_update 가 정한다. 생성의 null 은
+                                // 그대로 400-8 이다.
+                                if (body_Obj[prop][attr] === null && request.method === 'PUT') {
+                                }
+                                else if (!Array.isArray(body_Obj[prop][attr])) {
                                     callback('400-8');
                                     return;
                                 }
-                                if (has_null_entry(body_Obj[prop][attr])) {
+                                else if (has_null_entry(body_Obj[prop][attr])) {
                                     callback('400-71');
                                     return;
                                 }

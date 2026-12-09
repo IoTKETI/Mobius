@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');
 
 
 exports.build_mgo = function(request, response, resource_Obj, body_Obj, callback) {
@@ -27,14 +28,14 @@ exports.build_mgo = function(request, response, resource_Obj, body_Obj, callback
     resource_Obj[rootnm].mgd = body_Obj[rootnm].mgd;
     resource_Obj[rootnm].objs = (body_Obj[rootnm].objs) ? body_Obj[rootnm].objs : '';
     resource_Obj[rootnm].obps = (body_Obj[rootnm].obps) ? body_Obj[rootnm].obps : '';
-    resource_Obj[rootnm].dc = (body_Obj[rootnm].dc) ? body_Obj[rootnm].dc : '';
+    resource_Obj[rootnm].dc = (body_Obj[rootnm].dc) ? body_Obj[rootnm].dc : attr_defaults.of(rootnm, 'dc');
 
     if(rootnm == 'fwr' && body_Obj[rootnm].mgd == '1001') {
         resource_Obj[rootnm].vr = body_Obj[rootnm].vr;
         resource_Obj[rootnm].fwnnam = body_Obj[rootnm].fwnnam;
         resource_Obj[rootnm].url = body_Obj[rootnm].url;
         resource_Obj[rootnm].ud = body_Obj[rootnm].ud;
-        resource_Obj[rootnm].uds = '';
+        resource_Obj[rootnm].uds = attr_defaults.of('fwr', 'uds');
     }
     else if(rootnm == 'bat' && body_Obj[rootnm].mgd == '1006') {
         resource_Obj[rootnm].btl = body_Obj[rootnm].btl;
@@ -54,12 +55,12 @@ exports.build_mgo = function(request, response, resource_Obj, body_Obj, callback
         resource_Obj[rootnm].att = body_Obj[rootnm].att;
         resource_Obj[rootnm].cas = body_Obj[rootnm].cas;
         resource_Obj[rootnm].cus = body_Obj[rootnm].cus;
-        resource_Obj[rootnm].ena = (body_Obj[rootnm].ena) ? body_Obj[rootnm].ena : 'true';
-        resource_Obj[rootnm].dis = (body_Obj[rootnm].dis) ? body_Obj[rootnm].dis : 'true';
+        resource_Obj[rootnm].ena = (body_Obj[rootnm].ena) ? body_Obj[rootnm].ena : attr_defaults.of('dvc', 'ena');
+        resource_Obj[rootnm].dis = (body_Obj[rootnm].dis) ? body_Obj[rootnm].dis : attr_defaults.of('dvc', 'dis');
     }
     else if(rootnm == 'rbo' && body_Obj[rootnm].mgd == '1009') {
-        resource_Obj[rootnm].rbo = (body_Obj[rootnm].rbo) ? body_Obj[rootnm].rbo : 'true';
-        resource_Obj[rootnm].far = (body_Obj[rootnm].far) ? body_Obj[rootnm].far : 'true';
+        resource_Obj[rootnm].rbo = (body_Obj[rootnm].rbo) ? body_Obj[rootnm].rbo : attr_defaults.of('rbo', 'rbo');
+        resource_Obj[rootnm].far = (body_Obj[rootnm].far) ? body_Obj[rootnm].far : attr_defaults.of('rbo', 'far');
     }
     else {
         callback('400-35');

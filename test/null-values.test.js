@@ -108,11 +108,11 @@ const parse_body_format = (function () {
     finally { fs.unlinkSync(tmp); }
 })();
 
-function parse(body) {
+function parse(body, method) {
     let code = '콜백 없음';
     let calls = 0;
     try {
-        parse_body_format({ bodyObj: body }, {}, function (c) { code = c; calls++; });
+        parse_body_format({ bodyObj: body, method: method || 'POST' }, {}, function (c) { code = c; calls++; });
     }
     catch (e) {
         return '던짐: ' + e.message;
@@ -147,12 +147,20 @@ const PARSE = [
     // 정상 값은 그대로 통과한다
     ['lbl=[""] 는 원소가 있다',   { cnt: { lbl: [''] } },                         '200'],
     ['nu 정상',                   { sub: { nu: ['http://h/x'], enc: { net: [1] } } }, '200'],
-    ['pv 정상',                   { acp: { pv: ok_acr({ acco: [{ actw: ['* * * * * *'] }] }) } }, '200']
+    ['pv 정상',                   { acp: { pv: ok_acr({ acco: [{ actw: ['* * * * * *'] }] }) } }, '200'],
+    // 목록 속성 자체가 null — 생성은 400-8, 갱신(PUT)은 '그 속성을 지워라' 라 통과시키고
+    // resource.js 의 null_on_update 가 정한다(test/update-null.test.js)
+    ['생성 poa=null',             { ae: { poa: null } },                          '400-8'],
+    ['갱신 poa=null',             { ae: { poa: null } },                          '200', 'PUT'],
+    ['갱신 acpi=null',            { cnt: { acpi: null } },                        '200', 'PUT'],
+    ['갱신 mid=null',             { grp: { mid: null } },                         '200', 'PUT'],
+    ['갱신 nu=[null] 은 그대로',  { sub: { nu: [null] } },                        '400-71', 'PUT'],
+    ['갱신 poa 가 문자열',        { ae: { poa: 'x' } },                           '400-8', 'PUT']
 ];
 
-PARSE.forEach(function ([label, body, want]) {
+PARSE.forEach(function ([label, body, want, method]) {
     test('parse_body_format: ' + label + ' → ' + want, function () {
-        assert.strictEqual(parse(body), want);
+        assert.strictEqual(parse(body, method), want);
     });
 });
 

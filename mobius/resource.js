@@ -65,6 +65,7 @@ var HD_UPDATE = {
     fauDn: 'update_hd_fauDn', colSn: 'update_hd_colSn', color: 'update_hd_color', brigs: 'update_hd_brigs'
 };
 var defaults = require('./defaults');
+var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
 
 var _this = this;
@@ -747,11 +748,11 @@ function build_resource(request, response, callback) {
         return;
     }
 
-    resource_Obj[rootnm].acpi = (body_Obj[rootnm].acpi) ? body_Obj[rootnm].acpi : [];
+    resource_Obj[rootnm].acpi = (body_Obj[rootnm].acpi) ? body_Obj[rootnm].acpi : attr_defaults.of(rootnm, 'acpi');
     resource_Obj[rootnm].et = (body_Obj[rootnm].et) ? body_Obj[rootnm].et : resource_Obj[rootnm].et;
-    resource_Obj[rootnm].lbl = (body_Obj[rootnm].lbl) ? body_Obj[rootnm].lbl : [];
-    resource_Obj[rootnm].at = (body_Obj[rootnm].at) ? body_Obj[rootnm].at : [];
-    resource_Obj[rootnm].aa = (body_Obj[rootnm].aa) ? body_Obj[rootnm].aa : [];
+    resource_Obj[rootnm].lbl = (body_Obj[rootnm].lbl) ? body_Obj[rootnm].lbl : attr_defaults.of(rootnm, 'lbl');
+    resource_Obj[rootnm].at = (body_Obj[rootnm].at) ? body_Obj[rootnm].at : attr_defaults.of(rootnm, 'at');
+    resource_Obj[rootnm].aa = (body_Obj[rootnm].aa) ? body_Obj[rootnm].aa : attr_defaults.of(rootnm, 'aa');
 
     if (body_Obj[rootnm].et == '') {
         if (body_Obj[rootnm].et < resource_Obj[rootnm].ct) {
@@ -1807,6 +1808,33 @@ function check_acp_update_acpi(request, response, acpi, cr, newAcpi, callback) {
     callback('1');
 }
 
+// 갱신에서 속성을 null 로 보내면 "그 속성을 지워라" 다(oneM2M). 지운 리소스는 처음부터 그
+// 속성 없이 만든 리소스와 같아야 하므로, 생성 때 채우는 값으로 돌아간다.
+//
+//   생성 필수 속성(create_m_attr_list)    400-72 — 지울 수 없다
+//   cnt 의 mni·mbs                        보존 정책 값(cnt.retention_default)
+//   생성 기본값이 있는 속성(attr_defaults)  그 값
+//   그 밖                                 null 그대로 — 생성 때도 아무것도 안 채운다
+//
+// 2026-12-08 실측 — null 을 그대로 저장하려 했더니 NOT NULL 컬럼(et · apn · or · mni · mbs ·
+// mia · li · gn · lou)은 DB 에서 500, 필수 속성(smd dcrp·dsp · nod ni · csr rr · mms asd)은
+// 200 으로 비었고, sub 의 enc 는 200 뒤에 그 구독의 알림이 조용히 끊겼다.
+function null_on_update(rootnm, attr, ri) {
+    var mandatory = create_m_attr_list[rootnm];
+    if (mandatory && mandatory.indexOf(attr) !== -1) {
+        return { code: '400-72' };
+    }
+    if (rootnm === 'cnt' && (attr === 'mni' || attr === 'mbs')) {
+        return { value: cnt.retention_default(ri, attr) };
+    }
+    if (attr_defaults.has(rootnm, attr)) {
+        return { value: attr_defaults.of(rootnm, attr) };
+    }
+    return { value: null };
+}
+
+exports.null_on_update = null_on_update;
+
 function update_resource(request, response, callback) {
     var rootnm = request.headers.rootnm;
     var body_Obj = request.bodyObj;
@@ -1838,6 +1866,16 @@ function update_resource(request, response, callback) {
                 }
                 else {
                     if (update_opt_attr_list[rootnm].includes(attr)) {
+                        if (body_Obj[rootnm][attr] === null) {
+                            var gone = null_on_update(rootnm, attr, resource_Obj[rootnm].ri);
+                            if (gone.code) {
+                                callback(gone.code);
+                                return;
+                            }
+                            // update_body 가 본문 값을 그대로 옮기므로 여기만 바꾸면 된다
+                            body_Obj[rootnm][attr] = gone.value;
+                        }
+
                         if(attr === 'nu') {
                             if(body_Obj[rootnm][attr].length === 0) {
                                 callback('400-24');

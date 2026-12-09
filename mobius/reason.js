@@ -241,6 +241,10 @@ var REASON = {
     // 저장하면 알림·주소 해석이 나중에 같은 값을 읽는다 — 그래서 입구(app.js 의
     // parse_body_format)에서 끊는다.
     '400-71': { code: RSC.BAD_REQUEST, msg: "list attribute must not contain null entries" },
+    // 갱신에서 null 은 "그 속성을 지워라" 다(oneM2M). 생성 필수 속성(create_m_attr_list)은
+    // 지울 수 없다 — resource.js 의 null_on_update. 그대로 받으면 smd dcrp·dsp · nod ni ·
+    // csr rr · mms asd 가 200 으로 비었다(2026-12-08 실측).
+    '400-72': { code: RSC.BAD_REQUEST, msg: "mandatory attribute can not be deleted" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면

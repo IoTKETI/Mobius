@@ -20,6 +20,9 @@
 // 예전에는 열 개를 require 했다(url · xml2js · xmlbuilder · util · body ·
 // responder · http · https · fs · outbound). 전부 브로커로 나가는 HTTP
 // 요청과 그 응답 처리에 쓰던 것이라 함께 죽었다.
+//
+// attr_defaults 는 데이터 표다 — 갱신에서 null 로 지운 속성이 돌아갈 생성 기본값.
+var attr_defaults = require('./attr_defaults');
 
 exports.build_smd = function(request, response, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
@@ -28,11 +31,11 @@ exports.build_smd = function(request, response, resource_Obj, body_Obj, callback
     resource_Obj[rootnm].dsp = body_Obj[rootnm].dsp;
     resource_Obj[rootnm].dcrp = body_Obj[rootnm].dcrp;
 
-    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : '';
+    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : attr_defaults.of('smd', 'or');
     // cr 은 서버가 정한다 — 이유는 mobius/cnt.js 의 같은 자리 주석 참조.
     resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
-    resource_Obj[rootnm].soe = (body_Obj[rootnm].soe) ? body_Obj[rootnm].soe : '';
-    resource_Obj[rootnm].rels = (body_Obj[rootnm].rels) ? body_Obj[rootnm].rels : [];
+    resource_Obj[rootnm].soe = (body_Obj[rootnm].soe) ? body_Obj[rootnm].soe : attr_defaults.of('smd', 'soe');
+    resource_Obj[rootnm].rels = (body_Obj[rootnm].rels) ? body_Obj[rootnm].rels : attr_defaults.of('smd', 'rels');
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

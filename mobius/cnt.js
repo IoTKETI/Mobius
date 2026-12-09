@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');
 
 // 컨테이너 경로(ri)별 기본 보관 정책. 선택 기능이며 기본은 비활성이다.
 // conf.json 의 "retentionPolicies" 배열로 정의한다. 정의하지 않으면 어떤 규칙도
@@ -112,20 +113,28 @@ function retention_policy(ri) {
 
 exports.retention_policy = retention_policy;
 
+// mni·mbs 를 안 보냈을 때의 값 — 보존 정책이 먼저, 없으면 attr_defaults 의 표.
+// 생성(build_cnt)과 갱신의 null(속성 지우기, resource.js 의 null_on_update)이 같이 쓴다.
+function retention_default(ri, attr) {
+    var policy = retention_policy(ri || '') || {};
+    return policy[attr] || attr_defaults.of('cnt', attr);
+}
+
+exports.retention_default = retention_default;
+
 exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body
     resource_Obj[rootnm].disr = (body_Obj[rootnm].disr) ? body_Obj[rootnm].disr : '';
-    var policy = retention_policy(resource_Obj[rootnm].ri || '') || {};
 
-    resource_Obj[rootnm].mni = (body_Obj[rootnm].mni) ? body_Obj[rootnm].mni : (policy.mni || '3153600000');
+    resource_Obj[rootnm].mni = (body_Obj[rootnm].mni) ? body_Obj[rootnm].mni : retention_default(resource_Obj[rootnm].ri, 'mni');
     if(parseInt(resource_Obj[rootnm].mni) >= 3153600000) {
         resource_Obj[rootnm].mni = '3153600000';
     }
 
-    resource_Obj[rootnm].mbs = (body_Obj[rootnm].mbs) ? body_Obj[rootnm].mbs : (policy.mbs || '3153600000');
-    resource_Obj[rootnm].mia = (body_Obj[rootnm].mia) ? body_Obj[rootnm].mia : '31536000';
+    resource_Obj[rootnm].mbs = (body_Obj[rootnm].mbs) ? body_Obj[rootnm].mbs : retention_default(resource_Obj[rootnm].ri, 'mbs');
+    resource_Obj[rootnm].mia = (body_Obj[rootnm].mia) ? body_Obj[rootnm].mia : attr_defaults.of('cnt', 'mia');
 
     if(parseInt(resource_Obj[rootnm].mni) < 0) { // clsase 7.4.6.2.1 TS-0004
         callback('400-29');
@@ -142,8 +151,8 @@ exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback
         return;
     }
 
-    resource_Obj[rootnm].li = (body_Obj[rootnm].li) ? body_Obj[rootnm].li : '';
-    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : '';
+    resource_Obj[rootnm].li = (body_Obj[rootnm].li) ? body_Obj[rootnm].li : attr_defaults.of('cnt', 'li');
+    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : attr_defaults.of('cnt', 'or');
     // cr 은 서버가 정한다. 본문 값을 받으면 남의 이름으로 리소스를 만들 수 있고
     // (실측: 201 로 통과하고 cr 이 피해자 ID 로 저장됐다), security.js 의
     // creator_bypasses 가 cr 로 접근을 허용하므로 그것이 곧 권한 위조가 된다.

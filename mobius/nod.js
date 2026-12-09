@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');
 
 
 exports.build_nod = function(request, response, resource_Obj, body_Obj, callback) {
@@ -27,7 +28,7 @@ exports.build_nod = function(request, response, resource_Obj, body_Obj, callback
     // - specific attributes
     resource_Obj[rootnm].ni = body_Obj[rootnm].ni;
     resource_Obj[rootnm].hcl = (body_Obj[rootnm].hcl) ? body_Obj[rootnm].hcl : '';
-    resource_Obj[rootnm].mgca = (body_Obj[rootnm].mgca) ? body_Obj[rootnm].mgca : '';
+    resource_Obj[rootnm].mgca = (body_Obj[rootnm].mgca) ? body_Obj[rootnm].mgca : attr_defaults.of('nod', 'mgca');
     // 생성자. security.check 가 이 값을 요청자와 대조한다 — mms 와 같은 이유로 넣었다.
     resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
 
