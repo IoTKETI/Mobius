@@ -165,6 +165,12 @@ exports.ensureConnectionCeiling = function (floor, handle, callback) {
     callback(null, { applied: false, reason: 'SQLite 에는 동시 접속 상한이 없다' });
 };
 
+// 마이그레이션이 바꾼 세션 설정을 되돌린다 — mysql 어댑터의 같은 함수 참조. SQLite 마이그레이션은
+// 세션 설정(PRAGMA)을 바꾸지 않는다. 표면을 같게 두려고 함수는 갖는다.
+exports.resetSession = function (handle, callback) {
+    callback(null, { reset: [] });
+};
+
 // 설정값을 읽는다. 전역이 없으면(테스트 등) 기본값을 쓴다.
 //
 // 값은 PRAGMA 문에 **그대로 들어가므로** 반드시 허용 목록으로 거른다.

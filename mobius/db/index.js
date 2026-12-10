@@ -402,6 +402,19 @@ exports.ensureConnectionCeiling = function (floor, conn, callback) {
     adapter.ensureConnectionCeiling(floor, conn, callback);
 };
 
+// 마이그레이션 하나가 바꾼 세션 설정(잠금 대기 한도 등)을 서버 기본값으로 되돌린다.
+// tools/migrate.js 의 apply 가 마이그레이션마다 부른다 — 러너가 커넥션 하나로 여럿을 돌아서
+// 앞 것의 SET SESSION 이 뒤 것에 남았다. 무엇을 되돌릴지는 어댑터가 정한다(SQLite 는 no-op).
+exports.resetSession = function (conn, callback) {
+    try {
+        assertReady();
+    } catch (e) {
+        return callback(true, adapter ? adapter.normalizeError(e)
+                                      : { code: 'UNKNOWN', message: e.message });
+    }
+    adapter.resetSession(conn, callback);
+};
+
 // 문장 하나에 시간 상한을 거는 힌트를 돌려준다. 능력이 없는 백엔드에서는 null.
 // 쓰는 쪽은 knex 의 .hintComment() 에 넣고, null 이면 그냥 붙이지 않는다.
 //

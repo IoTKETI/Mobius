@@ -284,6 +284,22 @@ exports.ensureConnectionCeiling = function (floor, handle, callback) {
         });
 };
 
+// 마이그레이션이 바꾼 세션 설정을 서버 기본값으로 되돌린다(tools/migrate.js 의 apply 가 하나 끝날 때마다).
+//
+// 러너는 커넥션 하나로 여럿을 돈다. 020 이 INSTANT ALTER 가 잠금을 오래 기다리지 않게 건
+// lock_wait_timeout = 10 이 같은 --apply 의 다음 마이그레이션에 그대로 남았다(2026-12-10 실측). 몇 시간짜리
+// 재작성이 그 뒤에 오면 끝의 배타 잠금을 10초만 기다리고 통째로 되돌려진다. 기동 경로(db_bootstrap)는
+// 그 커넥션을 요청 풀에 돌려준다.
+//
+// 마이그레이션이 바꾸는 세션 변수는 이것 하나다(002 · 003 · 008 · 020). 새 마이그레이션이 다른 세션
+// 변수를 바꾸면 여기에 더한다 — test/mysql/migrate-session.test.js 가 실제 MySQL 로 본다.
+exports.resetSession = function (handle, callback) {
+    exports.execute(handle, 'SET SESSION lock_wait_timeout = DEFAULT', [], function (err) {
+        if (err) { return callback(true, exports.normalizeError(err)); }
+        callback(null, { reset: ['lock_wait_timeout'] });
+    });
+};
+
 exports.connect = function (callback) {
     var limit = (typeof global.use_db_connection_limit === 'number')
         ? global.use_db_connection_limit : 100;

@@ -174,6 +174,85 @@ test('실패한 마이그레이션은 이력에 남지 않는다', function (t, 
     });
 });
 
+// --- 세션 되돌리기 -------------------------------------------------------------
+//
+// 러너는 커넥션 하나로 남은 마이그레이션을 차례로 돈다. 020 이 건 SET SESSION lock_wait_timeout = 10
+// 이 같은 --apply 의 021 에 그대로 남았다(2026-12-10 로컬 MySQL 실측 — 뒤 마이그레이션이 10 을 봤다).
+// 몇 시간짜리 재작성이 그 뒤에 오면 끝의 잠금을 10초만 기다리고 통째로 되돌려진다. 기동 경로
+// (db_bootstrap)도 이 러너를 쓰고 그 커넥션을 요청 풀에 돌려준다. 그래서 마이그레이션 하나가 끝날
+// 때마다(성공은 이력 기록 뒤, 실패는 곧바로) 파사드의 resetSession 으로 되돌린다 — 문장은 어댑터 몫.
+// 실제 MySQL 에서 값이 되돌아가는지는 test/mysql/migrate-session.test.js 가 본다.
+
+const RESET = /^SET SESSION lock_wait_timeout = DEFAULT$/;
+
+test('MySQL — 마이그레이션마다 이력 기록 뒤에 세션을 되돌린다', function (t, done) {
+    const { ctx, seen } = tapCtx(false);
+    const m1 = { id: '013-a', description: 'a', up: function (c, cb) { cb(null, {}); } };
+    const m2 = { id: '014-b', description: 'b', up: function (c, cb) { cb(null, {}); } };
+    migrate.apply(ctx, [m1, m2], function (err, applied) {
+        try {
+            assert.ok(!err, JSON.stringify(err));
+            assert.deepStrictEqual(applied, ['013-a', '014-b']);
+            const kinds = seen.map(function (s) {
+                // 바인딩 순서는 knex 가 컬럼 이름순으로 정한다 — id 를 값으로 찾는다
+                const id = (s.bindings || []).filter(function (b) { return /^\d{3}-/.test(b); })[0];
+                return RESET.test(s.sql) ? 'reset' : (/^insert into `schema_migrations`/i.test(s.sql) ? 'record:' + id : s.sql);
+            });
+            assert.deepStrictEqual(kinds, ['record:013-a', 'reset', 'record:014-b', 'reset']);
+            done();
+        } catch (e) { done(e); }
+    });
+});
+
+test('MySQL — 실패한 마이그레이션 뒤에도 되돌린다', function (t, done) {
+    const { ctx, seen } = tapCtx(false);
+    const bad = { id: '015-bad', description: 'bad', up: function (c, cb) { cb(true, { code: 'BOOM' }); } };
+    migrate.apply(ctx, [bad], function (err, applied) {
+        try {
+            assert.ok(err, '실패를 알려야 한다');
+            assert.deepStrictEqual(applied, []);
+            assert.strictEqual(seen.filter(function (s) { return RESET.test(s.sql); }).length, 1, '실패 뒤에 안 되돌렸다');
+            done();
+        } catch (e) { done(e); }
+    });
+});
+
+test('MySQL — 되돌리기가 실패하면 거기서 멈춘다(앞의 이력은 남고 뒤엣것은 안 돈다)', function (t, done) {
+    const { ctx, seen } = tapCtx(false);
+    const adapter = require(path.join(DB, 'mysql.js'));
+    const tapped = adapter.execute;
+    adapter.execute = function (conn, sql, bindings, cb, opts) {
+        if (RESET.test(sql)) { seen.push({ sql: sql }); return cb({ code: 'ER_X', message: 'reset 실패' }); }
+        return tapped(conn, sql, bindings, cb, opts);
+    };
+    let secondRan = false;
+    const m1 = { id: '016-a', description: 'a', up: function (c, cb) { cb(null, {}); } };
+    const m2 = { id: '017-b', description: 'b', up: function (c, cb) { secondRan = true; cb(null, {}); } };
+    const quiet = console.error; console.error = function () {};
+    migrate.apply(ctx, [m1, m2], function (err, applied) {
+        console.error = quiet;
+        try {
+            assert.ok(err, '되돌리기 실패를 알려야 한다 — 뒤엣것이 바뀐 세션으로 돈다');
+            assert.deepStrictEqual(applied, ['016-a'], '앞의 것은 적용·기록됐다');
+            assert.strictEqual(secondRan, false);
+            done();
+        } catch (e) { done(e); }
+    });
+});
+
+test('SQLite — 되돌릴 세션 설정이 없어 문장을 내지 않는다', function (t, done) {
+    const { ctx, seen } = tapCtx(true);
+    const m = { id: '018-a', description: 'a', up: function (c, cb) { cb(null, {}); } };
+    migrate.apply(ctx, [m], function (err, applied) {
+        try {
+            assert.ok(!err, JSON.stringify(err));
+            assert.deepStrictEqual(applied, ['018-a']);
+            assert.deepStrictEqual(seen.filter(function (s) { return /^SET /i.test(s.sql); }), []);
+            done();
+        } catch (e) { done(e); }
+    });
+});
+
 // --- 자동 실행 금지 -----------------------------------------------------------
 
 test('app.js / mobius.js 가 마이그레이션을 자동 실행하지 않는다', function () {

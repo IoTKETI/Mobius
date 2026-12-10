@@ -81,8 +81,23 @@ exports.record = function (ctx, id, durationMs, cb) {
     }), ctx.conn, cb);
 };
 
+// 마이그레이션 하나가 바꾼 세션 설정을 서버 기본값으로 되돌린다. 커넥션 하나로 여럿을 돌아서
+// 020 의 SET SESSION lock_wait_timeout = 10 이 같은 --apply 의 다음 마이그레이션에 남았다
+// (2026-12-10 실측). 기동 경로(db_bootstrap)는 이 커넥션을 요청 풀에 돌려준다. 문장은 어댑터 몫이다.
+function reset_session(ctx, then) {
+    ctx.db.resetSession(ctx.conn, function (serr, sres) {
+        if (serr) {
+            console.error('    세션 설정을 되돌리지 못했다: ' +
+                          ((sres && (sres.driverCode || sres.code || sres.message)) || sres));
+        }
+        then(serr, sres);
+    });
+}
+
 // 남은 것을 순서대로 적용한다. 하나라도 실패하면 거기서 멈춘다 —
 // 이어지는 마이그레이션이 앞의 것을 전제할 수 있기 때문이다.
+// 하나가 끝날 때마다 세션 설정을 되돌린다(성공은 이력 기록 뒤, 실패는 곧바로). 되돌리기가
+// 실패하면 거기서 멈춘다 — 뒤엣것이 바뀐 세션으로 돌게 된다. 그때까지 적용한 것은 이력에 남는다.
 exports.apply = function (ctx, list, cb) {
     var done = [];
     (function next(i) {
@@ -95,18 +110,24 @@ exports.apply = function (ctx, list, cb) {
             if (err) {
                 console.log('실패');
                 console.error('    ' + ((res && (res.driverCode || res.code || res.message)) || res));
-                return cb(err, done);
+                return reset_session(ctx, function () { cb(err, done); });
             }
             var ms = Date.now() - t0;
             exports.record(ctx, m.id, ms, function (rerr, rres) {
                 if (rerr) {
                     console.log('적용은 됐으나 이력 기록 실패');
                     console.error('    ' + ((rres && (rres.driverCode || rres.code)) || rres));
-                    return cb(rerr, done);
+                    return reset_session(ctx, function () { cb(rerr, done); });
                 }
                 console.log((ms / 1000).toFixed(1) + '초');
                 done.push(m.id);
-                next(i + 1);
+                reset_session(ctx, function (serr, sres) {
+                    if (serr) {
+                        console.error('    남은 마이그레이션은 돌리지 않았다 — 다시 --apply 하면 이어서 한다');
+                        return cb(serr, done);
+                    }
+                    next(i + 1);
+                });
             });
         });
     })(0);

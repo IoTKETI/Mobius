@@ -52,6 +52,11 @@ const REQUIRED_FUNCTIONS = [
     // sqlite 는 no-op 이고 그 사실을 결과에 적어 돌려준다.
     'ensureConnectionCeiling',
 
+    // 마이그레이션 하나가 바꾼 세션 설정을 되돌린다(tools/migrate.js 의 apply). 러너가 커넥션
+    // 하나로 여럿을 돌아서 020 의 lock_wait_timeout 이 다음 것에 남았다. 세션 설정이 없는
+    // 백엔드도 함수는 갖는다 — sqlite 는 no-op.
+    'resetSession',
+
     // 힌트 조각들을 SELECT 뒤에 넣을 한 덩어리로 감싼다. 감싸는 표기(`/*+ */`)
     // 자체가 방언이라 어댑터가 갖는다. 힌트가 없는 백엔드는 빈 문자열을 준다.
     'optimizerHintBlock',
