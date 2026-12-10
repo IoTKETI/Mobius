@@ -519,7 +519,8 @@ var BODY_TABLES = {
     // mgo 족.
     insert_fwr:      ['mgo',  'ri mgd objs obps dc vr fwnnam url ud uds', 'uds'],
     insert_bat:      ['mgo',  'ri mgd objs obps dc btl bts'],
-    insert_dvi:      ['mgo',  'ri mgd objs obps dc dbl man mod dty fwv swv hwv'],
+    // dlb(deviceLabel) — 컬럼이 오타 dbl 이었다(migrations/022).
+    insert_dvi:      ['mgo',  'ri mgd objs obps dc dlb man mod dty fwv swv hwv'],
     insert_dvc:      ['mgo',  'ri mgd objs obps dc can att cas cus ena dis', 'cas'],
     insert_rbo:      ['mgo',  'ri mgd objs obps dc rbo far'],
 
@@ -2895,7 +2896,7 @@ exports.update_hd_color = function (connection, obj, callback) {
 var BODY_UPDATES = {
     update_fwr: ['mgo', 'dc vr fwnnam url ud uds', 'uds'],
     update_bat: ['mgo', 'dc btl bts'],
-    update_dvi: ['mgo', 'dc dbl man mod dty fwv swv hwv'],
+    update_dvi: ['mgo', 'dc dlb man mod dty fwv swv hwv'],
     update_dvc: ['mgo', 'dc can att cas cus ena dis', 'cas'],
     update_rbo: ['mgo', 'dc rbo far'],
     update_nod: ['nod', 'ni mgca'],

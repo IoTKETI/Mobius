@@ -37,11 +37,8 @@ function table_of(t) {
 }
 
 // 알고 남긴 것. 늘리지 않는다 — 늘려야 하면 그 속성을 저장하거나 목록에서 뺀다.
-const KNOWN = {
-    // dvi 의 dlb 는 컬럼 이름이 dbl 이다. mgmtObj 는 type_resolver 가 400-3 으로 막아 HTTP 로
-    // 만들 수 없다 — 여는 날 같이 고친다(2026-12-10 보고 "다").
-    dvi: ['dlb']
-};
+// 마지막 하나였던 dvi 의 dlb(컬럼 이름이 오타 dbl 이었다)는 022 로 맞췄다(2026-12-10).
+const KNOWN = {};
 function known(t, a) { return (KNOWN[t] || []).indexOf(a) >= 0; }
 
 function mysql_columns(table) {
@@ -226,6 +223,18 @@ test('build_ae 가 보낸 nl 을 받는다 — 안 보내면 기본값(빈 값)'
     }
     assert.strictEqual(build({ api: 'N', rr: true, nl: 'nod-1' }).nl, 'nod-1');
     assert.strictEqual(build({ api: 'N', rr: true }).nl, '');
+});
+
+test('build_mgo 가 dvi 의 dlb 를 받는다 — 규격 이름이 dlb(deviceLabel)이고 dbl 은 규격에 없다', function () {
+    const mgo = require(M('mgo.js'));
+    const request = { headers: { rootnm: 'dvi' } };
+    const resource_Obj = { dvi: {} };
+    let code = null;
+    mgo.build_mgo(request, {}, resource_Obj, { dvi: { mgd: '1007', dlb: 'label-1', man: 'm', mod: 'x', dty: 't', fwv: '1', swv: '1', hwv: '1' } },
+        function (c) { code = c; });
+    assert.strictEqual(code, '200');
+    assert.strictEqual(request.resourceObj.dvi.dlb, 'label-1', '클라이언트가 보낸 dlb 를 버렸다');
+    assert.ok(!('dbl' in request.resourceObj.dvi), '오타 이름 dbl 이 남았다: ' + JSON.stringify(request.resourceObj.dvi));
 });
 
 test('읽을 때 csz 를 목록으로 푼다 — 저장된 적 없는 옛 행(빈 값)은 빈 목록', function () {

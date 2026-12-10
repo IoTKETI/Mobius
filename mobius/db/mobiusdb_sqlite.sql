@@ -203,7 +203,7 @@ CREATE TABLE IF NOT EXISTS mgo (
   uds TEXT DEFAULT NULL,
   btl TEXT DEFAULT NULL,
   bts TEXT DEFAULT NULL,
-  dbl TEXT DEFAULT NULL,
+  dlb TEXT DEFAULT NULL,
   man TEXT DEFAULT NULL,
   mod TEXT DEFAULT NULL,
   dty TEXT DEFAULT NULL,
@@ -382,6 +382,13 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '020-cin-con-type', '20261210T000000', NULL
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '020-cin-con-type')
     AND EXISTS (SELECT 1 FROM pragma_table_info('cin') WHERE name = 'con_type');
+
+-- 022: mgo.dbl → dlb — dlb 가 있을 때만(옛 DB 는 위의 CREATE TABLE IF NOT EXISTS 가 이름을 못 바꾼다.
+-- 022 는 autoApply 라 옛 DB 는 첫 기동이 바꾸고 이력을 적는다).
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '022-mgo-rename-dbl-dlb', '20261210T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '022-mgo-rename-dbl-dlb')
+    AND EXISTS (SELECT 1 FROM pragma_table_info('mgo') WHERE name = 'dlb');
 
 -- ============================================================================
 -- 유일성 — MySQL 과 같은 두 제약 (2026-12-08)

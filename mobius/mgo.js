@@ -42,7 +42,7 @@ exports.build_mgo = function(request, response, resource_Obj, body_Obj, callback
         resource_Obj[rootnm].bts = body_Obj[rootnm].bts;
     }
     else if(rootnm == 'dvi' && body_Obj[rootnm].mgd == '1007') {
-        resource_Obj[rootnm].dbl = body_Obj[rootnm].dbl;
+        resource_Obj[rootnm].dlb = body_Obj[rootnm].dlb;
         resource_Obj[rootnm].man = body_Obj[rootnm].man;
         resource_Obj[rootnm].mod = body_Obj[rootnm].mod;
         resource_Obj[rootnm].dty = body_Obj[rootnm].dty;

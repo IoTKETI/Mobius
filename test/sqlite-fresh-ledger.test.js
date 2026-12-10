@@ -123,9 +123,61 @@ test('con_type 이 없는 옛 cin 에서는 020 을 적지 않고, 020 을 적�
     assert.deepStrictEqual(after.pending, []);
     const cols = await new Promise((resolve, reject) => {
         const d = new sqlite3.Database(FILE);
-        d.all("select name from pragma_table_info('cin')", (e, rows) => { d.close(); return e ? reject(e) : resolve(rows.map((x) => x.name)); });
+        // 닫힌 뒤에 넘긴다 — Windows 는 열린 파일을 못 지워 다음 시험의 wipe() 가 조용히 실패한다
+        d.all("select name from pragma_table_info('cin')", (e, rows) => { d.close(() => (e ? reject(e) : resolve(rows.map((x) => x.name)))); });
     });
     assert.ok(cols.indexOf('con_type') !== -1, 'cin.con_type 이 없다: ' + cols.join(','));
+});
+
+test('dbl 컬럼이 남은 옛 mgo 에서는 022 를 적지 않고, 022 를 적용하면 dlb 로 바뀌고 값은 그대로다', async () => {
+    wipe();
+    // 022 전의 mgo — 스키마 파일의 CREATE TABLE IF NOT EXISTS 가 건너뛰어 이름이 안 바뀐다
+    await direct((d) => {
+        d.run('CREATE TABLE mgo (ri TEXT PRIMARY KEY, mgd TEXT, objs TEXT, obps TEXT, dc TEXT, vr TEXT, fwnnam TEXT, url TEXT, ' +
+              'ud TEXT, uds TEXT, btl TEXT, bts TEXT, dbl TEXT, man TEXT, mod TEXT, dty TEXT, fwv TEXT, swv TEXT, hwv TEXT, ' +
+              'can TEXT, att TEXT, cas TEXT, cus TEXT, ena TEXT, dis TEXT, rbo TEXT, far TEXT, cr TEXT)');
+        d.run("INSERT INTO mgo (ri, mgd, dbl) VALUES ('/M/d1', '1007', 'label-1')");
+    });
+    const r = await boot();
+    assert.deepStrictEqual(r.pending, ['022-mgo-rename-dbl-dlb'],
+        '컬럼이 dbl 인데 이력이 섰다 — 생성·갱신 SQL 이 없는 컬럼 dlb 에 쓰려 한다');
+
+    // 기동의 자동 적용(db_bootstrap)과 같은 길 — migrate.apply
+    delete require.cache[require.resolve(DB)];
+    delete require.cache[require.resolve(path.join(DB, 'sqlite.js'))];
+    const db = require(DB);
+    const adapter = require(path.join(DB, 'sqlite.js'));
+    const quiet = console.log; console.log = () => {};
+    try {
+        await new Promise((resolve, reject) => {
+            db.connect((rsc) => {
+                if (rsc !== '1') { return reject(new Error('connect ' + rsc)); }
+                db.getConnection((code, conn) => {
+                    if (code !== '200') { return reject(new Error('getConnection ' + code)); }
+                    const ctx = { db, conn, backend: 'sqlite' };
+                    const m = migrate.loadMigrations().filter((x) => x.id === '022-mgo-rename-dbl-dlb');
+                    migrate.apply(ctx, m, (e) => {
+                        try { db.release(conn); } catch (x) { /* */ }
+                        adapter.end(() => (e ? reject(e) : resolve()));
+                    });
+                });
+            });
+        });
+    }
+    finally { console.log = quiet; }
+    const after = await boot();
+    assert.deepStrictEqual(after.pending, []);
+    const got = await new Promise((resolve, reject) => {
+        const d = new sqlite3.Database(FILE);
+        d.all("select name from pragma_table_info('mgo')", (e, cols) => {
+            if (e) { return d.close(() => reject(e)); }
+            d.all("select dlb from mgo where ri = '/M/d1'", (e2, rows) => {
+                d.close(() => (e2 ? reject(e2) : resolve({ cols: cols.map((x) => x.name), rows })));
+            });
+        });
+    });
+    assert.ok(got.cols.indexOf('dlb') !== -1 && got.cols.indexOf('dbl') === -1, 'mgo 컬럼: ' + got.cols.join(','));
+    assert.deepStrictEqual(got.rows.map((x) => x.dlb), ['label-1'], '이름을 바꾸면서 값을 잃었다');
 });
 
 test('중복 sri 가 있는 옛 DB 에서는 017 을 적지 않는다 — 017 의 groups() 와 같은 조건', async () => {

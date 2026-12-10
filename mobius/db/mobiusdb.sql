@@ -385,6 +385,8 @@ CREATE TABLE `lookup` (
 --
 -- Table structure for table `mgo`
 --
+-- dvi 의 deviceLabel 은 `dlb`(규격 약칭) — 오타 `dbl` 이었다. 마이그레이션: migrations/022-mgo-rename-dbl-dlb.js
+--
 
 DROP TABLE IF EXISTS `mgo`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -402,7 +404,7 @@ CREATE TABLE `mgo` (
   `uds` varchar(45) DEFAULT NULL,
   `btl` varchar(45) DEFAULT NULL,
   `bts` varchar(45) DEFAULT NULL,
-  `dbl` varchar(45) DEFAULT NULL,
+  `dlb` varchar(45) DEFAULT NULL,
   `man` varchar(45) DEFAULT NULL,
   `mod` varchar(45) DEFAULT NULL,
   `dty` varchar(45) DEFAULT NULL,
@@ -527,7 +529,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('018-id-columns-collation-bin', '20260906T000000', NULL),
 ('019-lookup-sri-unique', '20260906T000000', NULL),
 ('020-cin-con-type', '20261210T000000', NULL),
-('021-acp-audit-origin-text', '20261210T000000', NULL);
+('021-acp-audit-origin-text', '20261210T000000', NULL),
+('022-mgo-rename-dbl-dlb', '20261210T000000', NULL);
 
 --
 -- Table structure for table `smd`

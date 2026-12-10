@@ -120,8 +120,19 @@ const LEGACY_DIVERGENCE = {
     // 대상의 cr 을 요청자와 대조하므로, 만든 AE 가 자기 mms 를 갱신·삭제하면 403 이었다
     // (2026-12-08, MySQL 과 SQLite 에 같은 시나리오를 돌려 둘 다 403 인 것을 확인).
     insert_mms: { added: ['cr'] },
-    insert_nod: { added: ['cr'] }
+    insert_nod: { added: ['cr'] },
+
+    // mgo.dbl 은 dvi deviceLabel 의 오타였다 — 규격(TS-0004) 약칭은 dlb 이고 dbl 은 규격에 없다.
+    // 옛 빌더는 본문의 dbl 을 읽어 클라이언트가 보낸 dlb 를 버렸다. 컬럼 이름은
+    // migrations/022-mgo-rename-dbl-dlb.js 가 바꾼다(2026-12-10).
+    insert_dvi: { renamed: { dbl: 'dlb' } }
 };
+
+// 옛 컬럼 목록에 이름 바꾸기를 적용한다 — 바뀐 이름만 갈라지고 나머지는 옛것 그대로여야 한다.
+function renamed(cols, div) {
+    const r = (div && div.renamed) || {};
+    return cols.map(function (c) { return r[c] || c; });
+}
 
 // **이름만 바뀐 자리.** 옛 소스의 이름으로 지금 export 를 찾을 때 여기를 거친다.
 // insert_hd_dooLK 는 형제 update_hd_dooLk 와 대소문자가 갈려 있어 1단계 5번
@@ -134,7 +145,7 @@ if (LEGACY) {
     for (const [name, want] of Object.entries(LEGACY)) {
         test('표가 옛 SQL 과 같다: ' + name, function () {
             const div = LEGACY_DIVERGENCE[name];
-            const expect = want.cols.concat(div ? div.added : []);
+            const expect = renamed(want.cols, div).concat((div && div.added) || []);
             const seen = capture(LEGACY_RENAME[name] || name, objFor(expect));
 
             // insert_lookup 이 먼저 나가고, 그 다음이 본문이다.
@@ -153,7 +164,8 @@ if (LEGACY) {
             assert.deepStrictEqual(cols.slice().sort(), expect.slice().sort(),
                 name + ' 의 컬럼이 기대와 다르다\n' +
                 '  옛것: ' + want.cols.join(', ') +
-                (div ? '\n  일부러 더한 것: ' + div.added.join(', ') : '') + '\n' +
+                (div && div.added ? '\n  일부러 더한 것: ' + div.added.join(', ') : '') +
+                (div && div.renamed ? '\n  일부러 바꾼 이름: ' + JSON.stringify(div.renamed) : '') + '\n' +
                 '  지금: ' + cols.join(', '));
         });
     }
@@ -163,6 +175,12 @@ if (LEGACY) {
         const stale = Object.keys(LEGACY_DIVERGENCE).filter(function (n) { return !LEGACY[n]; });
         assert.deepStrictEqual(stale, [],
             'LEGACY_DIVERGENCE 에 옛 소스에 없는 이름이 있다: ' + stale.join(', '));
+        // 바꾼 이름의 옛 이름은 옛 소스에 정말 있어야 한다 — 없으면 대조가 아무것도 안 바꾼다
+        Object.keys(LEGACY_DIVERGENCE).forEach(function (n) {
+            Object.keys(LEGACY_DIVERGENCE[n].renamed || {}).forEach(function (from) {
+                assert.ok(LEGACY[n].cols.indexOf(from) >= 0, n + ' 의 옛 컬럼에 ' + from + ' 이 없다');
+            });
+        });
     });
 }
 
@@ -203,6 +221,11 @@ function legacyUpdateShapes() {
 
 const LEGACY_UPD = legacyUpdateShapes();
 
+// UPDATE 쪽의 일부러 갈라지는 자리 — 위 LEGACY_DIVERGENCE 와 같은 규칙.
+const LEGACY_UPD_DIVERGENCE = {
+    update_dvi: { renamed: { dbl: 'dlb' } }   // insert_dvi 와 같은 이유(migrations/022)
+};
+
 test('전환 전 커밋에서 옛 UPDATE 모양을 읽을 수 있다', function (t) {
     if (LEGACY_UPD === null) { t.skip('e71622a 를 못 읽는다'); return; }
     assert.strictEqual(Object.keys(LEGACY_UPD).length, 9,
@@ -213,7 +236,8 @@ test('전환 전 커밋에서 옛 UPDATE 모양을 읽을 수 있다', function 
 if (LEGACY_UPD) {
     for (const [name, want] of Object.entries(LEGACY_UPD)) {
         test('표가 옛 UPDATE 와 같다: ' + name, function () {
-            const seen = capture(name, objFor(want.cols.concat(['ri', 'lt', 'st'])));
+            const expect = renamed(want.cols, LEGACY_UPD_DIVERGENCE[name]);
+            const seen = capture(name, objFor(expect.concat(['ri', 'lt', 'st'])));
 
             const body = seen.filter(function (s) {
                 return new RegExp('update `' + want.table + '` set').test(s.sql);
@@ -227,9 +251,10 @@ if (LEGACY_UPD) {
                 return s.trim().split(/\s*=/)[0].trim().replace(/`/g, '');
             });
 
-            assert.deepStrictEqual(cols.slice().sort(), want.cols.slice().sort(),
+            assert.deepStrictEqual(cols.slice().sort(), expect.slice().sort(),
                 name + ' 의 set 컬럼이 옛것과 다르다\n' +
                 '  옛것: ' + want.cols.join(', ') + '\n' +
+                (LEGACY_UPD_DIVERGENCE[name] ? '  일부러 바꾼 이름: ' + JSON.stringify(LEGACY_UPD_DIVERGENCE[name].renamed) + '\n' : '') +
                 '  지금: ' + cols.join(', '));
 
             // where 는 반드시 ri 다. 빠지면 테이블 전체를 덮어쓴다.
@@ -237,6 +262,18 @@ if (LEGACY_UPD) {
                 name + ' 에 where ri 가 없다 — 테이블 전체가 덮인다: ' + body[0].sql);
         });
     }
+
+    test('UPDATE 쪽도 옛것과 갈라지는 자리는 목록에 적힌 것뿐이다', function () {
+        const stale = Object.keys(LEGACY_UPD_DIVERGENCE).filter(function (n) { return !LEGACY_UPD[n]; });
+        assert.deepStrictEqual(stale, [],
+            'LEGACY_UPD_DIVERGENCE 에 옛 소스에 없는 이름이 있다: ' + stale.join(', '));
+        // 바꾼 이름의 옛 이름은 옛 소스에 정말 있어야 한다 — 없으면 대조가 아무것도 안 바꾼다
+        Object.keys(LEGACY_UPD_DIVERGENCE).forEach(function (n) {
+            Object.keys(LEGACY_UPD_DIVERGENCE[n].renamed || {}).forEach(function (from) {
+                assert.ok(LEGACY_UPD[n].cols.indexOf(from) >= 0, n + ' 의 옛 컬럼에 ' + from + ' 이 없다');
+            });
+        });
+    });
 }
 
 test('본문 insert 가 실패하면 lookup 행을 되돌린다', function () {
