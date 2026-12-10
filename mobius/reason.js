@@ -39,7 +39,7 @@ var REASON = {
     '400-2': { code: RSC.BAD_REQUEST, msg: "X-M2M-Origin header is Mandatory" },
     '400-3': { code: RSC.BAD_REQUEST, msg: "not supported resource type requested" },
     '400-7': { code: RSC.BAD_REQUEST, msg: "root tag of body does not match a known resource type", detail: 'parse_to_json: rootnm' },
-    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv) attribute should be json array format" },
+    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv, csz) attribute should be json array format" },
     '400-9': { code: RSC.BAD_REQUEST, msg: "(lbl) attribute should be json array format" },
     '400-10': { code: RSC.BAD_REQUEST, msg: "(enc.net) attribute should be json array format" },
     '400-11': { code: RSC.BAD_REQUEST, msg: "(enc) attribute should have net key as child in json format" },
@@ -269,6 +269,11 @@ var REASON = {
     // 보낸 클라이언트는 켰다고 믿는다.
     '400-76': { code: RSC.BAD_REQUEST,
                 msg: "boolean attribute (" + NUMERIC.BOOLEAN.join(', ') + ") must be true or false" },
+    // 문자열이어야 하는 자리에 객체·배열 — ae·csr nl(nodeLink, URI 하나)과 ae csz 의 원소(MIME 형식).
+    // 입구(app.js 의 parse_body_format)가 본다. 받아 두면 MySQL 생성은 500(드라이버가 배열을 펼쳐
+    // 열 수가 어긋난다), 갱신은 보낸 값을 돌려주면서 "[object Object]" 를 저장했다(2026-12-10 실측).
+    // csz 자체가 목록이 아니면 400-8 이다(lbl 의 400-9 와 원소 null 의 400-71 을 가른 것과 같다).
+    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl) attribute and (csz) entries should be strings" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면

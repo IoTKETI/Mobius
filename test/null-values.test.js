@@ -187,7 +187,23 @@ const PARSE = [
     ['ae csz 둘(39자)',           { ae: { csz: ['application/json', 'application/cbor'] } }, '200'],
     ['csr srv 열두 개(51자)',     { csr: { srv: Array.from({ length: 12 }, (_, i) => String(i)) } }, '400-74'],
     ['갱신 ae nl=null 은 뒤 단계로', { ae: { nl: null } },                         '200', 'PUT'],
-    ['srv 가 문자열이면 모양이 먼저', { ae: { srv: 'x'.repeat(60) } },              '400-8']
+    ['srv 가 문자열이면 모양이 먼저', { ae: { srv: 'x'.repeat(60) } },              '400-8'],
+    // nl 은 문자열 하나(nodeLink), csz 는 문자열 목록이다. 그 밖의 모양을 받아 두면 MySQL 생성이 500
+    // (드라이버가 배열을 펼쳐 열 수가 어긋난다), 갱신은 보낸 값을 돌려주고 "[object Object]" 를 저장했다.
+    // nl 의 숫자·불리언은 입구(make_short_nametype)가 먼저 문자열로 바꾸므로 객체·배열만 본다.
+    ['ae nl=["a","b"]',           { ae: { nl: ['a', 'b'] } },                     '400-77'],
+    ['갱신 ae nl={x:1}',          { ae: { nl: { x: 1 } } },                       '400-77', 'PUT'],
+    ['csr nl=["z"]',              { csr: { nl: ['z'] } },                         '400-77'],
+    ['갱신 csr nl={}',            { csr: { nl: {} } },                            '400-77', 'PUT'],
+    ['ae nl="http://n"',          { ae: { nl: 'http://n' } },                     '200'],
+    ['ae nl="" 는 값 없음',       { ae: { nl: '' } },                             '200'],
+    ['ae csz="application/json"', { ae: { csz: 'application/json' } },           '400-8'],
+    ['생성 ae csz=null',          { ae: { csz: null } },                          '400-8'],
+    ['갱신 ae csz=null 은 지우기', { ae: { csz: null } },                         '200', 'PUT'],
+    ['ae csz=[null]',             { ae: { csz: [null] } },                        '400-71'],
+    ['ae csz=[{}]',               { ae: { csz: [{}] } },                          '400-77'],
+    ['갱신 ae csz=[1]',           { ae: { csz: [1] } },                           '400-77', 'PUT'],
+    ['ae csz=[] 는 빈 목록',      { ae: { csz: [] } },                            '200']
 ];
 
 PARSE.forEach(function ([label, body, want, method]) {

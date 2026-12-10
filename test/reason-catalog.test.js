@@ -16,7 +16,7 @@ const reason = require('../mobius/reason');
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
 
-test('사유 102개가 있다', function () {
+test('사유 103개가 있다', function () {
     // 501-1 과 400-4 를 걷어내고, 301-5 / 404-8 을 더했다.
     // 400-4("not parse your body")는 check_resource_supported 가 파싱 실패를
     // 전부 이 하나로 뭉개던 코드였다. 파싱이 한 곳으로 모이면서
@@ -49,7 +49,9 @@ test('사유 102개가 있다', function () {
     // 저장 폭을 넘는 값(400-74, name_limits.check_stored)을 더해 100 — ae nl·csz·srv 를 저장하기 시작하며.
     // 생성자가 cr 컬럼(45)보다 긴 요청(400-75, name_limits.check_creator)을 더해 101 — MySQL 에서 500 이던 자리다.
     // 불리언 속성(sub ln)에 true · false 가 아닌 값(400-76, numeric_attrs.BOOLEAN)을 더해 102 — 응답이 false 로 냈다.
-    assert.strictEqual(Object.keys(reason.REASON).length, 102);
+    // ae·csr nl 이 문자열이 아니거나 ae csz 원소가 문자열이 아닌 값(400-77)을 더해 103 — MySQL 생성 500,
+    // 갱신은 "[object Object]" 를 저장하던 자리다.
+    assert.strictEqual(Object.keys(reason.REASON).length, 103);
 });
 
 test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', function () {
@@ -65,7 +67,7 @@ test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', functi
 
 test('toLegacyTable 이 app.js 가 쓰던 형태를 만든다', function () {
     const t = reason.toLegacyTable();
-    assert.strictEqual(Object.keys(t).length, 102);
+    assert.strictEqual(Object.keys(t).length, 103);
 
     Object.keys(t).forEach(function (k) {
         const row = t[k];

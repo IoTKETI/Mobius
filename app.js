@@ -1226,6 +1226,17 @@ function has_null_entry(list) {
     return false;
 }
 
+// 목록의 원소가 전부 문자열인가. 입구(make_short_nametype)는 맨 위 값만 문자열로 바꾸고 목록
+// 안은 건드리지 않는다.
+function all_strings(list) {
+    for (var i = 0; i < list.length; i++) {
+        if (typeof list[i] !== 'string') {
+            return false;
+        }
+    }
+    return true;
+}
+
 function parse_body_format(request, response, callback) {
     parse_to_json(request, response, (code) => {
         if (code === '200') {
@@ -1242,7 +1253,8 @@ function parse_body_format(request, response, callback) {
                     for (var attr in body_Obj[prop]) {
                         if (body_Obj[prop].hasOwnProperty(attr)) {
                             if (attr == 'aa' || attr == 'at' || attr == 'poa' || attr == 'acpi' || attr == 'srt' ||
-                                attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv') {
+                                attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv' ||
+                                attr == 'csz') {
                                 // 갱신의 null 은 "그 속성을 지워라" 다(oneM2M). 지울 수 있는지·무엇으로
                                 // 돌아가는지는 resource.js 의 null_on_update 가 정한다. 생성의 null 은
                                 // 그대로 400-8 이다.
@@ -1254,6 +1266,12 @@ function parse_body_format(request, response, callback) {
                                 }
                                 else if (has_null_entry(body_Obj[prop][attr])) {
                                     callback('400-71');
+                                    return;
+                                }
+                                // ae csz 는 MIME 형식 문자열의 목록이다. 원소가 문자열이 아니면 저장한 JSON 과
+                                // 규격의 모양이 어긋난다.
+                                else if (attr == 'csz' && !all_strings(body_Obj[prop][attr])) {
+                                    callback('400-77');
                                     return;
                                 }
                             }
@@ -1275,6 +1293,14 @@ function parse_body_format(request, response, callback) {
                             // 한다. 여기서 역참조하면 워커가 죽었다(enc·pv·pvs, 2026-12-08 실측,
                             // 생성·갱신 모두). 위의 배열 속성과 lbl 은 null 을 이미 따로 다룬다.
                             else if (body_Obj[prop][attr] == null) {
+                            }
+                            // nl(nodeLink, ae·csr)은 URI 문자열 하나다. 객체·배열을 받아 두면 MySQL 생성은
+                            // 드라이버가 배열을 펼쳐 열 수가 어긋나 500 이었고, 갱신은 보낸 값을 돌려주면서
+                            // "[object Object]" 를 저장했다(2026-12-10, 두 백엔드 실측). 숫자·불리언은
+                            // make_short_nametype 이 이미 문자열로 바꿨다.
+                            else if (attr == 'nl' && typeof body_Obj[prop][attr] === 'object') {
+                                callback('400-77');
+                                return;
                             }
                             else if (attr == 'enc') {
                                 if (body_Obj[prop][attr].net) {
