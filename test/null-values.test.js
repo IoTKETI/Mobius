@@ -172,6 +172,14 @@ const PARSE = [
     ['갱신 sub ln=1',             { sub: { ln: 1 } },                             '400-76', 'PUT'],
     ['sub ln=true',               { sub: { ln: true } },                          '200'],
     ['sub ln="false"',            { sub: { ln: 'false' } },                       '200'],
+    // ae·csr rr · cnt disr 도 같은 규칙. ae rr 은 필수라 빈 문자열은 뒤 단계가 400-26 · 400-72 로 낸다
+    ['ae rr="yes"',               { ae: { rr: 'yes' } },                          '400-76'],
+    ['갱신 ae rr=1',              { ae: { rr: 1 } },                              '400-76', 'PUT'],
+    ['ae rr=true',                { ae: { rr: true } },                           '200'],
+    ['ae rr="" 는 뒤 단계로',     { ae: { rr: '' } },                             '200'],
+    ['csr rr="no"',               { csr: { rr: 'no' } },                          '400-76'],
+    ['cnt disr=0',                { cnt: { disr: 0 } },                           '400-76'],
+    ['cnt disr="false"',          { cnt: { disr: 'false' } },                     '200'],
     // 저장 폭 — ae nl·csz·srv · csr nl·srv 는 varchar(45). 목록은 JSON 문자열 길이
     ['ae nl 45자',                { ae: { nl: 'n'.repeat(45) } },                 '200'],
     ['ae nl 46자',                { ae: { nl: 'n'.repeat(46) } },                 '400-74'],

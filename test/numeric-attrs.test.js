@@ -79,6 +79,22 @@ test('불리언(sub ln)은 true · false 와 그것을 적은 문자열만 받�
     assert.strictEqual(run('cnt', { ln: 'yes' }).code, null, 'cnt 는 ln 을 받지 않는다 — 뒤 단계가 거부한다');
 });
 
+test('ae·csr rr · cnt disr · mgmtObj 의 불리언도 같은 규칙이다', function () {
+    [['ae', 'rr'], ['csr', 'rr'], ['cnt', 'disr'], ['fwr', 'ud'], ['dvc', 'att'], ['dvc', 'cus'],
+     ['dvc', 'ena'], ['dvc', 'dis'], ['rbo', 'rbo'], ['rbo', 'far']].forEach(function ([t, a]) {
+        [true, false, 'true', 'false'].forEach(function (v) {
+            assert.strictEqual(run(t, { [a]: v }).code, null, t + '.' + a + '=' + JSON.stringify(v));
+        });
+        [1, 0, 'yes', 'True', ['true']].forEach(function (v) {
+            assert.strictEqual(run(t, { [a]: v }).code, '400-76', t + '.' + a + '=' + JSON.stringify(v));
+        });
+        const e = run(t, { [a]: '' });
+        assert.strictEqual(e.code, null);
+        assert.strictEqual(e.body[a], null, t + '.' + a + '="" 는 값 없음(null)');
+    });
+    assert.strictEqual(run('cnt', { rr: 'yes' }).code, null, 'cnt 는 rr 을 받지 않는다 — 뒤 단계가 거부한다');
+});
+
 test('smd dcrp 는 숫자 검사 대상이 아니다 — Release 2 계열은 문자열(application/rdf+xml), 뒤 판은 정수', function () {
     assert.strictEqual(numeric.NUMERIC.indexOf('dcrp'), -1);
     assert.strictEqual(run('smd', { dcrp: 'application/rdf+xml' }).code, null);
@@ -97,7 +113,7 @@ test('대상 목록 = 응답에서 숫자로 되돌리는 속성 중 클라이�
     assert.deepStrictEqual(numeric.NUMERIC.slice().sort(), settable.sort());
 });
 
-test('불리언 대상은 응답에서 불리언으로 되돌리는 속성이고 클라이언트가 보내는 것이다', function () {
+test('불리언 대상 = 응답에서 불리언으로 되돌리는 속성 중 클라이언트가 보내는 것', function () {
     const src = fs.readFileSync(M('responder.js'), 'utf8');
     const s = src.indexOf("else if (index2 == 'rr'");
     assert.ok(s > 0, 'typeCheckAction 의 불리언 갈래를 못 찾았다');
@@ -105,9 +121,10 @@ test('불리언 대상은 응답에서 불리언으로 되돌리는 속성이고
     const names = Array.from(src.slice(s, e).matchAll(/index2 == '([a-zA-Z0-9]+)'/g), (m) => m[1]);
     const lists = [attr_lists.create_m_attr_list, attr_lists.create_opt_attr_list,
                    attr_lists.update_m_attr_list, attr_lists.update_opt_attr_list];
+    const settable = names.filter((a) => lists.some((l) => Object.keys(l).some((t) => l[t].indexOf(a) !== -1)));
+    assert.deepStrictEqual(numeric.BOOLEAN.slice().sort(), settable.sort());
+    assert.ok(names.indexOf('mtv') !== -1 && settable.indexOf('mtv') === -1, 'grp mtv 는 CSE 가 채운다 — 대상이 아니다');
     numeric.BOOLEAN.forEach(function (a) {
-        assert.ok(names.indexOf(a) !== -1, a + ' 를 응답이 불리언으로 되돌리지 않는다');
-        assert.ok(lists.some((l) => Object.keys(l).some((t) => l[t].indexOf(a) !== -1)), a + ' 를 보낼 수 있는 타입이 없다');
         assert.strictEqual(numeric.NUMERIC.indexOf(a), -1, a + ' 가 숫자 목록에도 있다');
     });
 });
