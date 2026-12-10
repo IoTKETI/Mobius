@@ -90,6 +90,36 @@ test('실측에서 깨졌던 자리 — 필수는 400-72, NOT NULL 컬럼은 기
     assert.deepStrictEqual(v('cnt', 'lbl'), []);
 });
 
+// mms 의 sst 기본값이 빌더(mms.js)에만 리터럴로 있었다 — sst 없이 만들면 'OFFLINE' 인데 PUT sst:null 은
+// NULL 을 저장해 sst 가 응답에서 빠졌다(2026-12-10 두 백엔드 실측). stid·osd 는 기본값이 '' 라
+// 지워도 응답이 같았다.
+test('mms 의 sst 를 지우면 생성 기본값 OFFLINE 으로 돌아간다 — stid·osd 는 빈 값', function () {
+    const v = (attr) => null_on_update('mms', attr, '/Mobius/ae/m1');
+    assert.deepStrictEqual(v('sst'), { value: 'OFFLINE' });
+    assert.deepStrictEqual(v('stid'), { value: '' });
+    assert.deepStrictEqual(v('osd'), { value: '' });
+    assert.deepStrictEqual(v('asd'), { code: '400-72' }, 'asd 는 필수');
+});
+
+test('mms 빌더가 보낸 값은 그대로, 안 보낸 sst·stid·osd 는 표의 값으로 채운다', function () {
+    const mms = require(M('mms.js'));
+    function build(body) {
+        const request = { headers: { rootnm: 'mms', 'x-m2m-origin': 'Cm' } };
+        const resource_Obj = { mms: {} };
+        let code = null;
+        mms.build_mms(request, {}, resource_Obj, { mms: body }, function (c) { code = c; });
+        assert.strictEqual(code, '200');
+        return request.resourceObj.mms;
+    }
+    const d = build({ soid: 's', asd: '60' });
+    assert.strictEqual(d.sst, attr_defaults.of('mms', 'sst'));
+    assert.strictEqual(d.stid, attr_defaults.of('mms', 'stid'));
+    assert.strictEqual(d.osd, attr_defaults.of('mms', 'osd'));
+    const g = build({ soid: 's', asd: '60', sst: 'ONLINE', stid: 't', osd: 'o' });
+    assert.deepStrictEqual([g.sst, g.stid, g.osd], ['ONLINE', 't', 'o']);
+    assert.strictEqual(build({ soid: 's', asd: '60', sst: null }).sst, 'OFFLINE', '생성의 null 도 기본값');
+});
+
 test('cnt 의 mni·mbs 는 보존 정책이 먼저다', function () {
     const saved = global.retention_policies;
     // cnt.js 가 규칙을 한 번 컴파일해 둔다 — 새 모듈로 읽어야 이 정책이 걸린다
@@ -205,7 +235,14 @@ test('기본값 표에는 갱신으로 지울 수 있는 선택 속성만 있다
 // 생성 빌더가 같은 표를 읽는지 — 기본값 리터럴이 빌더에 다시 적히면 표와 어긋난다
 test('생성 빌더는 기본값을 표에서 읽는다', function () {
     const FILE = { ae: 'ae.js', csr: 'csr.js', cnt: 'cnt.js', grp: 'grp.js', lcp: 'lcp.js', nod: 'nod.js',
-        smd: 'smd.js', sub: 'sub.js', fwr: 'mgo.js', bat: 'mgo.js', dvi: 'mgo.js', dvc: 'mgo.js', rbo: 'mgo.js' };
+        smd: 'smd.js', sub: 'sub.js', fwr: 'mgo.js', bat: 'mgo.js', dvi: 'mgo.js', dvc: 'mgo.js', rbo: 'mgo.js',
+        mms: 'mms.js' };
+    // 표에 타입을 더했는데 여기 파일을 안 적으면 아래 readFileSync 가 undefined 로 던진다 — 먼저 알린다
+    for (const rootnm of Object.keys(attr_defaults.BY_TYPE)) {
+        assert.ok(FILE[rootnm], rootnm + ' 의 빌더 파일을 이 표에 적어야 한다');
+    }
+    // 표에 없는 빌더도 기본값 리터럴을 두면 안 된다 — mms.js 가 그랬다(sst 'OFFLINE')
+    assert.ok(attr_defaults.BY_TYPE.mms, 'mms 의 기본값(stid·osd·sst)이 표에 없다');
     const bad = [];
     for (const rootnm of Object.keys(attr_defaults.BY_TYPE)) {
         const src = fs.readFileSync(M(FILE[rootnm]), 'utf8');

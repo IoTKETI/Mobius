@@ -39,6 +39,9 @@ var BY_TYPE = {
     lcp: { lou: '0' },
     nod: { mgca: '' },
     smd: { or: '', soe: '', rels: [] },
+    // sst 가 빌더(mms.js)에만 있어서 PUT sst:null 이 NULL 을 저장했다 — sst 없이 만든 mms 는 'OFFLINE'
+    // 인데 지운 mms 는 sst 가 응답에서 빠졌다(2026-12-10 두 백엔드 실측).
+    mms: { stid: '', osd: '', sst: 'OFFLINE' },
     sub: {
         enc: { net: ['1'] }, exc: '100', gpi: '', bn: {}, rl: '', pn: '',
         nsp: '', ln: '', nct: '2', nec: ''

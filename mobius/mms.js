@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');   // 생성 기본값 — 갱신 null 도 같은 표를 읽는다
 
 
 exports.build_mms = function(request, response, resource_Obj, body_Obj, callback) {
@@ -24,9 +25,9 @@ exports.build_mms = function(request, response, resource_Obj, body_Obj, callback
 
     resource_Obj[rootnm].soid = body_Obj[rootnm]['soid'];
     resource_Obj[rootnm].asd = body_Obj[rootnm]['asd'];
-    resource_Obj[rootnm].stid = body_Obj[rootnm]['stid'] == null ? '' : body_Obj[rootnm]['stid'];
-    resource_Obj[rootnm].osd = body_Obj[rootnm]['osd'] == null ? '' : body_Obj[rootnm]['osd'];
-    resource_Obj[rootnm].sst = body_Obj[rootnm]['sst'] == null ? 'OFFLINE' : body_Obj[rootnm]['sst'];
+    resource_Obj[rootnm].stid = body_Obj[rootnm]['stid'] == null ? attr_defaults.of('mms', 'stid') : body_Obj[rootnm]['stid'];
+    resource_Obj[rootnm].osd = body_Obj[rootnm]['osd'] == null ? attr_defaults.of('mms', 'osd') : body_Obj[rootnm]['osd'];
+    resource_Obj[rootnm].sst = body_Obj[rootnm]['sst'] == null ? attr_defaults.of('mms', 'sst') : body_Obj[rootnm]['sst'];
 
     // sid 는 resource.js 의 create_action 이 sri 로 넣는다 — sri 가 이 빌더 뒤에 정해진다.
     // 생성자. security.check 가 이 값을 요청자와 대조한다 — 비어 있으면 만든 AE 도
