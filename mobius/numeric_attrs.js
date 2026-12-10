@@ -36,15 +36,30 @@ var attr_lists = require('./attr_lists');
 var MAX_SAFE = 9007199254740991;
 var LIMIT = { mia: 4294967295 };
 
+// 뒤의 여섯은 hd_*(홈 도메인 moduleclass) — 응답의 hd 갈래가 parseInt 로 되돌린다(2026-12-10).
+// 저장 컬럼이 문자열(fcnt 표 varchar(45))이라 받아 두면 무엇이든 저장되고 응답이 바꿔 냈다 —
+// lvl:1.5 → 1, lvl:"12abc" → 12, lvl:"abc" → null, 모두 201. 잔량·밝기·채도·RGB 라 음수는
+// 뜻이 없어 다른 숫자와 같은 규칙(0 이상의 정수)이다. 0~100 · 0~255 같은 범위는 보지 않는다.
 var NUMERIC = ['mni', 'mbs', 'mia', 'mnm', 'mt', 'csy', 'nct', 'exc', 'los', 'cst', 'mgd', 'btl', 'bts',
-               'psn', 'pn', 'nsp', 'nec'];
+               'psn', 'pn', 'nsp', 'nec',
+               'lvl', 'colSn', 'red', 'green', 'blue', 'brigs'];
+
+// 실수 속성 — hd_tempe 의 curT0(온도, 음수·소수). 응답의 hd 갈래가 parseFloat 로 되돌린다.
+// 유한한 숫자와 그것을 적은 문자열(지수 표기 포함)만 받고, 그 밖은 400-78 이다 — "warm" ·
+// "1e400" 이 201 로 저장되고 응답이 null 을 냈다. 받은 문자열을 그대로 저장하므로 길이는
+// 저장 컬럼(fcnt.curT0 varchar(45)) 안이어야 한다. 시험이 스키마와 대조한다.
+var FLOAT = ['curT0'];
+var FLOAT_MAX_LEN = 45;
+var FLOAT_TEXT = /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 
 // 불리언 속성 — true · false 와 그것을 적은 문자열("true" · "false")만 받는다. 입구가
 // 불리언을 이미 문자열로 바꾼 뒤라 둘을 가르지 않는다(숫자 검사가 "5" 를 받는 것과 같다).
 // 그 밖의 값(1 · "yes" · 객체)은 400-76 이고, 빈 문자열은 숫자와 같이 null 로 바꾼다.
 // 받아 두면 그대로 저장되고 응답은 false 로 나간다 — rr:"yes" 로 등록한 AE 가 rr:false 를 받는다.
 // ae rr 은 필수라 빈 문자열(→ null)이 생성은 400-26, 갱신은 400-72 다.
-var BOOLEAN = ['rr', 'disr', 'ln', 'ud', 'att', 'cus', 'ena', 'dis', 'rbo', 'far'];
+// 뒤의 셋은 hd_* 의 lock · powerSe · sus(2026-12-10) — lock:"yes" 가 201 로 false, lock:1 이 true 였다.
+var BOOLEAN = ['rr', 'disr', 'ln', 'ud', 'att', 'cus', 'ena', 'dis', 'rbo', 'far',
+               'lock', 'powerSe', 'sus'];
 
 // 그 타입의 생성·갱신 목록에 있는 속성만 본다. 같은 이름이 다른 타입에서는 숫자가
 // 아닐 수 있고, 목록에 없는 속성(cni·ty 처럼 CSE 가 채우는 것)은 뒤 단계가 거부한다.
@@ -75,9 +90,17 @@ function is_bool(v) {
     return v === true || v === false || v === 'true' || v === 'false';
 }
 
+function is_real(v) {
+    if (typeof v === 'number') {
+        return Number.isFinite(v);
+    }
+    return typeof v === 'string' && v.length <= FLOAT_MAX_LEN && FLOAT_TEXT.test(v) && Number.isFinite(Number(v));
+}
+
 /**
  * body 는 접두를 뗀 본문 안쪽(request.bodyObj[rootnm]). 빈 문자열은 그 자리에서 null 로
- * 바꾼다. 문제가 없으면 null, 숫자가 틀리면 '400-73', 불리언이 틀리면 '400-76' 을 돌려준다.
+ * 바꾼다. 문제가 없으면 null, 정수가 틀리면 '400-73', 불리언이 틀리면 '400-76',
+ * 실수가 틀리면 '400-78' 을 돌려준다.
  */
 function check(rootnm, body) {
     if (body === null || typeof body !== 'object') {
@@ -88,7 +111,8 @@ function check(rootnm, body) {
             continue;
         }
         var numeric = NUMERIC.indexOf(attr) !== -1;
-        if (!numeric && BOOLEAN.indexOf(attr) === -1) {
+        var real = FLOAT.indexOf(attr) !== -1;
+        if (!numeric && !real && BOOLEAN.indexOf(attr) === -1) {
             continue;
         }
         var v = body[attr];
@@ -99,10 +123,17 @@ function check(rootnm, body) {
             body[attr] = null;
             continue;
         }
-        if (numeric && !is_count(v, LIMIT[attr] || MAX_SAFE)) {
-            return '400-73';
+        if (numeric) {
+            if (!is_count(v, LIMIT[attr] || MAX_SAFE)) {
+                return '400-73';
+            }
         }
-        if (!numeric && !is_bool(v)) {
+        else if (real) {
+            if (!is_real(v)) {
+                return '400-78';
+            }
+        }
+        else if (!is_bool(v)) {
             return '400-76';
         }
     }
@@ -112,5 +143,7 @@ function check(rootnm, body) {
 exports.check = check;
 exports.NUMERIC = NUMERIC;
 exports.BOOLEAN = BOOLEAN;
+exports.FLOAT = FLOAT;
+exports.FLOAT_MAX_LEN = FLOAT_MAX_LEN;
 exports.LIMIT = LIMIT;
 exports.MAX_SAFE = MAX_SAFE;

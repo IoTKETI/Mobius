@@ -274,6 +274,12 @@ var REASON = {
     // 열 수가 어긋난다), 갱신은 보낸 값을 돌려주면서 "[object Object]" 를 저장했다(2026-12-10 실측).
     // csz 자체가 목록이 아니면 400-8 이다(lbl 의 400-9 와 원소 null 의 400-71 을 가른 것과 같다).
     '400-77': { code: RSC.BAD_REQUEST, msg: "(nl) attribute and (csz) entries should be strings" },
+    // 실수 속성(hd_tempe curT0)에 유한한 숫자가 아닌 값 — 입구가 numeric_attrs.FLOAT 로 본다(2026-12-10).
+    // 400-73 은 "0 이상의 정수" 라 온도(음수·소수)를 담지 못해 따로 둔다. 받아 두면 "warm" · "1e400" 이
+    // 201 로 저장되고 응답이 null 을 냈다.
+    '400-78': { code: RSC.BAD_REQUEST,
+                msg: "numeric attribute (" + NUMERIC.FLOAT.join(', ') + ") must be a finite number " +
+                     "(no longer than " + NUMERIC.FLOAT_MAX_LEN + " characters as text)" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면
