@@ -16,7 +16,7 @@ const reason = require('../mobius/reason');
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
 
-test('사유 98개가 있다', function () {
+test('사유 99개가 있다', function () {
     // 501-1 과 400-4 를 걷어내고, 301-5 / 404-8 을 더했다.
     // 400-4("not parse your body")는 check_resource_supported 가 파싱 실패를
     // 전부 이 하나로 뭉개던 코드였다. 파싱이 한 곳으로 모이면서
@@ -45,7 +45,8 @@ test('사유 98개가 있다', function () {
     // 생성 시 이름·경로·AE-ID 길이 검사(400-68 · 400-69 · 400-70, mobius/name_limits.js)를 더해 96.
     // 목록 속성의 null 원소(400-71, app.js 의 parse_body_format)를 더해 97 — 워커를 죽이던 자리다.
     // 갱신에서 생성 필수 속성을 null 로 지우려는 요청(400-72, resource.js 의 null_on_update)을 더해 98.
-    assert.strictEqual(Object.keys(reason.REASON).length, 98);
+    // 숫자 속성에 정수가 아닌 값(400-73, mobius/numeric_attrs.js)을 더해 99 — MySQL 에서 500 이던 자리다.
+    assert.strictEqual(Object.keys(reason.REASON).length, 99);
 });
 
 test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', function () {
@@ -61,7 +62,7 @@ test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', functi
 
 test('toLegacyTable 이 app.js 가 쓰던 형태를 만든다', function () {
     const t = reason.toLegacyTable();
-    assert.strictEqual(Object.keys(t).length, 98);
+    assert.strictEqual(Object.keys(t).length, 99);
 
     Object.keys(t).forEach(function (k) {
         const row = t[k];

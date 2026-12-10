@@ -103,6 +103,7 @@ const parse_body_format = (function () {
     const tmp = path.join(os.tmpdir(), 'mobius-parse-body-' + process.pid + '.js');
     fs.writeFileSync(tmp,
         'function parse_to_json(request, response, callback) { callback(\'200\'); }\n' +
+        'var numeric_attrs = require(' + JSON.stringify(M('numeric_attrs.js')) + ');\n' +
         src.slice(s, e) + '\nmodule.exports = parse_body_format;\n', 'utf8');
     try { return require(tmp); }
     finally { fs.unlinkSync(tmp); }
@@ -155,7 +156,13 @@ const PARSE = [
     ['갱신 acpi=null',            { cnt: { acpi: null } },                        '200', 'PUT'],
     ['갱신 mid=null',             { grp: { mid: null } },                         '200', 'PUT'],
     ['갱신 nu=[null] 은 그대로',  { sub: { nu: [null] } },                        '400-71', 'PUT'],
-    ['갱신 poa 가 문자열',        { ae: { poa: 'x' } },                           '400-8', 'PUT']
+    ['갱신 poa 가 문자열',        { ae: { poa: 'x' } },                           '400-8', 'PUT'],
+    // 숫자 속성 — 0 이상의 정수만(test/numeric-attrs.test.js). 빈 문자열은 null 로 넘긴다
+    ['mni="abc"',                 { cnt: { mni: 'abc' } },                        '400-73'],
+    ['갱신 mni=-5',               { cnt: { mni: '-5' } },                         '400-73', 'PUT'],
+    ['mnm=1.5',                   { grp: { mnm: '1.5' } },                        '400-73'],
+    ['mni="10"',                  { cnt: { mni: '10' } },                         '200'],
+    ['mni=null 은 뒤 단계로',     { cnt: { mni: null } },                         '200']
 ];
 
 PARSE.forEach(function ([label, body, want, method]) {

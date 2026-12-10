@@ -26,6 +26,7 @@
 
 var RSC = require('./rsc').RSC;
 var LIMITS = require('./name_limits');   // 길이 사유 문구의 숫자 — 스키마를 넓힐 때 한 곳만 바꾼다
+var NUMERIC = require('./numeric_attrs'); // 숫자 속성 목록과 상한 — 400-73 문구
 
 // ── 키 규칙 (2026-09-06) ─────────────────────────────────────────────────
 // 키의 접두는 곧 HTTP 상태다. 301-3·301-4·301-5(실제 405) 와 500-6(실제 400) 가
@@ -245,6 +246,11 @@ var REASON = {
     // 지울 수 없다 — resource.js 의 null_on_update. 그대로 받으면 smd dcrp·dsp · nod ni ·
     // csr rr · mms asd 가 200 으로 비었다(2026-12-08 실측).
     '400-72': { code: RSC.BAD_REQUEST, msg: "mandatory attribute can not be deleted" },
+    // 숫자 속성에 0 이상의 정수가 아닌 값 — 입구(app.js 의 parse_body_format)가 mobius/numeric_attrs.js
+    // 로 본다. 받아 두면 SQLite 는 무엇이든 저장하고 MySQL 은 500 을 냈다(2026-12-09 실측).
+    '400-73': { code: RSC.BAD_REQUEST,
+                msg: "numeric attribute (" + NUMERIC.NUMERIC.join(', ') + ") must be a non-negative integer " +
+                     "no larger than " + NUMERIC.MAX_SAFE + " (mia: " + NUMERIC.LIMIT.mia + ")" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면

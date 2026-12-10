@@ -72,6 +72,9 @@ var route_gate = require('./mobius/route_gate');
 // DB 의 poa 컬럼을 안전하게 배열로 읽는다
 var poa_util = require('./mobius/poa');
 
+// 숫자 속성의 입구 검사 — parse_body_format 이 부른다 (400-73)
+var numeric_attrs = require('./mobius/numeric_attrs');
+
 // DB 파사드. 예전에는 db_action.js 라는 껍데기를 한 겹 거쳤는데, 그것이
 // 파사드 위에 아무것도 더하지 않게 되어 지웠다(임대 장부는 파사드로 옮겼다).
 var db = require('./mobius/db');
@@ -1220,6 +1223,13 @@ function parse_body_format(request, response, callback) {
             var body_Obj = request.bodyObj;
             for (var prop in body_Obj) {
                 if (body_Obj.hasOwnProperty(prop)) {
+                    // 숫자 속성 — 0 이상의 정수만 받고, 빈 문자열은 null 로 바꿔 null 과 같은 길을
+                    // 가게 한다. 받아 두면 SQLite 는 무엇이든 저장하고 MySQL 은 500 이었다.
+                    var bad_number = numeric_attrs.check(prop, body_Obj[prop]);
+                    if (bad_number) {
+                        callback(bad_number);
+                        return;
+                    }
                     for (var attr in body_Obj[prop]) {
                         if (body_Obj[prop].hasOwnProperty(attr)) {
                             if (attr == 'aa' || attr == 'at' || attr == 'poa' || attr == 'acpi' || attr == 'srt' ||

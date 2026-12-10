@@ -1,0 +1,90 @@
+'use strict';
+/**
+ * 숫자 속성의 입구 검사 — app.js 의 parse_body_format 이 부른다.
+ *
+ * 대상은 응답에서 숫자로 되돌리는 속성(responder.typeCheckAction 의 목록) 가운데
+ * 클라이언트가 생성·갱신 본문에 보낼 수 있는 것이다. test/numeric-attrs.test.js 가
+ * 두 목록을 대조한다 — 한쪽에만 더하면 실패한다.
+ *
+ * 왜 입구인가: 숫자가 아닌 값을 받아 두면 백엔드마다 다르게 끝났다(2026-12-09 실측).
+ *   SQLite  cnt mni:"abc" 201 · 응답 mni:null — 무엇이든 저장한다
+ *   MySQL   같은 요청이 500 (bigint/int 컬럼이 거부), 갱신 mni:"" · -5 도 500
+ *   둘 다   grp mnm:"" 201(필수 속성인데 없음) · mnm:1.5 는 1 로 잘림 · sub nct:"abc" 201
+ * 빌더마다 따로 검사하면 다시 갈라진다. 한 곳에서 막는다.
+ *
+ * 입구(make_short_nametype)가 숫자·불리언을 이미 문자열로 바꾼 뒤라, "0 이상의 정수를
+ * 적은 문자열인가" 로 본다. 1.5 · -1 · true · "abc" · 객체 · 배열은 400-73 이다.
+ *
+ * 빈 문자열은 "값 없음" 이다(responder.is_no_value 와 같은 판정). null 로 바꿔 넘겨
+ * null 과 같은 길을 가게 한다 — 생성의 선택 속성이면 기본값, 생성의 필수 속성이면
+ * 400-26, 갱신이면 resource.null_on_update(기본값·비움·필수면 400-72). 생성의
+ * cnt mni:"" 가 두 백엔드에서 기본값으로 201 이던 것을 그대로 둔다.
+ *
+ * 상한은 저장 컬럼이 받는 값이다. 넘으면 MySQL strict 모드가 500 을 낸다.
+ *   mia            cnt.mia int unsigned
+ *   나머지         bigint unsigned(mni·mbs) 와 varchar(45) 를 둘 다 담는 2^53-1
+ * 범위(열거값 — mt 1~?, nct 1~3 …)는 보지 않는다. 정수인지와 저장할 수 있는지만 본다.
+ */
+var attr_lists = require('./attr_lists');
+
+var MAX_SAFE = 9007199254740991;
+var LIMIT = { mia: 4294967295 };
+
+var NUMERIC = ['mni', 'mbs', 'mia', 'mnm', 'mt', 'csy', 'nct', 'exc', 'los', 'cst', 'mgd', 'btl', 'bts'];
+
+// 그 타입의 생성·갱신 목록에 있는 속성만 본다. 같은 이름이 다른 타입에서는 숫자가
+// 아닐 수 있고, 목록에 없는 속성(cni·ty 처럼 CSE 가 채우는 것)은 뒤 단계가 거부한다.
+function settable(rootnm, attr) {
+    var lists = [attr_lists.create_m_attr_list, attr_lists.create_opt_attr_list,
+                 attr_lists.update_m_attr_list, attr_lists.update_opt_attr_list];
+    for (var i = 0; i < lists.length; i++) {
+        if ((lists[i][rootnm] || []).indexOf(attr) !== -1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function within(digits, max) {
+    var s = digits.replace(/^0+(?=\d)/, '');
+    return s.length <= 16 && Number(s) <= max;
+}
+
+function is_count(v, max) {
+    if (typeof v === 'number') {
+        return Number.isInteger(v) && v >= 0 && v <= max;
+    }
+    return typeof v === 'string' && /^[0-9]+$/.test(v) && within(v, max);
+}
+
+/**
+ * body 는 접두를 뗀 본문 안쪽(request.bodyObj[rootnm]). 빈 문자열은 그 자리에서 null 로
+ * 바꾼다. 문제가 없으면 null, 있으면 사유 코드 '400-73' 을 돌려준다.
+ */
+function check(rootnm, body) {
+    if (body === null || typeof body !== 'object') {
+        return null;
+    }
+    for (var attr in body) {
+        if (!body.hasOwnProperty(attr) || NUMERIC.indexOf(attr) === -1 || !settable(rootnm, attr)) {
+            continue;
+        }
+        var v = body[attr];
+        if (v === null || v === undefined) {
+            continue;
+        }
+        if (v === '') {
+            body[attr] = null;
+            continue;
+        }
+        if (!is_count(v, LIMIT[attr] || MAX_SAFE)) {
+            return '400-73';
+        }
+    }
+    return null;
+}
+
+exports.check = check;
+exports.NUMERIC = NUMERIC;
+exports.LIMIT = LIMIT;
+exports.MAX_SAFE = MAX_SAFE;
