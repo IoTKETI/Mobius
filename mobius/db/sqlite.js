@@ -299,7 +299,7 @@ exports.connect = function (callback) {
         // **journal_mode 는 DB 파일에 영속된다.** 한 번 WAL 로 바꾸면 그
         // 파일은 계속 WAL 이고, 반대로 이미 만들어진 파일은 이 코드를 넣어도
         // 여기서 바꿔 주지 않으면 옛 모드 그대로다. 그래서 매 기동 건다.
-        // **콜백을 반드시 준다.** 콜백 없는 db.run 이 실패하면 node-sqlite3 가
+        // **콜백을 반드시 준다.** 콜백 없는 db.run · db.exec 가 실패하면 node-sqlite3 가
         // Database 에 'error' 를 뿜는데, 듣는 이가 없으면 EventEmitter 규약대로
         // **미처리 예외**가 되어 워커가 죽는다(실측 확인). 로그 한 줄로 끝날
         // 일이 프로세스 사망이 된다.
@@ -308,44 +308,80 @@ exports.connect = function (callback) {
         // 쥐고 있으면 전환이 거부된다. (유휴로 열려 있는 것만으로는 안 막힌다.)
         // 그때도 기동은 계속해야 한다. 모드가 안 바뀐 것뿐이고, 다음 기동에
         // 다시 시도한다.
-        function pragma(sql) {
-            db.run(sql, function (e) {
+        //
+        // ── 하나씩, 앞 것이 끝난 뒤에 건다. 스키마와 연결 완료는 그 뒤다 ──
+        // case_sensitive_like 는 **에러 없이 무시될 수 있다.** 같은 커넥션에 실행 중인 문장
+        // (행을 내고 아직 finalize 되지 않은 문장)이 있으면 SQLite 가 LIKE 함수를 바꾸지
+        // 못하고도 성공을 돌려준다. 그 커넥션은 닫힐 때까지 대소문자를 무시한다.
+        // journal_mode 가 행을 하나 내는 PRAGMA 라, 넷을 기다리지 않고 한꺼번에 던지면
+        // 그 틈이 생긴다 — 새 DB 에 18개 프로세스가 동시에 붙는 기동 10회에서 180개 중
+        // 4개가 그랬다(2026-12-10 실측). 동시 기동이라 journal_mode 가 잠금을 기다리는
+        // 동안 순서가 흐트러진다.
+        //
+        // **db.exec 로 건다.** exec 는 문장을 끝까지 돌리고 finalize 한 뒤에 콜백한다.
+        // db.run 을 콜백으로 이어도 안 된다 — db.run 은 finalize 를 콜백 **뒤에** 하므로
+        // 같은 틈이 남는다. 넷을 이어 붙인 exec 한 번도 안 된다 — 첫 실패에서 멈춰
+        // 뒤의 PRAGMA 가 빠진다. test/sqlite-connect-pragma.test.js 가 진짜 드라이버로
+        // 최악의 순서를 만들어 본다.
+        var pragmas = [
+            'PRAGMA foreign_keys = ON',
+            'PRAGMA journal_mode = ' + journal_mode(),
+            'PRAGMA synchronous = ' + synchronous(),
+            // LIKE 를 대소문자 구분으로. MySQL 은 식별자·lbl 컬럼이 utf8_bin(migrations/018)이라
+            // `lbl like '%"%tag1%"%'` 가 TAG1 을 찾지 않는데, SQLite LIKE 는 기본이 ASCII 대소문자
+            // 무시라 같은 ?lbl= 이 백엔드마다 다른 결과를 냈다. `=` 는 원래 둘 다 구분한다.
+            // 커넥션 설정이라 기동마다 건다(파일에 남지 않는다).
+            'PRAGMA case_sensitive_like = ON'
+        ];
+
+        function next_pragma(i) {
+            if (i >= pragmas.length) { return init_schema(); }
+            db.exec(pragmas[i], function (e) {
                 if (e) {
-                    console.error('[db/sqlite] ' + sql + ' 실패: ' + e.message);
+                    console.error('[db/sqlite] ' + pragmas[i] + ' 실패: ' + e.message);
                 }
+                next_pragma(i + 1);
+            });
+        }
+
+        function init_schema() {
+            try {
+                var schema = fs.readFileSync(exports.schemaPath, 'utf8');
+                db.exec(schema, function (e) {
+                    if (e) {
+                        console.error('[db/sqlite] schema init error: ' + e.message);
+                        // 스키마 맨 끝의 유일성 절만 이렇게 실패한다 — 옛 DB 에 중복 행이 있다.
+                        // 표는 다 만들어졌고 기동은 계속된다. 무엇을 하면 되는지 같이 찍는다.
+                        if (/UNIQUE constraint failed/i.test(e.message)) {
+                            console.error('[db/sqlite] 중복 행이 있어 UNIQUE 인덱스를 못 만들었다 — ' +
+                                'lookup.sri 면 node tools/migrate.js --apply sqlite --only 017-dedupe-lookup-sri, ' +
+                                'ae.aei 면 같은 aei 의 AE 를 하나만 남기고 재기동');
+                        }
+                    }
+                    else { console.log('[db/sqlite] schema initialized'); }
+                    check_like();
+                });
+            } catch (e) {
+                console.error('[db/sqlite] cannot read schema: ' + e.message);
+                check_like();
+            }
+        }
+
+        // case_sensitive_like 가 걸렸는지 한 번 묻는다. 무시돼도 SQLite 가 성공을 돌려주므로
+        // 이것이 유일한 신호다. 안 걸렸어도 기동은 계속한다 — ?lbl= 이 대소문자를 무시할 뿐이다.
+        // db.all 은 DONE 까지 돌린 뒤 콜백하므로 실행 중인 문장을 남기지 않는다.
+        function check_like() {
+            db.all("select 'a' like 'A' as ci", function (e, rows) {
+                if (e || !rows || !rows[0] || rows[0].ci !== 0) {
+                    console.error('[db/sqlite] LIKE 가 대소문자를 구분하지 않는다 — PRAGMA case_sensitive_like 가 ' +
+                        '안 걸렸다. ?lbl= 이 MySQL 과 다른 결과를 낸다' + (e ? ': ' + e.message : ''));
+                }
+                callback('1');
             });
         }
 
         db.configure('busyTimeout', busy_timeout_ms());
-        pragma('PRAGMA foreign_keys = ON');
-        pragma('PRAGMA journal_mode = ' + journal_mode());
-        pragma('PRAGMA synchronous = ' + synchronous());
-        // LIKE 를 대소문자 구분으로. MySQL 은 식별자·lbl 컬럼이 utf8_bin(migrations/018)이라
-        // `lbl like '%"%tag1%"%'` 가 TAG1 을 찾지 않는데, SQLite LIKE 는 기본이 ASCII 대소문자
-        // 무시라 같은 ?lbl= 이 백엔드마다 다른 결과를 냈다. `=` 는 원래 둘 다 구분한다.
-        // 커넥션 설정이라 기동마다 건다(파일에 남지 않는다).
-        pragma('PRAGMA case_sensitive_like = ON');
-
-        try {
-            var schema = fs.readFileSync(exports.schemaPath, 'utf8');
-            db.exec(schema, function (e) {
-                if (e) {
-                    console.error('[db/sqlite] schema init error: ' + e.message);
-                    // 스키마 맨 끝의 유일성 절만 이렇게 실패한다 — 옛 DB 에 중복 행이 있다.
-                    // 표는 다 만들어졌고 기동은 계속된다. 무엇을 하면 되는지 같이 찍는다.
-                    if (/UNIQUE constraint failed/i.test(e.message)) {
-                        console.error('[db/sqlite] 중복 행이 있어 UNIQUE 인덱스를 못 만들었다 — ' +
-                            'lookup.sri 면 node tools/migrate.js --apply sqlite --only 017-dedupe-lookup-sri, ' +
-                            'ae.aei 면 같은 aei 의 AE 를 하나만 남기고 재기동');
-                    }
-                }
-                else { console.log('[db/sqlite] schema initialized'); }
-                callback('1');
-            });
-        } catch (e) {
-            console.error('[db/sqlite] cannot read schema: ' + e.message);
-            callback('1');
-        }
+        next_pragma(0);
     });
 };
 
