@@ -164,6 +164,14 @@ const PARSE = [
     ['mnm=1.5',                   { grp: { mnm: '1.5' } },                        '400-73'],
     ['mni="10"',                  { cnt: { mni: '10' } },                         '200'],
     ['mni=null 은 뒤 단계로',     { cnt: { mni: null } },                         '200'],
+    // sub 의 psn·pn·nsp·nec 는 숫자, ln 은 불리언(true · false · "true" · "false")
+    ['sub pn="abc"',              { sub: { pn: 'abc' } },                         '400-73'],
+    ['갱신 sub nec="x"',          { sub: { nec: 'x' } },                          '400-73', 'PUT'],
+    ['sub nsp="2"',               { sub: { nsp: '2' } },                          '200'],
+    ['sub ln="yes"',              { sub: { ln: 'yes' } },                         '400-76'],
+    ['갱신 sub ln=1',             { sub: { ln: 1 } },                             '400-76', 'PUT'],
+    ['sub ln=true',               { sub: { ln: true } },                          '200'],
+    ['sub ln="false"',            { sub: { ln: 'false' } },                       '200'],
     // 저장 폭 — ae nl·csz·srv · csr nl·srv 는 varchar(45). 목록은 JSON 문자열 길이
     ['ae nl 45자',                { ae: { nl: 'n'.repeat(45) } },                 '200'],
     ['ae nl 46자',                { ae: { nl: 'n'.repeat(46) } },                 '400-74'],

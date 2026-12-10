@@ -235,8 +235,12 @@ function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, 
         node['m2m:sgn'].sur = results_ss.ri;
     }
 
+    // nec 는 m2m:eventCat(정수)다. 저장은 varchar 라 문자열로 오므로 숫자로 낸다 — 구독 응답의
+    // nec 와 같은 타입(responder.typeCheckAction). 입구가 정수만 받기 전에 저장된 행이 숫자가
+    // 아니면 그 문자열을 그대로 보낸다(배포 sub 3,024행은 전부 '' 라 이 줄에 오지 않는다, 2026-12-10).
     if (results_ss.nec) {
-        node['m2m:sgn'].nec = results_ss.nec;
+        var nec = parseInt(results_ss.nec, 10);
+        node['m2m:sgn'].nec = isNaN(nec) ? results_ss.nec : nec;
     }
     node['m2m:sgn'].nev = {};
     node['m2m:sgn'].nev.rep = {};

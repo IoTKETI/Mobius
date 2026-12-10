@@ -1,10 +1,14 @@
 'use strict';
 /**
- * 숫자 속성의 입구 검사 — app.js 의 parse_body_format 이 부른다.
+ * 숫자·불리언 속성의 입구 검사 — app.js 의 parse_body_format 이 부른다.
  *
- * 대상은 응답에서 숫자로 되돌리는 속성(responder.typeCheckAction 의 목록) 가운데
+ * 숫자 대상은 응답에서 숫자로 되돌리는 속성(responder.typeCheckAction 의 목록) 가운데
  * 클라이언트가 생성·갱신 본문에 보낼 수 있는 것이다. test/numeric-attrs.test.js 가
  * 두 목록을 대조한다 — 한쪽에만 더하면 실패한다.
+ *
+ * 불리언 대상(BOOLEAN)은 응답에서 불리언으로 되돌리는 속성의 **일부**다 — sub ln 하나.
+ * 나머지(ae·csr rr · disr · mgo 의 불리언 등)는 입구 검사가 없다. 넣으면 지금 "yes" · 1
+ * 처럼 보내 201 을 받던 클라이언트가 400 을 받는다 — 따로 정한다.
  *
  * 왜 입구인가: 숫자가 아닌 값을 받아 두면 백엔드마다 다르게 끝났다(2026-12-09 실측).
  *   SQLite  cnt mni:"abc" 201 · 응답 mni:null — 무엇이든 저장한다
@@ -30,7 +34,14 @@ var attr_lists = require('./attr_lists');
 var MAX_SAFE = 9007199254740991;
 var LIMIT = { mia: 4294967295 };
 
-var NUMERIC = ['mni', 'mbs', 'mia', 'mnm', 'mt', 'csy', 'nct', 'exc', 'los', 'cst', 'mgd', 'btl', 'bts'];
+var NUMERIC = ['mni', 'mbs', 'mia', 'mnm', 'mt', 'csy', 'nct', 'exc', 'los', 'cst', 'mgd', 'btl', 'bts',
+               'psn', 'pn', 'nsp', 'nec'];
+
+// 불리언 속성 — true · false 와 그것을 적은 문자열("true" · "false")만 받는다. 입구가
+// 불리언을 이미 문자열로 바꾼 뒤라 둘을 가르지 않는다(숫자 검사가 "5" 를 받는 것과 같다).
+// 그 밖의 값(1 · "yes" · 객체)은 400-76 이고, 빈 문자열은 숫자와 같이 null 로 바꾼다.
+// 받아 두면 그대로 저장되고 응답은 false 로 나간다.
+var BOOLEAN = ['ln'];
 
 // 그 타입의 생성·갱신 목록에 있는 속성만 본다. 같은 이름이 다른 타입에서는 숫자가
 // 아닐 수 있고, 목록에 없는 속성(cni·ty 처럼 CSE 가 채우는 것)은 뒤 단계가 거부한다.
@@ -57,16 +68,24 @@ function is_count(v, max) {
     return typeof v === 'string' && /^[0-9]+$/.test(v) && within(v, max);
 }
 
+function is_bool(v) {
+    return v === true || v === false || v === 'true' || v === 'false';
+}
+
 /**
  * body 는 접두를 뗀 본문 안쪽(request.bodyObj[rootnm]). 빈 문자열은 그 자리에서 null 로
- * 바꾼다. 문제가 없으면 null, 있으면 사유 코드 '400-73' 을 돌려준다.
+ * 바꾼다. 문제가 없으면 null, 숫자가 틀리면 '400-73', 불리언이 틀리면 '400-76' 을 돌려준다.
  */
 function check(rootnm, body) {
     if (body === null || typeof body !== 'object') {
         return null;
     }
     for (var attr in body) {
-        if (!body.hasOwnProperty(attr) || NUMERIC.indexOf(attr) === -1 || !settable(rootnm, attr)) {
+        if (!body.hasOwnProperty(attr) || !settable(rootnm, attr)) {
+            continue;
+        }
+        var numeric = NUMERIC.indexOf(attr) !== -1;
+        if (!numeric && BOOLEAN.indexOf(attr) === -1) {
             continue;
         }
         var v = body[attr];
@@ -77,8 +96,11 @@ function check(rootnm, body) {
             body[attr] = null;
             continue;
         }
-        if (!is_count(v, LIMIT[attr] || MAX_SAFE)) {
+        if (numeric && !is_count(v, LIMIT[attr] || MAX_SAFE)) {
             return '400-73';
+        }
+        if (!numeric && !is_bool(v)) {
+            return '400-76';
         }
     }
     return null;
@@ -86,5 +108,6 @@ function check(rootnm, body) {
 
 exports.check = check;
 exports.NUMERIC = NUMERIC;
+exports.BOOLEAN = BOOLEAN;
 exports.LIMIT = LIMIT;
 exports.MAX_SAFE = MAX_SAFE;

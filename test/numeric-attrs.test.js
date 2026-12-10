@@ -24,7 +24,8 @@ test('0 이상의 정수와 그것을 적은 문자열은 통과한다', functio
     [['cnt', 'mni', '10'], ['cnt', 'mni', '0'], ['cnt', 'mbs', '007'], ['cnt', 'mni', 5],
      ['grp', 'mnm', '3'], ['sub', 'nct', '2'], ['sub', 'exc', '100'], ['lcp', 'los', '1'],
      ['csr', 'cst', '1'], ['grp', 'mt', '3'], ['grp', 'csy', '1'],
-     ['cnt', 'mbs', String(numeric.MAX_SAFE)], ['cnt', 'mia', '4294967295']]
+     ['cnt', 'mbs', String(numeric.MAX_SAFE)], ['cnt', 'mia', '4294967295'],
+     ['sub', 'psn', '1'], ['sub', 'pn', '2'], ['sub', 'nsp', '3'], ['sub', 'nec', '2'], ['sub', 'nec', 100]]
         .forEach(function ([t, a, v]) {
             assert.strictEqual(run(t, { [a]: v }).code, null, t + '.' + a + '=' + JSON.stringify(v));
         });
@@ -35,7 +36,8 @@ test('정수가 아니거나 저장할 수 없는 값은 400-73', function () {
      ['grp', 'mnm', 1.5], ['cnt', 'mia', 'true'], ['cnt', 'mbs', '1e3'], ['cnt', 'mni', ' 5'],
      ['cnt', 'mni', '5 '], ['sub', 'nct', 'abc'], ['sub', 'exc', []], ['sub', 'exc', {}],
      ['cnt', 'mbs', String(numeric.MAX_SAFE + 1)], ['cnt', 'mbs', '1' + '0'.repeat(30)],
-     ['cnt', 'mia', '4294967296'], ['lcp', 'los', 'x']]
+     ['cnt', 'mia', '4294967296'], ['lcp', 'los', 'x'],
+     ['sub', 'psn', 'abc'], ['sub', 'pn', '1.5'], ['sub', 'nsp', '-1'], ['sub', 'nec', 'immediate']]
         .forEach(function ([t, a, v]) {
             assert.strictEqual(run(t, { [a]: v }).code, '400-73', t + '.' + a + '=' + JSON.stringify(v));
         });
@@ -63,6 +65,25 @@ test('그 타입이 받지 않는 속성은 보지 않는다 — 같은 이름�
     assert.strictEqual(run('ae', { mni: 'abc' }).code, null);
 });
 
+test('불리언(sub ln)은 true · false 와 그것을 적은 문자열만 받는다 — 그 밖은 400-76', function () {
+    [true, false, 'true', 'false'].forEach(function (v) {
+        assert.strictEqual(run('sub', { ln: v }).code, null, 'ln=' + JSON.stringify(v));
+    });
+    [1, 0, '1', '0', 'yes', 'TRUE', ' true', [], {}, [true]].forEach(function (v) {
+        assert.strictEqual(run('sub', { ln: v }).code, '400-76', 'ln=' + JSON.stringify(v));
+    });
+    const e = run('sub', { ln: '' });
+    assert.strictEqual(e.code, null);
+    assert.strictEqual(e.body.ln, null, '빈 문자열은 숫자와 같이 값 없음(null)');
+    assert.strictEqual(run('sub', { ln: null }).code, null);
+    assert.strictEqual(run('cnt', { ln: 'yes' }).code, null, 'cnt 는 ln 을 받지 않는다 — 뒤 단계가 거부한다');
+});
+
+test('smd dcrp 는 숫자 검사 대상이 아니다 — Release 2 계열은 문자열(application/rdf+xml), 뒤 판은 정수', function () {
+    assert.strictEqual(numeric.NUMERIC.indexOf('dcrp'), -1);
+    assert.strictEqual(run('smd', { dcrp: 'application/rdf+xml' }).code, null);
+});
+
 test('대상 목록 = 응답에서 숫자로 되돌리는 속성 중 클라이언트가 보내는 것', function () {
     // responder.typeCheckAction 의 parseInt 갈래 조건을 소스에서 읽는다
     const src = fs.readFileSync(M('responder.js'), 'utf8');
@@ -74,6 +95,21 @@ test('대상 목록 = 응답에서 숫자로 되돌리는 속성 중 클라이�
                    attr_lists.update_m_attr_list, attr_lists.update_opt_attr_list];
     const settable = names.filter((a) => lists.some((l) => Object.keys(l).some((t) => l[t].indexOf(a) !== -1)));
     assert.deepStrictEqual(numeric.NUMERIC.slice().sort(), settable.sort());
+});
+
+test('불리언 대상은 응답에서 불리언으로 되돌리는 속성이고 클라이언트가 보내는 것이다', function () {
+    const src = fs.readFileSync(M('responder.js'), 'utf8');
+    const s = src.indexOf("else if (index2 == 'rr'");
+    assert.ok(s > 0, 'typeCheckAction 의 불리언 갈래를 못 찾았다');
+    const e = src.indexOf(') {', s);
+    const names = Array.from(src.slice(s, e).matchAll(/index2 == '([a-zA-Z0-9]+)'/g), (m) => m[1]);
+    const lists = [attr_lists.create_m_attr_list, attr_lists.create_opt_attr_list,
+                   attr_lists.update_m_attr_list, attr_lists.update_opt_attr_list];
+    numeric.BOOLEAN.forEach(function (a) {
+        assert.ok(names.indexOf(a) !== -1, a + ' 를 응답이 불리언으로 되돌리지 않는다');
+        assert.ok(lists.some((l) => Object.keys(l).some((t) => l[t].indexOf(a) !== -1)), a + ' 를 보낼 수 있는 타입이 없다');
+        assert.strictEqual(numeric.NUMERIC.indexOf(a), -1, a + ' 가 숫자 목록에도 있다');
+    });
 });
 
 test('상한이 저장 컬럼을 넘지 않는다 — 코드가 스키마보다 앞서면 MySQL 이 500 을 낸다', function () {
@@ -103,6 +139,14 @@ test('400-73 은 BAD_REQUEST 이고 문구가 대상 속성을 모두 적는다'
     const r = reason.REASON['400-73'];
     assert.strictEqual(r.code, rsc.RSC.BAD_REQUEST);
     numeric.NUMERIC.forEach(function (a) {
+        assert.ok(r.msg.indexOf(a) !== -1, a + ' 가 문구에 없다');
+    });
+});
+
+test('400-76 은 BAD_REQUEST 이고 문구가 불리언 대상을 모두 적는다', function () {
+    const r = reason.REASON['400-76'];
+    assert.strictEqual(r.code, rsc.RSC.BAD_REQUEST);
+    numeric.BOOLEAN.forEach(function (a) {
         assert.ok(r.msg.indexOf(a) !== -1, a + ' 가 문구에 없다');
     });
 });

@@ -262,6 +262,11 @@ var REASON = {
     '400-74': { code: RSC.BAD_REQUEST,
                 msg: "attribute value exceeds what this CSE stores (characters, lists counted as JSON text: " +
                      LIMITS.stored_summary() + ")" },
+    // 불리언 속성에 true · false 가 아닌 값 — 입구가 numeric_attrs.BOOLEAN 으로 본다(sub ln, 2026-12-10).
+    // 받아 두면 그대로 저장되고 응답은 false 다(responder 가 'true' 만 참으로 읽는다) — 1 · "yes" 를
+    // 보낸 클라이언트는 켰다고 믿는다.
+    '400-76': { code: RSC.BAD_REQUEST,
+                msg: "boolean attribute (" + NUMERIC.BOOLEAN.join(', ') + ") must be true or false" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면
