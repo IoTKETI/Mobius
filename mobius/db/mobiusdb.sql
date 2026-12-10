@@ -38,7 +38,8 @@ CREATE TABLE `acp` (
 -- ACP 와 acpi 변경 이력. acp 테이블에 cr 컬럼이 없어 "누가 만들었는가" 를
 -- 답할 다른 근거가 없고, acpi 를 바꾸면 옛 값이 사라져 되돌릴 수도 없다.
 -- lookup 에 FK 를 걸지 않는다 — 리소스를 지운 뒤에도 이력은 남아야 한다.
--- 마이그레이션: migrations/007-acp-audit-table.js
+-- 마이그레이션: migrations/007-acp-audit-table.js · origin 을 text 로 021-acp-audit-origin-text.js
+-- (origin 은 바꾼 요청의 X-M2M-Origin — varchar(45) 면 긴 originator 의 이력이 STRICT 에 거부돼 빠진다)
 --
 
 DROP TABLE IF EXISTS `acp_audit`;
@@ -50,7 +51,7 @@ CREATE TABLE `acp_audit` (
   `op` varchar(16) NOT NULL,
   `ri` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
   `ty` int unsigned NOT NULL,
-  `origin` varchar(45) DEFAULT NULL,
+  `origin` text,
   `cr` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL,
   `before_val` text,
   `after_val` text,
@@ -525,7 +526,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('017-dedupe-lookup-sri', '20260906T000000', NULL),
 ('018-id-columns-collation-bin', '20260906T000000', NULL),
 ('019-lookup-sri-unique', '20260906T000000', NULL),
-('020-cin-con-type', '20261210T000000', NULL);
+('020-cin-con-type', '20261210T000000', NULL),
+('021-acp-audit-origin-text', '20261210T000000', NULL);
 
 --
 -- Table structure for table `smd`

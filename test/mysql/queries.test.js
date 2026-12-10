@@ -155,6 +155,32 @@ test('구독 조회 — idx_sub_pi', async () => {
     assert.strictEqual(e.plan[0].key, 'idx_sub_pi', JSON.stringify(e));
 });
 
+test('감사 이력 — 긴 originator 는 varchar(45) 에서 빠지고, 021 이 text 로 바꾸면 남는다', async () => {
+    const long = 'C' + 'x'.repeat(299);
+    const audit = () => p((cb) => sql.insert_acp_audit(f.conn, { op: 'acp_update', ri: '/Mobius/acp1', ty: 1, origin: long, before: {}, after: {} }, cb));
+    const count = async () => (await raw('select count(*) n from acp_audit where origin = ?', [long]))[0].n;
+    const type = async () => (await raw("select data_type t from information_schema.columns where table_schema = database() and table_name = 'acp_audit' and column_name = 'origin'"))[0];
+    const quiet = console.error;
+    // 새 설치(mobiusdb.sql)는 이미 text 다
+    await audit();
+    assert.strictEqual(await count(), 1, '새 설치에서 긴 origin 의 이력이 빠졌다');
+    // 옛 배포의 모양으로 되돌리면 STRICT 가 거부한다 — 요청은 성공하고 이력만 빠진다(best-effort)
+    await raw('delete from acp_audit where origin = ?', [long]);
+    await raw('ALTER TABLE acp_audit MODIFY origin varchar(45) DEFAULT NULL');
+    console.error = () => {};
+    try { await audit(); } finally { console.error = quiet; }
+    assert.strictEqual(await count(), 0, 'varchar(45) 인데 들어갔다 — STRICT 가 아니다');
+    // 021
+    const mig = require(path.join(lane.ROOT, 'migrations', '021-acp-audit-origin-text.js'));
+    const c = { db: f.db, conn: f.conn, backend: 'mysql' };
+    assert.match(String(await p((cb) => mig.inspect(c, cb))), /text 로 바꾼다/);
+    await p((cb) => mig.up(c, cb));
+    assert.strictEqual(String(Object.values(await type())[0]).toLowerCase(), 'text');
+    assert.match(String(await p((cb) => mig.inspect(c, cb))), /이미 text/);
+    await audit();
+    assert.strictEqual(await count(), 1, '021 뒤에도 빠졌다');
+});
+
 test('cin 조회·삭제 앞의 disr — cnt PK 한 건', async () => {
     tap.seen.length = 0;
     const rows = await p((cb) => sql.select_cnt_disr(f.conn, '/Mobius/ae1/c2', cb));

@@ -70,6 +70,29 @@ test('만든 사람과 내용이 남는다 — acp 에는 cr 컬럼이 없다', 
     assert.deepStrictEqual(out.rows[0].after, { pv: { acr: [] } });
 });
 
+test('긴 originator 도 남긴다 — 생성자 45자 제한(400-75)은 생성만 막는다', async function () {
+    // ACP 갱신·acpi 변경의 originator 는 길이를 보지 않는다. MySQL 은 021 전까지 varchar(45) 라
+    // 그 줄이 STRICT 에 거부돼 빠졌다(test/mysql/queries.test.js 가 실제 MySQL 로 본다).
+    await clear();
+    const long = 'C' + 'x'.repeat(299);
+    await insert({ op: 'acp_update', ri: '/Mobius/acp1', ty: 1, origin: long, before: {}, after: {} });
+    const out = await read({});
+    assert.strictEqual(out.rows.length, 1);
+    assert.strictEqual(out.rows[0].origin, long);
+});
+
+test('origin 컬럼은 폭이 없다 — mobiusdb.sql 은 text, 021 은 손으로 적용한다', function () {
+    const ROOT = path.join(__dirname, '..');
+    const my = fs.readFileSync(require('../mobius/db/mysql').schemaPath, 'utf8');
+    const table = my.slice(my.indexOf('CREATE TABLE `acp_audit`'), my.indexOf(') ENGINE', my.indexOf('CREATE TABLE `acp_audit`')));
+    assert.match(table, /^\s+`origin` text,\s*$/m, table);
+    const lite = fs.readFileSync(require('../mobius/db/sqlite').schemaPath, 'utf8');
+    assert.match(lite.slice(lite.indexOf('CREATE TABLE IF NOT EXISTS acp_audit')), /^\s+origin TEXT,\s*$/m);
+    const mig = require(path.join(ROOT, 'migrations', '021-acp-audit-origin-text.js'));
+    assert.deepStrictEqual(mig.backends, ['mysql'], 'SQLite 는 처음부터 TEXT 다');
+    assert.notStrictEqual(mig.autoApply, true, '타입 변경은 COPY 다 — 기동 경로에 두지 않는다(test/db-bootstrap)');
+});
+
 test('acpi 의 옛 값과 새 값을 함께 남긴다', async function () {
     await clear();
     await insert({ op: 'acpi_set', ri: '/Mobius/c1', ty: 3, origin: 'Sponde', cr: 'Cowner',
