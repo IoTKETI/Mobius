@@ -7,7 +7,8 @@
 // aei 가 13개 있다. 그래서 X-M2M-Origin 이 정확히 'S' 나 'C' 일 때만 CSE 가 만들고, 그 밖의
 // 값은 **그대로** aei 로 받는다. 이 시험은 그 결정이 조용히 "고쳐지는" 것을 막는다.
 //
-// 길이는 다르다 — oneM2M 이 정한 것이 없어도 저장소(lookup.sri · ae.aei)에 폭이 있다.
+// 길이는 다르다 — oneM2M 이 정한 것이 없어도 저장소에 폭이 있다. AE 가 자기 AE-ID 로 자식을
+// 만들면 그 값이 생성자 컬럼(cr, 45)에 들어가므로 한도는 45 다(2026-12-10).
 // 넘으면 DB 의 500 이 아니라 400 으로, 문구에 이 CSE 의 한계라고 적어 준다.
 
 const test = require('node:test');
@@ -43,9 +44,9 @@ test('그 밖의 값은 형식을 보지 않고 그대로 aei 다 — S/C 로 �
     }
 });
 
-test('길이만 막는다 — 200자는 통과, 201자는 400-70', async () => {
-    assert.strictEqual((await build('S'.repeat(200))).code, '200');
-    const r = await build('x'.repeat(201));
+test('길이만 막는다 — 45자는 통과, 46자는 400-70 (생성자 컬럼 cr 이 45 — 사용자 결정 A)', async () => {
+    assert.strictEqual((await build('S'.repeat(45))).code, '200');
+    const r = await build('x'.repeat(46));
     assert.strictEqual(r.code, '400-70');
 });
 

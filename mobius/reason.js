@@ -237,6 +237,11 @@ var REASON = {
                      LIMITS.PATH_MAX + " — the tree is too deep or the names too long)" },
     '400-70': { code: RSC.BAD_REQUEST,
                 msg: "AE-ID exceeds " + LIMITS.ID_MAX + " characters (this CSE stores identifiers up to " + LIMITS.ID_MAX + ")" },
+    // 만들 리소스의 생성자(cr = X-M2M-Origin)가 cr 컬럼(11개 표 모두 45)보다 길다. MySQL 에서 500
+    // 이던 자리다(2026-12-10 실측). 넓히지 않기로 했다(사용자 결정 A) — mobius/name_limits.js.
+    '400-75': { code: RSC.BAD_REQUEST,
+                msg: "originator (X-M2M-Origin) exceeds " + LIMITS.CREATOR_MAX + " characters " +
+                     "(this CSE stores the creator of a resource up to " + LIMITS.CREATOR_MAX + ")" },
     // 목록 속성(lbl·nu·mid·poa·enc.net …)의 원소가 null. 원소를 문자열로 읽는 자리(sub 의
     // nu 검증 · grp 의 멤버 확인)가 그 null 에서 워커를 죽였다(2026-12-08 실측). 받아서
     // 저장하면 알림·주소 해석이 나중에 같은 값을 읽는다 — 그래서 입구(app.js 의

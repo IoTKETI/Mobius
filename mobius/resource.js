@@ -234,6 +234,15 @@ function create_action(request, response, callback) {
         return;
     }
 
+    // 생성자(cr = X-M2M-Origin)는 cr 컬럼(11개 표 모두 varchar(45))에 들어간다. 넘으면 MySQL 이
+    // 500 을 냈고 SQLite 는 받아서 두 백엔드가 갈렸다. 넓히지 않고 45 로 맞춘다(사용자 결정 A,
+    // mobius/name_limits.js). 쓰기 직전이라 cr 을 채우는 빌더가 어디든 여기서 본다.
+    var too_long_cr = name_limits.check_creator(resource_Obj[rootnm].cr);
+    if (too_long_cr) {
+        callback(too_long_cr);
+        return;
+    }
+
     if (ty == '1') {
         db_sql.insert_acp(request.db_connection, resource_Obj[rootnm], function (err, results) {
             if (!err) {
@@ -604,6 +613,10 @@ function create_action(request, response, callback) {
         });
     }
     else if (ty == '27') {
+        // sessionID 는 클라이언트가 보는 ri(짧은 id, sri)다. 구조 경로 전체를 넣었더니 mms.sid 컬럼
+        // (varchar(45))을 넘어 자동 이름 mms 가 MySQL 에서 500 이었다(2026-12-10 실측). sri 는
+        // short_ri 가 만드는 고정 28자다. 빌더가 아니라 여기서 넣는 이유: sri 는 빌더 뒤에 정해진다.
+        resource_Obj[rootnm].sid = resource_Obj[rootnm].sri;
         db_sql.insert_mms(request.db_connection, resource_Obj[rootnm], function (err, results) {
             if (!err) {
                 callback('200');

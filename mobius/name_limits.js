@@ -10,15 +10,24 @@
 // 여기 상수로 문구를 만든다).
 //
 // 값은 배포 스키마의 것이다. 처음엔 rn·sri 가 45 였고, 마이그레이션 018(2026-09-06 적용)이
-// rn·sri·spi 를 200 으로 넓힌 뒤 RN_MAX·ID_MAX 를 200 으로 올렸다 — 코드가 스키마보다
+// rn·sri·spi 를 200 으로 넓힌 뒤 RN_MAX 를 200 으로 올렸다 — 코드가 스키마보다
 // 앞서면 DB 가 500 을 낸다. test/name-limits.test.js 가 mobius/db/mobiusdb.sql 의 폭을
-// **넘지 않는지** 대조한다. 경로(ri)는 PK·FK 폭이라 200 그대로다.
+// **넘지 않는지** 대조한다. 경로(ri)는 PK·FK 폭이라 200 그대로다. AE-ID 는 sri·aei 가
+// 200 이어도 생성자 컬럼(cr, 45)에 묶인다 — 아래 CREATOR_MAX.
 //
 // AE-ID 의 형식(S/C 로 시작)은 검사하지 않는다 — 사용자 결정, mobius/ae.js 참고.
 
 var RN_MAX = 200;
 var PATH_MAX = 200;
-var ID_MAX = 200;
+
+// ── 생성자(cr) — 2026-12-10, 사용자 결정 A ─────────────────────────────────
+// 리소스를 만들면 X-M2M-Origin 이 cr 에 들어간다. cr 은 스키마의 11개 표(cin 6,200만 행 포함, acp_audit 포함) 모두
+// varchar(45) 다. 넓히면 cin 재작성이 몇 시간 쓰기를 막으므로, 넓히지 않고 45 로 맞춘다.
+// 그래서 AE-ID 도 45 다 — AE 는 자기 AE-ID 로 자식을 만든다. 200 으로 받으면 등록은 되고
+// 그 밑 생성이 전부 500 이었다(MySQL 실측, SQLite 는 받아서 두 백엔드가 갈렸다).
+// 배포의 가장 긴 aei 는 26자다(2026-12-10 읽기 전용 실측).
+var CREATOR_MAX = 45;
+var ID_MAX = CREATOR_MAX;
 
 // 넘으면 사유 코드, 아니면 null. 둘 다 넘으면 이름 쪽이다 — 고칠 것이 이름이다.
 function check(rn, ri) {
@@ -30,6 +39,12 @@ function check(rn, ri) {
 // 사용자가 지정한 AE-ID. 길이만 본다.
 function check_id(aei) {
     if (typeof aei === 'string' && aei.length > ID_MAX) { return '400-70'; }
+    return null;
+}
+
+// 생성자 — 만들 리소스의 cr. 등록하지 않은 originator 도 ACP 가 허용하면 만든다(acor 'all' 등).
+function check_creator(cr) {
+    if (typeof cr === 'string' && cr.length > CREATOR_MAX) { return '400-75'; }
     return null;
 }
 
@@ -77,9 +92,11 @@ module.exports = {
     RN_MAX: RN_MAX,
     PATH_MAX: PATH_MAX,
     ID_MAX: ID_MAX,
+    CREATOR_MAX: CREATOR_MAX,
     STORED: STORED,
     check: check,
     check_id: check_id,
+    check_creator: check_creator,
     check_stored: check_stored,
     stored_summary: stored_summary
 };

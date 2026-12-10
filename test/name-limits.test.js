@@ -28,8 +28,10 @@ test('한계값은 MySQL 스키마의 컬럼 폭을 넘지 않는다', () => {
     assert.ok(limits.ID_MAX <= Math.min(w(lookup, 'sri'), w(ae, 'aei')), 'ID_MAX ' + limits.ID_MAX + ' > lookup.sri/ae.aei');
     // 배포 스키마의 폭 — 018(2026-09-06 적용)이 rn·sri·spi 를 200 으로 넓힌 뒤의 값
     assert.strictEqual(limits.RN_MAX, 200);
-    assert.strictEqual(limits.ID_MAX, 200);
     assert.strictEqual(limits.PATH_MAX, 200);
+    // AE-ID 는 생성자 컬럼(cr, 45)에 묶인다 — AE 가 자기 AE-ID 로 자식을 만든다(사용자 결정 A, 2026-12-10)
+    assert.strictEqual(limits.CREATOR_MAX, 45);
+    assert.strictEqual(limits.ID_MAX, limits.CREATOR_MAX);
 });
 
 test('저장 폭(STORED)은 두 스키마의 그 컬럼 폭을 넘지 않는다 — MySQL 폭과 같다', () => {
@@ -58,16 +60,67 @@ test('저장 폭 — 문자열은 길이, 목록은 JSON 길이. null 은 안 �
     assert.strictEqual(reason.REASON['400-74'].code, rsc.RSC.BAD_REQUEST);
 });
 
-test('AE-ID — 200자는 통과, 201자는 400-70. 형식(S/C)은 보지 않는다', () => {
-    assert.strictEqual(limits.check_id('S'.repeat(200)), null);
+test('생성자 한도는 모든 표의 cr 컬럼 폭과 같다 — 넓히지 않기로 했다(사용자 결정 A)', () => {
+    const ddl = fs.readFileSync(path.join(ROOT, 'mobius', 'db', 'mobiusdb.sql'), 'utf8').replace(/\r\n/g, '\n');
+    const widths = [];
+    const re = /CREATE TABLE `(\w+)` \(([\s\S]*?)\n\) ENGINE/g;
+    let m;
+    while ((m = re.exec(ddl))) {
+        const c = /`cr` varchar\((\d+)\)/.exec(m[2]);
+        if (c) { widths.push(m[1] + ' ' + c[1]); }
+    }
+    // 스키마의 11개 표(acp_audit 포함). 운영 DB 에는 지운 ts·tsi 가 남아 13개다 — 그 둘도 45
+    assert.ok(widths.length >= 11, '표를 못 찾았다: ' + widths.join(', '));
+    widths.forEach((x) => assert.strictEqual(parseInt(x.split(' ')[1], 10), limits.CREATOR_MAX, x));
+});
+
+test('생성자 — 45자는 통과, 46자는 400-75. 없으면 안 본다(ae·csr·acp 는 cr 이 없다)', () => {
+    assert.strictEqual(limits.check_creator('o'.repeat(45)), null);
+    assert.strictEqual(limits.check_creator('o'.repeat(46)), '400-75');
+    assert.strictEqual(limits.check_creator(undefined), null);
+    assert.match(reason.REASON['400-75'].msg, /45/);
+    assert.match(reason.REASON['400-75'].msg, /this CSE/);
+    assert.strictEqual(reason.REASON['400-75'].code, rsc.RSC.BAD_REQUEST);
+});
+
+function code_of(file) {
+    return fs.readFileSync(path.join(ROOT, 'mobius', file), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, ' ').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
+}
+
+test('create_action 이 첫 insert 보다 먼저 생성자 길이를 본다', () => {
+    const src = code_of('resource.js');
+    const s = src.indexOf('function create_action(');
+    const first_insert = src.indexOf('db_sql.insert_', s);
+    const check = src.indexOf('name_limits.check_creator(resource_Obj[rootnm].cr)', s);
+    assert.ok(check > s && check < first_insert, '첫 insert 보다 먼저 검사하지 않는다');
+    assert.match(src.slice(check, check + 200), /callback\(too_long_cr\);\s*\n\s*return;/);
+});
+
+test('mms 의 sid 는 sri 다 — 구조 경로는 sid 컬럼(45)을 넘는다', () => {
+    const src = code_of('resource.js');
+    const s = src.indexOf('function create_action(');
+    const at = src.indexOf('db_sql.insert_mms(', s);
+    assert.ok(at > s);
+    assert.match(src.slice(at - 200, at), /resource_Obj\[rootnm\]\.sid = resource_Obj\[rootnm\]\.sri;\s*$/);
+    assert.doesNotMatch(code_of('mms.js'), /\.sid = /, 'build_mms 가 sid 를 정하면 안 된다 — sri 가 빌더 뒤에 정해진다');
+    // sri 는 고정 폭이다 — 접두 'ty-' + 17 + 5 + 3. mms(27)면 28자
+    const short_ri = require('../mobius/short_ri');
+    const ddl = fs.readFileSync(path.join(ROOT, 'mobius', 'db', 'mobiusdb.sql'), 'utf8');
+    const sidw = parseInt(/`sid` varchar\((\d+)\)/.exec(ddl.slice(ddl.indexOf('CREATE TABLE `mms`')))[1], 10);
+    assert.ok(short_ri.generate('27-').length <= sidw, 'sri 가 mms.sid 폭을 넘는다');
+});
+
+test('AE-ID — 45자는 통과, 46자는 400-70. 형식(S/C)은 보지 않는다', () => {
+    assert.strictEqual(limits.check_id('S'.repeat(45)), null);
     assert.strictEqual(limits.check_id('myDevice-01'), null, 'S/C 로 시작하지 않아도 받는다 — 사용자 결정');
-    assert.strictEqual(limits.check_id('x'.repeat(201)), '400-70');
+    assert.strictEqual(limits.check_id('x'.repeat(46)), '400-70');
 });
 
 test('사유 문구는 상수에서 만들어져 한계값과 "this CSE" 를 담는다', () => {
     assert.match(reason.REASON['400-68'].msg, /200/);
     assert.match(reason.REASON['400-69'].msg, /200/);
-    assert.match(reason.REASON['400-70'].msg, /200/);
+    assert.match(reason.REASON['400-70'].msg, /45/);
     ['400-68', '400-69', '400-70'].forEach((k) => {
         assert.match(reason.REASON[k].msg, /this CSE/, k + ' — oneM2M 의 한계가 아니라 이 CSE 의 저장 한계라고 말해야 한다');
         assert.strictEqual(reason.REASON[k].code, rsc.RSC.BAD_REQUEST, k);
