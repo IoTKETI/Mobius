@@ -33,10 +33,53 @@ function check_id(aei) {
     return null;
 }
 
+// ── 저장 폭 (2026-12-10) ──────────────────────────────────────────────────
+// ae 의 nl·csz·srv 와 csr 의 srv 는 갱신 SQL 이 쓰지 않았고 ae 의 nl 은 생성이 버렸다 —
+// 응답만 약속하고 저장하지 않았다. 저장하기 시작하면 컬럼 폭(varchar(45))을 넘는 값이
+// MySQL strict 모드에서 500 이 된다(SQLite 는 무엇이든 받는다 — 두 백엔드가 갈린다).
+// 그래서 같은 원칙으로 받는 쪽에서 400 으로 끊는다. 목록은 JSON 문자열로 저장되므로 그
+// 길이를 잰다. 값은 mobiusdb.sql 의 폭이다 — test/name-limits.test.js 가 대조한다.
+//
+// 표에 있는 것은 이번에 저장을 시작한 속성과 같은 표의 형제(csr nl)뿐이다. 컬럼 폭 문제
+// 전체(cr · mms.sid 등)는 따로 다룬다.
+var STORED = {
+    ae:  { nl: 45, csz: 45, srv: 45 },
+    csr: { nl: 45, srv: 45 }
+};
+// 문자열 그대로 저장하는 속성. 나머지는 JSON.stringify 해서 저장한다(sql_action 의 insert/update).
+var STORED_AS_TEXT = { nl: true };
+
+function stored_text(attr, v) {
+    return (STORED_AS_TEXT[attr] && typeof v === 'string') ? v : JSON.stringify(v);
+}
+
+// 본문 루트 하나(예: body['ae'])를 본다. 넘으면 '400-74', 아니면 null. null 은 갱신의 "지워라"라 안 본다.
+function check_stored(rootnm, body) {
+    var own = Object.prototype.hasOwnProperty;
+    if (!own.call(STORED, rootnm) || body === null || typeof body !== 'object') { return null; }
+    var widths = STORED[rootnm];
+    for (var attr in widths) {
+        if (own.call(widths, attr) && own.call(body, attr) && body[attr] !== null && body[attr] !== undefined) {
+            if (String(stored_text(attr, body[attr])).length > widths[attr]) { return '400-74'; }
+        }
+    }
+    return null;
+}
+
+// 사유 문구용 — "ae.nl 45, ae.csz 45, …"
+function stored_summary() {
+    return Object.keys(STORED).map(function (t) {
+        return Object.keys(STORED[t]).map(function (a) { return t + '.' + a + ' ' + STORED[t][a]; }).join(', ');
+    }).join(', ');
+}
+
 module.exports = {
     RN_MAX: RN_MAX,
     PATH_MAX: PATH_MAX,
     ID_MAX: ID_MAX,
+    STORED: STORED,
     check: check,
-    check_id: check_id
+    check_id: check_id,
+    check_stored: check_stored,
+    stored_summary: stored_summary
 };

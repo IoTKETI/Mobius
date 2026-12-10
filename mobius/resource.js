@@ -1130,7 +1130,7 @@ global.makeObject = function (obj) {
                     // subl(부모 행의 구독 사본)이 여기 있었다 — 컬럼째 지웠다(015, 2026-09-06).
                     if (attr == 'aa' || attr == 'at' || attr == 'lbl' || attr == 'srt' || attr == 'nu' || attr == 'acpi' || attr == 'poa' || attr == 'enc'
                         || attr == 'bn' || attr == 'pv' || attr == 'pvs' || attr == 'mid' || attr == 'uds' || attr == 'cas' || attr == 'macp'
-                        || attr == 'rels' || attr == 'srv' || attr == 'mi') {
+                        || attr == 'rels' || attr == 'srv' || attr == 'mi' || attr == 'csz') {
                         try {
                             //console.log(attr);
                             if((obj[attr] == null) || (obj[attr] == '')) {

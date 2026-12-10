@@ -104,6 +104,7 @@ const parse_body_format = (function () {
     fs.writeFileSync(tmp,
         'function parse_to_json(request, response, callback) { callback(\'200\'); }\n' +
         'var numeric_attrs = require(' + JSON.stringify(M('numeric_attrs.js')) + ');\n' +
+        'var name_limits = require(' + JSON.stringify(M('name_limits.js')) + ');\n' +
         src.slice(s, e) + '\nmodule.exports = parse_body_format;\n', 'utf8');
     try { return require(tmp); }
     finally { fs.unlinkSync(tmp); }
@@ -162,7 +163,15 @@ const PARSE = [
     ['갱신 mni=-5',               { cnt: { mni: '-5' } },                         '400-73', 'PUT'],
     ['mnm=1.5',                   { grp: { mnm: '1.5' } },                        '400-73'],
     ['mni="10"',                  { cnt: { mni: '10' } },                         '200'],
-    ['mni=null 은 뒤 단계로',     { cnt: { mni: null } },                         '200']
+    ['mni=null 은 뒤 단계로',     { cnt: { mni: null } },                         '200'],
+    // 저장 폭 — ae nl·csz·srv · csr nl·srv 는 varchar(45). 목록은 JSON 문자열 길이
+    ['ae nl 45자',                { ae: { nl: 'n'.repeat(45) } },                 '200'],
+    ['ae nl 46자',                { ae: { nl: 'n'.repeat(46) } },                 '400-74'],
+    ['갱신 ae csz 셋(57자)',      { ae: { csz: ['application/xml', 'application/json', 'application/cbor'] } }, '400-74', 'PUT'],
+    ['ae csz 둘(39자)',           { ae: { csz: ['application/json', 'application/cbor'] } }, '200'],
+    ['csr srv 열두 개(51자)',     { csr: { srv: Array.from({ length: 12 }, (_, i) => String(i)) } }, '400-74'],
+    ['갱신 ae nl=null 은 뒤 단계로', { ae: { nl: null } },                         '200', 'PUT'],
+    ['srv 가 문자열이면 모양이 먼저', { ae: { srv: 'x'.repeat(60) } },              '400-8']
 ];
 
 PARSE.forEach(function ([label, body, want, method]) {

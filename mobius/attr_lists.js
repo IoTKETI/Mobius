@@ -9,6 +9,12 @@
  *
  * 전역(create_m_attr_list 등)은 그대로 세운다. resource.js 와 타입 핸들러가
  * 전역 이름으로 읽는다. 옮기면서 그 계약은 건드리지 않았다.
+ *
+ * **목록에 있는 속성은 저장할 컬럼이 있어야 한다**(사용자 결정 2026-12-10). daci(모든 타입)·
+ * esi(ae·csr)·cmlk(mgmtObj 다섯)·conr(cin)은 컬럼이 없어서, 받아서 응답에 그대로 돌려준
+ * 뒤 저장하지 않았다 — 다시 읽으면 사라졌다. 목록에서 빼서 보내면 400-25("attribute is not
+ * defined")다. 쓰는 코드도 없었다(평가하는 코드 0). 되살리려면 컬럼과 그 속성을 쓰는 코드를
+ * 같이 만든다. test/attr-storage.test.js 가 목록과 두 스키마를 대조한다.
  */
 
 // ── 여기부터 resource.js 113~256 행을 그대로 ──────────────────────────
@@ -43,32 +49,32 @@ create_m_attr_list['hd_brigs'] = ['cnd', 'brigs'];
 
 global.create_opt_attr_list = {};
 create_opt_attr_list.acp = ['rn', 'et', 'lbl', 'aa', 'at'];
-create_opt_attr_list.csr = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cst', 'poa', 'mei', 'tri', 'nl', 'esi', 'srv'];
-create_opt_attr_list.ae = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'apn', 'poa', 'or', 'nl', 'csz', 'esi', 'srv'];
-create_opt_attr_list.cnt = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr', 'mni', 'mbs', 'mia', 'li', 'or', 'disr'];
-create_opt_attr_list.cin = ['rn', 'et', 'lbl', 'aa', 'at', 'daci', 'cr', 'cnf', 'conr', 'or'];
-create_opt_attr_list.sub = ['rn', 'acpi', 'et', 'lbl', 'daci', 'cr', 'enc', 'exc', 'gpi', 'nfu', 'bn', 'rl', 'psn', 'pn', 'nsp', 'ln', 'nct', 'nec', 'su'];
-create_opt_attr_list.lcp = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'lou', 'lot', 'lor', 'lon'];
-create_opt_attr_list.grp = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'mt', 'macp', 'csy', 'gn'];
-create_opt_attr_list.nod = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'hcl', 'mgca'];
+create_opt_attr_list.csr = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cst', 'poa', 'mei', 'tri', 'nl', 'srv'];
+create_opt_attr_list.ae = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'apn', 'poa', 'or', 'nl', 'csz', 'srv'];
+create_opt_attr_list.cnt = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr', 'mni', 'mbs', 'mia', 'li', 'or', 'disr'];
+create_opt_attr_list.cin = ['rn', 'et', 'lbl', 'aa', 'at', 'cr', 'cnf', 'or'];
+create_opt_attr_list.sub = ['rn', 'acpi', 'et', 'lbl', 'cr', 'enc', 'exc', 'gpi', 'nfu', 'bn', 'rl', 'psn', 'pn', 'nsp', 'ln', 'nct', 'nec', 'su'];
+create_opt_attr_list.lcp = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'lou', 'lot', 'lor', 'lon'];
+create_opt_attr_list.grp = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'mt', 'macp', 'csy', 'gn'];
+create_opt_attr_list.nod = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'hcl', 'mgca'];
 create_opt_attr_list.smd = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr', 'or', 'rels'];
 create_opt_attr_list.mms =['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'stid', 'osd', 'sst'];
 
-create_opt_attr_list.fwr = ['rn', 'acpi', 'et', 'lbl', 'daci', 'objs', 'obps', 'dc', 'cmlk'];
-create_opt_attr_list.bat = ['rn', 'acpi', 'et', 'lbl', 'daci', 'objs', 'obps', 'dc', 'cmlk'];
-create_opt_attr_list.dvi = ['rn', 'acpi', 'et', 'lbl', 'daci', 'objs', 'obps', 'dc', 'cmlk'];
-create_opt_attr_list.dvc = ['rn', 'acpi', 'et', 'lbl', 'daci', 'objs', 'obps', 'dc', 'cmlk', 'ena', 'dis'];
-create_opt_attr_list.rbo = ['rn', 'acpi', 'et', 'lbl', 'daci', 'objs', 'obps', 'dc', 'cmlk', 'rbo', 'far'];
+create_opt_attr_list.fwr = ['rn', 'acpi', 'et', 'lbl', 'objs', 'obps', 'dc'];
+create_opt_attr_list.bat = ['rn', 'acpi', 'et', 'lbl', 'objs', 'obps', 'dc'];
+create_opt_attr_list.dvi = ['rn', 'acpi', 'et', 'lbl', 'objs', 'obps', 'dc'];
+create_opt_attr_list.dvc = ['rn', 'acpi', 'et', 'lbl', 'objs', 'obps', 'dc', 'ena', 'dis'];
+create_opt_attr_list.rbo = ['rn', 'acpi', 'et', 'lbl', 'objs', 'obps', 'dc', 'rbo', 'far'];
 
-create_opt_attr_list.fcnt = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr'];
-create_opt_attr_list['hd_dooLk'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr'];
-create_opt_attr_list['hd_bat'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr'];
-create_opt_attr_list['hd_tempe'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr'];
-create_opt_attr_list['hd_binSh'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr'];
-create_opt_attr_list['hd_fauDn'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr'];
-create_opt_attr_list['hd_colSn'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr'];
-create_opt_attr_list['hd_color'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr'];
-create_opt_attr_list['hd_brigs'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'cr'];
+create_opt_attr_list.fcnt = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr'];
+create_opt_attr_list['hd_dooLk'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr'];
+create_opt_attr_list['hd_bat'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr'];
+create_opt_attr_list['hd_tempe'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr'];
+create_opt_attr_list['hd_binSh'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr'];
+create_opt_attr_list['hd_fauDn'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr'];
+create_opt_attr_list['hd_colSn'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr'];
+create_opt_attr_list['hd_color'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr'];
+create_opt_attr_list['hd_brigs'] = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr'];
 
 global.update_np_attr_list = {};
 update_np_attr_list.acp = ['rn', 'ty', 'ri', 'pi', 'ct', 'lt'];
@@ -128,24 +134,24 @@ update_m_attr_list['hd_brigs'] = [];
 
 global.update_opt_attr_list = {};
 update_opt_attr_list.acp = ['et', 'lbl', 'aa', 'at', 'pv', 'pvs'];
-update_opt_attr_list.csr = ['acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'poa', 'mei', 'rr', 'nl', 'tri', 'esi', 'srv'];
-update_opt_attr_list.ae = ['acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'apn', 'poa', 'or', 'nl', 'rr', 'csz', 'esi', 'srv'];
-update_opt_attr_list.cnt = ['acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'mni', 'mbs', 'mia', 'li', 'or'];
-update_opt_attr_list.sub = ['acpi', 'et', 'lbl', 'daci', 'enc', 'exc', 'nu', 'gpi', 'bn', 'rl', 'pn', 'nsp', 'ln', 'nct', 'nec'];
-update_opt_attr_list.lcp = ['acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'lou'];
-update_opt_attr_list.grp = ['acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'mnm', 'mid', 'macp', 'gn'];
-update_opt_attr_list.nod = ['acpi', 'et', 'lbl', 'aa', 'at', 'daci', 'ni', 'mgca'];
+update_opt_attr_list.csr = ['acpi', 'et', 'lbl', 'aa', 'at', 'poa', 'mei', 'rr', 'nl', 'tri', 'srv'];
+update_opt_attr_list.ae = ['acpi', 'et', 'lbl', 'aa', 'at', 'apn', 'poa', 'or', 'nl', 'rr', 'csz', 'srv'];
+update_opt_attr_list.cnt = ['acpi', 'et', 'lbl', 'aa', 'at', 'mni', 'mbs', 'mia', 'li', 'or'];
+update_opt_attr_list.sub = ['acpi', 'et', 'lbl', 'enc', 'exc', 'nu', 'gpi', 'bn', 'rl', 'pn', 'nsp', 'ln', 'nct', 'nec'];
+update_opt_attr_list.lcp = ['acpi', 'et', 'lbl', 'aa', 'at', 'lou'];
+update_opt_attr_list.grp = ['acpi', 'et', 'lbl', 'aa', 'at', 'mnm', 'mid', 'macp', 'gn'];
+update_opt_attr_list.nod = ['acpi', 'et', 'lbl', 'aa', 'at', 'ni', 'mgca'];
 update_opt_attr_list.smd = ['acpi', 'et', 'lbl', 'aa', 'at', 'dcrp', 'soe', 'dsp', 'or', 'rels'];
 update_opt_attr_list.mms =['acpi', 'et', 'lbl', 'aa', 'at', 'stid', 'asd', 'osd', 'sst'];
 // cr 이 옵션 목록에 있었다. update_body 는 본문 속성을 전부 그대로 옮기므로
 // PUT {"m2m:tr":{"cr":"남"}} 하나로 소유권이 넘어갔다 — creator_bypasses 가
 // 들어온 뒤로는 그것이 곧 권한 탈취다. 다른 타입은 전부 np 목록에 있다.
 
-update_opt_attr_list.fwr = ['acpi', 'et', 'lbl', 'daci', 'dc', 'cmlk', 'vr', 'fwnnam', 'url', 'ud', 'uds'];
-update_opt_attr_list.bat = ['acpi', 'et', 'lbl', 'daci', 'dc', 'cmlk', 'btl', 'bts'];
-update_opt_attr_list.dvi = ['acpi', 'et', 'lbl', 'daci', 'dc', 'cmlk', 'dlb', 'man', 'mod', 'dty', 'fwv', 'swv', 'hwv'];
-update_opt_attr_list.dvc = ['acpi', 'et', 'lbl', 'daci', 'dc', 'cmlk', 'can', 'att', 'cas', 'cus', 'ena', 'dis'];
-update_opt_attr_list.rbo = ['acpi', 'et', 'lbl', 'daci', 'dc', 'cmlk', 'rbo', 'far'];
+update_opt_attr_list.fwr = ['acpi', 'et', 'lbl', 'dc', 'vr', 'fwnnam', 'url', 'ud', 'uds'];
+update_opt_attr_list.bat = ['acpi', 'et', 'lbl', 'dc', 'btl', 'bts'];
+update_opt_attr_list.dvi = ['acpi', 'et', 'lbl', 'dc', 'dlb', 'man', 'mod', 'dty', 'fwv', 'swv', 'hwv'];
+update_opt_attr_list.dvc = ['acpi', 'et', 'lbl', 'dc', 'can', 'att', 'cas', 'cus', 'ena', 'dis'];
+update_opt_attr_list.rbo = ['acpi', 'et', 'lbl', 'dc', 'rbo', 'far'];
 
 update_opt_attr_list.fcnt = ['acpi', 'et', 'lbl'];
 update_opt_attr_list['hd_dooLk'] = ['acpi', 'et', 'lbl', 'lock'];

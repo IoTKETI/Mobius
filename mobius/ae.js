@@ -54,7 +54,9 @@ exports.build_ae = function(request, response, resource_Obj, body_Obj, callback)
         }
     }
 
-    resource_Obj[rootnm].nl = '';
+    // 보낸 nl 을 버리고 '' 로 덮던 자리다 — 생성 응답에서 nl 이 빠지고 저장도 안 됐다.
+    // 갱신은 nl 을 받으므로(update_opt_attr_list.ae) 생성도 받는다.
+    resource_Obj[rootnm].nl = (body_Obj[rootnm].nl) ? body_Obj[rootnm].nl : attr_defaults.of('ae', 'nl');
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

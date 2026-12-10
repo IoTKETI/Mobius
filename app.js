@@ -74,6 +74,7 @@ var poa_util = require('./mobius/poa');
 
 // 숫자 속성의 입구 검사 — parse_body_format 이 부른다 (400-73)
 var numeric_attrs = require('./mobius/numeric_attrs');
+var name_limits = require('./mobius/name_limits');
 
 // DB 파사드. 예전에는 db_action.js 라는 껍데기를 한 겹 거쳤는데, 그것이
 // 파사드 위에 아무것도 더하지 않게 되어 지웠다(임대 장부는 파사드로 옮겼다).
@@ -1368,6 +1369,12 @@ function parse_body_format(request, response, callback) {
                             else {
                             }
                         }
+                    }
+                    // 저장 폭 — 모양 검사(400-8 등) 뒤에 본다. 넘는 값은 MySQL 에서 500 이었다.
+                    var too_wide = name_limits.check_stored(prop, body_Obj[prop]);
+                    if (too_wide) {
+                        callback(too_wide);
+                        return;
                     }
                 }
             }

@@ -305,7 +305,10 @@ exports.insert_ae = function (connection, obj, callback) {
                 or: obj.or,
                 nl: obj.nl,
                 rr: obj.rr,
-                csz: obj.csz,
+                // csz 는 목록이다. 배열을 그대로 바인딩하면 드라이버마다 다르게 깨졌다 —
+                // SQLite 는 "[object Object]", MySQL 은 원소를 펼쳐 첫 값만 남거나 문장이
+                // 어긋났다. srv 와 같이 JSON 으로 두고 makeObject 가 푼다.
+                csz: JSON.stringify(obj.csz || []),
                 srv: JSON.stringify(obj.srv || [])
             }), connection, function (aerr, ares) {
                 if (!aerr) {
@@ -2626,11 +2629,17 @@ exports.update_ae = function (connection, obj, callback) {
         if (!err) {
             // 두 갈래의 차이는 예약어 or 의 인용뿐이었다 (`ae.or` vs `"or"`).
             // 빌더가 방언별로 인용하므로 사라진다.
+            // nl·csz·srv 가 빠져 있었다 — PUT 이 200 과 새 값을 돌려주고 저장하지 않아,
+            // 다시 읽으면 옛 값이었다. 갱신할 수 있는 속성(update_opt_attr_list.ae)은 전부
+            // 쓴다(test/attr-storage.test.js). nl 은 NOT NULL 이라 없으면 ''.
             facade.run(facade.k('ae').where({ ri: obj.ri }).update({
                 apn: obj.apn,
                 poa: JSON.stringify(obj.poa || []),
                 or: obj.or,
-                rr: obj.rr
+                rr: obj.rr,
+                nl: (obj.nl === undefined || obj.nl === null) ? '' : obj.nl,
+                csz: JSON.stringify(obj.csz || []),
+                srv: JSON.stringify(obj.srv || [])
             }), connection, function (uerr, ures) {
                 callback(uerr, ures);
             });
@@ -2884,7 +2893,8 @@ var BODY_UPDATES = {
     update_dvc: ['mgo', 'dc can att cas cus ena dis', 'cas'],
     update_rbo: ['mgo', 'dc rbo far'],
     update_nod: ['nod', 'ni mgca'],
-    update_csr: ['csr', 'poa mei tri rr nl', 'poa'],
+    // srv 가 빠져 있었다(갱신 응답만 바뀌고 저장 안 됨) — test/attr-storage.test.js
+    update_csr: ['csr', 'poa mei tri rr nl srv', 'poa srv'],
     update_smd: ['smd', 'dsp dcrp soe rels or', 'rels'],
     update_mms: ['mms', 'stid asd osd sst']
 };

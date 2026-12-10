@@ -32,7 +32,7 @@ var COMMON = {
 };
 
 var BY_TYPE = {
-    ae:  { apn: '', poa: [], or: '', csz: '', srv: '' },
+    ae:  { apn: '', poa: [], or: '', nl: '', csz: '', srv: '' },
     csr: { poa: [], mei: '', tri: '', nl: '', srv: '' },
     cnt: { mni: '3153600000', mbs: '3153600000', mia: '31536000', li: '', or: '' },
     grp: { macp: [], gn: '' },

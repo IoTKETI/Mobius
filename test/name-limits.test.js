@@ -32,6 +32,32 @@ test('한계값은 MySQL 스키마의 컬럼 폭을 넘지 않는다', () => {
     assert.strictEqual(limits.PATH_MAX, 200);
 });
 
+test('저장 폭(STORED)은 두 스키마의 그 컬럼 폭을 넘지 않는다 — MySQL 폭과 같다', () => {
+    const ddl = fs.readFileSync(path.join(ROOT, 'mobius', 'db', 'mobiusdb.sql'), 'utf8');
+    Object.keys(limits.STORED).forEach((t) => {
+        const block = ddl.slice(ddl.indexOf('CREATE TABLE `' + t + '`'));
+        Object.keys(limits.STORED[t]).forEach((a) => {
+            const m = new RegExp('`' + a + '` varchar\\((\\d+)\\)').exec(block.slice(0, block.indexOf(') ENGINE')));
+            assert.ok(m, t + '.' + a + ' 가 varchar 컬럼이 아니다');
+            assert.strictEqual(limits.STORED[t][a], parseInt(m[1], 10), t + '.' + a + ' 폭');
+        });
+    });
+});
+
+test('저장 폭 — 문자열은 길이, 목록은 JSON 길이. null 은 안 본다', () => {
+    assert.strictEqual(limits.check_stored('ae', { nl: 'n'.repeat(45) }), null);
+    assert.strictEqual(limits.check_stored('ae', { nl: 'n'.repeat(46) }), '400-74');
+    assert.strictEqual(limits.check_stored('ae', { csz: ['application/json', 'application/cbor'] }), null);
+    assert.strictEqual(limits.check_stored('ae', { csz: ['application/xml', 'application/json', 'application/cbor'] }), '400-74');
+    assert.strictEqual(limits.check_stored('csr', { srv: Array.from({ length: 12 }, (_, i) => String(i)) }), '400-74');
+    assert.strictEqual(limits.check_stored('ae', { nl: null }), null);
+    assert.strictEqual(limits.check_stored('cnt', { nl: 'n'.repeat(99) }), null, '표에 없는 타입은 안 본다');
+    assert.strictEqual(limits.check_stored('ae', null), null);
+    assert.match(reason.REASON['400-74'].msg, /this CSE/);
+    assert.match(reason.REASON['400-74'].msg, /ae\.nl 45/);
+    assert.strictEqual(reason.REASON['400-74'].code, rsc.RSC.BAD_REQUEST);
+});
+
 test('AE-ID — 200자는 통과, 201자는 400-70. 형식(S/C)은 보지 않는다', () => {
     assert.strictEqual(limits.check_id('S'.repeat(200)), null);
     assert.strictEqual(limits.check_id('myDevice-01'), null, 'S/C 로 시작하지 않아도 받는다 — 사용자 결정');

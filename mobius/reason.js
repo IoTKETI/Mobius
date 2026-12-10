@@ -251,6 +251,12 @@ var REASON = {
     '400-73': { code: RSC.BAD_REQUEST,
                 msg: "numeric attribute (" + NUMERIC.NUMERIC.join(', ') + ") must be a non-negative integer " +
                      "no larger than " + NUMERIC.MAX_SAFE + " (mia: " + NUMERIC.LIMIT.mia + ")" },
+    // 저장 폭을 넘는 값 — 입구(app.js 의 parse_body_format)가 name_limits.check_stored 로 본다.
+    // ae nl·csz·srv · csr srv 를 저장하기 시작하면서(2026-12-10) 넘는 값이 MySQL 에서 500 이
+    // 되지 않게 400 으로 끊는다. 400-68~70 과 같이 이 CSE 의 저장 한계라고 말한다.
+    '400-74': { code: RSC.BAD_REQUEST,
+                msg: "attribute value exceeds what this CSE stores (characters, lists counted as JSON text: " +
+                     LIMITS.stored_summary() + ")" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면
