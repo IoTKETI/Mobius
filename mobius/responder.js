@@ -195,6 +195,15 @@ function is_no_value(root_key, attr, v) {
 
 exports.is_no_value = is_no_value;
 
+// 저장된 불리언(varchar 의 "true" · "false")을 응답의 불리언으로 읽는다. 저장값으로 동작을
+// 가르는 코어(mobius/disable_retrieval.js 의 disr)도 이것을 쓴다 — 응답이 true 라고 낸 값과
+// 실제 동작이 어긋나지 않게. 느슨한 비교라 옛 행의 "1" 도 true 다(입구는 이제 막는다).
+function as_bool(v) {
+    return (v == 'true') || (v == true);
+}
+
+exports.as_bool = as_bool;
+
 function typeCheckAction(index1, body_Obj) {
     for (var index2 in body_Obj) {
         if(body_Obj.hasOwnProperty(index2)) {
@@ -254,7 +263,7 @@ function typeCheckAction(index1, body_Obj) {
                 }
                 else if(index1 == 'hd:dooLk') {
                     if(index2 == 'lock') {
-                        body_Obj[index2] = ((body_Obj[index2] == 'true') || ((body_Obj[index2] == true)));
+                        body_Obj[index2] = as_bool(body_Obj[index2]);
                     }
                     else {
                         delete body_Obj[index2];
@@ -278,7 +287,7 @@ function typeCheckAction(index1, body_Obj) {
                 }
                 else if(index1 == 'hd:binSh') {
                     if(index2 == 'powerSe') {
-                        body_Obj[index2] = ((body_Obj[index2] == 'true') || ((body_Obj[index2] == true)));
+                        body_Obj[index2] = as_bool(body_Obj[index2]);
                     }
                     else {
                         delete body_Obj[index2];
@@ -286,7 +295,7 @@ function typeCheckAction(index1, body_Obj) {
                 }
                 else if(index1 == 'hd:fauDn') {
                     if(index2 == 'sus') {
-                        body_Obj[index2] = ((body_Obj[index2] == 'true') || ((body_Obj[index2] == true)));
+                        body_Obj[index2] = as_bool(body_Obj[index2]);
                     }
                     else {
                         delete body_Obj[index2];
@@ -398,7 +407,7 @@ function typeCheckAction(index1, body_Obj) {
             }
             else if (index2 == 'rr' || index2 == 'mtv' || index2 == 'ud' || index2 == 'att' || index2 == 'cus' || index2 == 'ena' || index2 == 'dis' || index2 == 'rbo' ||
                 index2 == 'far' || index2 == 'disr' || index2 == 'ln') {
-                body_Obj[index2] = ((body_Obj[index2] == 'true') || ((body_Obj[index2] == true)));
+                body_Obj[index2] = as_bool(body_Obj[index2]);
             }
             else if (index2 == 'sri') {
                 body_Obj.ri = body_Obj[index2];

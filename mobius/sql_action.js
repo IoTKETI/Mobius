@@ -602,6 +602,12 @@ exports.select_subs_by_pi = function (connection, pi, callback) {
                      .where({ pi: pi }).orderBy('ri', 'asc'), connection, callback);
 };
 
+// cin 조회·삭제 앞에서 부모 컨테이너의 disableRetrieval 을 본다(mobius/disable_retrieval.js).
+// cnt 의 PK 하나 — 대상이 cin 일 때만 부른다.
+exports.select_cnt_disr = function (connection, ri, callback) {
+    facade.run(facade.k('cnt').select('disr').where({ ri: ri }), connection, callback);
+};
+
 exports.insert_sub = function (connection, obj, callback) {
     _this.insert_lookup(connection, obj, function (err, results) {
         if (!err) {

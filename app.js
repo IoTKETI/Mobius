@@ -76,6 +76,9 @@ var poa_util = require('./mobius/poa');
 var numeric_attrs = require('./mobius/numeric_attrs');
 var name_limits = require('./mobius/name_limits');
 
+// 컨테이너의 disr 이 켜져 있으면 그 아래 cin 의 조회·삭제를 405-6 으로 — lookup_retrieve · lookup_delete
+var disable_retrieval = require('./mobius/disable_retrieval');
+
 // DB 파사드. 예전에는 db_action.js 라는 껍데기를 한 겹 거쳤는데, 그것이
 // 파사드 위에 아무것도 더하지 않게 되어 지웠다(임대 장부는 파사드로 옮겼다).
 var db = require('./mobius/db');
@@ -1731,10 +1734,9 @@ function lookup_create(request, response, callback) {
                         callback('406-2');
                         return;
                     }
-                    else if (parentObj.disr == true) {
-                        callback('405-6');
-                        return;
-                    }
+                    // disr 검사가 여기 있었다 — 생성 자리이고, 저장값 "true" 를 `== true` 로 비교해
+                    // 한 번도 맞은 적이 없다. 규격은 생성이 아니라 조회·삭제를 막는다
+                    // (mobius/disable_retrieval.js, lookup_retrieve · lookup_delete).
 
                     request.headers.mni = parentObj.mni;
                     request.headers.mbs = parentObj.mbs;
@@ -1783,8 +1785,10 @@ function lookup_retrieve(request, response, callback) {
         // discovery(fu=1)는 DISCOVER(32), 일반 조회는 RETRIEVE(2).
         // 예전에는 이 둘 때문에 같은 블록이 두 벌 있었다.
         var access_value = (request.query.fu == 1) ? security.ACOP.DISCOVERY : security.ACOP.RETRIEVE;
+        // discovery 는 주소만 낸다 — disr 이 막는 것은 cin 의 조회다
+        var run = (request.query.fu == 1) ? resource.retrieve : disable_retrieval.guard(resource.retrieve);
         resolve_cr(resultObj);
-        authorize_and_run(request, response, resultObj, access_value, resource.retrieve, callback);
+        authorize_and_run(request, response, resultObj, access_value, run, callback);
     });
 }
 
@@ -1832,7 +1836,7 @@ function lookup_delete(request, response, callback) {
         var resultObj = request.targetObject[Object.keys(request.targetObject)[0]];
 
         resolve_cr(resultObj);
-        authorize_and_run(request, response, resultObj, security.ACOP.DELETE, resource.delete, callback);
+        authorize_and_run(request, response, resultObj, security.ACOP.DELETE, disable_retrieval.guard(resource.delete), callback);
     });
 }
 

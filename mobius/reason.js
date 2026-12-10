@@ -177,6 +177,7 @@ var REASON = {
     '405-3': { code: RSC.OPERATION_NOT_ALLOWED, msg: "requested resource type is not supported" },
     '405-4': { code: RSC.OPERATION_NOT_ALLOWED, msg: "rt query is not supported" },
     '405-5': { code: RSC.OPERATION_NOT_ALLOWED, msg: "creating this resource is not supported" },
+    // 부모 컨테이너의 disr 이 true — 그 아래 cin(la · ol 포함)의 조회·삭제를 막는다(mobius/disable_retrieval.js)
     '405-6': { code: RSC.OPERATION_NOT_ALLOWED, msg: "disr attribute is true" },
     '405-7': { code: RSC.OPERATION_NOT_ALLOWED, msg: "Update cin is not supported" },
     '405-8': { code: RSC.OPERATION_NOT_ALLOWED, msg: "req is not supported when put request" },

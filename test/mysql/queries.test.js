@@ -155,6 +155,14 @@ test('구독 조회 — idx_sub_pi', async () => {
     assert.strictEqual(e.plan[0].key, 'idx_sub_pi', JSON.stringify(e));
 });
 
+test('cin 조회·삭제 앞의 disr — cnt PK 한 건', async () => {
+    tap.seen.length = 0;
+    const rows = await p((cb) => sql.select_cnt_disr(f.conn, '/Mobius/ae1/c2', cb));
+    assert.deepStrictEqual(rows.map((r) => r.disr), ['']);
+    const e = await explainLast(/from `cnt` where `ri` = \?/);
+    assert.strictEqual(e.plan[0].key, 'PRIMARY', JSON.stringify(e));
+});
+
 test('ACP 조회 둘 — 부모 재귀(select_acp_cnt)와 IN(select_acp_in)', async () => {
     // 실제 호출 모양: 요청 URL 을 '/' 로 쪼갠 배열, loop 0 부터 부모 → 조부모 … AE 까지
     const list = await p((cb) => sql.select_acp_cnt(f.conn, 0, '/Mobius/ae1/c1/d1/e1/j0'.split('/'), (err, acpi, from) => cb(err, { acpi, from })));
