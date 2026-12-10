@@ -1126,6 +1126,35 @@ function search_action(request, response, seq, resource_Obj, ri_list, strObj, pr
     });
 }
 
+// ae csz 를 목록으로 읽는다. 저장 모양이 판마다 달랐다 — 6a294c2(릴리즈 3.1.3)까지 insert_ae 가
+// 배열을 그대로 바인딩해서 MySQL 에는 첫 원소만 평문('application/json'), SQLite 에는
+// '[object Object]' 가 남았다. 953fe5a 부터 JSON 목록으로 저장하는데, 이 함수 전까지는 그 옛 행을
+// PUT 하면 JSON 문자열('"application/json"' · '"[object Object]"')로 다시 썼다.
+// 옛 행은 다른 설치처의 DB 에 있을 수 있어 마이그레이션 대신 여기서 받는다 — 평문·JSON 문자열은
+// 원소 하나의 목록(옛 MySQL 이 남긴 것이 첫 원소다), '[object Object]' 는 원래 값이 없어 빈 목록.
+// 다음 PUT 이 JSON 목록으로 다시 쓴다(test/csz-legacy.test.js).
+// 로그를 남기지 않는다 — 고칠 수 있는 모양이라 읽을 때마다 찍으면 소음이다.
+var CSZ_LOST = '[object Object]';
+function read_csz(raw) {
+    if (raw == null || raw === '' || raw === CSZ_LOST) {
+        return [];
+    }
+    var parsed;
+    try {
+        parsed = JSON.parse(raw);
+    }
+    catch (e) {
+        return [raw];
+    }
+    if (Array.isArray(parsed)) {
+        return parsed;
+    }
+    if (typeof parsed === 'string') {
+        return (parsed === CSZ_LOST) ? [] : [parsed];
+    }
+    return [raw];
+}
+
 global.makeObject = function (obj) {
     if(getType(obj) == 'object') {
         // cin 의 con — 저장할 때 적은 타입(con_type)으로 되돌린다. 표시가 없는 옛 행은 지금까지처럼
@@ -1140,10 +1169,13 @@ global.makeObject = function (obj) {
                 if((getType(obj[attr]) == 'object' || getType(obj[attr]) == 'array')) {
                 }
                 else {
+                    if (attr == 'csz') {
+                        obj.csz = read_csz(obj.csz);
+                    }
                     // subl(부모 행의 구독 사본)이 여기 있었다 — 컬럼째 지웠다(015, 2026-09-06).
-                    if (attr == 'aa' || attr == 'at' || attr == 'lbl' || attr == 'srt' || attr == 'nu' || attr == 'acpi' || attr == 'poa' || attr == 'enc'
+                    else if (attr == 'aa' || attr == 'at' || attr == 'lbl' || attr == 'srt' || attr == 'nu' || attr == 'acpi' || attr == 'poa' || attr == 'enc'
                         || attr == 'bn' || attr == 'pv' || attr == 'pvs' || attr == 'mid' || attr == 'uds' || attr == 'cas' || attr == 'macp'
-                        || attr == 'rels' || attr == 'srv' || attr == 'mi' || attr == 'csz') {
+                        || attr == 'rels' || attr == 'srv' || attr == 'mi') {
                         try {
                             //console.log(attr);
                             if((obj[attr] == null) || (obj[attr] == '')) {
