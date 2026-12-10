@@ -1103,7 +1103,12 @@ function make_short_nametype(body_Obj) {
 
     for (var attr in body_Obj[rootnm]) {
         if (body_Obj[rootnm].hasOwnProperty(attr)) {
-            if (typeof body_Obj[rootnm][attr] === 'boolean') {
+            // cin 의 con 은 받은 타입을 지킨다 — 0 과 "0" 은 다르다(mobius/con_value.js). 타입을 적을
+            // 자리(cin.con_type, migrations/020)가 있을 때만이다. 없으면 지금까지처럼 문자열로 바꾼다 —
+            // 저장한 뒤 다시 읽으면 어차피 문자열이라, 생성 응답과 조회가 갈리지 않게.
+            if (rootnm === 'cin' && attr === 'con' && global.cin_has_con_type) {
+            }
+            else if (typeof body_Obj[rootnm][attr] === 'boolean') {
                 body_Obj[rootnm][attr] = body_Obj[rootnm][attr].toString();
             }
             else if (typeof body_Obj[rootnm][attr] === 'string') {

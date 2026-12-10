@@ -118,6 +118,15 @@ function set_data_switches(applied) {
     if (global.lookup_has_cin_attrs) {
         console.log('[db_bootstrap] lookup.cs / cnf 백필 완료 — discovery 가 조인 없이 거른다');
     }
+
+    // cin.con_type 이 있는가(020). 있으면 con 을 받은 타입 그대로 저장하고 되돌린다
+    // (mobius/con_value.js). 없으면 false — 지금까지처럼 숫자·불리언을 문자열로 바꾸고
+    // 컬럼을 쓰지 않는다. 컬럼이 없는 DB 에서 그 컬럼에 쓰면 cin 쓰기가 전부 실패한다.
+    global.cin_has_con_type = has('020-cin-con-type');
+
+    if (global.cin_has_con_type) {
+        console.log('[db_bootstrap] cin.con_type 있음 — con 의 타입을 지킨다');
+    }
 }
 
 // 데이터 상태 스위치만 읽는다. **워커가 부른다.**

@@ -51,6 +51,7 @@ var db_facade = db;
 var db_sql = require('./sql_action');
 var db_errors = require('./db/errors');
 var shape = require('./shape');
+var con_value = require('./con_value');   // cin con 을 저장한 타입으로 되돌린다 (makeObject)
 
 // moduleclass 약칭 -> sql_action 의 insert/update 함수 **이름**. cnd -> 약칭은
 // shape.MODULE_CLASS 가 단일 진실원이고, 여기는 약칭 -> DB 함수만 안다.
@@ -136,7 +137,11 @@ exports.remove_no_value = function (request, resource_Obj) {
                 }
             }
             else {
-                if (typeof resource_Obj[rootnm][index] === 'boolean') {
+                // cin 의 con 은 받은 타입 그대로 낸다 — 0 과 "0" 은 다르다(mobius/con_value.js).
+                // 필수 속성이라 '' 도 값이다(2번 규칙), 지울 것이 없다.
+                if (index === 'con') {
+                }
+                else if (typeof resource_Obj[rootnm][index] === 'boolean') {
                     resource_Obj[rootnm][index] = resource_Obj[rootnm][index].toString();
                 }
                 else if (typeof resource_Obj[rootnm][index] === 'string') {
@@ -1110,6 +1115,13 @@ function search_action(request, response, seq, resource_Obj, ri_list, strObj, pr
 
 global.makeObject = function (obj) {
     if(getType(obj) == 'object') {
+        // cin 의 con — 저장할 때 적은 타입(con_type)으로 되돌린다. 표시가 없는 옛 행은 지금까지처럼
+        // 읽는다(JSON 모양이면 객체). con_type 은 저장소의 표시라 응답에 내지 않는다 —
+        // 행을 select * 로 읽으므로 여기서 지우지 않으면 그대로 샌다(mobius/con_value.js).
+        if (obj.hasOwnProperty('con')) {
+            obj.con = con_value.decode(obj.con, obj.con_type);
+        }
+        delete obj.con_type;
         for(var attr in obj) {
             if (obj.hasOwnProperty(attr)) {
                 if((getType(obj[attr]) == 'object' || getType(obj[attr]) == 'array')) {
@@ -1136,16 +1148,6 @@ global.makeObject = function (obj) {
                         if (trqp_type === 'object' || trqp_type === 'array' || trqp_type === 'string_object') {
                             try {
                                 obj.trqp = JSON.parse(obj.trqp);
-                            }
-                            catch (e) {
-                            }
-                        }
-                    }
-                    else if (attr == 'con') {
-                        var con_type = getType(obj.con);
-                        if (con_type === 'object' || con_type === 'array' || con_type === 'string_object') {
-                            try {
-                                obj.con = JSON.parse(obj.con);
                             }
                             catch (e) {
                             }

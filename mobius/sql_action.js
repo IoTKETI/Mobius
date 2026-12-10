@@ -29,6 +29,7 @@ var db_errors = require('./db/errors');
 // 구독 도달성 감사(audit_subscriptions)가 nu 와 poa 를 읽는다.
 var url = require('url');
 var poa_util = require('./poa');
+var con_value = require('./con_value');   // cin con 의 저장 문자열과 타입 표시(con_type)
 
 var _this = this;
 
@@ -428,30 +429,30 @@ exports.get_cni_count = function (connection, obj, callback) {
 exports.insert_cin = function (connection, obj, callback) {
     _this.insert_lookup(connection, obj, function (err, results) {
         if (!err) {
-            var con_type = getType(obj.con);
-            if (con_type === 'string_object') {
-                try {
-                    obj.con = JSON.parse(obj.con);
-                }
-                catch (e) {
-                }
-            }
+            // build_cin 이 이미 정리했다 — 다른 호출자를 위해 한 번 더(같은 값이면 그대로다).
+            obj.con = con_value.normalize(obj.con);
+            var stored = con_value.encode(obj.con);
 
             // 예약어 or 의 인용(`"or"` vs `cin.or`)과 `values`/`value`,
-            // con 의 이스케이프만 달랐다. con 의 문자열/객체 판별은 위에서
-            // 이미 끝나 있어 양쪽이 같은 값을 쓴다.
+            // con 의 이스케이프만 달랐다.
             //
             // cin 은 1억 4천만 행짜리 테이블이라 삽입 경로가 가장 비싸다.
             // 바인딩 전환 뒤 배포 서버에서 insert_cin 타이머로 확인할 것.
-            facade.run(facade.k('cin').insert({
+            var row = {
                 ri: obj.ri,
                 pi: obj.pi,
                 cr: obj.cr,
                 cnf: obj.cnf,
                 cs: obj.cs,
                 or: obj.or,
-                con: (con_type == 'string') ? obj.con : JSON.stringify(obj.con)
-            }), connection, function (ierr, ires) {
+                con: stored.text
+            };
+            // con_type 컬럼은 020 이 만든다. 적용 전(스위치 false)에는 쓰지 않는다 — 컬럼이 없는
+            // DB 에 코드가 먼저 올라가도 cin 쓰기가 깨지지 않는다(mobius/db_bootstrap.js).
+            if (global.cin_has_con_type) {
+                row.con_type = stored.type;
+            }
+            facade.run(facade.k('cin').insert(row), connection, function (ierr, ires) {
                 if (!ierr) {
                     callback(ierr, ires);
                     return;

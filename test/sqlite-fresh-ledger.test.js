@@ -87,6 +87,47 @@ test('subl 컬럼이 남은 옛 DB 에서는 015 를 적지 않는다 — 컬럼
     assert.deepStrictEqual(r.pending, ['015-drop-lookup-subl']);
 });
 
+test('con_type 이 없는 옛 cin 에서는 020 을 적지 않고, 020 을 적용하면 컬럼과 이력이 선다', async () => {
+    wipe();
+    // 020 전의 cin — 스키마 파일의 CREATE TABLE IF NOT EXISTS 가 건너뛰어 컬럼이 안 생긴다
+    await direct((d) => d.run('CREATE TABLE cin (ri TEXT PRIMARY KEY, pi TEXT NOT NULL, cr TEXT NOT NULL, ' +
+        'cnf TEXT NOT NULL, cs TEXT NOT NULL, "or" TEXT NOT NULL, con TEXT NOT NULL)'));
+    const r = await boot();
+    assert.deepStrictEqual(r.pending, ['020-cin-con-type'],
+        '컬럼이 없는데 이력이 섰다 — 코어가 없는 컬럼에 쓰려 해 cin 쓰기가 전부 실패한다');
+
+    // 마이그레이션 러너로 실제로 적용한다 (node tools/migrate.js --apply sqlite 와 같은 길)
+    delete require.cache[require.resolve(DB)];
+    delete require.cache[require.resolve(path.join(DB, 'sqlite.js'))];
+    const db = require(DB);
+    const adapter = require(path.join(DB, 'sqlite.js'));
+    const quiet = console.log; console.log = () => {};
+    try {
+        await new Promise((resolve, reject) => {
+            db.connect((rsc) => {
+                if (rsc !== '1') { return reject(new Error('connect ' + rsc)); }
+                db.getConnection((code, conn) => {
+                    if (code !== '200') { return reject(new Error('getConnection ' + code)); }
+                    const ctx = { db, conn, backend: 'sqlite' };
+                    const m = migrate.loadMigrations().filter((x) => x.id === '020-cin-con-type');
+                    migrate.apply(ctx, m, (e) => {
+                        try { db.release(conn); } catch (x) { /* */ }
+                        adapter.end(() => (e ? reject(e) : resolve()));
+                    });
+                });
+            });
+        });
+    }
+    finally { console.log = quiet; }
+    const after = await boot();
+    assert.deepStrictEqual(after.pending, []);
+    const cols = await new Promise((resolve, reject) => {
+        const d = new sqlite3.Database(FILE);
+        d.all("select name from pragma_table_info('cin')", (e, rows) => { d.close(); return e ? reject(e) : resolve(rows.map((x) => x.name)); });
+    });
+    assert.ok(cols.indexOf('con_type') !== -1, 'cin.con_type 이 없다: ' + cols.join(','));
+});
+
 test('중복 sri 가 있는 옛 DB 에서는 017 을 적지 않는다 — 017 의 groups() 와 같은 조건', async () => {
     wipe();
     await boot();   // 새 모양으로 깐다(017 이 기록된다)

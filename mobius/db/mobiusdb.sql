@@ -122,6 +122,9 @@ CREATE TABLE `cin` (
   `cnf` varchar(45) NOT NULL,
   `or` varchar(45) NOT NULL,
   `con` longtext NOT NULL,
+  -- con 의 타입 한 글자(s 문자열 · n 숫자 · b 불리언 · j JSON). NULL 은 020 전에 만든 행 —
+  -- 지금까지처럼 읽는다. mobius/con_value.js · migrations/020-cin-con-type.js
+  `con_type` char(1) DEFAULT NULL,
   PRIMARY KEY (`ri`,`pi`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   KEY `cin_ri_idx` (`pi`,`ri`,`cs`),
@@ -521,7 +524,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('016-drop-orphan-csr-lookup', '20260906T000000', NULL),
 ('017-dedupe-lookup-sri', '20260906T000000', NULL),
 ('018-id-columns-collation-bin', '20260906T000000', NULL),
-('019-lookup-sri-unique', '20260906T000000', NULL);
+('019-lookup-sri-unique', '20260906T000000', NULL),
+('020-cin-con-type', '20261210T000000', NULL);
 
 --
 -- Table structure for table `smd`

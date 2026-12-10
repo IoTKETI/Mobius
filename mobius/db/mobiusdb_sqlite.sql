@@ -118,6 +118,8 @@ CREATE TABLE IF NOT EXISTS cin (
   cs TEXT NOT NULL,
   "or" TEXT NOT NULL,
   con TEXT NOT NULL,
+  -- con 의 타입 한 글자(s · n · b · j). NULL 은 020 전에 만든 행 — mobius/con_value.js
+  con_type TEXT,
   CONSTRAINT cin_ri FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE,
   CONSTRAINT cin_pi FOREIGN KEY (pi) REFERENCES cnt(ri) ON DELETE CASCADE
 );
@@ -374,6 +376,12 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '017-dedupe-lookup-sri', '20260906T000000', NULL
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '017-dedupe-lookup-sri')
     AND NOT EXISTS (SELECT 1 FROM lookup GROUP BY sri HAVING count(*) > 1);
+
+-- 020: cin.con_type — 그 컬럼이 있을 때만(옛 DB 는 위의 CREATE TABLE IF NOT EXISTS 가 컬럼을 못 넣는다).
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '020-cin-con-type', '20261210T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '020-cin-con-type')
+    AND EXISTS (SELECT 1 FROM pragma_table_info('cin') WHERE name = 'con_type');
 
 -- ============================================================================
 -- 유일성 — MySQL 과 같은 두 제약 (2026-12-08)

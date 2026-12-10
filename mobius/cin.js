@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var con_value = require('./con_value');   // con 의 타입 — JSON 모양 문자열은 객체, "null" 은 문자열
 
 //var _this = this;
 
@@ -48,8 +49,10 @@ exports.build_cin = function(request, response, resource_Obj, body_Obj, callback
         return 'other';
     }*/
 
-    var con_type = getType(resource_Obj[rootnm].con);
-    if(con_type == 'string') {
+    // JSON 모양 문자열은 객체로 받는다. "null" 은 문자열로 둔다 — 풀면 null 이 되어 필수 속성
+    // con 이 응답에서 사라졌다(mobius/con_value.js). 숫자·불리언은 그 타입 그대로 온다(020 뒤).
+    resource_Obj[rootnm].con = con_value.normalize(resource_Obj[rootnm].con);
+    if (typeof resource_Obj[rootnm].con === 'string') {
         resource_Obj[rootnm].cs = Buffer.byteLength(resource_Obj[rootnm].con, 'utf8').toString();
 
         if(request.headers.hasOwnProperty('mbs')) {
@@ -60,13 +63,6 @@ exports.build_cin = function(request, response, resource_Obj, body_Obj, callback
         }
     }
     else {
-        if (con_type === 'string_object') {
-            try {
-                resource_Obj[rootnm].con = JSON.parse(resource_Obj[rootnm].con);
-            }
-            catch (e) {
-            }
-        }
         resource_Obj[rootnm].cs = Buffer.byteLength(JSON.stringify(resource_Obj[rootnm].con), 'utf8').toString();
     }
 
