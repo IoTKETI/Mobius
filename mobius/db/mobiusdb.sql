@@ -36,7 +36,8 @@ CREATE TABLE `acp` (
 -- Table structure for table `acp_audit`
 --
 -- Change history of ACPs and acpi. No FK to lookup, so the history survives the resource's deletion.
--- Migration: migrations/007-acp-audit-table.js
+-- origin is the X-M2M-Origin of the changing request, stored as text so a long originator is kept.
+-- Migrations: migrations/007-acp-audit-table.js, migrations/021-acp-audit-origin-text.js
 --
 
 DROP TABLE IF EXISTS `acp_audit`;
@@ -48,7 +49,7 @@ CREATE TABLE `acp_audit` (
   `op` varchar(16) NOT NULL,
   `ri` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
   `ty` int unsigned NOT NULL,
-  `origin` varchar(45) DEFAULT NULL,
+  `origin` text,
   `cr` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL,
   `before_val` text,
   `after_val` text,
@@ -120,6 +121,8 @@ CREATE TABLE `cin` (
   `cnf` varchar(45) NOT NULL,
   `or` varchar(45) NOT NULL,
   `con` longtext NOT NULL,
+  -- Type letter of con (s string, n number, b boolean, j JSON). NULL for rows stored before this column, which are read as before. mobius/con_value.js, migrations/020-cin-con-type.js
+  `con_type` char(1) DEFAULT NULL,
   PRIMARY KEY (`ri`,`pi`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   KEY `cin_ri_idx` (`pi`,`ri`,`cs`),
@@ -354,6 +357,8 @@ CREATE TABLE `lookup` (
 --
 -- Table structure for table `mgo`
 --
+-- The dvi deviceLabel column is `dlb`, its oneM2M short name. Migration from `dbl`: migrations/022-mgo-rename-dbl-dlb.js
+--
 
 DROP TABLE IF EXISTS `mgo`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -371,7 +376,7 @@ CREATE TABLE `mgo` (
   `uds` varchar(45) DEFAULT NULL,
   `btl` varchar(45) DEFAULT NULL,
   `bts` varchar(45) DEFAULT NULL,
-  `dbl` varchar(45) DEFAULT NULL,
+  `dlb` varchar(45) DEFAULT NULL,
   `man` varchar(45) DEFAULT NULL,
   `mod` varchar(45) DEFAULT NULL,
   `dty` varchar(45) DEFAULT NULL,
@@ -479,7 +484,10 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('016-drop-orphan-csr-lookup', '20260906T000000', NULL),
 ('017-dedupe-lookup-sri', '20260906T000000', NULL),
 ('018-id-columns-collation-bin', '20260906T000000', NULL),
-('019-lookup-sri-unique', '20260906T000000', NULL);
+('019-lookup-sri-unique', '20260906T000000', NULL),
+('020-cin-con-type', '20261210T000000', NULL),
+('021-acp-audit-origin-text', '20261210T000000', NULL),
+('022-mgo-rename-dbl-dlb', '20261210T000000', NULL);
 
 --
 -- Table structure for table `smd`
