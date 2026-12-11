@@ -2,7 +2,7 @@
 oneM2M IoT Server Platform
 
 ## Version
-3.1.3
+3.2.0
 
 Mobius is actively maintained and keeps being updated. [Mobius4](https://github.com/iotketi/mobius4) is a **separate edition** of Mobius built for AI integration; it is not the successor of this project. Use Mobius for a standard oneM2M IN-CSE, and Mobius4 when you need the AI integration layer on top of oneM2M.
 
@@ -17,6 +17,46 @@ A single page per language covering the whole path from first install to daily u
 - **Installation** — the two routes, MySQL and SQLite, and what each one needs
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
+
+## What's New in 3.2.0
+
+### Request validation
+- A request body that carries `null` no longer stops a worker. A mandatory attribute sent as `null` is rejected like a missing one, and a list attribute with a `null` entry is rejected.
+- Numeric attributes accept only non-negative integers (or strings that spell one), boolean attributes only `true` and `false` (or `"true"` and `"false"`), and the `curT0` of a temperature moduleclass only a finite number. Other values get `400 Bad Request` instead of being stored as sent. An empty string counts as no value.
+- The `nl` of an AE or remoteCSE must be a string, and the `csz` of an AE a list of strings.
+- The originator that creates a resource (`X-M2M-Origin`) and an AE-ID chosen by the client are limited to 45 characters, the width of the creator column. AE `nl`, `csz` and `srv` and remoteCSE `nl` and `srv` are limited to their 45-character columns. Longer values get `400` instead of a `500` from MySQL.
+- `daci`, `esi`, `cmlk` and `conr` have no storage and are rejected as undefined attributes.
+- A contentInstance larger than the `mbs` of its container is rejected whatever the type of `con`.
+
+### Responses
+- Only "no value" markers are removed from a response. `0`, `false` and lists with entries are always returned (an empty container's `cni: 0` in an `rcn=4` response, for example), and the `""` or `[]` of a mandatory attribute (`con: ""`, `mid: []`) is returned as a value.
+- The `con` of a contentInstance comes back with the JSON type it was sent with: `0` and `"0"`, `true` and `"true"` are told apart. This needs migration 020 (see Upgrading); without it `con` behaves as in 3.1.
+- Subscription `psn`, `pn`, `nsp` and `nec` are returned as numbers and `ln` as a boolean; the `nec` in a notification is a number as well.
+- AE `nl`, `csz` and `srv` and remoteCSE `srv` are stored on create and update. An AE `csz` stored by 3.1.3 or earlier is read back as a list.
+- A second AE with an AE-ID that is already registered gets `409 Conflict` with `X-M2M-RSC: 4106`.
+
+### Updates
+- `null` in an update body deletes the attribute, as oneM2M defines: the attribute returns to the value a create gives it (container `mni` and `mbs` follow the retention policy, multimediaSession `sst` returns to `OFFLINE`) or is left out. A mandatory attribute cannot be deleted and gets `400`.
+
+### Containers
+- `disableRetrieval` (`disr`) is enforced. When a container's `disr` is true, retrieving or deleting its contentInstances, `la` and `ol` included, gets `405 Operation Not Allowed` (TS-0004 7.4.7). Creating contentInstances, discovery and retrieving the container with `rcn=4` are not affected.
+
+### SQLite
+- SQLite handles every resource type MySQL handles and gives the same responses: a duplicate AE-ID gets `409`, and identifiers, names and labels are matched case-sensitively, `?lbl=` included.
+- The connection settings are applied one at a time, so case-sensitive matching takes effect on every worker.
+
+### Other
+- multimediaSession and node record their creator, so the AE that created one can update and delete it. The `sid` of a multimediaSession is its short resource id.
+- The deviceLabel of a device-info mgmtObj is stored in the column `dlb`, its oneM2M short name.
+- The ACP audit history keeps changes made by originators longer than 45 characters on MySQL.
+
+### Upgrading from 3.1.3
+1. The schema has three new migrations. A fresh install needs none of them, because `mobius/db/mobiusdb.sql` and the SQLite schema already include them. An existing database gets them with `node tools/migrate.js` and the `migrations/` folder on the `lite` branch. The new code also runs without them.
+   - `020-cin-con-type` adds `cin.con_type` (MySQL and SQLite; instant on MySQL 8.0, no backfill). Restart Mobius after applying it: `con` keeps its type from then on.
+   - `021-acp-audit-origin-text` changes `acp_audit.origin` to `text` (MySQL).
+   - `022-mgo-rename-dbl-dlb` renames `mgo.dbl` to `dlb` (MySQL 8.0.28 or later, SQLite 3.25 or later; instant).
+2. An existing SQLite file gains the tables of the other resource types at its next start. If it holds two AEs with the same AE-ID, or two resources with the same short id, the uniqueness indexes are not created until the duplicates are removed; the startup log names the table and what to run.
+3. Clients that send values the new checks reject (fractions or negatives in numeric attributes, `1` or `"yes"` for a boolean, objects in `nl`, originators longer than 45 characters) get `400` and must send valid values. Clients that read `con` as a string should accept numbers, booleans and objects once migration 020 is applied.
 
 ## What's New in 3.1.3
 
@@ -84,7 +124,7 @@ Mobius 3.0 is a rewrite of the server core on the same oneM2M resource model and
 ### SQLite support
 Mobius runs on SQLite as well as MySQL. SQLite requires no separate database server and creates its schema automatically at startup, which makes it suitable for embedded gateways, development and small deployments. The backend is chosen by the `db` option in `conf.json` and by nothing else. See [Configuration](#configuration).
 
-The SQLite backend currently covers six resource types: CSEBase, AE, accessControlPolicy, container, contentInstance and subscription. Creating any other type while running on SQLite is rejected with `501 Not Implemented` (`X-M2M-RSC: 5001`) instead of being attempted, so the resource tree is never left in a partial state. Deployments that need group, flexContainer, node, remoteCSE, mgmtObj or semanticDescriptor should run on MySQL.
+The SQLite backend accepts the same resource types as MySQL and answers the same requests with the same responses: a second AE with an AE-ID that is already registered gets `409 Conflict`, and identifiers, names and labels are matched case-sensitively. An existing SQLite file gains the tables it lacks at its next start. If that file already holds two AEs with the same AE-ID, or two resources with the same short id, the uniqueness indexes are not created until the duplicates are removed; the startup log names the table and what to run.
 
 ### Configuration
 - `conf.json` is the only configuration; nothing is hard-coded in the source. `mobius/conf_schema.js` declares every key with its type, default, when it takes effect and help text.
@@ -214,8 +254,8 @@ starting the server once to answer the setup questions.
 | What | Needed | Why |
 |---|---|---|
 | [Node.js](https://nodejs.org/) | Always | The runtime Mobius executes on. An LTS release is recommended |
-| [MySQL](https://www.mysql.com/downloads/) | For a real deployment | Holds every resource type and carries the installations in the field |
-| SQLite | Comes with the modules | Nothing to install and no schema to import, which makes it the quickest way to try Mobius. See [SQLite support](#sqlite-support) for the resource types it covers |
+| [MySQL](https://www.mysql.com/downloads/) | For a large deployment | Carries the installations in the field, up to tens of millions of resources |
+| SQLite | Comes with the modules | Nothing to install and no schema to import, which makes it the quickest way to try Mobius. See [SQLite support](#sqlite-support) |
 | [Mosquitto](https://mosquitto.org/) | Only for MQTT notifications | Any MQTT broker will do. Skip it when notifications go over HTTP |
 
 Get the source and install the modules:

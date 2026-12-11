@@ -32,7 +32,7 @@
           <path d="M26.48 26.48 12.62 12.62" stroke="#fd790d"/>
         </g>
       </svg>
-      Mobius <span>3.1.3</span>
+      Mobius <span>3.2.0</span>
     </a>
     <nav class="topnav">
       <a href="./" aria-current="page">한국어</a>
@@ -57,7 +57,7 @@
       서비스에서 사용하는 방법까지 순서대로 안내합니다.
     </p>
     <div class="hero__meta">
-      <span>버전 <b>3.1.3</b></span>
+      <span>버전 <b>3.2.0</b></span>
       <span>데이터베이스 <b>MySQL · SQLite</b></span>
       <span>런타임 <b>Node.js</b></span>
       <span>라이선스 <b>BSD 3-Clause</b></span>
@@ -301,11 +301,10 @@
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>SQLite로 실행할 때</b>
-    <p>SQLite 백엔드가 지원하는 타입은 <code>accessControlPolicy</code>, <code>AE</code>,
-    <code>container</code>, <code>contentInstance</code>, <code>CSEBase</code>,
-    <code>subscription</code> 여섯 가지입니다. 목록에 없는 타입을 만들려고 하면 저장을 시도하기
-    전에 <code>501</code>로 거절하므로, 리소스 트리가 절반만 만들어진 채 남는 일은 생기지
-    않습니다. 모든 타입이 필요한 환경이라면 MySQL로 실행하시기 바랍니다.</p>
+    <p>SQLite 백엔드도 MySQL과 같은 리소스 타입을 모두 다루며, 같은 요청에 같은 응답을
+    돌려줍니다. 이미 쓰던 SQLite 파일에는 다음에 실행할 때 없던 테이블이 추가됩니다. 그 파일에
+    AE-ID가 같은 AE나 짧은 ID가 같은 리소스가 둘 이상 있으면, 중복을 지울 때까지 유일성 인덱스가
+    만들어지지 않습니다. 이때 시작 로그에 해당 테이블과 실행할 명령이 표시됩니다.</p>
   </div>
 </section>
 
@@ -478,7 +477,7 @@
       <thead><tr><th>구성 요소</th><th>필요 여부</th><th>설명</th></tr></thead>
       <tbody>
         <tr><td>Node.js</td><td>필수</td><td>Mobius를 실행하는 런타임입니다. LTS 버전을 권장합니다</td></tr>
-        <tr><td>MySQL</td><td>선택</td><td>운영 환경의 저장소입니다. 모든 리소스 타입을 다루려면 필요합니다</td></tr>
+        <tr><td>MySQL</td><td>선택</td><td>리소스가 수천만 개에 이르는 큰 운영 환경의 저장소입니다</td></tr>
         <tr><td>SQLite</td><td>자동</td><td>모듈을 설치할 때 함께 들어오므로 따로 준비할 것이 없습니다</td></tr>
         <tr><td>MQTT 브로커</td><td>선택</td><td>알림을 <code>mqtt://</code> 주소로 보낼 때만 필요합니다. Mosquitto 등</td></tr>
       </tbody>
@@ -1109,7 +1108,7 @@ Content-Type: application/json
         <tr><td>4103</td><td>403</td><td>접근 정책이 요청을 거절했습니다</td></tr>
         <tr><td>4105</td><td>409</td><td>같은 이름의 리소스가 이미 있습니다</td></tr>
         <tr><td>5000</td><td>500</td><td>서버 내부에서 문제가 발생했습니다. 로그를 확인하십시오</td></tr>
-        <tr><td>5001</td><td>501</td><td>현재 백엔드가 그 타입을 지원하지 않습니다</td></tr>
+        <tr><td>5001</td><td>501</td><td>이 CSE가 지원하지 않는 기능입니다</td></tr>
       </tbody>
     </table>
   </div>
