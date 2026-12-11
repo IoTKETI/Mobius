@@ -195,8 +195,10 @@ function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, 
         node['m2m:sgn'].sur = results_ss.ri;
     }
 
+    // nec is an m2m:eventCat (integer). It is stored as varchar, so it is sent as a number, the same type as in the subscription response (responder.typeCheckAction). A stored value that is not a number is sent as the string it is.
     if (results_ss.nec) {
-        node['m2m:sgn'].nec = results_ss.nec;
+        var nec = parseInt(results_ss.nec, 10);
+        node['m2m:sgn'].nec = isNaN(nec) ? results_ss.nec : nec;
     }
     node['m2m:sgn'].nev = {};
     node['m2m:sgn'].nev.rep = {};
