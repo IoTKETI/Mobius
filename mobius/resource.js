@@ -48,6 +48,7 @@ var db_facade = db;
 var db_sql = require('./sql_action');
 var db_errors = require('./db/errors');
 var shape = require('./shape');
+var con_value = require('./con_value');   // restores cin con to its stored type (makeObject)
 
 // moduleclass short name -> name of the sql_action insert/update function. cnd -> short name is shape.MODULE_CLASS; this table only maps short names to DB functions. Names are bound late through db_sql[name] so tests can replace the functions.
 var HD_INSERT = {
@@ -59,6 +60,7 @@ var HD_UPDATE = {
     fauDn: 'update_hd_fauDn', colSn: 'update_hd_colSn', color: 'update_hd_color', brigs: 'update_hd_brigs'
 };
 var defaults = require('./defaults');
+var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
 
 var _this = this;
@@ -120,17 +122,19 @@ exports.remove_no_value = function (request, resource_Obj) {
                 }
             }
             else {
-                if (typeof resource_Obj[rootnm][index] === 'boolean') {
+                // cin con is returned with the type it was sent with (mobius/con_value.js). It is mandatory, so '' is a value and is kept.
+                if (index === 'con') {
+                }
+                else if (typeof resource_Obj[rootnm][index] === 'boolean') {
                     resource_Obj[rootnm][index] = resource_Obj[rootnm][index].toString();
                 }
                 else if (typeof resource_Obj[rootnm][index] === 'string') {
-                    if (resource_Obj[rootnm][index] == '' || resource_Obj[rootnm][index] == 'undefined' || resource_Obj[rootnm][index] == '[]') {
-                        if (resource_Obj[rootnm][index] == '' && index == 'pi') {
-                            resource_Obj[rootnm][index] = null;
-                        }
-                        else {
-                            delete resource_Obj[rootnm][index];
-                        }
+                    if (resource_Obj[rootnm][index] === '' && index == 'pi') {
+                        resource_Obj[rootnm][index] = null;
+                    }
+                    // Whether to remove it is decided by the responder rule alone: '' and '[]' of a mandatory attribute are values and stay (cin con:""). typeCheckAction uses the same rule before the response.
+                    else if (responder.is_no_value(shape.root_key(rootnm, resource_Obj[rootnm]), index, resource_Obj[rootnm][index])) {
+                        delete resource_Obj[rootnm][index];
                     }
                 }
                 else if (typeof resource_Obj[rootnm][index] === 'number') {
@@ -193,6 +197,13 @@ function create_action(request, response, callback) {
         return;
     }
 
+    // The creator (cr = X-M2M-Origin) goes into the cr column, varchar(45) in every table; a longer one is rejected (mobius/name_limits.js). Checked just before writing, so it covers every builder that fills cr.
+    var too_long_cr = name_limits.check_creator(resource_Obj[rootnm].cr);
+    if (too_long_cr) {
+        callback(too_long_cr);
+        return;
+    }
+
     if (ty == '1') {
         db_sql.insert_acp(request.db_connection, resource_Obj[rootnm], function (err, results) {
             if (!err) {
@@ -216,7 +227,8 @@ function create_action(request, response, callback) {
             }
             else {
                 if (db_errors.isDuplicateKey(results)) {
-                    if(db_errors.isAeiDuplicate(results)) {
+                    // An AE's sri is its aei, so the sri UNIQUE index may reject it before ae.aei
+                    if(db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results)) {
                         callback('409-6');
                     }
                     else {
@@ -505,6 +517,8 @@ function create_action(request, response, callback) {
         });
     }
     else if (ty == '27') {
+        // sessionID is the ri a client sees (the short id, sri), which fits the mms.sid column. It is set here rather than in the builder because the sri is decided after the builder.
+        resource_Obj[rootnm].sid = resource_Obj[rootnm].sri;
         db_sql.insert_mms(request.db_connection, resource_Obj[rootnm], function (err, results) {
             if (!err) {
                 callback('200');
@@ -596,6 +610,11 @@ function build_resource(request, response, callback) {
                     }
                     else {
                         if (create_m_attr_list[rootnm].includes(attr)) {
+                            // null is not a value: a mandatory attribute sent as null counts as not sent.
+                            if (body_Obj[rootnm][attr] == null) {
+                                callback('400-26');
+                                return;
+                            }
                             if(attr === 'pvs') {
                                 if(body_Obj[rootnm][attr].hasOwnProperty('acr')) {
                                     if(body_Obj[rootnm][attr].acr.length == 0) {
@@ -636,11 +655,11 @@ function build_resource(request, response, callback) {
         return;
     }
 
-    resource_Obj[rootnm].acpi = (body_Obj[rootnm].acpi) ? body_Obj[rootnm].acpi : [];
+    resource_Obj[rootnm].acpi = (body_Obj[rootnm].acpi) ? body_Obj[rootnm].acpi : attr_defaults.of(rootnm, 'acpi');
     resource_Obj[rootnm].et = (body_Obj[rootnm].et) ? body_Obj[rootnm].et : resource_Obj[rootnm].et;
-    resource_Obj[rootnm].lbl = (body_Obj[rootnm].lbl) ? body_Obj[rootnm].lbl : [];
-    resource_Obj[rootnm].at = (body_Obj[rootnm].at) ? body_Obj[rootnm].at : [];
-    resource_Obj[rootnm].aa = (body_Obj[rootnm].aa) ? body_Obj[rootnm].aa : [];
+    resource_Obj[rootnm].lbl = (body_Obj[rootnm].lbl) ? body_Obj[rootnm].lbl : attr_defaults.of(rootnm, 'lbl');
+    resource_Obj[rootnm].at = (body_Obj[rootnm].at) ? body_Obj[rootnm].at : attr_defaults.of(rootnm, 'at');
+    resource_Obj[rootnm].aa = (body_Obj[rootnm].aa) ? body_Obj[rootnm].aa : attr_defaults.of(rootnm, 'aa');
 
     if (body_Obj[rootnm].et == '') {
         if (body_Obj[rootnm].et < resource_Obj[rootnm].ct) {
@@ -924,14 +943,44 @@ function search_action(request, response, seq, resource_Obj, ri_list, strObj, pr
     });
 }
 
+// Reads ae csz as a list. Up to version 3.1.3 it was stored differently: MySQL kept the first entry as plain text ('application/json') and SQLite kept '[object Object]'. Such rows can exist in any installation, so they are handled here instead of by a migration: plain text or a JSON string becomes a one-entry list, and '[object Object]' (the value was lost) an empty list. The next PUT rewrites it as a JSON list. Nothing is logged, since the shape is recoverable.
+var CSZ_LOST = '[object Object]';
+function read_csz(raw) {
+    if (raw == null || raw === '' || raw === CSZ_LOST) {
+        return [];
+    }
+    var parsed;
+    try {
+        parsed = JSON.parse(raw);
+    }
+    catch (e) {
+        return [raw];
+    }
+    if (Array.isArray(parsed)) {
+        return parsed;
+    }
+    if (typeof parsed === 'string') {
+        return (parsed === CSZ_LOST) ? [] : [parsed];
+    }
+    return [raw];
+}
+
 global.makeObject = function (obj) {
     if(getType(obj) == 'object') {
+        // cin con: restored to the type recorded when it was stored (con_type). Old rows without a record are read as before (JSON-shaped text becomes an object). con_type is a storage marker and is removed here, since rows are read with select *.
+        if (obj.hasOwnProperty('con')) {
+            obj.con = con_value.decode(obj.con, obj.con_type);
+        }
+        delete obj.con_type;
         for(var attr in obj) {
             if (obj.hasOwnProperty(attr)) {
                 if((getType(obj[attr]) == 'object' || getType(obj[attr]) == 'array')) {
                 }
                 else {
-                    if (attr == 'aa' || attr == 'at' || attr == 'lbl' || attr == 'srt' || attr == 'nu' || attr == 'acpi' || attr == 'poa' || attr == 'enc'
+                    if (attr == 'csz') {
+                        obj.csz = read_csz(obj.csz);
+                    }
+                    else if (attr == 'aa' || attr == 'at' || attr == 'lbl' || attr == 'srt' || attr == 'nu' || attr == 'acpi' || attr == 'poa' || attr == 'enc'
                         || attr == 'bn' || attr == 'pv' || attr == 'pvs' || attr == 'mid' || attr == 'uds' || attr == 'cas' || attr == 'macp'
                         || attr == 'rels' || attr == 'srv' || attr == 'mi') {
                         try {
@@ -950,16 +999,6 @@ global.makeObject = function (obj) {
                         if (trqp_type === 'object' || trqp_type === 'array' || trqp_type === 'string_object') {
                             try {
                                 obj.trqp = JSON.parse(obj.trqp);
-                            }
-                            catch (e) {
-                            }
-                        }
-                    }
-                    else if (attr == 'con') {
-                        var con_type = getType(obj.con);
-                        if (con_type === 'object' || con_type === 'array' || con_type === 'string_object') {
-                            try {
-                                obj.con = JSON.parse(obj.con);
                             }
                             catch (e) {
                             }
@@ -1500,6 +1539,28 @@ function check_acp_update_acpi(request, response, acpi, cr, newAcpi, callback) {
     callback('1');
 }
 
+// In an update, an attribute set to null is deleted (oneM2M). A resource with a deleted attribute must look like one created without it, so the attribute returns to the value a create fills in:
+//
+//   mandatory at creation (create_m_attr_list)          400-72, cannot be deleted
+//   cnt mni and mbs                                     the retention policy value (cnt.retention_default)
+//   attributes with a create default (attr_defaults)    that value
+//   anything else                                       null, as a create fills nothing
+function null_on_update(rootnm, attr, ri) {
+    var mandatory = create_m_attr_list[rootnm];
+    if (mandatory && mandatory.indexOf(attr) !== -1) {
+        return { code: '400-72' };
+    }
+    if (rootnm === 'cnt' && (attr === 'mni' || attr === 'mbs')) {
+        return { value: cnt.retention_default(ri, attr) };
+    }
+    if (attr_defaults.has(rootnm, attr)) {
+        return { value: attr_defaults.of(rootnm, attr) };
+    }
+    return { value: null };
+}
+
+exports.null_on_update = null_on_update;
+
 function update_resource(request, response, callback) {
     var rootnm = request.headers.rootnm;
     var body_Obj = request.bodyObj;
@@ -1525,6 +1586,16 @@ function update_resource(request, response, callback) {
                 }
                 else {
                     if (update_opt_attr_list[rootnm].includes(attr)) {
+                        if (body_Obj[rootnm][attr] === null) {
+                            var gone = null_on_update(rootnm, attr, resource_Obj[rootnm].ri);
+                            if (gone.code) {
+                                callback(gone.code);
+                                return;
+                            }
+                            // update_body copies the body values as they are, so changing them here is enough
+                            body_Obj[rootnm][attr] = gone.value;
+                        }
+
                         if(attr === 'nu') {
                             if(body_Obj[rootnm][attr].length === 0) {
                                 callback('400-24');

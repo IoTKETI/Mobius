@@ -7,6 +7,7 @@
 
 var RSC = require('./rsc').RSC;
 var LIMITS = require('./name_limits');   // the numbers in the length messages; change in one place when the schema widens
+var NUMERIC = require('./numeric_attrs'); // numeric attribute lists and limits for the 400-73 message
 
 // Key rule: the key prefix is the HTTP status of the code. test/reason-catalog.test.js enforces it.
 
@@ -15,7 +16,7 @@ var REASON = {
     '400-2': { code: RSC.BAD_REQUEST, msg: "X-M2M-Origin header is Mandatory" },
     '400-3': { code: RSC.BAD_REQUEST, msg: "not supported resource type requested" },
     '400-7': { code: RSC.BAD_REQUEST, msg: "root tag of body does not match a known resource type", detail: 'parse_to_json: rootnm' },
-    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv) attribute should be json array format" },
+    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv, csz) attribute should be json array format" },
     '400-9': { code: RSC.BAD_REQUEST, msg: "(lbl) attribute should be json array format" },
     '400-10': { code: RSC.BAD_REQUEST, msg: "(enc.net) attribute should be json array format" },
     '400-11': { code: RSC.BAD_REQUEST, msg: "(enc) attribute should have net key as child in json format" },
@@ -99,6 +100,7 @@ var REASON = {
     '405-3': { code: RSC.OPERATION_NOT_ALLOWED, msg: "requested resource type is not supported" },
     '405-4': { code: RSC.OPERATION_NOT_ALLOWED, msg: "rt query is not supported" },
     '405-5': { code: RSC.OPERATION_NOT_ALLOWED, msg: "creating this resource is not supported" },
+    // The parent container's disr is true: retrieval and deletion of a cin below it (la and ol included) are blocked (mobius/disable_retrieval.js)
     '405-6': { code: RSC.OPERATION_NOT_ALLOWED, msg: "disr attribute is true" },
     '405-7': { code: RSC.OPERATION_NOT_ALLOWED, msg: "Update cin is not supported" },
     '405-8': { code: RSC.OPERATION_NOT_ALLOWED, msg: "req is not supported when put request" },
@@ -133,6 +135,31 @@ var REASON = {
                      LIMITS.PATH_MAX + " — the tree is too deep or the names too long)" },
     '400-70': { code: RSC.BAD_REQUEST,
                 msg: "AE-ID exceeds " + LIMITS.ID_MAX + " characters (this CSE stores identifiers up to " + LIMITS.ID_MAX + ")" },
+    // The creator of the resource to create (cr = X-M2M-Origin) is longer than the cr column (45 in every table); see mobius/name_limits.js.
+    '400-75': { code: RSC.BAD_REQUEST,
+                msg: "originator (X-M2M-Origin) exceeds " + LIMITS.CREATOR_MAX + " characters " +
+                     "(this CSE stores the creator of a resource up to " + LIMITS.CREATOR_MAX + ")" },
+    // A list attribute (lbl, nu, mid, poa, enc.net ...) has a null entry. Rejected at the entry (parse_body_format in app.js), since notification sending and address resolution read those entries as strings.
+    '400-71': { code: RSC.BAD_REQUEST, msg: "list attribute must not contain null entries" },
+    // In an update, null means "delete this attribute" (oneM2M). A mandatory attribute (create_m_attr_list) cannot be deleted; see resource.js null_on_update.
+    '400-72': { code: RSC.BAD_REQUEST, msg: "mandatory attribute can not be deleted" },
+    // A numeric attribute holds something other than a non-negative integer; checked at the entry (parse_body_format in app.js) by mobius/numeric_attrs.js.
+    '400-73': { code: RSC.BAD_REQUEST,
+                msg: "numeric attribute (" + NUMERIC.NUMERIC.join(', ') + ") must be a non-negative integer " +
+                     "no larger than " + NUMERIC.MAX_SAFE + " (mia: " + NUMERIC.LIMIT.mia + ")" },
+    // A value wider than its storage column; checked at the entry by name_limits.check_stored. Like 400-68 to 400-70, the message names it as this CSE's storage limit.
+    '400-74': { code: RSC.BAD_REQUEST,
+                msg: "attribute value exceeds what this CSE stores (characters, lists counted as JSON text: " +
+                     LIMITS.stored_summary() + ")" },
+    // A boolean attribute holds something other than true or false; checked at the entry by numeric_attrs.BOOLEAN.
+    '400-76': { code: RSC.BAD_REQUEST,
+                msg: "boolean attribute (" + NUMERIC.BOOLEAN.join(', ') + ") must be true or false" },
+    // An object or array where a string is required: ae/csr nl (nodeLink, one URI) and the entries of ae csz (MIME types); checked at the entry (parse_body_format in app.js). A csz that is not a list is 400-8.
+    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl) attribute and (csz) entries should be strings" },
+    // A real-valued attribute (hd_tempe curT0) holds something other than a finite number; checked at the entry by numeric_attrs.FLOAT. 400-73 means a non-negative integer and cannot hold a temperature, hence a separate reason.
+    '400-78': { code: RSC.BAD_REQUEST,
+                msg: "numeric attribute (" + NUMERIC.FLOAT.join(', ') + ") must be a finite number " +
+                     "(no longer than " + NUMERIC.FLOAT_MAX_LEN + " characters as text)" },
     // Upstream (remote CSE or AE) returned a non-JSON body. This CSE only emits JSON, so the body is not relayed; detail records the received content type.
     '500-7': { code: RSC.INTERNAL_SERVER_ERROR,
                msg: "upstream returned a body this CSE cannot relay",

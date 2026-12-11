@@ -21,6 +21,7 @@ var db_sql = require('./sql_action');
 var _this = this;
 
 var shape = require('./shape');
+var attr_lists = require('./attr_lists');
 
 // The resource type tables live in shape.js and are re-exported here for callers that use responder.typeRsrc.
 var typeRsrc = shape.typeRsrc;
@@ -64,10 +65,66 @@ function parse_db_array(raw, attr) {
     return parsed;
 }
 
+// ── "No value" markers removed from responses ──
+//
+// Storage writes an attribute without a value as '', '[]', 'undefined' or '""', and makeObject turns '' and '[]' of list columns into []. Only those markers are removed from a response.
+//
+// '' and an empty list of a mandatory attribute (create_m_attr_list, the table the create check uses) are values: a mandatory attribute cannot be absent, so a stored '' or [] is what was sent (cin con:"", grp mid:[]). For an optional attribute they mean "no value", since storage cannot tell the two apart.
+//
+// 0, false, a list with entries and an object are always returned.
+var NO_VALUE_MARKS = ['', 'undefined', '[]', '""'];
+
+// Response root key ('m2m:cin', 'hd:bat', 'm2m:fwr') to attribute table key ('cin', 'hd_bat', 'fwr')
+function attr_list_key(root_key) {
+    if (typeof root_key !== 'string') {
+        return null;
+    }
+    if (root_key.indexOf('hd:') === 0) {
+        return 'hd_' + root_key.slice(3);
+    }
+    if (root_key.indexOf('m2m:') === 0) {
+        return root_key.slice(4);
+    }
+    return root_key;
+}
+
+function is_mandatory(root_key, attr) {
+    var key = attr_list_key(root_key);
+    var table = attr_lists.create_m_attr_list;
+    if (key === null || !Object.prototype.hasOwnProperty.call(table, key)) {
+        return false;
+    }
+    return table[key].indexOf(attr) !== -1;
+}
+
+function is_no_value(root_key, attr, v) {
+    if (v === null || v === undefined) {
+        return true;
+    }
+    if (typeof v === 'string') {
+        return NO_VALUE_MARKS.indexOf(v) !== -1 && !is_mandatory(root_key, attr);
+    }
+    if (Array.isArray(v)) {
+        return v.length === 0 && !is_mandatory(root_key, attr);
+    }
+    return false;
+}
+
+exports.is_no_value = is_no_value;
+
+// Reads a stored boolean ("true" / "false" in a varchar) as the response boolean. Core code that acts on a stored value (disr in mobius/disable_retrieval.js) uses it too, so the behaviour matches what the response says. The comparison is loose, so an old row's "1" is true.
+function as_bool(v) {
+    return (v == 'true') || (v == true);
+}
+
+exports.as_bool = as_bool;
+
 function typeCheckAction(index1, body_Obj) {
     for (var index2 in body_Obj) {
         if(body_Obj.hasOwnProperty(index2)) {
-            if (body_Obj[index2] == null || body_Obj[index2] == '' || body_Obj[index2] == 'undefined' || body_Obj[index2] == '[]' || body_Obj[index2] == '\"\"') {
+            var raw = body_Obj[index2];
+            if (is_no_value(index1, index2, raw)) {
+                //delete body_Obj[index2];
                 if(index2 == 'pi') {
                 }
                 else if(index2 == 'pv') {
@@ -86,10 +143,12 @@ function typeCheckAction(index1, body_Obj) {
                     delete body_Obj[index2];
                 }
             }
+            // sub psn/nsp (positiveInteger), pn (enumeration) and nec (eventCat) are integers in the specification, and ln is in the boolean branch below; they are stored as varchar and converted here. The entry check is in mobius/numeric_attrs.js. smd dcrp is not included: it is a string in Release 2 (application/rdf+xml) and an integer in later releases.
             else if (index2 == 'acp' || index2 == 'cst' || index2 == 'los' || index2 == 'mt' || index2 == 'csy' || index2 == 'nct' ||
                 index2 == 'cs' || index2 == 'st' || index2 == 'ty' || index2 == 'cbs' || index2 == 'cni' || index2 == 'mni' ||
                 index2 == 'cnm' || index2 == 'mia' || index2 == 'mbs' || index2 == 'mgd' || index2 == 'btl' || index2 == 'bts' ||
-                index2 == 'mnm' || index2 == 'exc' || index2 == 'rs' || index2 == 'ors') {
+                index2 == 'mnm' || index2 == 'exc' || index2 == 'rs' || index2 == 'ors' ||
+                index2 == 'psn' || index2 == 'pn' || index2 == 'nsp' || index2 == 'nec') {
 
                 if ((index1 == 'm2m:cb' || index1 == 'm2m:cin' || index1 == 'm2m:nod' || index1 == 'm2m:ae' || index1 == 'm2m:sub' || index1 == 'm2m:acp' ||
                         index1 == 'm2m:csr' || index1 == 'm2m:grp' || index1 == 'm2m:fwr' || index1 == 'm2m:bat' || index1 == 'm2m:dvi' || index1 == 'm2m:dvc' ||
@@ -117,7 +176,7 @@ function typeCheckAction(index1, body_Obj) {
                 }
                 else if(index1 == 'hd:dooLk') {
                     if(index2 == 'lock') {
-                        body_Obj[index2] = ((body_Obj[index2] == 'true') || ((body_Obj[index2] == true)));
+                        body_Obj[index2] = as_bool(body_Obj[index2]);
                     }
                     else {
                         delete body_Obj[index2];
@@ -141,7 +200,7 @@ function typeCheckAction(index1, body_Obj) {
                 }
                 else if(index1 == 'hd:binSh') {
                     if(index2 == 'powerSe') {
-                        body_Obj[index2] = ((body_Obj[index2] == 'true') || ((body_Obj[index2] == true)));
+                        body_Obj[index2] = as_bool(body_Obj[index2]);
                     }
                     else {
                         delete body_Obj[index2];
@@ -149,7 +208,7 @@ function typeCheckAction(index1, body_Obj) {
                 }
                 else if(index1 == 'hd:fauDn') {
                     if(index2 == 'sus') {
-                        body_Obj[index2] = ((body_Obj[index2] == 'true') || ((body_Obj[index2] == true)));
+                        body_Obj[index2] = as_bool(body_Obj[index2]);
                     }
                     else {
                         delete body_Obj[index2];
@@ -250,8 +309,8 @@ function typeCheckAction(index1, body_Obj) {
                 }
             }
             else if (index2 == 'rr' || index2 == 'mtv' || index2 == 'ud' || index2 == 'att' || index2 == 'cus' || index2 == 'ena' || index2 == 'dis' || index2 == 'rbo' ||
-                index2 == 'far' || index2 == 'disr') {
-                body_Obj[index2] = ((body_Obj[index2] == 'true') || ((body_Obj[index2] == true)));
+                index2 == 'far' || index2 == 'disr' || index2 == 'ln') {
+                body_Obj[index2] = as_bool(body_Obj[index2]);
             }
             else if (index2 == 'sri') {
                 body_Obj.ri = body_Obj[index2];
@@ -269,6 +328,13 @@ function typeCheckAction(index1, body_Obj) {
                 else if (typeof body_Obj[index2] === 'string') {
                     console.error('[typeCheckAction] ' + index2 + ' 를 읽을 수 없어 원본 그대로 내보낸다');
                 }
+            }
+
+            // A marker such as '' kept for a mandatory attribute is not a value once it has been converted to a number or boolean above (parseInt('') is NaN, null in JSON; '' becomes false). Numeric and boolean attributes have no '' value, so it is removed.
+            if (typeof raw === 'string' && NO_VALUE_MARKS.indexOf(raw) !== -1 &&
+                body_Obj.hasOwnProperty(index2) &&
+                (typeof body_Obj[index2] === 'number' || typeof body_Obj[index2] === 'boolean')) {
+                delete body_Obj[index2];
             }
         }
     }

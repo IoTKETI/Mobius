@@ -65,6 +65,13 @@ var route_gate = require('./mobius/route_gate');
 // Reads the poa column safely as an array.
 var poa_util = require('./mobius/poa');
 
+// Entry checks for numeric and boolean attributes, called by parse_body_format
+var numeric_attrs = require('./mobius/numeric_attrs');
+var name_limits = require('./mobius/name_limits');
+
+// Rejects retrieval and deletion of a cin under a container whose disr is true (405-6); used by lookup_retrieve and lookup_delete
+var disable_retrieval = require('./mobius/disable_retrieval');
+
 // DB facade.
 var db = require('./mobius/db');
 var db_sql = require('./mobius/sql_action');
@@ -627,7 +634,10 @@ function make_short_nametype(body_Obj) {
 
     for (var attr in body_Obj[rootnm]) {
         if (body_Obj[rootnm].hasOwnProperty(attr)) {
-            if (typeof body_Obj[rootnm][attr] === 'boolean') {
+            // A cin con keeps the type it was sent with (mobius/con_value.js), but only when cin.con_type exists; otherwise it becomes a string like the other attributes, so the create response matches a later retrieval.
+            if (rootnm === 'cin' && attr === 'con' && global.cin_has_con_type) {
+            }
+            else if (typeof body_Obj[rootnm][attr] === 'boolean') {
                 body_Obj[rootnm][attr] = body_Obj[rootnm][attr].toString();
             }
             else if (typeof body_Obj[rootnm][attr] === 'string') {
@@ -684,18 +694,57 @@ function parse_to_json(request, response, callback) {
     }
 }
 
+// Whether a list has a null (or undefined) entry.
+function has_null_entry(list) {
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] == null) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether every entry of a list is a string. make_short_nametype converts only top-level values, not list entries.
+function all_strings(list) {
+    for (var i = 0; i < list.length; i++) {
+        if (typeof list[i] !== 'string') {
+            return false;
+        }
+    }
+    return true;
+}
+
 function parse_body_format(request, response, callback) {
     parse_to_json(request, response, (code) => {
         if (code === '200') {
             var body_Obj = request.bodyObj;
             for (var prop in body_Obj) {
                 if (body_Obj.hasOwnProperty(prop)) {
+                    // Numeric attributes accept only non-negative integers; an empty string becomes null and follows the null path.
+                    var bad_number = numeric_attrs.check(prop, body_Obj[prop]);
+                    if (bad_number) {
+                        callback(bad_number);
+                        return;
+                    }
                     for (var attr in body_Obj[prop]) {
                         if (body_Obj[prop].hasOwnProperty(attr)) {
                             if (attr == 'aa' || attr == 'at' || attr == 'poa' || attr == 'acpi' || attr == 'srt' ||
-                                attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv') {
-                                if (!Array.isArray(body_Obj[prop][attr])) {
+                                attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv' ||
+                                attr == 'csz') {
+                                // In an update, null means "delete this attribute" (oneM2M); resource.js null_on_update decides whether it can be deleted and what it becomes. In a create, null is still 400-8.
+                                if (body_Obj[prop][attr] === null && request.method === 'PUT') {
+                                }
+                                else if (!Array.isArray(body_Obj[prop][attr])) {
                                     callback('400-8');
+                                    return;
+                                }
+                                else if (has_null_entry(body_Obj[prop][attr])) {
+                                    callback('400-71');
+                                    return;
+                                }
+                                // ae csz is a list of MIME type strings.
+                                else if (attr == 'csz' && !all_strings(body_Obj[prop][attr])) {
+                                    callback('400-77');
                                     return;
                                 }
                             }
@@ -707,11 +756,27 @@ function parse_body_format(request, response, callback) {
                                     callback('400-9');
                                     return;
                                 }
+                                else if (has_null_entry(body_Obj[prop][attr])) {
+                                    callback('400-71');
+                                    return;
+                                }
+                            }
+                            // The branches below look inside an object value. A null value is left to the later stages (400-26 for a mandatory attribute, the default for an optional one on create). The list attributes above and lbl handle null on their own.
+                            else if (body_Obj[prop][attr] == null) {
+                            }
+                            // nl (nodeLink, ae and csr) is a single URI string; objects and arrays are rejected. make_short_nametype has already turned numbers and booleans into strings.
+                            else if (attr == 'nl' && typeof body_Obj[prop][attr] === 'object') {
+                                callback('400-77');
+                                return;
                             }
                             else if (attr == 'enc') {
                                 if (body_Obj[prop][attr].net) {
                                     if (!Array.isArray(body_Obj[prop][attr].net)) {
                                         callback('400-10');
+                                        return;
+                                    }
+                                    if (has_null_entry(body_Obj[prop][attr].net)) {
+                                        callback('400-71');
                                         return;
                                     }
                                 }
@@ -729,6 +794,11 @@ function parse_body_format(request, response, callback) {
                                     var acr = body_Obj[prop][attr].acr;
                                     for (var acr_idx in acr) {
                                         if (acr.hasOwnProperty(acr_idx)) {
+                                            // A null acr or acco entry is rejected with the reason acp.validate_privileges uses for the same case (400-56).
+                                            if (acr[acr_idx] == null) {
+                                                callback('400-56');
+                                                return;
+                                            }
                                             if (acr[acr_idx].acor) {
                                                 if (!Array.isArray(acr[acr_idx].acor)) {
                                                     callback('400-13');
@@ -743,6 +813,10 @@ function parse_body_format(request, response, callback) {
                                                 for (var acco_idx in acr[acr_idx].acco) {
                                                     if (acr[acr_idx].acco.hasOwnProperty(acco_idx)) {
                                                         var acco = acr[acr_idx].acco[acco_idx];
+                                                        if (acco == null) {
+                                                            callback('400-56');
+                                                            return;
+                                                        }
                                                         if (acco.acip) {
                                                             if (acco.acip['ipv4']) {
                                                                 if (!Array.isArray(acco.acip['ipv4'])) {
@@ -789,6 +863,12 @@ function parse_body_format(request, response, callback) {
                             else {
                             }
                         }
+                    }
+                    // Storage widths, checked after the shape checks above (400-8 and the like).
+                    var too_wide = name_limits.check_stored(prop, body_Obj[prop]);
+                    if (too_wide) {
+                        callback(too_wide);
+                        return;
                     }
                 }
             }
@@ -1048,10 +1128,6 @@ function lookup_create(request, response, callback) {
                         callback('406-2');
                         return;
                     }
-                    else if (parentObj.disr == true) {
-                        callback('405-6');
-                        return;
-                    }
 
                     request.headers.mni = parentObj.mni;
                     request.headers.mbs = parentObj.mbs;
@@ -1094,8 +1170,10 @@ function lookup_retrieve(request, response, callback) {
 
         // discovery (fu=1) checks DISCOVERY (32), an ordinary retrieve RETRIEVE (2).
         var access_value = (request.query.fu == 1) ? security.ACOP.DISCOVERY : security.ACOP.RETRIEVE;
+        // discovery returns addresses only; disr guards cin retrieval
+        var run = (request.query.fu == 1) ? resource.retrieve : disable_retrieval.guard(resource.retrieve);
         resolve_cr(resultObj);
-        authorize_and_run(request, response, resultObj, access_value, resource.retrieve, callback);
+        authorize_and_run(request, response, resultObj, access_value, run, callback);
     });
 }
 
@@ -1136,7 +1214,7 @@ function lookup_delete(request, response, callback) {
         var resultObj = request.targetObject[Object.keys(request.targetObject)[0]];
 
         resolve_cr(resultObj);
-        authorize_and_run(request, response, resultObj, security.ACOP.DELETE, resource.delete, callback);
+        authorize_and_run(request, response, resultObj, security.ACOP.DELETE, disable_retrieval.guard(resource.delete), callback);
     });
 }
 
