@@ -24,6 +24,7 @@ var db_errors = require('./db/errors');
 // Used by the subscription reachability audit (audit_subscriptions) to read nu and poa.
 var url = require('url');
 var poa_util = require('./poa');
+var con_value = require('./con_value');   // stored string and type letter (con_type) of cin con
 
 var _this = this;
 
@@ -217,7 +218,8 @@ exports.insert_ae = function (connection, obj, callback) {
                 or: obj.or,
                 nl: obj.nl,
                 rr: obj.rr,
-                csz: obj.csz,
+                // csz is a list. Drivers bind an array differently, so it is stored as JSON like srv and makeObject parses it.
+                csz: JSON.stringify(obj.csz || []),
                 srv: JSON.stringify(obj.srv || [])
             }), connection, function (aerr, ares) {
                 if (!aerr) {
@@ -317,24 +319,24 @@ exports.get_cni_count = function (connection, obj, callback) {
 exports.insert_cin = function (connection, obj, callback) {
     _this.insert_lookup(connection, obj, function (err, results) {
         if (!err) {
-            var con_type = getType(obj.con);
-            if (con_type === 'string_object') {
-                try {
-                    obj.con = JSON.parse(obj.con);
-                }
-                catch (e) {
-                }
-            }
+            // build_cin has already normalized it; done again for other callers (unchanged when equal).
+            obj.con = con_value.normalize(obj.con);
+            var stored = con_value.encode(obj.con);
 
-            facade.run(facade.k('cin').insert({
+            var row = {
                 ri: obj.ri,
                 pi: obj.pi,
                 cr: obj.cr,
                 cnf: obj.cnf,
                 cs: obj.cs,
                 or: obj.or,
-                con: (con_type == 'string') ? obj.con : JSON.stringify(obj.con)
-            }), connection, function (ierr, ires) {
+                con: stored.text
+            };
+            // The con_type column comes from migration 020. Without it (switch false) the column is not written, so cin writes keep working on a DB without the column (mobius/db_bootstrap.js).
+            if (global.cin_has_con_type) {
+                row.con_type = stored.type;
+            }
+            facade.run(facade.k('cin').insert(row), connection, function (ierr, ires) {
                 if (!ierr) {
                     callback(ierr, ires);
                     return;
@@ -377,14 +379,14 @@ var BODY_TABLES = {
     // mgmtObj family.
     insert_fwr:      ['mgo',  'ri mgd objs obps dc vr fwnnam url ud uds', 'uds'],
     insert_bat:      ['mgo',  'ri mgd objs obps dc btl bts'],
-    insert_dvi:      ['mgo',  'ri mgd objs obps dc dbl man mod dty fwv swv hwv'],
+    insert_dvi:      ['mgo',  'ri mgd objs obps dc dlb man mod dty fwv swv hwv'],
     insert_dvc:      ['mgo',  'ri mgd objs obps dc can att cas cus ena dis', 'cas'],
     insert_rbo:      ['mgo',  'ri mgd objs obps dc rbo far'],
 
-    insert_nod:      ['nod',  'ri ni hcl mgca'],
+    insert_nod:      ['nod',  'ri ni hcl mgca cr'],
     insert_csr:      ['csr',  'ri cst poa cb csi mei tri rr nl srv', 'poa srv'],
     insert_smd:      ['smd',  'ri cr dsp dcrp soe rels or', 'rels'],
-    insert_mms:      ['mms',  'ri sid soid stid asd osd sst']
+    insert_mms:      ['mms',  'ri sid soid stid asd osd sst cr']
 };
 
 function make_body_insert(name, table, cols, json_cols) {
@@ -434,6 +436,11 @@ Object.keys(BODY_TABLES).forEach(function (name) {
 exports.select_subs_by_pi = function (connection, pi, callback) {
     facade.run(facade.k('sub').select('ri', 'nu', 'enc', 'nct', 'nec', 'cr')
                      .where({ pi: pi }).orderBy('ri', 'asc'), connection, callback);
+};
+
+// Before a cin is retrieved or deleted, reads the parent container's disableRetrieval (mobius/disable_retrieval.js). One cnt primary key lookup, made only when the target is a cin.
+exports.select_cnt_disr = function (connection, ri, callback) {
+    facade.run(facade.k('cnt').select('disr').where({ ri: ri }), connection, callback);
 };
 
 exports.insert_sub = function (connection, obj, callback) {
@@ -1695,11 +1702,15 @@ exports.update_acp = function (connection, obj, callback) {
 exports.update_ae = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
         if (!err) {
+            // Every attribute an update can set (update_opt_attr_list.ae) is written. nl is NOT NULL, so '' when absent.
             facade.run(facade.k('ae').where({ ri: obj.ri }).update({
                 apn: obj.apn,
                 poa: JSON.stringify(obj.poa || []),
                 or: obj.or,
-                rr: obj.rr
+                rr: obj.rr,
+                nl: (obj.nl === undefined || obj.nl === null) ? '' : obj.nl,
+                csz: JSON.stringify(obj.csz || []),
+                srv: JSON.stringify(obj.srv || [])
             }), connection, function (uerr, ures) {
                 callback(uerr, ures);
             });
@@ -1941,11 +1952,11 @@ exports.update_hd_color = function (connection, obj, callback) {
 var BODY_UPDATES = {
     update_fwr: ['mgo', 'dc vr fwnnam url ud uds', 'uds'],
     update_bat: ['mgo', 'dc btl bts'],
-    update_dvi: ['mgo', 'dc dbl man mod dty fwv swv hwv'],
+    update_dvi: ['mgo', 'dc dlb man mod dty fwv swv hwv'],
     update_dvc: ['mgo', 'dc can att cas cus ena dis', 'cas'],
     update_rbo: ['mgo', 'dc rbo far'],
     update_nod: ['nod', 'ni mgca'],
-    update_csr: ['csr', 'poa mei tri rr nl', 'poa'],
+    update_csr: ['csr', 'poa mei tri rr nl srv', 'poa srv'],
     update_smd: ['smd', 'dsp dcrp soe rels or', 'rels'],
     update_mms: ['mms', 'stid asd osd sst']
 };
