@@ -74,7 +74,19 @@ exports.record = function (ctx, id, durationMs, cb) {
     }), ctx.conn, cb);
 };
 
+// Restores the session settings a migration changed to the server defaults. The runner uses one connection for several migrations, and db_bootstrap returns it to the request pool; the statement comes from the adapter.
+function reset_session(ctx, then) {
+    ctx.db.resetSession(ctx.conn, function (serr, sres) {
+        if (serr) {
+            console.error('    세션 설정을 되돌리지 못했다: ' +
+                          ((sres && (sres.driverCode || sres.code || sres.message)) || sres));
+        }
+        then(serr, sres);
+    });
+}
+
 // Applies the pending ones in order and stops at the first failure, because a later migration may depend on an earlier one.
+// After each migration the session settings are restored (after the history row on success, at once on failure). If that fails, the run stops; the migrations applied so far stay recorded.
 exports.apply = function (ctx, list, cb) {
     var done = [];
     (function next(i) {
@@ -87,18 +99,24 @@ exports.apply = function (ctx, list, cb) {
             if (err) {
                 console.log('실패');
                 console.error('    ' + ((res && (res.driverCode || res.code || res.message)) || res));
-                return cb(err, done);
+                return reset_session(ctx, function () { cb(err, done); });
             }
             var ms = Date.now() - t0;
             exports.record(ctx, m.id, ms, function (rerr, rres) {
                 if (rerr) {
                     console.log('적용은 됐으나 이력 기록 실패');
                     console.error('    ' + ((rres && (rres.driverCode || rres.code)) || rres));
-                    return cb(rerr, done);
+                    return reset_session(ctx, function () { cb(rerr, done); });
                 }
                 console.log((ms / 1000).toFixed(1) + '초');
                 done.push(m.id);
-                next(i + 1);
+                reset_session(ctx, function (serr, sres) {
+                    if (serr) {
+                        console.error('    남은 마이그레이션은 돌리지 않았다 — 다시 --apply 하면 이어서 한다');
+                        return cb(serr, done);
+                    }
+                    next(i + 1);
+                });
             });
         });
     })(0);
