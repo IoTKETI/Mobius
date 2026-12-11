@@ -686,6 +686,18 @@
     확인하고, 비어 있다면 <code>npm run conf -- set db mysql</code>로 적어 두시기 바랍니다.</p>
   </div>
 
+  <div class="note note--warn" id="run-upgrade">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+    <b>3.1.3 이하에서 3.2.0으로 올릴 때</b>
+    <p>3.2.0은 저장소에 마이그레이션 3개를 더합니다. 새로 설치한 저장소에는 이미 들어 있어 따로
+    할 일이 없고, 이전 버전에서 쓰던 저장소는 GitHub README의
+    <a href="https://github.com/IoTKETI/Mobius#upgrading-from-313">Upgrading from 3.1.3</a> 절차대로
+    적용한 뒤 재시작합니다. 적용하기 전에도 실행은 되지만, contentInstance의 <code>con</code>을 보낸
+    타입 그대로 돌려주는 기능은 적용하고 재시작한 뒤부터 동작합니다. 이번 판부터는
+    <a href="#use-types">타입이 맞지 않는 속성 값</a>을 400으로 거절하므로, 그런 값을 보내던 기기가
+    있다면 보내는 값을 고쳐야 합니다.</p>
+  </div>
+
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>서비스로 등록할 때</b>
@@ -853,11 +865,21 @@ Content-Type: application/json
       <thead><tr><th>헤더</th><th>역할</th></tr></thead>
       <tbody>
         <tr><td><code>X-M2M-RI</code></td><td>요청 식별자입니다. 값은 자유롭게 정하되 요청마다 다르게 넣으며, 응답에 그대로 돌아옵니다</td></tr>
-        <tr><td><code>X-M2M-Origin</code></td><td>요청자 식별자입니다. 접근 제어는 이 값을 기준으로 판단합니다</td></tr>
+        <tr><td><code>X-M2M-Origin</code></td><td>요청자 식별자입니다. 접근 제어는 이 값을 기준으로 판단하며, 리소스를 만드는 요청에서는 45자까지 쓸 수 있습니다</td></tr>
         <tr><td><code>Content-Type</code></td><td>리소스를 만들 때만 필요합니다. <code>application/json; ty=&lt;번호&gt;</code> 형태로 무엇을 만들지 알려 줍니다</td></tr>
         <tr><td><code>Accept</code></td><td><code>application/json</code>을 넣습니다. Mobius는 JSON만 주고받습니다</td></tr>
       </tbody>
     </table>
+  </div>
+
+  <div class="note" id="use-types">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>속성 값의 타입</b>
+    <p>숫자 속성(<code>mni</code>, <code>mbs</code>, <code>nct</code> 등)에는 0 이상의 정수를, 불리언
+    속성(<code>rr</code>, <code>disr</code> 등)에는 <code>true</code>나 <code>false</code>를 넣습니다.
+    <code>"10"</code>이나 <code>"true"</code>처럼 같은 값을 문자열로 보내도 받지만, 소수와 음수,
+    <code>1</code>이나 <code>"yes"</code> 같은 값은 400으로 거절합니다. 숫자 속성과 불리언 속성에 빈
+    문자열을 보내면 값을 보내지 않은 것으로 처리합니다.</p>
   </div>
 
   <h3 id="use-ae">AE 등록</h3>
@@ -881,19 +903,20 @@ Content-Type: application/json
   <span class="s">"rn"</span>: <span class="s">"myAE"</span>,
   <span class="s">"ty"</span>: 2,
   <span class="s">"aei"</span>: <span class="s">"S2026090812345601a3"</span>,   <span class="c">&lt;-- 이 값을 보관해 두십시오</span>
-  <span class="s">"ri"</span>:  <span class="s">"2-2026090812345601a3"</span>,
+  <span class="s">"ri"</span>:  <span class="s">"S2026090812345601a3"</span>,
   …
 }}</pre>
   </div>
   <p>
     응답으로 받은 <code>aei</code>가 이 AE의 신분증 역할을 합니다. 앞으로 이 AE 이름으로 보내는
     요청에는 <code>X-M2M-Origin</code>에 이 값을 넣으면 됩니다. 사용하고 싶은 식별자가 따로
-    있다면 <code>S</code> 대신 그 값을 보내도 되며, 그대로 <code>aei</code>가 됩니다.
+    있다면 <code>S</code> 대신 그 값을 보내도 되며, 그대로 <code>aei</code>가 됩니다. 이 값은 45자까지
+    쓸 수 있고, 이미 등록된 <code>aei</code>를 다시 보내면 409로 거절합니다.
   </p>
   <ul>
     <li><code>rn</code>: 리소스 이름이며, 그대로 주소의 한 단계가 됩니다</li>
     <li><code>api</code>: 애플리케이션 식별자로, 표준에서 반드시 요구하는 값입니다</li>
-    <li><code>rr</code>: 이 AE가 요청을 받을 수 있는지 여부를 나타냅니다</li>
+    <li><code>rr</code>: 이 AE가 요청을 받을 수 있는지 여부를 <code>true</code>나 <code>false</code>로 나타냅니다</li>
   </ul>
 
   <h3 id="use-cnt">컨테이너 만들기</h3>
@@ -910,7 +933,8 @@ Content-Type: application/json
   <p>
     <code>mni</code>는 이 컨테이너가 최대 몇 건까지 보관할지를 정하는 값입니다. 이 개수를 넘으면
     마스터의 정리 작업이 오래된 것부터 지웁니다. 개수 대신 용량으로 제한하고 싶다면
-    <code>mbs</code>에 바이트 수를 지정하면 됩니다. 두 값을 모두 지정하지 않으면 데이터가 사실상
+    <code>mbs</code>에 바이트 수를 지정하면 됩니다. 한 건만으로 <code>mbs</code>를 넘는 contentInstance는
+    저장하지 않고 406으로 거절합니다. 두 값을 모두 지정하지 않으면 데이터가 사실상
     제한 없이 쌓이므로 주의가 필요합니다.
   </p>
 
@@ -930,8 +954,11 @@ Content-Type: application/json
   -d <span class="s">'{"m2m:cin": {"con": "23.5"}}'</span></pre>
   </div>
   <p>
-    실제 내용이 담기는 자리는 <code>con</code>입니다. 이 값은 문자열이므로, JSON을 저장하고
-    싶다면 문자열 형태로 변환해서 넣으면 됩니다.
+    실제 내용이 담기는 자리는 <code>con</code>입니다. 문자열 외에 숫자와 <code>true</code>·<code>false</code>,
+    JSON 객체도 그대로 넣을 수 있으며, 조회하면 보낸 타입 그대로 돌아옵니다. <code>23.5</code>와
+    <code>"23.5"</code>는 각각 숫자와 문자열로 구분됩니다. 다만 JSON 객체를 문자열로 바꿔 보낸 값은
+    객체로 돌아옵니다. 이전 버전에서 쓰던 저장소라면 <a href="#run-upgrade">마이그레이션을 적용한
+    뒤</a>부터 이렇게 동작합니다.
   </p>
 
   <h4>최신 값 하나 읽기</h4>
@@ -1043,7 +1070,9 @@ Content-Type: application/json
   <h3 id="use-acp">접근 제어</h3>
   <p>
     Mobius는 기본 상태에서 요청자를 따로 가리지 않습니다. 특정 리소스를 누가 다룰 수 있는지
-    정하려면 <strong>accessControlPolicy</strong>를 만들어 해당 리소스에 붙여야 합니다.
+    정하려면 <strong>accessControlPolicy</strong>를 만들어 해당 리소스에 붙여야 합니다. 아래 예제는
+    <code>X-M2M-Origin</code>을 <code>Cdashboard</code>로 보내는 대시보드 앱이 앞서 만든 컨테이너를
+    조회만 할 수 있게 하는 정책입니다.
   </p>
   <div class="code">
     <div class="code__head"><span class="dot"></span>정책 만들기</div>
@@ -1054,7 +1083,7 @@ Content-Type: application/json
   -H <span class="s">"Content-Type: application/json; ty=1"</span> \
   -d <span class="s">'{"m2m:acp": {
         "rn": "readonly",
-        "pv":  {"acr": [{"acor": ["S2026090812345601a3"], "acop": 51}]},
+        "pv":  {"acr": [{"acor": ["Cdashboard"], "acop": 34}]},
         "pvs": {"acr": [{"acor": ["Sponde"], "acop": 63}]}
       }}'</span></pre>
   </div>
@@ -1070,7 +1099,7 @@ Content-Type: application/json
     </table>
   </div>
   <p>
-    예를 들어 <code>51</code>은 생성과 조회, 삭제, 탐색을 더한 값(1+2+16+32)이고
+    예제의 <code>34</code>는 조회와 탐색을 더한 값(2+32)이고
     <code>63</code>은 모든 동작을 허용한다는 뜻입니다. <code>pv</code>는 이 정책이 붙은 리소스를
     다룰 권한을, <code>pvs</code>는 정책 자체를 수정할 권한을 정합니다.
   </p>
@@ -1085,9 +1114,25 @@ Content-Type: application/json
   -d <span class="s">'{"m2m:cnt": {"acpi": ["/Mobius/readonly"]}}'</span></pre>
   </div>
   <p>
-    이제 이 컨테이너는 정책이 허용한 요청자만 다룰 수 있습니다. 정책을 실제로 붙이기 전에 어떤
-    요청이 막히는지 미리 확인하고 싶다면, 관리 콘솔의 접근 정책 화면에서 모의 실행해 볼 수
-    있습니다.
+    이제 <code>Cdashboard</code>는 이 컨테이너와 그 아래 데이터를 조회할 수 있지만 바꿀 수는 없고,
+    정책에 없는 요청자는 403으로 거절됩니다. 정책은 생성자가 아닌 요청자에게 권한을 주는 데
+    쓰이므로, 컨테이너를 만든 AE는 정책과 관계없이 계속 다룰 수 있습니다. 정책을 실제로 붙이기
+    전에 어떤 요청이 막히는지 미리 확인하고 싶다면, 관리 콘솔의 접근 정책 화면에서 모의 실행해 볼
+    수 있습니다.
+  </p>
+  <p>정책을 떼려면 <code>acpi</code>를 <code>null</code>로 보냅니다.</p>
+  <div class="code">
+    <div class="code__head"><span class="dot"></span>정책 떼기</div>
+<pre><span class="k">curl</span> -X PUT http://localhost:7579/Mobius/myAE/temperature \
+  -H <span class="s">"Accept: application/json"</span> \
+  -H <span class="s">"X-M2M-RI: r-acp-3"</span> \
+  -H <span class="s">"X-M2M-Origin: Sponde"</span> \
+  -H <span class="s">"Content-Type: application/json"</span> \
+  -d <span class="s">'{"m2m:cnt": {"acpi": null}}'</span></pre>
+  </div>
+  <p>
+    갱신 요청에 <code>null</code>로 보낸 속성은 지워집니다. 리소스를 만들 때 기본값이 정해지는
+    속성은 그 기본값으로 돌아가고, 필수 속성은 지울 수 없어 400으로 거절합니다.
   </p>
 
   <h3 id="use-rsc">응답 코드 읽는 법</h3>
@@ -1099,16 +1144,19 @@ Content-Type: application/json
     <table>
       <thead><tr><th>RSC</th><th>HTTP</th><th>의미</th></tr></thead>
       <tbody>
-        <tr><td>2000</td><td>200</td><td>조회·갱신·삭제가 성공했습니다</td></tr>
+        <tr><td>2000</td><td>200</td><td>조회와 탐색이 성공했습니다</td></tr>
         <tr><td>2001</td><td>201</td><td>리소스를 만들었습니다</td></tr>
         <tr><td>2002</td><td>200</td><td>리소스를 지웠습니다</td></tr>
         <tr><td>2004</td><td>200</td><td>리소스를 갱신했습니다</td></tr>
-        <tr><td>4000</td><td>400</td><td>요청이 잘못되었습니다. 본문과 헤더를 확인하십시오</td></tr>
+        <tr><td>4000</td><td>400</td><td>요청이 잘못되었습니다. 본문과 헤더, 속성 값의 타입을 확인하십시오</td></tr>
         <tr><td>4004</td><td>404</td><td>해당 리소스가 존재하지 않습니다</td></tr>
+        <tr><td>4005</td><td>405</td><td>허용되지 않는 동작입니다. 컨테이너의 <code>disr</code>가 <code>true</code>이면 그 아래 데이터를 조회하거나 지울 수 없습니다</td></tr>
         <tr><td>4103</td><td>403</td><td>접근 정책이 요청을 거절했습니다</td></tr>
         <tr><td>4105</td><td>409</td><td>같은 이름의 리소스가 이미 있습니다</td></tr>
+        <tr><td>4106</td><td>409</td><td>같은 AE-ID로 등록된 AE가 이미 있습니다</td></tr>
         <tr><td>5000</td><td>500</td><td>서버 내부에서 문제가 발생했습니다. 로그를 확인하십시오</td></tr>
         <tr><td>5001</td><td>501</td><td>이 CSE가 지원하지 않는 기능입니다</td></tr>
+        <tr><td>5207</td><td>406</td><td>contentInstance가 컨테이너의 용량 한도(<code>mbs</code>)보다 큽니다</td></tr>
       </tbody>
     </table>
   </div>

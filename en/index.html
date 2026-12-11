@@ -692,6 +692,18 @@
     <code>npm run conf -- set db mysql</code>.</p>
   </div>
 
+  <div class="note note--warn" id="run-upgrade">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+    <b>Upgrading from 3.1.3 or earlier to 3.2.0</b>
+    <p>3.2.0 adds three migrations to the store. A fresh store already includes them, so there is
+    nothing to do; a store used by an earlier release needs them applied as described under
+    <a href="https://github.com/IoTKETI/Mobius#upgrading-from-313">Upgrading from 3.1.3</a> in the
+    README on GitHub, followed by a restart. Mobius runs without them, but a contentInstance's
+    <code>con</code> comes back with the type it was sent with only once they are applied and Mobius
+    has been restarted. This release also rejects <a href="#use-types">attribute values of the wrong
+    type</a> with 400, so a device that has been sending such values needs to send valid ones.</p>
+  </div>
+
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>Running under a supervisor</b>
@@ -862,11 +874,22 @@ Content-Type: application/json
       <thead><tr><th>Header</th><th>Purpose</th></tr></thead>
       <tbody>
         <tr><td><code>X-M2M-RI</code></td><td>The request identifier. Any value will do as long as it differs per request; it comes back unchanged in the response</td></tr>
-        <tr><td><code>X-M2M-Origin</code></td><td>Who is asking. Access control decides on the basis of this value</td></tr>
+        <tr><td><code>X-M2M-Origin</code></td><td>Who is asking. Access control decides on the basis of this value, and a request that creates a resource may use up to 45 characters</td></tr>
         <tr><td><code>Content-Type</code></td><td>Needed only when creating a resource, as <code>application/json; ty=&lt;number&gt;</code>, which says what to create</td></tr>
         <tr><td><code>Accept</code></td><td>Set to <code>application/json</code>. Mobius speaks JSON and nothing else</td></tr>
       </tbody>
     </table>
+  </div>
+
+  <div class="note" id="use-types">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>Attribute value types</b>
+    <p>Numeric attributes (<code>mni</code>, <code>mbs</code>, <code>nct</code> and so on) take a
+    non-negative integer, and boolean attributes (<code>rr</code>, <code>disr</code> and so on) take
+    <code>true</code> or <code>false</code>. The same values sent as strings, such as
+    <code>"10"</code> or <code>"true"</code>, are accepted, but fractions, negative numbers and values
+    such as <code>1</code> or <code>"yes"</code> are rejected with 400. An empty string in a numeric or
+    boolean attribute counts as no value.</p>
   </div>
 
   <h3 id="use-ae">Registering an AE</h3>
@@ -891,19 +914,21 @@ Content-Type: application/json
   <span class="s">"rn"</span>: <span class="s">"myAE"</span>,
   <span class="s">"ty"</span>: 2,
   <span class="s">"aei"</span>: <span class="s">"S2026090812345601a3"</span>,   <span class="c">&lt;-- keep this value</span>
-  <span class="s">"ri"</span>:  <span class="s">"2-2026090812345601a3"</span>,
+  <span class="s">"ri"</span>:  <span class="s">"S2026090812345601a3"</span>,
   …
 }}</pre>
   </div>
   <p>
     The <code>aei</code> you get back serves as this AE's identity. From now on, put it in
     <code>X-M2M-Origin</code> on every request this AE makes. If you would rather use an identifier
-    of your own, send that instead of <code>S</code> and it becomes the <code>aei</code> as it is.
+    of your own, send that instead of <code>S</code> and it becomes the <code>aei</code> as it is. It
+    may be up to 45 characters long, and sending an <code>aei</code> that is already registered gets
+    409.
   </p>
   <ul>
     <li><code>rn</code>: the resource name, which becomes one segment of the address</li>
     <li><code>api</code>: the application identifier, a value the standard requires</li>
-    <li><code>rr</code>: whether this AE is able to receive requests</li>
+    <li><code>rr</code>: whether this AE is able to receive requests, as <code>true</code> or <code>false</code></li>
   </ul>
 
   <h3 id="use-cnt">Creating a container</h3>
@@ -920,7 +945,8 @@ Content-Type: application/json
   <p>
     <code>mni</code> sets how many entries this container will keep. Once that number is passed, the
     master's retention sweep removes the oldest ones. To limit by size instead of by count, give
-    <code>mbs</code> in bytes. If you set neither, entries accumulate essentially without bound, so
+    <code>mbs</code> in bytes; a single contentInstance larger than <code>mbs</code> is not stored and
+    gets 406. If you set neither, entries accumulate essentially without bound, so
     it is worth deciding on one.
   </p>
 
@@ -940,8 +966,11 @@ Content-Type: application/json
   -d <span class="s">'{"m2m:cin": {"con": "23.5"}}'</span></pre>
   </div>
   <p>
-    The content itself goes in <code>con</code>. That field is a string, so to store JSON you first
-    serialise it and put the string in.
+    The content itself goes in <code>con</code>. Besides strings it takes numbers, <code>true</code>
+    and <code>false</code>, and JSON objects as they are, and a retrieve returns the value with the
+    type it was sent with, so <code>23.5</code> and <code>"23.5"</code> come back as a number and a
+    string. A JSON object sent as a string comes back as an object. On a store used by an earlier
+    release, this holds once <a href="#run-upgrade">the migrations are applied</a>.
   </p>
 
   <h4>Reading the latest value</h4>
@@ -1054,7 +1083,8 @@ Content-Type: application/json
   <p>
     Out of the box, Mobius does not filter requests by who sent them. To control who may work with a
     particular resource, create an <strong>accessControlPolicy</strong> and attach it to that
-    resource.
+    resource. The example below lets a dashboard application that sends <code>Cdashboard</code> as
+    its <code>X-M2M-Origin</code> read the container created earlier, and nothing more.
   </p>
   <div class="code">
     <div class="code__head"><span class="dot"></span>create a policy</div>
@@ -1065,7 +1095,7 @@ Content-Type: application/json
   -H <span class="s">"Content-Type: application/json; ty=1"</span> \
   -d <span class="s">'{"m2m:acp": {
         "rn": "readonly",
-        "pv":  {"acr": [{"acor": ["S2026090812345601a3"], "acop": 51}]},
+        "pv":  {"acr": [{"acor": ["Cdashboard"], "acop": 34}]},
         "pvs": {"acr": [{"acor": ["Sponde"], "acop": 63}]}
       }}'</span></pre>
   </div>
@@ -1081,7 +1111,7 @@ Content-Type: application/json
     </table>
   </div>
   <p>
-    So <code>51</code> means create, retrieve, delete and discovery together (1+2+16+32), while
+    So the <code>34</code> in the example means retrieve and discovery together (2+32), while
     <code>63</code> allows everything. <code>pv</code> governs the resources the policy is attached
     to, and <code>pvs</code> governs who may modify the policy itself.
   </p>
@@ -1096,9 +1126,26 @@ Content-Type: application/json
   -d <span class="s">'{"m2m:cnt": {"acpi": ["/Mobius/readonly"]}}'</span></pre>
   </div>
   <p>
-    From this point on, only requesters the policy allows can work with that container. If you would
-    like to see which requests a policy would block before you attach it, the access-policy screen in
-    the admin console can simulate it for you.
+    From this point on, <code>Cdashboard</code> can read the container and the data under it but
+    cannot change them, and requesters the policy does not name get 403. The AE that created the
+    container can still work with it whatever the policy says, because a policy grants rights to
+    requesters other than the creator. If you would like to see which requests a policy would block
+    before you attach it, the access-policy screen in the admin console can simulate it for you.
+  </p>
+  <p>To detach the policy, send <code>acpi</code> as <code>null</code>.</p>
+  <div class="code">
+    <div class="code__head"><span class="dot"></span>detach the policy</div>
+<pre><span class="k">curl</span> -X PUT http://localhost:7579/Mobius/myAE/temperature \
+  -H <span class="s">"Accept: application/json"</span> \
+  -H <span class="s">"X-M2M-RI: r-acp-3"</span> \
+  -H <span class="s">"X-M2M-Origin: Sponde"</span> \
+  -H <span class="s">"Content-Type: application/json"</span> \
+  -d <span class="s">'{"m2m:cnt": {"acpi": null}}'</span></pre>
+  </div>
+  <p>
+    An attribute sent as <code>null</code> in an update is deleted. An attribute that gets a default
+    value when the resource is created returns to that default, and a mandatory attribute cannot be
+    deleted and gets 400.
   </p>
 
   <h3 id="use-rsc">Reading response codes</h3>
@@ -1110,16 +1157,19 @@ Content-Type: application/json
     <table>
       <thead><tr><th>RSC</th><th>HTTP</th><th>Meaning</th></tr></thead>
       <tbody>
-        <tr><td>2000</td><td>200</td><td>The retrieve, update or delete succeeded</td></tr>
+        <tr><td>2000</td><td>200</td><td>The retrieve or discovery succeeded</td></tr>
         <tr><td>2001</td><td>201</td><td>The resource was created</td></tr>
         <tr><td>2002</td><td>200</td><td>The resource was deleted</td></tr>
         <tr><td>2004</td><td>200</td><td>The resource was updated</td></tr>
-        <tr><td>4000</td><td>400</td><td>The request was malformed; check the body and the headers</td></tr>
+        <tr><td>4000</td><td>400</td><td>The request was malformed; check the body, the headers and the attribute value types</td></tr>
         <tr><td>4004</td><td>404</td><td>No such resource exists</td></tr>
+        <tr><td>4005</td><td>405</td><td>The operation is not allowed; a container whose <code>disr</code> is <code>true</code> does not let you retrieve or delete the data under it</td></tr>
         <tr><td>4103</td><td>403</td><td>An access policy refused the request</td></tr>
         <tr><td>4105</td><td>409</td><td>A resource with that name already exists</td></tr>
+        <tr><td>4106</td><td>409</td><td>An AE with that AE-ID is already registered</td></tr>
         <tr><td>5000</td><td>500</td><td>Something went wrong inside the server; check the log</td></tr>
         <tr><td>5001</td><td>501</td><td>This CSE does not support the requested feature</td></tr>
+        <tr><td>5207</td><td>406</td><td>The contentInstance is larger than the container's size limit (<code>mbs</code>)</td></tr>
       </tbody>
     </table>
   </div>
