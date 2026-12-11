@@ -32,7 +32,7 @@
           <path d="M26.48 26.48 12.62 12.62" stroke="#fd790d"/>
         </g>
       </svg>
-      Mobius <span>3.1.3</span>
+      Mobius <span>3.2.0</span>
     </a>
     <nav class="topnav">
       <a href="../">한국어</a>
@@ -57,7 +57,7 @@
       install and start it, and how to work with it in a real service.
     </p>
     <div class="hero__meta">
-      <span>Version <b>3.1.3</b></span>
+      <span>Version <b>3.2.0</b></span>
       <span>Database <b>MySQL · SQLite</b></span>
       <span>Runtime <b>Node.js</b></span>
       <span>License <b>BSD 3-Clause</b></span>
@@ -301,11 +301,11 @@
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>Running on SQLite</b>
-    <p>The SQLite backend supports six types: <code>accessControlPolicy</code>, <code>AE</code>,
-    <code>container</code>, <code>contentInstance</code>, <code>CSEBase</code> and
-    <code>subscription</code>. Creating a type outside that list is refused with <code>501</code>
-    before anything is written, so the resource tree is never left half-built. If you need every
-    type, run on MySQL instead.</p>
+    <p>The SQLite backend handles every resource type MySQL handles and answers the same requests
+    with the same responses. An existing SQLite file gains the tables it lacks the next time Mobius
+    starts. If that file holds two AEs with the same AE-ID, or two resources with the same short id,
+    the uniqueness indexes are not created until the duplicates are removed; the startup log names
+    the table and the command to run.</p>
   </div>
 </section>
 
@@ -481,7 +481,7 @@
       <thead><tr><th>Component</th><th>Required</th><th>Notes</th></tr></thead>
       <tbody>
         <tr><td>Node.js</td><td>Yes</td><td>The runtime Mobius executes on. An LTS release is recommended</td></tr>
-        <tr><td>MySQL</td><td>Optional</td><td>The store for production. Needed if you want every resource type</td></tr>
+        <tr><td>MySQL</td><td>Optional</td><td>The store for large deployments, up to tens of millions of resources</td></tr>
         <tr><td>SQLite</td><td>Automatic</td><td>Installed together with the modules, so there is nothing to prepare</td></tr>
         <tr><td>MQTT broker</td><td>Optional</td><td>Only needed when notifications go to <code>mqtt://</code> addresses, such as Mosquitto</td></tr>
       </tbody>
@@ -1119,7 +1119,7 @@ Content-Type: application/json
         <tr><td>4103</td><td>403</td><td>An access policy refused the request</td></tr>
         <tr><td>4105</td><td>409</td><td>A resource with that name already exists</td></tr>
         <tr><td>5000</td><td>500</td><td>Something went wrong inside the server; check the log</td></tr>
-        <tr><td>5001</td><td>501</td><td>The current backend does not support that type</td></tr>
+        <tr><td>5001</td><td>501</td><td>This CSE does not support the requested feature</td></tr>
       </tbody>
     </table>
   </div>
