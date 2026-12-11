@@ -37,6 +37,13 @@ function set_data_switches(applied) {
     if (global.lookup_has_cin_attrs) {
         console.log('[db_bootstrap] lookup.cs / cnf 백필 완료 — discovery 가 조인 없이 거른다');
     }
+
+    // Whether cin.con_type exists (020). If so, con is stored and returned with the type it was sent with (mobius/con_value.js); if not, numbers and booleans become strings and the column is not written.
+    global.cin_has_con_type = has('020-cin-con-type');
+
+    if (global.cin_has_con_type) {
+        console.log('[db_bootstrap] cin.con_type 있음 — con 의 타입을 지킨다');
+    }
 }
 
 // Reads only the data-state switches; called by workers. A single select, safe to run concurrently. Never blocks the boot: a failed read leaves the switches false.

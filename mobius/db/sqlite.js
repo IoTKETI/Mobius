@@ -40,14 +40,10 @@ exports.capabilities = {
     // Resource type restriction is expressed by supportedResourceTypes below, not by a capability flag.
 };
 
-// Resource types this backend can handle for now. The list is temporary: the goal is parity with MySQL, at which point the value becomes null.
+// Resource types this backend handles: unrestricted (null), as on MySQL. mgmtObj (13) is rejected with 400 by type_resolver on both backends.
 //
-// A type is added when mobiusdb_sqlite.sql has its body table (every body insert already goes through the facade). Tables still missing: grp(9) lcp(10) mgo(13) nod(14) csr(16) smd(24) mms(27) fcnt(28), and sri (legacy).
-//
-// Polarity: not declaring this value means 'unrestricted' (MySQL). The 501 gate must be fail-open.
-//
-//   1=acp  2=ae  3=cnt  4=cin  5=cb  23=sub
-exports.supportedResourceTypes = ['1', '2', '3', '4', '5', '23'];
+// Polarity: leaving this undeclared or null means unrestricted; a list makes every other type 501-2. The gate must be fail-open.
+exports.supportedResourceTypes = null;
 
 exports.statementTimeoutHint = function () { return null; };
 
@@ -81,6 +77,11 @@ exports.numericExpr = function (expr) {
 // SQLite has no concurrent-connection ceiling: there is no server. The function exists so both adapters have the same export surface (test/db-adapter-contract.test.js). Lock waiting is handled by busy_timeout in connect (sqliteBusyTimeoutMs).
 exports.ensureConnectionCeiling = function (floor, handle, callback) {
     callback(null, { applied: false, reason: 'SQLite 에는 동시 접속 상한이 없다' });
+};
+
+// Restores session settings changed by a migration; the counterpart of the mysql adapter function. SQLite migrations change no session settings (PRAGMA), so it does nothing; it keeps the adapter surface the same.
+exports.resetSession = function (handle, callback) {
+    callback(null, { reset: [] });
 };
 
 // Reads configuration values; defaults apply when the global is absent (tests). The values go into PRAGMA statements verbatim (PRAGMA takes no bindings), so they are filtered through allow lists.
@@ -177,31 +178,62 @@ exports.connect = function (callback) {
         //   transaction_isolation             (none: always serialised)
         //   max_connections / pool size       busyTimeout (one handle)
         //
-        // journal_mode has no MySQL counterpart but matters most here: the default rollback journal blocks every reader while a writer runs, and app.js forks one worker per core, all opening the same file. WAL lets readers and writers proceed. journal_mode is persisted in the file, so it is set at every boot. Every db.run gets a callback: a failed db.run without one emits 'error' on the Database, which is an uncaught exception without a listener. A failed journal_mode switch (another connection holds a transaction) is logged and retried at the next boot.
-        function pragma(sql) {
-            db.run(sql, function (e) {
+        // journal_mode has no MySQL counterpart but matters most here: the default rollback journal blocks every reader while a writer runs, and app.js forks one worker per core, all opening the same file. WAL lets readers and writers proceed. journal_mode is persisted in the file, so it is set at every boot. Every statement gets a callback: a failed db.run or db.exec without one emits 'error' on the Database, which is an uncaught exception without a listener. A failed journal_mode switch (another connection holds a transaction) is logged and retried at the next boot.
+        //
+        // The PRAGMAs run one at a time with db.exec, each after the previous one has finished; the schema and the connect callback come after them. case_sensitive_like is ignored without an error while another statement on the connection is still running (journal_mode returns a row), and the connection then stays case-insensitive until it closes. db.exec finalizes a statement before calling back; db.run finalizes after its callback, and a single exec of all four would stop at the first failure.
+        var pragmas = [
+            'PRAGMA foreign_keys = ON',
+            'PRAGMA journal_mode = ' + journal_mode(),
+            'PRAGMA synchronous = ' + synchronous(),
+            // LIKE is case-sensitive, as on MySQL where the identifier and lbl columns are utf8_bin; otherwise ?lbl= would match differently per backend. It is a connection setting, so it is set at every boot.
+            'PRAGMA case_sensitive_like = ON'
+        ];
+
+        function next_pragma(i) {
+            if (i >= pragmas.length) { return init_schema(); }
+            db.exec(pragmas[i], function (e) {
                 if (e) {
-                    console.error('[db/sqlite] ' + sql + ' 실패: ' + e.message);
+                    console.error('[db/sqlite] ' + pragmas[i] + ' 실패: ' + e.message);
                 }
+                next_pragma(i + 1);
+            });
+        }
+
+        function init_schema() {
+            try {
+                var schema = fs.readFileSync(exports.schemaPath, 'utf8');
+                db.exec(schema, function (e) {
+                    if (e) {
+                        console.error('[db/sqlite] schema init error: ' + e.message);
+                        // Only the uniqueness section at the end of the schema fails this way: an old DB has duplicate rows. The tables exist and start-up continues; the log says what to do.
+                        if (/UNIQUE constraint failed/i.test(e.message)) {
+                            console.error('[db/sqlite] 중복 행이 있어 UNIQUE 인덱스를 못 만들었다 — ' +
+                                'lookup.sri 면 node tools/migrate.js --apply sqlite --only 017-dedupe-lookup-sri, ' +
+                                'ae.aei 면 같은 aei 의 AE 를 하나만 남기고 재기동');
+                        }
+                    }
+                    else { console.log('[db/sqlite] schema initialized'); }
+                    check_like();
+                });
+            } catch (e) {
+                console.error('[db/sqlite] cannot read schema: ' + e.message);
+                check_like();
+            }
+        }
+
+        // Checks once that case_sensitive_like took effect; SQLite reports success even when it is ignored, so this is the only signal. Start-up continues either way (?lbl= is then case-insensitive). db.all runs to completion before calling back, so no statement is left running.
+        function check_like() {
+            db.all("select 'a' like 'A' as ci", function (e, rows) {
+                if (e || !rows || !rows[0] || rows[0].ci !== 0) {
+                    console.error('[db/sqlite] LIKE 가 대소문자를 구분하지 않는다 — PRAGMA case_sensitive_like 가 ' +
+                        '안 걸렸다. ?lbl= 이 MySQL 과 다른 결과를 낸다' + (e ? ': ' + e.message : ''));
+                }
+                callback('1');
             });
         }
 
         db.configure('busyTimeout', busy_timeout_ms());
-        pragma('PRAGMA foreign_keys = ON');
-        pragma('PRAGMA journal_mode = ' + journal_mode());
-        pragma('PRAGMA synchronous = ' + synchronous());
-
-        try {
-            var schema = fs.readFileSync(exports.schemaPath, 'utf8');
-            db.exec(schema, function (e) {
-                if (e) { console.error('[db/sqlite] schema init error: ' + e.message); }
-                else { console.log('[db/sqlite] schema initialized'); }
-                callback('1');
-            });
-        } catch (e) {
-            console.error('[db/sqlite] cannot read schema: ' + e.message);
-            callback('1');
-        }
+        next_pragma(0);
     });
 };
 

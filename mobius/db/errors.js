@@ -15,6 +15,14 @@ exports.isAeiDuplicate = function (err) {
     return /(?:key '|failed:\s*)(?:[^'\s.]+\.)?aei(?:[^a-z]|$)/i.test(err.message);
 };
 
+// Whether the error is a lookup.sri duplicate. The constraint is 'idx_lookup_sri_unique' on MySQL and 'sri' on SQLite (SQLite reports the column name).
+//
+// An AE's sri is its aei, and insert_ae writes lookup first, so where sri is UNIQUE a second registration of the same aei fails on lookup.sri before ae.aei; the AE branch treats this as an aei duplicate as well.
+exports.isSriDuplicate = function (err) {
+    if (!err || !err.constraint) { return false; }
+    return /(^|[^a-z])sri([^a-z]|$)/i.test(err.constraint);
+};
+
 // The server cut this single statement at its time limit. Not a database fault: the query scope is too large. The connection is still alive, unlike a driver timeout.
 exports.isStatementTimeout = function (err) {
     if (!err) { return false; }

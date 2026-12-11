@@ -278,6 +278,17 @@ exports.ensureConnectionCeiling = function (floor, conn, callback) {
     adapter.ensureConnectionCeiling(floor, conn, callback);
 };
 
+// Restores the session settings a migration changed (the lock wait limit and the like) to the server defaults. tools/migrate.js apply calls it after each migration; the adapter decides what to reset (nothing on SQLite).
+exports.resetSession = function (conn, callback) {
+    try {
+        assertReady();
+    } catch (e) {
+        return callback(true, adapter ? adapter.normalizeError(e)
+                                      : { code: 'UNKNOWN', message: e.message });
+    }
+    adapter.resetSession(conn, callback);
+};
+
 // Returns the hint that limits one statement's execution time; null on a backend without it. Callers pass it to knex's .hintComment() and skip it when null.
 //
 //   var hint = db.statementTimeoutHint(5000);

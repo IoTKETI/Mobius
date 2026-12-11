@@ -136,6 +136,16 @@ exports.ensureConnectionCeiling = function (floor, handle, callback) {
         });
 };
 
+// Restores the session settings a migration changed to the server defaults (tools/migrate.js apply calls it after each migration). The runner uses one connection for several migrations, and db_bootstrap returns that connection to the request pool.
+//
+// The only session variable the migrations change is lock_wait_timeout (002, 003, 008, 020). A new migration that changes another session variable adds it here.
+exports.resetSession = function (handle, callback) {
+    exports.execute(handle, 'SET SESSION lock_wait_timeout = DEFAULT', [], function (err) {
+        if (err) { return callback(true, exports.normalizeError(err)); }
+        callback(null, { reset: ['lock_wait_timeout'] });
+    });
+};
+
 exports.connect = function (callback) {
     var limit = (typeof global.use_db_connection_limit === 'number')
         ? global.use_db_connection_limit : 100;
