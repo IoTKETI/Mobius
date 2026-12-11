@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');   // create defaults; an update null reads the same table
 
 
 exports.build_mms = function(request, response, resource_Obj, body_Obj, callback) {
@@ -24,11 +25,13 @@ exports.build_mms = function(request, response, resource_Obj, body_Obj, callback
 
     resource_Obj[rootnm].soid = body_Obj[rootnm]['soid'];
     resource_Obj[rootnm].asd = body_Obj[rootnm]['asd'];
-    resource_Obj[rootnm].stid = body_Obj[rootnm]['stid'] == null ? '' : body_Obj[rootnm]['stid'];
-    resource_Obj[rootnm].osd = body_Obj[rootnm]['osd'] == null ? '' : body_Obj[rootnm]['osd'];
-    resource_Obj[rootnm].sst = body_Obj[rootnm]['sst'] == null ? 'OFFLINE' : body_Obj[rootnm]['sst'];
+    resource_Obj[rootnm].stid = body_Obj[rootnm]['stid'] == null ? attr_defaults.of('mms', 'stid') : body_Obj[rootnm]['stid'];
+    resource_Obj[rootnm].osd = body_Obj[rootnm]['osd'] == null ? attr_defaults.of('mms', 'osd') : body_Obj[rootnm]['osd'];
+    resource_Obj[rootnm].sst = body_Obj[rootnm]['sst'] == null ? attr_defaults.of('mms', 'sst') : body_Obj[rootnm]['sst'];
 
-    resource_Obj[rootnm].sid = resource_Obj[rootnm].ri;
+    // sid is set to the sri by create_action in resource.js, because the sri is decided after this builder.
+    // Creator. security.check compares it with the requester, so the creating AE can update and delete its own mms.
+    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

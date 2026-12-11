@@ -18,6 +18,7 @@ var url = require('url');
 var util = require('util');
 
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');
 var short_ri = require('./short_ri');
 var name_limits = require('./name_limits');
 
@@ -25,11 +26,11 @@ exports.build_ae = function(request, response, resource_Obj, body_Obj, callback)
     var rootnm = request.headers.rootnm;
 
     // body
-    resource_Obj[rootnm].apn = (body_Obj[rootnm].apn) ? body_Obj[rootnm].apn : '';
-    resource_Obj[rootnm].poa = (body_Obj[rootnm].poa) ? body_Obj[rootnm].poa : [];
-    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : '';
-    resource_Obj[rootnm].csz = (body_Obj[rootnm].csz) ? body_Obj[rootnm].csz : '';
-    resource_Obj[rootnm].srv = (body_Obj[rootnm].srv) ? body_Obj[rootnm].srv : '';
+    resource_Obj[rootnm].apn = (body_Obj[rootnm].apn) ? body_Obj[rootnm].apn : attr_defaults.of('ae', 'apn');
+    resource_Obj[rootnm].poa = (body_Obj[rootnm].poa) ? body_Obj[rootnm].poa : attr_defaults.of('ae', 'poa');
+    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : attr_defaults.of('ae', 'or');
+    resource_Obj[rootnm].csz = (body_Obj[rootnm].csz) ? body_Obj[rootnm].csz : attr_defaults.of('ae', 'csz');
+    resource_Obj[rootnm].srv = (body_Obj[rootnm].srv) ? body_Obj[rootnm].srv : attr_defaults.of('ae', 'srv');
 
     // AE-ID policy: the CSE generates aei only when X-M2M-Origin is exactly 'S' or 'C'. Any other value is used as aei as given; the format is not checked, only the length (name_limits, 400-70 when too long).
     if( (request.headers['x-m2m-origin'] == 'S') ) {
@@ -48,7 +49,8 @@ exports.build_ae = function(request, response, resource_Obj, body_Obj, callback)
         }
     }
 
-    resource_Obj[rootnm].nl = '';
+    // nl is kept as sent; the default applies only when it is absent.
+    resource_Obj[rootnm].nl = (body_Obj[rootnm].nl) ? body_Obj[rootnm].nl : attr_defaults.of('ae', 'nl');
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

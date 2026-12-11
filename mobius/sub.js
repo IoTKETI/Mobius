@@ -18,6 +18,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');
 var db_sql = require('./sql_action');
 
 function verify_nu(request, response, body_Obj, req_count, callback) {
@@ -81,18 +82,18 @@ exports.build_sub = function(request, response, resource_Obj, body_Obj, callback
         if(code === '200') {
             resource_Obj[rootnm].nu = body_Obj[rootnm].nu;
 
-            resource_Obj[rootnm].enc = (body_Obj[rootnm].enc) ? body_Obj[rootnm].enc : {"net": ["1"]};
-            resource_Obj[rootnm].exc = (body_Obj[rootnm].exc) ? body_Obj[rootnm].exc : '100';
-            resource_Obj[rootnm].gpi = (body_Obj[rootnm].gpi) ? body_Obj[rootnm].gpi : '';
+            resource_Obj[rootnm].enc = (body_Obj[rootnm].enc) ? body_Obj[rootnm].enc : attr_defaults.of('sub', 'enc');
+            resource_Obj[rootnm].exc = (body_Obj[rootnm].exc) ? body_Obj[rootnm].exc : attr_defaults.of('sub', 'exc');
+            resource_Obj[rootnm].gpi = (body_Obj[rootnm].gpi) ? body_Obj[rootnm].gpi : attr_defaults.of('sub', 'gpi');
             resource_Obj[rootnm].nfu = (body_Obj[rootnm].nfu) ? body_Obj[rootnm].nfu : '';
-            resource_Obj[rootnm].bn = (body_Obj[rootnm].bn) ? body_Obj[rootnm].bn : {};
-            resource_Obj[rootnm].rl = (body_Obj[rootnm].rl) ? body_Obj[rootnm].rl : '';
+            resource_Obj[rootnm].bn = (body_Obj[rootnm].bn) ? body_Obj[rootnm].bn : attr_defaults.of('sub', 'bn');
+            resource_Obj[rootnm].rl = (body_Obj[rootnm].rl) ? body_Obj[rootnm].rl : attr_defaults.of('sub', 'rl');
             resource_Obj[rootnm].psn = (body_Obj[rootnm].psn) ? body_Obj[rootnm].psn : '';
-            resource_Obj[rootnm].pn = (body_Obj[rootnm].pn) ? body_Obj[rootnm].pn : '';
-            resource_Obj[rootnm].nsp = (body_Obj[rootnm].nsp) ? body_Obj[rootnm].nsp : '';
-            resource_Obj[rootnm].ln = (body_Obj[rootnm].ln) ? body_Obj[rootnm].ln : '';
-            resource_Obj[rootnm].nct = (body_Obj[rootnm].nct) ? body_Obj[rootnm].nct : '2';
-            resource_Obj[rootnm].nec = (body_Obj[rootnm].nec) ? body_Obj[rootnm].nec : '';
+            resource_Obj[rootnm].pn = (body_Obj[rootnm].pn) ? body_Obj[rootnm].pn : attr_defaults.of('sub', 'pn');
+            resource_Obj[rootnm].nsp = (body_Obj[rootnm].nsp) ? body_Obj[rootnm].nsp : attr_defaults.of('sub', 'nsp');
+            resource_Obj[rootnm].ln = (body_Obj[rootnm].ln) ? body_Obj[rootnm].ln : attr_defaults.of('sub', 'ln');
+            resource_Obj[rootnm].nct = (body_Obj[rootnm].nct) ? body_Obj[rootnm].nct : attr_defaults.of('sub', 'nct');
+            resource_Obj[rootnm].nec = (body_Obj[rootnm].nec) ? body_Obj[rootnm].nec : attr_defaults.of('sub', 'nec');
             resource_Obj[rootnm].su = (body_Obj[rootnm].su) ? body_Obj[rootnm].su : '';
             // cr is set by the server from the origin header.
             resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];

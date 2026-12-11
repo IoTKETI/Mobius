@@ -21,6 +21,7 @@ var moment = require('moment');
 
 var body = require('./body');
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');
 
 var db_sql = require('./sql_action');
 var outbound = require('./outbound');
@@ -242,11 +243,11 @@ exports.build_grp = function(request, response, resource_Obj, body_Obj, callback
 
     // cr is set by the server from the origin header.
     resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
-    resource_Obj[rootnm].macp = (body_Obj[rootnm].macp) ? body_Obj[rootnm].macp : [];
+    resource_Obj[rootnm].macp = (body_Obj[rootnm].macp) ? body_Obj[rootnm].macp : attr_defaults.of('grp', 'macp');
     resource_Obj[rootnm].mt = (body_Obj[rootnm].mt) ? body_Obj[rootnm].mt : '0';
     resource_Obj[rootnm].csy = (body_Obj[rootnm].csy) ? body_Obj[rootnm].csy : '1'; // default : ABANDON_MEMBER
     resource_Obj[rootnm].cnm = resource_Obj[rootnm].mid.length.toString();
-    resource_Obj[rootnm].gn = (body_Obj[rootnm].gn) ? body_Obj[rootnm].gn : '';
+    resource_Obj[rootnm].gn = (body_Obj[rootnm].gn) ? body_Obj[rootnm].gn : attr_defaults.of('grp', 'gn');
 
     if(parseInt(resource_Obj[rootnm].mnm, 10) < parseInt(resource_Obj[rootnm].cnm)) {
         callback('400-33');

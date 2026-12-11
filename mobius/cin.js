@@ -17,38 +17,47 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var con_value = require('./con_value');   // type of con: a JSON-shaped string becomes an object, "null" stays a string
 
 exports.build_cin = function(request, response, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body
-    if(body_Obj[rootnm].con.hasOwnProperty('$')) {
-        resource_Obj[rootnm].con = body_Obj[rootnm].con['_'];
+    // build_resource rejects a null con with 400-26 before this point.
+    resource_Obj[rootnm].con = body_Obj[rootnm].con;
+    /*if (Array.isArray(body_Obj[rootnm].con)) {
+        return 'array';
+    }
+    else if (typeof body_Obj[rootnm].con == 'string') {
+        return 'string';
+    }
+    else if (body_Obj[rootnm].con != null && typeof body_Obj[rootnm].con == 'object') {
+        if(body_Obj[rootnm].con['$'] != null) {
+
+        }
+        else {
+            resource_Obj[rootnm].con = body_Obj[rootnm].con;
+        }
     }
     else {
-        resource_Obj[rootnm].con = body_Obj[rootnm].con;
-    }
+        return 'other';
+    }*/
 
-    var con_type = getType(resource_Obj[rootnm].con);
-    if(con_type == 'string') {
+    // A JSON-shaped string is taken as an object; "null" stays a string (mobius/con_value.js). Numbers and booleans keep their type once cin.con_type exists.
+    resource_Obj[rootnm].con = con_value.normalize(resource_Obj[rootnm].con);
+    if (typeof resource_Obj[rootnm].con === 'string') {
         resource_Obj[rootnm].cs = Buffer.byteLength(resource_Obj[rootnm].con, 'utf8').toString();
-
-        if(request.headers.hasOwnProperty('mbs')) {
-            if(parseInt(request.headers.mbs) < parseInt(resource_Obj[rootnm].cs)) {
-                callback('406-3');
-                return;
-            }
-        }
     }
     else {
-        if (con_type === 'string_object') {
-            try {
-                resource_Obj[rootnm].con = JSON.parse(resource_Obj[rootnm].con);
-            }
-            catch (e) {
-            }
-        }
         resource_Obj[rootnm].cs = Buffer.byteLength(JSON.stringify(resource_Obj[rootnm].con), 'utf8').toString();
+    }
+
+    // A single instance larger than the container's mbs is rejected (TS-0004 7.4.7.2.1), whatever the type of con. A total over mbs is not rejected here; the primary's purge_sweep removes the oldest instances.
+    if(request.headers.hasOwnProperty('mbs')) {
+        if(parseInt(request.headers.mbs) < parseInt(resource_Obj[rootnm].cs)) {
+            callback('406-3');
+            return;
+        }
     }
 
     resource_Obj[rootnm].cnf = (body_Obj[rootnm].cnf) ? body_Obj[rootnm].cnf : '';

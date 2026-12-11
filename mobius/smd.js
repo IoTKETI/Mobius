@@ -14,7 +14,8 @@
  * @author Il Yeup Ahn [iyahn@keti.re.kr]
  */
 
-// build_smd copies the semanticDescriptor attributes from the body; it has no dependencies.
+// build_smd copies the semanticDescriptor attributes from the body. attr_defaults is a data table: the create defaults that an attribute deleted by an update returns to.
+var attr_defaults = require('./attr_defaults');
 
 exports.build_smd = function(request, response, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
@@ -23,11 +24,11 @@ exports.build_smd = function(request, response, resource_Obj, body_Obj, callback
     resource_Obj[rootnm].dsp = body_Obj[rootnm].dsp;
     resource_Obj[rootnm].dcrp = body_Obj[rootnm].dcrp;
 
-    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : '';
+    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : attr_defaults.of('smd', 'or');
     // cr is set by the server from the origin header.
     resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
-    resource_Obj[rootnm].soe = (body_Obj[rootnm].soe) ? body_Obj[rootnm].soe : '';
-    resource_Obj[rootnm].rels = (body_Obj[rootnm].rels) ? body_Obj[rootnm].rels : [];
+    resource_Obj[rootnm].soe = (body_Obj[rootnm].soe) ? body_Obj[rootnm].soe : attr_defaults.of('smd', 'soe');
+    resource_Obj[rootnm].rels = (body_Obj[rootnm].rels) ? body_Obj[rootnm].rels : attr_defaults.of('smd', 'rels');
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

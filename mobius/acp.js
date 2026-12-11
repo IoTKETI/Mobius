@@ -66,6 +66,10 @@ exports.validate_privileges = function (obj, attr) {
         if (!rule.hasOwnProperty('acop')) {
             return deny('400-57', at + '.acop');
         }
+        // Number() reads null, '', false and [] as 0 and true as 1, so acop must be a number or a string of digits.
+        if (typeof rule.acop !== 'number' && !(typeof rule.acop === 'string' && /^\d+$/.test(rule.acop))) {
+            return deny('400-57', at + '.acop');
+        }
         var acop = Number(rule.acop);
         if (!isFinite(acop) || Math.floor(acop) !== acop || acop < 0 || acop > ACOP_MAX) {
             return deny('400-57', at + '.acop');

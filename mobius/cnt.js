@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var attr_defaults = require('./attr_defaults');
 
 // Default retention policy per container path (ri). Optional; off unless conf.json defines "retentionPolicies". mni/mbs given in the CREATE body always win; the policy only changes the defaults.
 //
@@ -106,20 +107,27 @@ function retention_policy(ri) {
 
 exports.retention_policy = retention_policy;
 
+// Value of mni or mbs when it is not sent: the retention policy first, otherwise the attr_defaults table. Used by build_cnt and by an update null (resource.js null_on_update).
+function retention_default(ri, attr) {
+    var policy = retention_policy(ri || '') || {};
+    return policy[attr] || attr_defaults.of('cnt', attr);
+}
+
+exports.retention_default = retention_default;
+
 exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body
     resource_Obj[rootnm].disr = (body_Obj[rootnm].disr) ? body_Obj[rootnm].disr : '';
-    var policy = retention_policy(resource_Obj[rootnm].ri || '') || {};
 
-    resource_Obj[rootnm].mni = (body_Obj[rootnm].mni) ? body_Obj[rootnm].mni : (policy.mni || '3153600000');
+    resource_Obj[rootnm].mni = (body_Obj[rootnm].mni) ? body_Obj[rootnm].mni : retention_default(resource_Obj[rootnm].ri, 'mni');
     if(parseInt(resource_Obj[rootnm].mni) >= 3153600000) {
         resource_Obj[rootnm].mni = '3153600000';
     }
 
-    resource_Obj[rootnm].mbs = (body_Obj[rootnm].mbs) ? body_Obj[rootnm].mbs : (policy.mbs || '3153600000');
-    resource_Obj[rootnm].mia = (body_Obj[rootnm].mia) ? body_Obj[rootnm].mia : '31536000';
+    resource_Obj[rootnm].mbs = (body_Obj[rootnm].mbs) ? body_Obj[rootnm].mbs : retention_default(resource_Obj[rootnm].ri, 'mbs');
+    resource_Obj[rootnm].mia = (body_Obj[rootnm].mia) ? body_Obj[rootnm].mia : attr_defaults.of('cnt', 'mia');
 
     if(parseInt(resource_Obj[rootnm].mni) < 0) { // clause 7.4.6.2.1 TS-0004
         callback('400-29');
@@ -136,8 +144,8 @@ exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback
         return;
     }
 
-    resource_Obj[rootnm].li = (body_Obj[rootnm].li) ? body_Obj[rootnm].li : '';
-    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : '';
+    resource_Obj[rootnm].li = (body_Obj[rootnm].li) ? body_Obj[rootnm].li : attr_defaults.of('cnt', 'li');
+    resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : attr_defaults.of('cnt', 'or');
     // cr is set by the server from the origin header. A cr in the body is ignored (oneM2M allows sending it), never trusted.
     resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
 
