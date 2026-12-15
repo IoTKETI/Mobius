@@ -130,7 +130,7 @@ function update_cols(seen, table) {
     return (s.slice(0, s.indexOf(' where ')).match(/`(\w+)` = /g) || []).map((c) => c.replace(/[`= ]/g, ''));
 }
 
-const LISTS = ['acpi', 'lbl', 'aa', 'at', 'poa', 'srv', 'csz', 'nu', 'mid', 'macp', 'rels', 'uds', 'srt'];
+const LISTS = ['acpi', 'lbl', 'aa', 'at', 'poa', 'srv', 'csz', 'nu', 'mid', 'macp', 'rels', 'uds', 'srt', 'osd', 'asd'];
 const OBJS = ['enc', 'bn', 'pv', 'pvs', 'cas'];
 // 드라이버는 배열·객체 바인딩을 저마다 다르게 다룬다 — SQLite 는 "[object Object]", MySQL 은 원소를
 // 펼쳐 자리를 밀거나 첫 값만 남겼다(ae csz, 2026-12-10 실측). 쓰는 값은 전부 문자열·숫자·null 이어야 한다.

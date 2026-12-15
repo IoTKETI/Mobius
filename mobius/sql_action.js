@@ -527,7 +527,8 @@ var BODY_TABLES = {
     insert_nod:      ['nod',  'ri ni hcl mgca cr'],
     insert_csr:      ['csr',  'ri cst poa cb csi mei tri rr nl srv', 'poa srv'],
     insert_smd:      ['smd',  'ri cr dsp dcrp soe rels or', 'rels'],
-    insert_mms:      ['mms',  'ri sid soid stid asd osd sst cr']
+    // Release 3 multimediaSession(46) — osd·asd 는 SDP 문자열의 목록이라 JSON 으로 둔다(migrations/023).
+    insert_mms:      ['mms',  'ri soi asd osd sst cr', 'asd osd']
 };
 
 function make_body_insert(name, table, cols, json_cols) {
@@ -2903,7 +2904,7 @@ var BODY_UPDATES = {
     // srv 가 빠져 있었다(갱신 응답만 바뀌고 저장 안 됨) — test/attr-storage.test.js
     update_csr: ['csr', 'poa mei tri rr nl srv', 'poa srv'],
     update_smd: ['smd', 'dsp dcrp soe rels or', 'rels'],
-    update_mms: ['mms', 'stid asd osd sst']
+    update_mms: ['mms', 'asd osd sst', 'asd osd']
 };
 
 function make_body_update(name, table, cols, json_cols) {

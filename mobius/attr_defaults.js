@@ -39,9 +39,11 @@ var BY_TYPE = {
     lcp: { lou: '0' },
     nod: { mgca: '' },
     smd: { or: '', soe: '', rels: [] },
-    // sst 가 빌더(mms.js)에만 있어서 PUT sst:null 이 NULL 을 저장했다 — sst 없이 만든 mms 는 'OFFLINE'
-    // 인데 지운 mms 는 sst 가 응답에서 빠졌다(2026-12-10 두 백엔드 실측).
-    mms: { stid: '', osd: '', sst: 'OFFLINE' },
+    // sst 가 빌더(mms.js)에만 있어서 PUT sst:null 이 NULL 을 저장했다 — sst 없이 만든 mms 는 기본값인데
+    // 지운 mms 는 sst 가 응답에서 빠졌다(2026-12-10 두 백엔드 실측).
+    // Release 3(TS-0004 6.3.4.2.59): sst 는 1 OFFLINE(기본) · 2 ONLINE. asd 는 생성 불가라 언제나 빈 목록으로
+    // 시작한다. osd 는 생성 필수라 표에 없다(갱신 null 은 400-72).
+    mms: { asd: [], sst: '1' },
     sub: {
         enc: { net: ['1'] }, exc: '100', gpi: '', bn: {}, rl: '', pn: '',
         nsp: '', ln: '', nct: '2', nec: ''

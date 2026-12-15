@@ -429,17 +429,18 @@ CREATE TABLE `mgo` (
 --
 -- Table structure for table `mms`
 --
+-- multimediaSession — Release 3 의 리소스 타입 46(TS-0004 7.4.56). osd·asd 는 SDP 문자열의 목록을
+-- JSON 으로 둔다. 옛 모양(ty 27 · sid · soid · stid · varchar(45))은 migrations/023 이 옮긴다.
+--
 
 DROP TABLE IF EXISTS `mms`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `mms` (
   `ri` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
-  `sid` varchar(45) DEFAULT NULL,
-  `soid` varchar(45) DEFAULT NULL,
-  `stid` varchar(45) DEFAULT NULL,
-  `asd` varchar(45) DEFAULT NULL,
-  `osd` varchar(45) DEFAULT NULL,
+  `soi` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL,
+  `asd` text,
+  `osd` text,
   `sst` varchar(45) DEFAULT NULL,
   `cr` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL,
   PRIMARY KEY (`ri`),
@@ -530,7 +531,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('019-lookup-sri-unique', '20260906T000000', NULL),
 ('020-cin-con-type', '20261210T000000', NULL),
 ('021-acp-audit-origin-text', '20261210T000000', NULL),
-('022-mgo-rename-dbl-dlb', '20261210T000000', NULL);
+('022-mgo-rename-dbl-dlb', '20261210T000000', NULL),
+('023-mms-release3', '20261215T000000', NULL);
 
 --
 -- Table structure for table `smd`

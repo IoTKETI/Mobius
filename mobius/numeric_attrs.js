@@ -40,8 +40,9 @@ var LIMIT = { mia: 4294967295 };
 // 저장 컬럼이 문자열(fcnt 표 varchar(45))이라 받아 두면 무엇이든 저장되고 응답이 바꿔 냈다 —
 // lvl:1.5 → 1, lvl:"12abc" → 12, lvl:"abc" → null, 모두 201. 잔량·밝기·채도·RGB 라 음수는
 // 뜻이 없어 다른 숫자와 같은 규칙(0 이상의 정수)이다. 0~100 · 0~255 같은 범위는 보지 않는다.
+// sst 는 mms(46)의 sessionState — 1 OFFLINE · 2 ONLINE(Release 3). 옛 Mobius 는 'OFFLINE' 문자열을 받았다.
 var NUMERIC = ['mni', 'mbs', 'mia', 'mnm', 'mt', 'csy', 'nct', 'exc', 'los', 'cst', 'mgd', 'btl', 'bts',
-               'psn', 'pn', 'nsp', 'nec',
+               'psn', 'pn', 'nsp', 'nec', 'sst',
                'lvl', 'colSn', 'red', 'green', 'blue', 'brigs'];
 
 // 실수 속성 — hd_tempe 의 curT0(온도, 음수·소수). 응답의 hd 갈래가 parseFloat 로 되돌린다.

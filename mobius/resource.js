@@ -77,7 +77,7 @@ var _this = this;
 // '17'(req)을 뺐다 — 논블로킹을 지원하지 않게 되면서 이 리소스를 만드는
 // 경로가 없어졌으므로, 매 discovery 마다 req 테이블을 읽을 이유가 없다.
 // 기존 배포에 남아 있는 행은 migrations/003-drop-req-table.js 가 걷어낸다.
-global.ty_list = ['1', '2', '3', '4', '5', '9', '10', '13', '14', '16', '23', '24', '27', '28', '91', '92', '93', '94', '95', '96', '97', '98'];
+global.ty_list = ['1', '2', '3', '4', '5', '9', '10', '13', '14', '16', '23', '24', '28', '46', '91', '92', '93', '94', '95', '96', '97', '98'];
 
 var create_np_attr_list = {};
 create_np_attr_list.acp = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
@@ -90,7 +90,8 @@ create_np_attr_list.lcp = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'loi', 'lost'];
 create_np_attr_list.grp = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cnm', 'mtv', 'ssi'];
 create_np_attr_list.nod = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list.smd = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'soe'];
-create_np_attr_list.mms =['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'sid'];
+// asd·sst 는 생성 불가다(Release 3 TS-0004 7.4.56) — 세션 상대가 갱신으로 채운다.
+create_np_attr_list.mms =['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'asd', 'sst'];
 // req(17)의 속성표는 걷어냈다. 논블로킹을 지원하지 않게 되면서 이 리소스를
 // 만드는 경로가 없고(ty_list / typeRsrc 에서 빠졌다), app.js 가 ty=17 요청을
 // 405-2 로 막는다. 테이블도 migrations/003 이 지웠다.
@@ -631,11 +632,8 @@ function create_action(request, response, callback) {
             }
         });
     }
-    else if (ty == '27') {
-        // sessionID 는 클라이언트가 보는 ri(짧은 id, sri)다. 구조 경로 전체를 넣었더니 mms.sid 컬럼
-        // (varchar(45))을 넘어 자동 이름 mms 가 MySQL 에서 500 이었다(2026-12-10 실측). sri 는
-        // short_ri 가 만드는 고정 28자다. 빌더가 아니라 여기서 넣는 이유: sri 는 빌더 뒤에 정해진다.
-        resource_Obj[rootnm].sid = resource_Obj[rootnm].sri;
+    else if (ty == '46') {
+        // multimediaSession(Release 3). 옛 sid(sessionID)는 규격에 없어 뺐다(migrations/023).
         db_sql.insert_mms(request.db_connection, resource_Obj[rootnm], function (err, results) {
             if (!err) {
                 callback('200');
@@ -867,7 +865,7 @@ function build_resource(request, response, callback) {
                 callback(code);
             });
             break;
-        case '27':
+        case '46':
             mms.build_mms(request, response, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
@@ -1202,7 +1200,7 @@ global.makeObject = function (obj) {
                     // subl(부모 행의 구독 사본)이 여기 있었다 — 컬럼째 지웠다(015, 2026-09-06).
                     else if (attr == 'aa' || attr == 'at' || attr == 'lbl' || attr == 'srt' || attr == 'nu' || attr == 'acpi' || attr == 'poa' || attr == 'enc'
                         || attr == 'bn' || attr == 'pv' || attr == 'pvs' || attr == 'mid' || attr == 'uds' || attr == 'cas' || attr == 'macp'
-                        || attr == 'rels' || attr == 'srv' || attr == 'mi') {
+                        || attr == 'rels' || attr == 'srv' || attr == 'mi' || attr == 'osd' || attr == 'asd') {
                         try {
                             //console.log(attr);
                             if((obj[attr] == null) || (obj[attr] == '')) {
@@ -1681,7 +1679,7 @@ function update_action(request, response, callback) {
             }
         });
     }
-    else if (ty == '27') {
+    else if (ty == '46') {
         db_sql.update_mms(request.db_connection, resource_Obj[rootnm], function (err, results) {
             if (!err) {
                 callback('200');
@@ -1910,6 +1908,8 @@ function null_on_update(rootnm, attr, ri) {
 exports.null_on_update = null_on_update;
 // 시험용 — 생성 분기(삽입 실패를 사유 코드로 가르는 자리)를 실제 DB 로 돌린다
 exports._create_action = create_action;
+// 시험용 — 갱신 검사(속성 표 · null 지우기 · mms 의 5215)를 DB 없이 돈다
+exports._update_resource = update_resource;
 
 function update_resource(request, response, callback) {
     var rootnm = request.headers.rootnm;
@@ -1995,6 +1995,16 @@ function update_resource(request, response, callback) {
                     }
                 }
             }
+        }
+
+        // multimediaSession(46) — 세션이 ONLINE(sst 2)이면 sst 를 1(OFFLINE)로 바꾸지 않는 갱신은 osd·asd 를
+        // 바꿀 수 없다(TS-0004 7.4.56.2.3, 5215). resource_Obj 는 아직 저장된 값이다(update_body 는 뒤에 돈다).
+        // 본문의 sst:null 은 위에서 기본값 1 로 바뀌었으므로 OFFLINE 으로 바꾸는 것으로 센다.
+        if (rootnm === 'mms' && String(resource_Obj[rootnm].sst) === '2' &&
+            (body_Obj[rootnm].hasOwnProperty('osd') || body_Obj[rootnm].hasOwnProperty('asd')) &&
+            String(body_Obj[rootnm].sst) !== '1') {
+            callback('403-8');
+            return;
         }
 
         // macp 도 같은 길로 권한 검사에 들어간다(app.js 의 그룹 팬아웃이

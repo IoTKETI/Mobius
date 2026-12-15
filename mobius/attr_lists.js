@@ -29,7 +29,9 @@ create_m_attr_list.lcp = ['los'];
 create_m_attr_list.grp = ['mnm', 'mid'];
 create_m_attr_list.nod = ['ni'];
 create_m_attr_list.smd = ['dcrp', 'dsp'];
-create_m_attr_list.mms =['soid', 'asd'];
+// mms 는 Release 3 의 multimediaSession(46, TS-0004 7.4.56) — soi·osd 필수, asd·sst 는 생성 불가
+// (resource.js 의 create_np_attr_list), soi 는 갱신 불가. 옛 sid·soid·stid 는 규격에 없다(migrations/023).
+create_m_attr_list.mms =['soi', 'osd'];
 
 create_m_attr_list.fwr = ['mgd', 'vr', 'fwnnam', 'url', 'ud'];
 create_m_attr_list.bat = ['mgd', 'btl', 'bts'];
@@ -58,7 +60,7 @@ create_opt_attr_list.lcp = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'lou', 'lot',
 create_opt_attr_list.grp = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'mt', 'macp', 'csy', 'gn'];
 create_opt_attr_list.nod = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'hcl', 'mgca'];
 create_opt_attr_list.smd = ['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'cr', 'or', 'rels'];
-create_opt_attr_list.mms =['rn', 'acpi', 'et', 'lbl', 'aa', 'at', 'stid', 'osd', 'sst'];
+create_opt_attr_list.mms =['rn', 'acpi', 'et', 'lbl', 'aa', 'at'];
 
 create_opt_attr_list.fwr = ['rn', 'acpi', 'et', 'lbl', 'objs', 'obps', 'dc'];
 create_opt_attr_list.bat = ['rn', 'acpi', 'et', 'lbl', 'objs', 'obps', 'dc'];
@@ -86,7 +88,7 @@ update_np_attr_list.lcp = ['rn', 'ty', 'ri', 'pi', 'ct', 'lt', 'st', 'los', 'lot
 update_np_attr_list.grp = ['rn', 'ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cr', 'mt', 'cnm', 'mtv', 'csy', 'ssi'];
 update_np_attr_list.nod = ['rn', 'ty', 'ri', 'pi', 'ct', 'lt', 'st', 'hcl'];
 update_np_attr_list.smd = ['rn', 'ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cr'];
-update_np_attr_list.mms =['rn', 'ty', 'ri', 'pi', 'ct', 'lt', 'st', 'sid', 'soid'];
+update_np_attr_list.mms =['rn', 'ty', 'ri', 'pi', 'ct', 'lt', 'st', 'soi'];
 
 update_np_attr_list.fwr = ['rn', 'ty', 'ri', 'pi', 'ct', 'lt', 'st', 'mgd', 'objs', 'obps'];
 update_np_attr_list.bat = ['rn', 'ty', 'ri', 'pi', 'ct', 'lt', 'st', 'mgd', 'objs', 'obps'];
@@ -142,7 +144,7 @@ update_opt_attr_list.lcp = ['acpi', 'et', 'lbl', 'aa', 'at', 'lou'];
 update_opt_attr_list.grp = ['acpi', 'et', 'lbl', 'aa', 'at', 'mnm', 'mid', 'macp', 'gn'];
 update_opt_attr_list.nod = ['acpi', 'et', 'lbl', 'aa', 'at', 'ni', 'mgca'];
 update_opt_attr_list.smd = ['acpi', 'et', 'lbl', 'aa', 'at', 'dcrp', 'soe', 'dsp', 'or', 'rels'];
-update_opt_attr_list.mms =['acpi', 'et', 'lbl', 'aa', 'at', 'stid', 'asd', 'osd', 'sst'];
+update_opt_attr_list.mms =['acpi', 'et', 'lbl', 'aa', 'at', 'asd', 'osd', 'sst'];
 // cr 이 옵션 목록에 있었다. update_body 는 본문 속성을 전부 그대로 옮기므로
 // PUT {"m2m:tr":{"cr":"남"}} 하나로 소유권이 넘어갔다 — creator_bypasses 가
 // 들어온 뒤로는 그것이 곧 권한 탈취다. 다른 타입은 전부 np 목록에 있다.

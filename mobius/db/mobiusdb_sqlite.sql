@@ -259,12 +259,11 @@ CREATE TABLE IF NOT EXISTS smd (
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
--- mms (multimediaSession, ty 27)
+-- mms (multimediaSession, Release 3 의 ty 46). 옛 모양(ty 27 · sid · soid · stid)은 migrations/023 이 옮긴다 —
+-- 이 문장은 이미 있는 표를 못 고친다.
 CREATE TABLE IF NOT EXISTS mms (
   ri TEXT PRIMARY KEY,
-  sid TEXT DEFAULT NULL,
-  soid TEXT DEFAULT NULL,
-  stid TEXT DEFAULT NULL,
+  soi TEXT DEFAULT NULL,
   asd TEXT DEFAULT NULL,
   osd TEXT DEFAULT NULL,
   sst TEXT DEFAULT NULL,
@@ -389,6 +388,14 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '022-mgo-rename-dbl-dlb', '20261210T000000', NULL
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '022-mgo-rename-dbl-dlb')
     AND EXISTS (SELECT 1 FROM pragma_table_info('mgo') WHERE name = 'dlb');
+
+-- 023: mms 를 Release 3 모양으로 — soid·sid·stid 가 없고 ty 27 행이 없을 때만(migrations/023 의 inspect 와
+-- 같은 조건). 옛 DB 는 `node tools/migrate.js --apply sqlite --only 023-mms-release3` 이 맡는다.
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '023-mms-release3', '20261215T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '023-mms-release3')
+    AND NOT EXISTS (SELECT 1 FROM pragma_table_info('mms') WHERE name IN ('soid', 'sid', 'stid'))
+    AND NOT EXISTS (SELECT 1 FROM lookup WHERE ty = 27);
 
 -- ============================================================================
 -- 유일성 — MySQL 과 같은 두 제약 (2026-12-08)

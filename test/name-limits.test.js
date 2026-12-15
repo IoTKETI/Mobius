@@ -97,18 +97,15 @@ test('create_action 이 첫 insert 보다 먼저 생성자 길이를 본다', ()
     assert.match(src.slice(check, check + 200), /callback\(too_long_cr\);\s*\n\s*return;/);
 });
 
-test('mms 의 sid 는 sri 다 — 구조 경로는 sid 컬럼(45)을 넘는다', () => {
+// mms 의 sid(옛 sessionID)는 Release 3 multimediaSession 에 없어 컬럼째 뺐다(migrations/023, 2026-12-15).
+// 구조 경로를 넣어 varchar(45) 를 넘던 결함(2026-12-10)도 그 컬럼과 함께 없다. 되살아나면 잡는다.
+test('mms 는 sid 를 쓰지 않는다 — 생성 분기·빌더·스키마 모두', () => {
     const src = code_of('resource.js');
-    const s = src.indexOf('function create_action(');
-    const at = src.indexOf('db_sql.insert_mms(', s);
-    assert.ok(at > s);
-    assert.match(src.slice(at - 200, at), /resource_Obj\[rootnm\]\.sid = resource_Obj\[rootnm\]\.sri;\s*$/);
-    assert.doesNotMatch(code_of('mms.js'), /\.sid = /, 'build_mms 가 sid 를 정하면 안 된다 — sri 가 빌더 뒤에 정해진다');
-    // sri 는 고정 폭이다 — 접두 'ty-' + 17 + 5 + 3. mms(27)면 28자
-    const short_ri = require('../mobius/short_ri');
+    assert.doesNotMatch(src, /\.sid = /);
+    assert.doesNotMatch(code_of('mms.js'), /\.sid = /);
     const ddl = fs.readFileSync(path.join(ROOT, 'mobius', 'db', 'mobiusdb.sql'), 'utf8');
-    const sidw = parseInt(/`sid` varchar\((\d+)\)/.exec(ddl.slice(ddl.indexOf('CREATE TABLE `mms`')))[1], 10);
-    assert.ok(short_ri.generate('27-').length <= sidw, 'sri 가 mms.sid 폭을 넘는다');
+    const mms = ddl.slice(ddl.indexOf('CREATE TABLE `mms`'), ddl.indexOf(') ENGINE', ddl.indexOf('CREATE TABLE `mms`')));
+    assert.doesNotMatch(mms, /`sid`/);
 });
 
 test('AE-ID — 45자는 통과, 46자는 400-70. 형식(S/C)은 보지 않는다', () => {

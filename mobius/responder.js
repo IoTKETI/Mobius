@@ -231,11 +231,12 @@ function typeCheckAction(index1, body_Obj) {
             // sub 의 psn·nsp(positiveInteger)·pn(열거)·nec(eventCat)는 규격상 정수, ln 은 아래 불리언
             // 갈래다 — 저장은 varchar 라 여기서 되돌린다(2026-12-10). 입구는 mobius/numeric_attrs.js.
             // smd dcrp 는 넣지 않는다 — Release 2 계열은 문자열(application/rdf+xml), 뒤 판은 정수다.
+            // mms 의 sst(m2m:sessionState, 1 OFFLINE · 2 ONLINE)도 정수다(Release 3, 2026-12-15).
             else if (index2 == 'acp' || index2 == 'cst' || index2 == 'los' || index2 == 'mt' || index2 == 'csy' || index2 == 'nct' ||
                 index2 == 'cs' || index2 == 'st' || index2 == 'ty' || index2 == 'cbs' || index2 == 'cni' || index2 == 'mni' ||
                 index2 == 'cnm' || index2 == 'mia' || index2 == 'mbs' || index2 == 'mgd' || index2 == 'btl' || index2 == 'bts' ||
                 index2 == 'mnm' || index2 == 'exc' || index2 == 'rs' || index2 == 'ors' ||
-                index2 == 'psn' || index2 == 'pn' || index2 == 'nsp' || index2 == 'nec') {
+                index2 == 'psn' || index2 == 'pn' || index2 == 'nsp' || index2 == 'nec' || index2 == 'sst') {
 
                 if ((index1 == 'm2m:cb' || index1 == 'm2m:cin' || index1 == 'm2m:nod' || index1 == 'm2m:ae' || index1 == 'm2m:sub' || index1 == 'm2m:acp' ||
                         index1 == 'm2m:csr' || index1 == 'm2m:grp' || index1 == 'm2m:fwr' || index1 == 'm2m:bat' || index1 == 'm2m:dvi' || index1 == 'm2m:dvc' ||
@@ -326,7 +327,8 @@ function typeCheckAction(index1, body_Obj) {
                     }
                 }
             }
-            else if (index2 == 'srv' || index2 == 'aa' || index2 == 'at' || index2 == 'poa' || index2 == 'lbl' || index2 == 'acpi' || index2 == 'srt' || index2 == 'nu' || index2 == 'mid' || index2 == 'macp') {
+            else if (index2 == 'srv' || index2 == 'aa' || index2 == 'at' || index2 == 'poa' || index2 == 'lbl' || index2 == 'acpi' || index2 == 'srt' || index2 == 'nu' || index2 == 'mid' || index2 == 'macp' ||
+                index2 == 'osd' || index2 == 'asd') {
                 if (!Array.isArray(body_Obj[index2])) {
                     // 여기 오는 값은 이미 한 번 파싱에 실패한 것이다.
                     // resource.js 의 makeObject 가 같은 컬럼을 try/catch 로 파싱하는데,

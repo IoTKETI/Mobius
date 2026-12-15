@@ -58,7 +58,7 @@ function create(rootnm, ty, body) {
 // create_m_attr_list 의 키 → Content-Type 의 ty. fwr·bat·dvi·dvc·rbo(13)는 ty 해석이 막아
 // 여기까지 오지 않지만 검사 자체는 같은 자리라 함께 본다.
 const TY = {
-    acp: '1', ae: '2', cnt: '3', cin: '4', sub: '23', lcp: '10', grp: '9', nod: '14', smd: '24', mms: '27', csr: '16',
+    acp: '1', ae: '2', cnt: '3', cin: '4', sub: '23', lcp: '10', grp: '9', nod: '14', smd: '24', mms: '46', csr: '16',
     fwr: '13', bat: '13', dvi: '13', dvc: '13', rbo: '13', fcnt: '28'
 };
 
@@ -203,7 +203,14 @@ const PARSE = [
     ['ae csz=[null]',             { ae: { csz: [null] } },                        '400-71'],
     ['ae csz=[{}]',               { ae: { csz: [{}] } },                          '400-77'],
     ['갱신 ae csz=[1]',           { ae: { csz: [1] } },                           '400-77', 'PUT'],
-    ['ae csz=[] 는 빈 목록',      { ae: { csz: [] } },                            '200']
+    ['ae csz=[] 는 빈 목록',      { ae: { csz: [] } },                            '200'],
+    // mms(46)의 osd·asd 는 SDP 문자열의 목록(m2m:sessionDescriptions), soi 는 ID 문자열 하나다.
+    ['mms osd="v=0"',             { mms: { osd: 'v=0' } },                        '400-8'],
+    ['mms osd=["v=0"]',           { mms: { osd: ['v=0'] } },                      '200'],
+    ['갱신 mms asd=[1]',          { mms: { asd: [1] } },                          '400-77', 'PUT'],
+    ['갱신 mms asd=null 은 지우기', { mms: { asd: null } },                        '200', 'PUT'],
+    ['mms osd=[null]',            { mms: { osd: [null] } },                       '400-71'],
+    ['mms soi={x:1}',             { mms: { soi: { x: 1 } } },                     '400-77']
 ];
 
 PARSE.forEach(function ([label, body, want, method]) {

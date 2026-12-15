@@ -119,7 +119,9 @@ const LEGACY_DIVERGENCE = {
     // mms · nod 는 cr 컬럼이 있는데(DEFAULT NULL) 옛 코드가 넣지 않았다. 접근 검사가
     // 대상의 cr 을 요청자와 대조하므로, 만든 AE 가 자기 mms 를 갱신·삭제하면 403 이었다
     // (2026-12-08, MySQL 과 SQLite 에 같은 시나리오를 돌려 둘 다 403 인 것을 확인).
-    insert_mms: { added: ['cr'] },
+    // mms 는 Release 3 의 multimediaSession(46)으로 옮겼다(migrations/023, 2026-12-15) — sid·stid 는
+    // 규격에 없고 soid 의 규격 이름은 soi 다.
+    insert_mms: { added: ['cr'], renamed: { soid: 'soi' }, removed: ['sid', 'stid'] },
     insert_nod: { added: ['cr'] },
 
     // mgo.dbl 은 dvi deviceLabel 의 오타였다 — 규격(TS-0004) 약칭은 dlb 이고 dbl 은 규격에 없다.
@@ -131,7 +133,8 @@ const LEGACY_DIVERGENCE = {
 // 옛 컬럼 목록에 이름 바꾸기를 적용한다 — 바뀐 이름만 갈라지고 나머지는 옛것 그대로여야 한다.
 function renamed(cols, div) {
     const r = (div && div.renamed) || {};
-    return cols.map(function (c) { return r[c] || c; });
+    const gone = (div && div.removed) || [];
+    return cols.filter(function (c) { return gone.indexOf(c) < 0; }).map(function (c) { return r[c] || c; });
 }
 
 // **이름만 바뀐 자리.** 옛 소스의 이름으로 지금 export 를 찾을 때 여기를 거친다.
@@ -223,7 +226,8 @@ const LEGACY_UPD = legacyUpdateShapes();
 
 // UPDATE 쪽의 일부러 갈라지는 자리 — 위 LEGACY_DIVERGENCE 와 같은 규칙.
 const LEGACY_UPD_DIVERGENCE = {
-    update_dvi: { renamed: { dbl: 'dlb' } }   // insert_dvi 와 같은 이유(migrations/022)
+    update_dvi: { renamed: { dbl: 'dlb' } },  // insert_dvi 와 같은 이유(migrations/022)
+    update_mms: { removed: ['stid'] }         // insert_mms 와 같은 이유(migrations/023)
 };
 
 test('전환 전 커밋에서 옛 UPDATE 모양을 읽을 수 있다', function (t) {

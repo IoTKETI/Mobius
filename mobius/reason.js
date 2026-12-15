@@ -39,7 +39,7 @@ var REASON = {
     '400-2': { code: RSC.BAD_REQUEST, msg: "X-M2M-Origin header is Mandatory" },
     '400-3': { code: RSC.BAD_REQUEST, msg: "not supported resource type requested" },
     '400-7': { code: RSC.BAD_REQUEST, msg: "root tag of body does not match a known resource type", detail: 'parse_to_json: rootnm' },
-    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv, csz) attribute should be json array format" },
+    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv, csz, osd, asd) attribute should be json array format" },
     '400-9': { code: RSC.BAD_REQUEST, msg: "(lbl) attribute should be json array format" },
     '400-10': { code: RSC.BAD_REQUEST, msg: "(enc.net) attribute should be json array format" },
     '400-11': { code: RSC.BAD_REQUEST, msg: "(enc) attribute should have net key as child in json format" },
@@ -154,6 +154,8 @@ var REASON = {
     // 같은 AE-ID 로 다시 등록(옛 409-6, 4106/409). rn 이 같으면 409-5(4105)가 먼저다 —
     // resource.js 의 AE 생성 분기가 가른다.
     '403-7': { code: RSC.ORIGINATOR_HAS_ALREADY_REGISTERED, msg: "aei is already registered", detail: 'create_action: aei duplicate' },
+    // ONLINE 인 세션(mms sst=2)의 osd·asd 를 sst 를 1(OFFLINE)로 바꾸지 않고 갱신 — resource.js 의 update_resource.
+    '403-8': { code: RSC.SESSION_IS_ONLINE, msg: "session is online — set sst to 1 (OFFLINE) to change osd or asd" },
 
     // detail 을 일부러 두지 않는다. 이 사유는 정상 운영에서 가장 흔한 404 이고,
     // responder.respond 가 detail 이 있으면 console.error 를 찍기 때문에
@@ -276,7 +278,7 @@ var REASON = {
     // 입구(app.js 의 parse_body_format)가 본다. 받아 두면 MySQL 생성은 500(드라이버가 배열을 펼쳐
     // 열 수가 어긋난다), 갱신은 보낸 값을 돌려주면서 "[object Object]" 를 저장했다(2026-12-10 실측).
     // csz 자체가 목록이 아니면 400-8 이다(lbl 의 400-9 와 원소 null 의 400-71 을 가른 것과 같다).
-    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl) attribute and (csz) entries should be strings" },
+    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi) attribute and (csz, osd, asd) entries should be strings" },
     // 실수 속성(hd_tempe curT0)에 유한한 숫자가 아닌 값 — 입구가 numeric_attrs.FLOAT 로 본다(2026-12-10).
     // 400-73 은 "0 이상의 정수" 라 온도(음수·소수)를 담지 못해 따로 둔다. 받아 두면 "warm" · "1e400" 이
     // 201 로 저장되고 응답이 null 을 냈다.

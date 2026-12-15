@@ -56,13 +56,15 @@ function check_creator(cr) {
 // 길이를 잰다. 값은 mobiusdb.sql 의 폭이다 — test/name-limits.test.js 가 대조한다.
 //
 // 표에 있는 것은 이번에 저장을 시작한 속성과 같은 표의 형제(csr nl)뿐이다. 컬럼 폭 문제
-// 전체(cr · mms.sid 등)는 따로 다룬다.
+// 전체(cr 등)는 따로 다룬다. mms 의 soi(sessionOriginatorID, m2m:ID)는 Release 3 로 옮기면서
+// 만든 컬럼이라 식별자 컬럼과 같은 폭(200)이다(migrations/023, 2026-12-15).
 var STORED = {
     ae:  { nl: 45, csz: 45, srv: 45 },
-    csr: { nl: 45, srv: 45 }
+    csr: { nl: 45, srv: 45 },
+    mms: { soi: 200 }
 };
 // 문자열 그대로 저장하는 속성. 나머지는 JSON.stringify 해서 저장한다(sql_action 의 insert/update).
-var STORED_AS_TEXT = { nl: true };
+var STORED_AS_TEXT = { nl: true, soi: true };
 
 function stored_text(attr, v) {
     return (STORED_AS_TEXT[attr] && typeof v === 'string') ? v : JSON.stringify(v);

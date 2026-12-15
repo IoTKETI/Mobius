@@ -1254,7 +1254,7 @@ function parse_body_format(request, response, callback) {
                         if (body_Obj[prop].hasOwnProperty(attr)) {
                             if (attr == 'aa' || attr == 'at' || attr == 'poa' || attr == 'acpi' || attr == 'srt' ||
                                 attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv' ||
-                                attr == 'csz') {
+                                attr == 'csz' || attr == 'osd' || attr == 'asd') {
                                 // 갱신의 null 은 "그 속성을 지워라" 다(oneM2M). 지울 수 있는지·무엇으로
                                 // 돌아가는지는 resource.js 의 null_on_update 가 정한다. 생성의 null 은
                                 // 그대로 400-8 이다.
@@ -1269,8 +1269,8 @@ function parse_body_format(request, response, callback) {
                                     return;
                                 }
                                 // ae csz 는 MIME 형식 문자열의 목록이다. 원소가 문자열이 아니면 저장한 JSON 과
-                                // 규격의 모양이 어긋난다.
-                                else if (attr == 'csz' && !all_strings(body_Obj[prop][attr])) {
+                                // 규격의 모양이 어긋난다. mms(46)의 osd·asd 도 SDP 문자열의 목록이다.
+                                else if ((attr == 'csz' || attr == 'osd' || attr == 'asd') && !all_strings(body_Obj[prop][attr])) {
                                     callback('400-77');
                                     return;
                                 }
@@ -1297,8 +1297,8 @@ function parse_body_format(request, response, callback) {
                             // nl(nodeLink, ae·csr)은 URI 문자열 하나다. 객체·배열을 받아 두면 MySQL 생성은
                             // 드라이버가 배열을 펼쳐 열 수가 어긋나 500 이었고, 갱신은 보낸 값을 돌려주면서
                             // "[object Object]" 를 저장했다(2026-12-10, 두 백엔드 실측). 숫자·불리언은
-                            // make_short_nametype 이 이미 문자열로 바꿨다.
-                            else if (attr == 'nl' && typeof body_Obj[prop][attr] === 'object') {
+                            // make_short_nametype 이 이미 문자열로 바꿨다. mms 의 soi(m2m:ID)도 문자열 하나다.
+                            else if ((attr == 'nl' || attr == 'soi') && typeof body_Obj[prop][attr] === 'object') {
                                 callback('400-77');
                                 return;
                             }
@@ -1737,13 +1737,13 @@ function lookup_create(request, response, callback) {
                 }
                 else if ((request.ty == 3) && (parentObj.ty == 5 || parentObj.ty == 2 || parentObj.ty == 3)) { // container
                 }
-                else if ((request.ty == 23) && (parentObj.ty == 5 || parentObj.ty == 16 || parentObj.ty == 2 || parentObj.ty == 3 || parentObj.ty == 24 || parentObj.ty == 9 || parentObj.ty == 1 || parentObj.ty == 27 || parentObj.ty == 28)) { // sub
+                else if ((request.ty == 23) && (parentObj.ty == 5 || parentObj.ty == 16 || parentObj.ty == 2 || parentObj.ty == 3 || parentObj.ty == 24 || parentObj.ty == 9 || parentObj.ty == 1 || parentObj.ty == 46 || parentObj.ty == 28)) { // sub
                 }
                 else if ((request.ty == 4) && (parentObj.ty == 3)) { // contentInstance
                 }
                 else if ((request.ty == 24) && (parentObj.ty == 2 || parentObj.ty == 3 || parentObj.ty == 4)) { // semanticDescriptor
                 }
-                else if ((request.ty == 27) && (parentObj.ty == 2 || parentObj.ty == 16)) { // multimediaSession
+                else if ((request.ty == 46) && (parentObj.ty == 2 || parentObj.ty == 16)) { // multimediaSession (Release 3 의 46)
                 }
                 else if ((request.ty == 14) && (parentObj.ty == 5)) { // node
                 }

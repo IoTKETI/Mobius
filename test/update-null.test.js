@@ -69,7 +69,7 @@ test('갱신할 수 있는 모든 속성의 null 은 400-72 · 기본값 · null
 
 test('실측에서 깨졌던 자리 — 필수는 400-72, NOT NULL 컬럼은 기본값', function () {
     for (const [rootnm, attr] of [['smd', 'dcrp'], ['smd', 'dsp'], ['nod', 'ni'], ['csr', 'rr'], ['ae', 'rr'],
-        ['mms', 'asd'], ['grp', 'mnm'], ['grp', 'mid'], ['sub', 'nu'], ['acp', 'pv'], ['acp', 'pvs'], ['hd_bat', 'lvl']]) {
+        ['mms', 'osd'], ['grp', 'mnm'], ['grp', 'mid'], ['sub', 'nu'], ['acp', 'pv'], ['acp', 'pvs'], ['hd_bat', 'lvl']]) {
         assert.deepStrictEqual(null_on_update(rootnm, attr, ''), { code: '400-72' }, rootnm + '.' + attr);
     }
     const v = (rootnm, attr) => null_on_update(rootnm, attr, '/Mobius/ae/c').value;
@@ -90,18 +90,17 @@ test('실측에서 깨졌던 자리 — 필수는 400-72, NOT NULL 컬럼은 기
     assert.deepStrictEqual(v('cnt', 'lbl'), []);
 });
 
-// mms 의 sst 기본값이 빌더(mms.js)에만 리터럴로 있었다 — sst 없이 만들면 'OFFLINE' 인데 PUT sst:null 은
-// NULL 을 저장해 sst 가 응답에서 빠졌다(2026-12-10 두 백엔드 실측). stid·osd 는 기본값이 '' 라
-// 지워도 응답이 같았다.
-test('mms 의 sst 를 지우면 생성 기본값 OFFLINE 으로 돌아간다 — stid·osd 는 빈 값', function () {
+// mms 의 sst 기본값이 빌더(mms.js)에만 리터럴로 있었다 — sst 없이 만들면 기본값인데 PUT sst:null 은
+// NULL 을 저장해 sst 가 응답에서 빠졌다(2026-12-10 두 백엔드 실측). Release 3 로 옮긴 뒤(migrations/023)
+// sst 는 1 OFFLINE · 2 ONLINE 이고, asd 는 생성 불가라 빈 목록에서 시작한다. osd 는 생성 필수다.
+test('mms 의 sst 를 지우면 생성 기본값 1(OFFLINE), asd 는 빈 목록, osd 는 지울 수 없다', function () {
     const v = (attr) => null_on_update('mms', attr, '/Mobius/ae/m1');
-    assert.deepStrictEqual(v('sst'), { value: 'OFFLINE' });
-    assert.deepStrictEqual(v('stid'), { value: '' });
-    assert.deepStrictEqual(v('osd'), { value: '' });
-    assert.deepStrictEqual(v('asd'), { code: '400-72' }, 'asd 는 필수');
+    assert.deepStrictEqual(v('sst'), { value: '1' });
+    assert.deepStrictEqual(v('asd'), { value: [] });
+    assert.deepStrictEqual(v('osd'), { code: '400-72' }, 'osd 는 필수');
 });
 
-test('mms 빌더가 보낸 값은 그대로, 안 보낸 sst·stid·osd 는 표의 값으로 채운다', function () {
+test('mms 빌더 — soi·osd 는 받은 대로, asd·sst 는 표의 값으로 채운다', function () {
     const mms = require(M('mms.js'));
     function build(body) {
         const request = { headers: { rootnm: 'mms', 'x-m2m-origin': 'Cm' } };
@@ -111,13 +110,10 @@ test('mms 빌더가 보낸 값은 그대로, 안 보낸 sst·stid·osd 는 표�
         assert.strictEqual(code, '200');
         return request.resourceObj.mms;
     }
-    const d = build({ soid: 's', asd: '60' });
+    const d = build({ soi: 's', osd: ['v=0'] });
     assert.strictEqual(d.sst, attr_defaults.of('mms', 'sst'));
-    assert.strictEqual(d.stid, attr_defaults.of('mms', 'stid'));
-    assert.strictEqual(d.osd, attr_defaults.of('mms', 'osd'));
-    const g = build({ soid: 's', asd: '60', sst: 'ONLINE', stid: 't', osd: 'o' });
-    assert.deepStrictEqual([g.sst, g.stid, g.osd], ['ONLINE', 't', 'o']);
-    assert.strictEqual(build({ soid: 's', asd: '60', sst: null }).sst, 'OFFLINE', '생성의 null 도 기본값');
+    assert.deepStrictEqual(d.asd, attr_defaults.of('mms', 'asd'));
+    assert.deepStrictEqual([d.soi, d.osd], ['s', ['v=0']]);
 });
 
 test('cnt 의 mni·mbs 는 보존 정책이 먼저다', function () {
@@ -242,7 +238,7 @@ test('생성 빌더는 기본값을 표에서 읽는다', function () {
         assert.ok(FILE[rootnm], rootnm + ' 의 빌더 파일을 이 표에 적어야 한다');
     }
     // 표에 없는 빌더도 기본값 리터럴을 두면 안 된다 — mms.js 가 그랬다(sst 'OFFLINE')
-    assert.ok(attr_defaults.BY_TYPE.mms, 'mms 의 기본값(stid·osd·sst)이 표에 없다');
+    assert.ok(attr_defaults.BY_TYPE.mms, 'mms 의 기본값(asd·sst)이 표에 없다');
     const bad = [];
     for (const rootnm of Object.keys(attr_defaults.BY_TYPE)) {
         const src = fs.readFileSync(M(FILE[rootnm]), 'utf8');

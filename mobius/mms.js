@@ -23,13 +23,13 @@ var attr_defaults = require('./attr_defaults');   // 생성 기본값 — 갱신
 exports.build_mms = function(request, response, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
-    resource_Obj[rootnm].soid = body_Obj[rootnm]['soid'];
-    resource_Obj[rootnm].asd = body_Obj[rootnm]['asd'];
-    resource_Obj[rootnm].stid = body_Obj[rootnm]['stid'] == null ? attr_defaults.of('mms', 'stid') : body_Obj[rootnm]['stid'];
-    resource_Obj[rootnm].osd = body_Obj[rootnm]['osd'] == null ? attr_defaults.of('mms', 'osd') : body_Obj[rootnm]['osd'];
-    resource_Obj[rootnm].sst = body_Obj[rootnm]['sst'] == null ? attr_defaults.of('mms', 'sst') : body_Obj[rootnm]['sst'];
+    // Release 3 multimediaSession(46, TS-0004 7.4.56). soi·osd 는 필수라 생성 검사가 이미 봤고, asd·sst 는
+    // 생성 불가라 본문에 올 수 없다 — 기본값(빈 목록 · 1 OFFLINE)으로 시작한다.
+    resource_Obj[rootnm].soi = body_Obj[rootnm]['soi'];
+    resource_Obj[rootnm].osd = body_Obj[rootnm]['osd'];
+    resource_Obj[rootnm].asd = attr_defaults.of('mms', 'asd');
+    resource_Obj[rootnm].sst = attr_defaults.of('mms', 'sst');
 
-    // sid 는 resource.js 의 create_action 이 sri 로 넣는다 — sri 가 이 빌더 뒤에 정해진다.
     // 생성자. security.check 가 이 값을 요청자와 대조한다 — 비어 있으면 만든 AE 도
     // 자기 mms 를 갱신·삭제하지 못하고 403 을 받았다(2026-12-08 실측, 두 백엔드 모두).
     resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
