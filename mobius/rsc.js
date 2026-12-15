@@ -49,12 +49,15 @@ var RSC = {
     // ── 400 ──────────────────────────────────────────────────────────────
     BAD_REQUEST:                   { name: 'BAD_REQUEST',                   rsc: '4000', http: 400, coap: '4.00' },
     MAX_NUMBER_OF_MEMBER_EXCEEDED: { name: 'MAX_NUMBER_OF_MEMBER_EXCEEDED', rsc: '6010', http: 400, coap: '4.00' },
-    MEMBER_TYPE_INCONSISTENT:      { name: 'MEMBER_TYPE_INCONSISTENT',      rsc: '6011', http: 400, coap: '4.00' },
+    // 그룹 멤버 타입 불일치(csy=ABANDON_GROUP). 6011 을 냈는데 어느 판에도 없는 번호였다 —
+    // 4110 이 맞다(TS-0004 7.4.13, TS-0009 표 6.3.2-1 은 400). 2026-12-15 Release 3 맞추기 1단계.
+    GROUP_MEMBER_TYPE_INCONSISTENT: { name: 'GROUP_MEMBER_TYPE_INCONSISTENT', rsc: '4110', http: 400, coap: null },
 
     // ── 403 ──────────────────────────────────────────────────────────────
     ACCESS_DENIED:           { name: 'ACCESS_DENIED',           rsc: '4103', http: 403, coap: '4.03' },
-    // 메시지는 "AE-ID is not allowed" / "APP-ID in AE is not allowed" / fopt 접근 거부.
-    // allowed_ae_ids / allowed_app_ids 화이트리스트 거부에 쓰인다.
+    // 메시지는 "AE-ID is not allowed" / "APP-ID in AE is not allowed".
+    // allowed_ae_ids / allowed_app_ids 화이트리스트 거부에 쓰인다. fanOutPoint 권한 실패(403-5)도
+    // 여기 있었는데 일반 권한 검사를 따르므로(TS-0004 7.4.14.3.2) ACCESS_DENIED(4103)로 옮겼다.
     AE_NOT_ALLOWED:          { name: 'AE_NOT_ALLOWED',          rsc: '4107', http: 403, coap: null },
     NO_MEMBERS:              { name: 'NO_MEMBERS',              rsc: '4109', http: 403, coap: null },
     // 실제 조건은 "부모 밑에 만들 수 없는 ty" 인데 rsc 는 구독 관련이다. §8.3 참조
@@ -73,7 +76,10 @@ var RSC = {
     // 리소스가 썼다. 4005 는 405 이므로 OPERATION_NOT_ALLOWED 로 합쳤고(405-13~15),
     // 예약어 rn 은 잘못된 값이라 BAD_REQUEST(400-66)로 보냈다(2026-09-06).
     ALREADY_EXISTS:     { name: 'ALREADY_EXISTS',     rsc: '4105', http: 409, coap: '4.03' },
-    AEI_DUPLICATED:     { name: 'AEI_DUPLICATED',     rsc: '4106', http: 409, coap: null },
+    // 같은 AE-ID 재등록은 403 가족이다(TS-0004 7.4.5.2.1, 2A 부터. TS-0009 는 403). 옛 4106/409 는
+    // ORIGINATOR_HAS_NOT_REGISTERED — 뜻이 반대인 번호였다. 사유 키도 409-6 → 403-7.
+    ORIGINATOR_HAS_ALREADY_REGISTERED:
+        { name: 'ORIGINATOR_HAS_ALREADY_REGISTERED', rsc: '4117', http: 403, coap: null },
 
     // ── 413 ──────────────────────────────────────────────────────────────
     // oneM2M 에는 "본문이 너무 크다" 에 해당하는 rsc 가 없다. 그래서 rsc 는
@@ -97,7 +103,11 @@ var RSC = {
     INTERNAL_SERVER_ERROR: { name: 'INTERNAL_SERVER_ERROR', rsc: '5000', http: 500, coap: '5.00' },
     SUBSCRIPTION_VERIFICATION_INITIATION_FAILED:
         { name: 'SUBSCRIPTION_VERIFICATION_INITIATION_FAILED', rsc: '5204', http: 500, coap: '5.00' },
-    NOT_IMPLEMENTED:       { name: 'NOT_IMPLEMENTED',       rsc: '5001', http: 501, coap: '5.01' }
+    NOT_IMPLEMENTED:       { name: 'NOT_IMPLEMENTED',       rsc: '5001', http: 501, coap: '5.01' },
+    // <request> 리소스가 없는 CSE 가 rt=1 을 거절하는 코드(TS-0004 7.3.2.2). TS-0009 는 501.
+    // coap 은 원본 표(픽스처)의 값이다 — 예전에는 COAP_ONLY 에 있었다.
+    NON_BLOCKING_SYNCH_REQUEST_NOT_SUPPORTED:
+        { name: 'NON_BLOCKING_SYNCH_REQUEST_NOT_SUPPORTED', rsc: '5206', http: 501, coap: '5.00' }
 };
 
 // pxy_coap.js 의 표에는 있으나 이 서버가 실제로 내보내지 않는 rsc 들.
@@ -105,8 +115,8 @@ var RSC = {
 // Task 5 에서 pxy_coap.js 를 카탈로그로 옮길 때 함께 판단한다.
 var COAP_ONLY = {
     '4008': '4.04', '4101': '4.03', '4102': '4.00', '4104': '4.00',
-    '5105': '4.03', '5106': '5.06', '5205': '4.03', '5206': '5.00',
-    '6003': '4.04', '6005': '4.04', '6020': '5.00', '6021': '5.00', '6022': '4.00',
+    '5105': '4.03', '5106': '5.06', '5205': '4.03',
+    '6003': '4.04', '6005': '4.04', '6011': '4.00', '6020': '5.00', '6021': '5.00', '6022': '4.00',
     '6023': '4.00', '6024': '4.00', '6025': '5.00', '6026': '5.00',
     '6028': '4.00', '6029': '4.00'
 };

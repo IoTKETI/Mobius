@@ -218,6 +218,25 @@ function check_db_support(ty) {
     return allowed.indexOf(String(ty)) >= 0;
 }
 
+// 같은 AE-ID 로 다시 등록했다 — 4117(403-7). 단, 같은 rn 이면 rn 충돌(4105, 409-5)이 먼저다.
+// 원문은 AE-ID 검사를 Recv-6.4(이름 충돌 검사)에 "덧붙인다"(TS-0004 7.4.5.2.1). 같은 rn 으로
+// 다시 등록하는 클라이언트(nCube)는 4105 를 받아야 "이미 있다" 로 보고 조회로 넘어간다.
+//
+// 드라이버가 알려 주는 제약으로는 가를 수 없다. 같은 rn·같은 AE-ID 삽입에서 MySQL 은 lookup
+// 의 PRIMARY 를, SQLite 는 lookup.sri UNIQUE 를 먼저 보고한다(2026-12-15 실측). 그래서 ri 가
+// 이미 있는지 한 번 본다 — 실패한 등록에서만 도는 PK 조회 하나다. insert_ae 는 ae 삽입이
+// 실패하면 자기가 넣은 lookup 행을 지운 뒤 부르므로 여기서 보이는 ri 는 남의 것이다.
+function ae_duplicate_code(connection, ri, callback) {
+    db_sql.select_ri_lookup(connection, ri, function (err, rows) {
+        if (!err && rows && rows.length > 0) {
+            callback('409-5');
+        }
+        else {
+            callback('403-7');
+        }
+    });
+}
+
 function create_action(request, response, callback) {
     var rootnm = request.headers.rootnm;
     var ty = request.ty;
@@ -269,7 +288,7 @@ function create_action(request, response, callback) {
                 if (db_errors.isDuplicateKey(results)) {
                     // AE 의 sri 는 aei 다 — sri UNIQUE(019)가 ae.aei 보다 먼저 막는다
                     if(db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results)) {
-                        callback('409-6');
+                        ae_duplicate_code(request.db_connection, resource_Obj[rootnm].ri, callback);
                     }
                     else {
                         callback('409-5');
@@ -1881,6 +1900,8 @@ function null_on_update(rootnm, attr, ri) {
 }
 
 exports.null_on_update = null_on_update;
+// 시험용 — 생성 분기(삽입 실패를 사유 코드로 가르는 자리)를 실제 DB 로 돌린다
+exports._create_action = create_action;
 
 function update_resource(request, response, callback) {
     var rootnm = request.headers.rootnm;

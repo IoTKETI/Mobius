@@ -93,12 +93,14 @@ function decide_rt(rt, rtu, hasRtKey) {
     if (!hasRtKey) { rt = 3; }
 
     if (rt == 3) { return '200'; }
-    if (rt == 1 || rt == 2) {
+    // rt=1 은 <request> 가 없는 CSE 의 원문 응답 5206/501 (TS-0004 7.3.2.2, 2026-12-15)
+    if (rt == 1) { return '501-5'; }
+    if (rt == 2) {
         // rt=2 는 결과를 받을 주소를 함께 줘야 한다.
         // 예전 조건은 `rtu == null && rtu == ''` 라 언제나 거짓이었고,
         // 그래서 400-21 이 한 번도 나가지 않았다.
-        if (rt == 2 && (rtu == null || rtu === '')) { return '400-21'; }
-        return '405-4';                 // 논블로킹 미지원
+        if (rtu == null || rtu === '') { return '400-21'; }
+        return '405-4';                 // 받아서 처리하는 일은 Release 3 맞추기 3단계
     }
     return '405-4';                     // rt 가 1/2/3 이 아니다
 }
@@ -118,8 +120,8 @@ test('rt=2 인데 RTU 가 없으면 400 이다 — 예전에는 한 번도 안 �
     assert.strictEqual(decide_rt('2', '', true), '400-21');
 });
 
-test('논블로킹은 메서드와 무관하게 미지원이다', function () {
-    assert.strictEqual(decide_rt('1', undefined, true), '405-4');
+test('논블로킹은 메서드와 무관하게 미지원이다 — rt=1 은 5206, rt=2 는 405', function () {
+    assert.strictEqual(decide_rt('1', undefined, true), '501-5');
     assert.strictEqual(decide_rt('2', 'http://x/y', true), '405-4');
 });
 

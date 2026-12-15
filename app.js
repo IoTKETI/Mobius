@@ -1425,28 +1425,35 @@ function check_request_query_rt(request, response, callback) {
     if (request.query.rt == 3) { // default, blocking
         callback('200');
     }
-    else if (request.query.rt == 1 || request.query.rt == 2) { // nonblocking
+    // 논블로킹은 지원하지 않는다.
+    //
+    // 예전에는 여기서 req 리소스를 만들고 202 + 그 URI 를 돌려줬는데,
+    // 정작 요청한 연산은 수행하지 않았다. 클라이언트는 영영 채워지지 않을
+    // 결과를 기다리게 된다. 게다가 202 를 받아 응답하는 분기가 app.post 에만
+    // 있어서 GET/PUT/DELETE 는 사유 표에 없는 코드로 흘러가 500 이 났다.
+    //
+    // 절반만 구현된 것을 남겨 두는 것보다 지원하지 않는다고 답하는 편이 낫다.
+    // 이제 req 리소스를 만드는 곳이 없다 — ty=17 직접 생성은 405-2 가 막는다.
+    else if (request.query.rt == 1) { // nonBlockingRequestSynch
+        // <request> 리소스가 없는 CSE 의 원문 응답이다 — 5206/501(TS-0004 7.3.2.2).
+        console.log('[check_request_query_rt] 논블로킹(rt=1)은 지원하지 않는다');
+        callback('501-5');
+    }
+    else if (request.query.rt == 2) { // nonBlockingRequestAsynch
         // rt=2 는 결과를 받을 주소를 X-M2M-RTU 로 함께 줘야 한다. 없으면
         // 잘못된 요청이다.
         //
         // 원래 조건이 `rtu == null && rtu == ''` 였다. 두 조건이 동시에 참일 수
         // 없으므로 언제나 거짓이었고, 그래서 400-21 이 한 번도 나가지 않았다.
         var rtu = request.headers['x-m2m-rtu'];
-        if (request.query.rt == 2 && (rtu == null || rtu === '')) {
+        if (rtu == null || rtu === '') {
             callback('400-21');
             return;
         }
 
-        // 논블로킹은 지원하지 않는다.
-        //
-        // 예전에는 여기서 req 리소스를 만들고 202 + 그 URI 를 돌려줬는데,
-        // 정작 요청한 연산은 수행하지 않았다. 클라이언트는 영영 채워지지 않을
-        // 결과를 기다리게 된다. 게다가 202 를 받아 응답하는 분기가 app.post 에만
-        // 있어서 GET/PUT/DELETE 는 사유 표에 없는 코드로 흘러가 500 이 났다.
-        //
-        // 절반만 구현된 것을 남겨 두는 것보다 지원하지 않는다고 답하는 편이 낫다.
-        // 이제 req 리소스를 만드는 곳이 없다 — ty=17 직접 생성은 405-2 가 막는다.
-        console.log('[check_request_query_rt] 논블로킹(rt=' + request.query.rt + ')은 지원하지 않는다');
+        // 원문은 rt=2 를 받아 확인 응답을 내고 처리한 결과를 rtu 로 알리게 한다 — Release 3
+        // 맞추기 3단계에서 한다. 그때까지는 지원하지 않는다고 답한다.
+        console.log('[check_request_query_rt] 논블로킹(rt=2)은 지원하지 않는다');
         callback('405-4');
     }
     else {

@@ -41,7 +41,7 @@ test('isAeiDuplicate: 구 경로 MySQL 메시지로 판정한다', function () {
     }), true);
 });
 
-// 기존 버그: SQLite 구 경로 메시지에는 'aei_UNIQUE' 가 없어 409-6 판정이 새고 있었다.
+// 기존 버그: SQLite 구 경로 메시지에는 'aei_UNIQUE' 가 없어 aei 중복(옛 409-6, 지금 403-7) 판정이 새고 있었다.
 test('isAeiDuplicate: 구 경로 SQLite 메시지로도 판정한다', function () {
     assert.strictEqual(errors.isAeiDuplicate({
         code: 'ER_DUP_ENTRY',
@@ -82,9 +82,10 @@ test('isSriDuplicate: ri 중복(같은 rn)과 aei 는 sri 가 아니다', functi
     assert.strictEqual(errors.isSriDuplicate(null), false);
 });
 
-test('AE 생성 분기는 sri 중복도 409-6 으로 낸다', function () {
+// 사유 코드(403-7 · rn 이 같으면 409-5)는 ae_duplicate_code 가 정한다 — test/release3-codes 가 실물로 본다
+test('AE 생성 분기는 sri 중복도 AE-ID 중복으로 본다', function () {
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'mobius', 'resource.js'), 'utf8');
-    assert.match(src, /isAeiDuplicate\(results\)\s*\|\|\s*db_errors\.isSriDuplicate\(results\)\)\s*\{\s*callback\('409-6'\)/,
+    assert.match(src, /isAeiDuplicate\(results\)\s*\|\|\s*db_errors\.isSriDuplicate\(results\)\)\s*\{\s*ae_duplicate_code\(/,
         '같은 AE-ID 재등록이 409-5(resource already exists)로 샌다');
 });
 

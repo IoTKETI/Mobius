@@ -16,7 +16,7 @@ const reason = require('../mobius/reason');
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
 
-test('사유 104개가 있다', function () {
+test('사유 105개가 있다', function () {
     // 501-1 과 400-4 를 걷어내고, 301-5 / 404-8 을 더했다.
     // 400-4("not parse your body")는 check_resource_supported 가 파싱 실패를
     // 전부 이 하나로 뭉개던 코드였다. 파싱이 한 곳으로 모이면서
@@ -52,7 +52,8 @@ test('사유 104개가 있다', function () {
     // ae·csr nl 이 문자열이 아니거나 ae csz 원소가 문자열이 아닌 값(400-77)을 더해 103 — MySQL 생성 500,
     // 갱신은 "[object Object]" 를 저장하던 자리다.
     // hd_tempe curT0 에 유한한 숫자가 아닌 값(400-78, numeric_attrs.FLOAT)을 더해 104 — "warm" 이 201 로 저장되고 null 로 나갔다.
-    assert.strictEqual(Object.keys(reason.REASON).length, 104);
+    // Release 3 맞추기 1단계(2026-12-15): 409-6 을 403-7(4117)로 옮기고 rt=1 의 501-5(5206)를 더해 105.
+    assert.strictEqual(Object.keys(reason.REASON).length, 105);
 });
 
 test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', function () {
@@ -68,7 +69,7 @@ test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', functi
 
 test('toLegacyTable 이 app.js 가 쓰던 형태를 만든다', function () {
     const t = reason.toLegacyTable();
-    assert.strictEqual(Object.keys(t).length, 104);
+    assert.strictEqual(Object.keys(t).length, 105);
 
     Object.keys(t).forEach(function (k) {
         const row = t[k];
@@ -384,7 +385,7 @@ test('detail 을 가진 사유는 드물게 나는 것들뿐이다', function ()
         '400-19',  // ty 없는 POST 에 알림 본문이 없음
         '400-20',  // Content-Type 누락
         '403-5',   // fanOutPoint 접근 거부
-        '409-6',   // aei 중복 등록
+        '403-7',   // aei 중복 등록 (옛 409-6)
         '500-4',   // 리소스 생성 실패 — 드물고 진단이 필요하다
         // ACP 가드레일. msg 가 정적이라 어느 값이 문제인지 응답에 담지 못한다.
         // ACP 를 손대는 요청 자체가 드물어(배포에 ACP 1개) 로그를 채우지 않는다.

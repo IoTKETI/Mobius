@@ -223,7 +223,7 @@ test('새 DB 는 ae.aei 와 lookup.sri 가 UNIQUE 이고 비유일 sri 인덱스
     assert.strictEqual(ix.idx_lookup_sri, undefined, '비유일 idx_lookup_sri 가 남았다');
 });
 
-test('같은 aei 두 번째 삽입은 409-6 으로 갈리는 에러가 된다 (MySQL 과 같다)', async () => {
+test('같은 aei 두 번째 삽입은 AE-ID 중복(403-7)으로 갈리는 에러가 된다 (MySQL 과 같다)', async () => {
     wipe();
     await boot();
     await direct((d) => d.run("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri) VALUES " +

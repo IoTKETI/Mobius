@@ -66,7 +66,7 @@ var REASON = {
     '400-31': { code: RSC.BAD_REQUEST, msg: "mia is a negative value" },
     '400-32': { code: RSC.BAD_REQUEST, msg: "contentInfo(cnf) format does not match" },
     '400-33': { code: RSC.MAX_NUMBER_OF_MEMBER_EXCEEDED, msg: "MAX_NUMBER_OF_MEMBER_EXCEEDED" },
-    '400-34': { code: RSC.MEMBER_TYPE_INCONSISTENT, msg: "can not create group because csy is ABANDON_GROUP when MEMBER_TYPE_INCONSISTENT" },
+    '400-34': { code: RSC.GROUP_MEMBER_TYPE_INCONSISTENT, msg: "can not create group because csy is ABANDON_GROUP when MEMBER_TYPE_INCONSISTENT" },
     '400-35': { code: RSC.BAD_REQUEST, msg: "mgmtDefinition does not match the mgmtObj resource" },
     '400-36': { code: RSC.BAD_REQUEST, msg: "resource type is not supported for create" },
     '400-40': { code: RSC.BAD_REQUEST, msg: "body is empty" },
@@ -149,8 +149,11 @@ var REASON = {
     '403-2': { code: RSC.TARGET_NOT_SUBSCRIBABLE, msg: "this resource type cannot be created under the parent resource" },
     '403-3': { code: RSC.ACCESS_DENIED, msg: "ACCESS DENIED" },
     '403-4': { code: RSC.AE_NOT_ALLOWED, msg: "APP-ID in AE is not allowed" },
-    '403-5': { code: RSC.AE_NOT_ALLOWED, msg: "ACCESS DENIED (fanOutPoint)", detail: 'fopt: access check failed' },
+    '403-5': { code: RSC.ACCESS_DENIED, msg: "ACCESS DENIED (fanOutPoint)", detail: 'fopt: access check failed' },
     '403-6': { code: RSC.NO_MEMBERS, msg: "memberID in parent group is empty" },
+    // 같은 AE-ID 로 다시 등록(옛 409-6, 4106/409). rn 이 같으면 409-5(4105)가 먼저다 —
+    // resource.js 의 AE 생성 분기가 가른다.
+    '403-7': { code: RSC.ORIGINATOR_HAS_ALREADY_REGISTERED, msg: "aei is already registered", detail: 'create_action: aei duplicate' },
 
     // detail 을 일부러 두지 않는다. 이 사유는 정상 운영에서 가장 흔한 404 이고,
     // responder.respond 가 detail 이 있으면 console.error 를 찍기 때문에
@@ -193,7 +196,7 @@ var REASON = {
 
     // 409-1 ~ 409-4(CONFLICT_OPERATION, 4005/409)가 여기 있었다 — 405-13~15 와 400-66 으로.
     '409-5': { code: RSC.ALREADY_EXISTS, msg: "resource already exists" },
-    '409-6': { code: RSC.AEI_DUPLICATED, msg: "aei is already registered", detail: 'create_action: aei duplicate' },
+    // 409-6(aei 중복, 4106/409)은 403-7(4117)로 옮겼다(2026-12-15).
 
 
     '500-1': { code: RSC.INTERNAL_SERVER_ERROR, msg: "database error" },
@@ -309,7 +312,10 @@ var REASON = {
     // remoteCSE 포워딩에서 우리가 구현하지 않은 방식(옛 301-3 · 301-4, 그때는 4005/405 로 나가
     // "메서드가 안 된다" 는 뜻이 됐다). 구현하지 않은 것이니 NOT_IMPLEMENTED.
     '501-3': { code: RSC.NOT_IMPLEMENTED, msg: "forwarding with mqtt is not supported" },
-    '501-4': { code: RSC.NOT_IMPLEMENTED, msg: "protocol in poa of csr is not supported" }
+    '501-4': { code: RSC.NOT_IMPLEMENTED, msg: "protocol in poa of csr is not supported" },
+    // rt=1(nonBlockingRequestSynch). <request> 리소스가 없는 CSE 의 원문 응답이다(TS-0004 7.3.2.2).
+    // rt=2 는 아직 405-4 — 받아서 처리하고 결과를 rtu 로 알리는 일은 Release 3 맞추기 3단계다.
+    '501-5': { code: RSC.NON_BLOCKING_SYNCH_REQUEST_NOT_SUPPORTED, msg: "non-blocking synchronous request (rt=1) is not supported" }
 };
 
 // app.js 가 쓰던 { key: [status, rsc, msg] } 형태를 그대로 만들어 준다.

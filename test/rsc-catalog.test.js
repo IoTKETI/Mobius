@@ -144,16 +144,18 @@ test('COAP_ONLY 가 원본 표의 나머지 항목을 그대로 보존한다', f
     assert.deepStrictEqual(rsc.COAP_ONLY, expected);
 });
 
-test('CoAP 매핑이 없는 항목은 정확히 알려진 6개다 (D19)', function () {
-    // 4106 4107 4109 4230 은 resultStatusCode 가 쓰고, 1001 1002 는 성공 코드다.
+test('CoAP 매핑이 없는 항목은 정확히 알려진 7개다 (D19)', function () {
+    // 4107 4109 4230 은 resultStatusCode 가 쓰고, 1001 1002 는 성공 코드다.
+    // 4110 4117 은 Release 3 맞추기(2026-12-15)로 들어왔고 원본 표(픽스처)에 없는 번호다.
     // Task 5 가 폴백을 붙일 목록. 여기서 값을 채우지 않는다.
     assert.deepStrictEqual(rsc.missingCoap().sort(), [
         'ACCEPTED_NONBLOCKING_ASYNC',
         'ACCEPTED_NONBLOCKING_SYNC',
-        'AEI_DUPLICATED',
         'AE_NOT_ALLOWED',
+        'GROUP_MEMBER_TYPE_INCONSISTENT',
         'LOCKED',
-        'NO_MEMBERS'
+        'NO_MEMBERS',
+        'ORIGINATOR_HAS_ALREADY_REGISTERED'
     ]);
 });
 
