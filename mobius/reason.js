@@ -315,7 +315,10 @@ var REASON = {
     '501-4': { code: RSC.NOT_IMPLEMENTED, msg: "protocol in poa of csr is not supported" },
     // rt=1(nonBlockingRequestSynch). <request> 리소스가 없는 CSE 의 원문 응답이다(TS-0004 7.3.2.2).
     // rt=2 는 아직 405-4 — 받아서 처리하고 결과를 rtu 로 알리는 일은 Release 3 맞추기 3단계다.
-    '501-5': { code: RSC.NON_BLOCKING_SYNCH_REQUEST_NOT_SUPPORTED, msg: "non-blocking synchronous request (rt=1) is not supported" }
+    '501-5': { code: RSC.NON_BLOCKING_SYNCH_REQUEST_NOT_SUPPORTED, msg: "non-blocking synchronous request (rt=1) is not supported" },
+    // 내용 기반 탐색 조건(cfs · cfq). 원문은 지원하지 않는 CSE 가 NOT_IMPLEMENTED 로 답하게 한다
+    // (TS-0004 7.3.3.17.13.2). resource.js 의 presearch_action 이 DB 에 가기 전에 끊는다.
+    '501-6': { code: RSC.NOT_IMPLEMENTED, msg: "content-based discovery (cfs, cfq) is not supported" }
 };
 
 // app.js 가 쓰던 { key: [status, rsc, msg] } 형태를 그대로 만들어 준다.

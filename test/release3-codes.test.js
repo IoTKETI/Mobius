@@ -86,6 +86,43 @@ test('check_request_query_rt 가 rt=1 을 501-5 로, rt=2 를 405-4 로 거절�
     assert.match(body, /request\.query\.rt == 2\)\s*\{[\s\S]*?callback\('405-4'\)/, 'rt=2 갈래가 없다');
 });
 
+// ── 내용 기반 탐색(cfs · cfq)은 501 NOT_IMPLEMENTED ─────────────────────────
+//
+// 원문 7.3.3.17.13.2: 지원하지 않는 CSE 는 NOT_IMPLEMENTED 로 답한다. 예전에는 두 조건을
+// 버리고 거르지 않은 결과를 냈다 — 클라이언트는 그것을 걸러진 답으로 읽는다.
+// cin con 을 JSON 경로로 훑는 질의는 cin(6,200만 행)에서 인덱스를 탈 수 없어 구현하지 않는다(결정 E7).
+
+test('내용 기반 탐색 조건 cfs · cfq 가 오면 DB 에 가기 전에 501-6 이다', function () {
+    const resource = require(M('resource.js'));
+    const db_sql = require(M('sql_action.js'));
+    const orig = db_sql.search_lookup;
+    let searched = 0;
+    db_sql.search_lookup = function () { searched++; arguments[arguments.length - 1]('500-1'); };
+    try {
+        [{ cfs: '$.temp' }, { cfq: 'temp > 3' }, { cfs: '$.temp', cfq: 'temp > 3' }].forEach(function (cond) {
+            [{ fu: '1' }, { fu: '2', rcn: '4' }].forEach(function (mode) {
+                const request = {
+                    headers: {},
+                    query: Object.assign({}, mode, cond),
+                    targetObject: { cnt: { ty: 3, ri: '/Mobius/ae/c', pi: '/Mobius/ae', cni: 0 } }
+                };
+                let got = '콜백 없음';
+                let calls = 0;
+                resource.retrieve(request, {}, function (code) { got = code; calls++; });
+                const label = JSON.stringify(Object.assign({}, mode, cond));
+                assert.strictEqual(calls, 1, label + ' — 콜백이 ' + calls + '번');
+                assert.strictEqual(got, '501-6', label);
+            });
+        });
+        assert.strictEqual(searched, 0, '거절하기 전에 탐색 질의를 던졌다');
+    }
+    finally { db_sql.search_lookup = orig; }
+
+    const c = code_of('501-6');
+    assert.strictEqual(c.rsc, '5001');
+    assert.strictEqual(c.http, 501);
+});
+
 // ── AE 재등록: rn 충돌(4105)을 AE-ID 중복(4117)보다 먼저 본다 ──────────────
 //
 // 원문은 AE-ID 검사를 Recv-6.4(이름 충돌 검사)에 "덧붙인다". 같은 rn 으로 다시 등록하는

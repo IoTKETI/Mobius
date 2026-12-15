@@ -1050,6 +1050,14 @@ function presearch_action(request, response, pi_list, found_parent_list, callbac
         return;
     }
 
+    // 내용 기반 탐색(cfs · cfq)은 구현하지 않는다 — 원문대로 NOT_IMPLEMENTED 로 답한다(TS-0004
+    // 7.3.3.17.13.2). 예전에는 두 조건을 버리고 거르지 않은 결과를 냈다. cin con 을 JSON 경로로
+    // 훑어야 해서 cin(6,200만 행)에서 인덱스를 탈 수 없다(Release 3 맞추기 결정 E7, 2026-12-15).
+    if (request.query.cfs != null || request.query.cfq != null) {
+        callback('501-6');
+        return;
+    }
+
     request.query.cni = '0';
 
     // ty=2(AE)는 CSE 바로 아래에만 있다. 더 내려갈 이유가 없다.
