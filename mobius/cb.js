@@ -22,6 +22,7 @@ var moment = require('moment');
 var db_sql = require('./sql_action');
 var defaults = require('./defaults');
 var short_ri = require('./short_ri');
+var type_resolver = require('./type_resolver');   // srt 에서 내부 별칭(91~98)을 뺀다
 
 function cb_create_action(connection, callback) {
     var rootnm = 'cb';
@@ -54,18 +55,22 @@ function cb_create_action(connection, callback) {
 
     // CSEBase 가 클라이언트에 알리는 지원 리소스 타입.
     //
-    // **ty_list 를 그대로 쓴다.** 예전에는 손으로 적은 부분집합이었고, 그래서
-    // smd(24) / mms(27) / fcnt(28) / hd_*(91~98) 를 실제로는 만들 수 있는데
-    // 광고하지 않았다 — 목록을 믿는 클라이언트는 쓸 수 있는 것을 안 쓴다.
+    // **ty_list 에서 만든다.** 예전에는 손으로 적은 부분집합이었고, 그래서
+    // smd(24) / mms(27) / fcnt(28) 를 실제로는 만들 수 있는데 광고하지 않았다 —
+    // 목록을 믿는 클라이언트는 쓸 수 있는 것을 안 쓴다.
     //
     // 반대 방향(광고했는데 못 만드는 것)도 이제 생길 수 없다. app.js 의
     // check_xm2m_headers 가 같은 ty_list 로 요청을 거르므로 둘이 갈라지지 않는다.
     //
-    // 복사본을 넘긴다 — 호출부가 배열을 만지면 전역이 오염된다.
+    // hd_* 의 내부 번호 91~98 은 뺀다 — flexContainer(28)의 별칭이라 표준 열거에 없다.
+    // 28 은 남는다(Release 3 맞추기 1단계, 2026-12-15). 기동마다 update_cb_poa_csi 가
+    // 다시 쓰므로 기존 설치의 cb 행도 재기동만으로 바뀐다.
     //
-    // 길이 주의: 직렬화하면 105자다. cb.srt 는 varchar(255) 여야 한다
-    // (migrations/009). 좁으면 STRICT_TRANS_TABLES 에서 CSEBase 갱신이 실패한다.
-    resource_Obj[rootnm].srt = ty_list.slice();
+    // 복사본을 받는다 — 호출부가 배열을 만지면 전역이 오염된다.
+    //
+    // 길이 주의: cb.srt 는 varchar(255) 여야 한다(migrations/009). 좁으면
+    // STRICT_TRANS_TABLES 에서 CSEBase 갱신이 실패한다.
+    resource_Obj[rootnm].srt = type_resolver.advertised(ty_list);
 
     resource_Obj[rootnm].poa = [];
     resource_Obj[rootnm].poa.push('http://' + local_ip.address() + ':' + usecsebaseport);

@@ -56,15 +56,30 @@ test('속성표에 req / tm / tr 이 없다', function () {
     }
 });
 
-test('CSEBase 가 광고하는 srt 는 ty_list 그대로다', function () {
+test('CSEBase 가 광고하는 srt 는 ty_list 에서 내부 별칭(91~98)만 뺀 것이다', function () {
     // 손으로 적은 부분집합이었다. smd(24) / mms(27) / fcnt(28) / hd_*(91~98) 를
     // 실제로는 만들 수 있는데 광고하지 않아, 목록을 믿는 클라이언트는 쓸 수
     // 있는 것을 안 썼다. 두 목록이 갈라지면 어느 쪽이든 거짓말이 된다.
+    //
+    // 91~98 은 hd_* 의 내부 번호(flexContainer 28 의 별칭)라 m2m:resourceType 열거에 없다.
+    // srt 에 실으면 표준에 없는 번호를 광고하게 된다(Release 3 맞추기 1단계, 2026-12-15).
+    // 표준 번호 28 은 남으므로 hd_* 를 만들 수 있다는 사실은 그대로 알린다.
     const s = src('mobius/cb.js');
-    assert.ok(/\.srt = ty_list\.slice\(\)/.test(s),
-        'srt 가 ty_list 를 그대로 쓰지 않는다 — 손으로 적은 목록은 갈라진다');
+    assert.ok(/\.srt = type_resolver\.advertised\(ty_list\)/.test(s),
+        'srt 가 ty_list 에서 만들어지지 않는다 — 손으로 적은 목록은 갈라진다');
     assert.ok(!/\.srt = \[/.test(s), 'srt 에 리터럴 목록이 남아 있다');
     // GONE_TY 는 ty_list 에 없으므로(위 테스트) srt 에도 자동으로 없다.
+
+    const type_resolver = require(path.join(ROOT, 'mobius', 'type_resolver.js'));
+    const t = src('mobius/resource.js').match(/global\.ty_list = \[([^\]]*)\]/);
+    const list = t[1].split(',').map((x) => x.trim().replace(/'/g, ''));
+    const srt = type_resolver.advertised(list);
+    ['91', '92', '93', '94', '95', '96', '97', '98'].forEach(function (ty) {
+        assert.ok(srt.indexOf(ty) < 0, 'srt 에 내부 번호 ' + ty + ' 가 있다');
+    });
+    assert.ok(srt.indexOf('28') >= 0, 'flexContainer(28)가 빠졌다');
+    assert.deepStrictEqual(srt, list.filter((ty) => !/^9[1-8]$/.test(ty)), '별칭 말고 다른 것이 빠졌거나 더해졌다');
+    assert.notStrictEqual(srt, list, '복사본이 아니다 — 호출부가 배열을 만지면 전역이 오염된다');
 });
 
 test('srt 직렬화 길이가 cb.srt 컬럼 폭 안에 들어간다', function () {
