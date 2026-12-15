@@ -190,6 +190,8 @@ function request_noti_http(nu, bodyString, xm2mri, ri) {
             'X-M2M-RI':       xm2mri,
             'Accept':         'application/json',
             'X-M2M-Origin':   usecseid,
+            // 요청 프리미티브의 rvi(TS-0009 6.4.22). 예전에는 m2m:sgn 본문 안에 있었다(2026-12-15).
+            'X-M2M-RVI':      uservi,
             'Content-Type':   'application/json',
             'Content-Length': Buffer.byteLength(bodyString)
         }
@@ -273,6 +275,7 @@ function request_noti_coap(nu, bodyString, xm2mri, ri) {
     var req = coap.request(options);
     req.setOption('256', Buffer.from(usecseid));   // X-M2M-Origin
     req.setOption('257', Buffer.from(xm2mri));     // X-M2M-RI
+    req.setOption('271', Buffer.from(uservi));     // oneM2M-RVI (TS-0008 — ACME 의 CoAP 정의로 번호를 맞췄다)
 
     // 응답이 오지 않으면 요청을 끊는다. 파기하면 아래 error 핸들러가 뒷정리를 한다.
     outbound.arm(req, 'notify coap ' + (ri || nu));

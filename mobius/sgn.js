@@ -45,6 +45,9 @@ function make_json_noti_message(nu, pc, xm2mri, short_flag) {
         noti_message['m2m:rqp'] = {};
         noti_message['m2m:rqp'].op = 5; // notification
         noti_message['m2m:rqp'].rqi = xm2mri;
+        // rvi 는 요청 프리미티브의 파라미터다 — m2m:sgn 본문이 아니라 여기 싣는다(TS-0004 6.4.1).
+        // HTTP·CoAP 은 sgn_man 이 헤더·옵션으로 싣는다. 2026-12-15 Release 3 맞추기 1단계.
+        noti_message['m2m:rqp'].rvi = uservi;
 
         if(short_flag == 1) {
 
@@ -170,7 +173,9 @@ function sgn_action_send(nu_arr, req_count, node, short_flag, check_value, ss_cr
         delete this_node['m2m:sgn'].nev;
     }
 
-    this_node['m2m:sgn'].rvi = uservi;
+    // rvi 를 여기(m2m:sgn 본문)에 넣었다. Release 3 의 m2m:notification(표 6.3.5.13-1)에는 그
+    // 멤버가 없다 — 요청 프리미티브의 rvi 는 바인딩이 나른다: HTTP 헤더 X-M2M-RVI · CoAP 옵션
+    // 271(sgn_man), MQTT 의 m2m:rqp.rvi(make_json_noti_message). test/noti-rvi.test.js
 
     make_body_string_for_noti(sub_nu.protocol, nu, this_node, xm2mri, this_short, function (bodyString) {
         if (bodyString === '') { // parse error
