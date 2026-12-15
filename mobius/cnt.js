@@ -126,7 +126,7 @@ exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback
     var rootnm = request.headers.rootnm;
 
     // body
-    resource_Obj[rootnm].disr = (body_Obj[rootnm].disr) ? body_Obj[rootnm].disr : '';
+    resource_Obj[rootnm].disr = (body_Obj[rootnm].disr) ? body_Obj[rootnm].disr : attr_defaults.of('cnt', 'disr');
 
     resource_Obj[rootnm].mni = (body_Obj[rootnm].mni) ? body_Obj[rootnm].mni : retention_default(resource_Obj[rootnm].ri, 'mni');
     if(parseInt(resource_Obj[rootnm].mni) >= 3153600000) {
@@ -151,7 +151,9 @@ exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback
         return;
     }
 
-    resource_Obj[rootnm].li = (body_Obj[rootnm].li) ? body_Obj[rootnm].li : attr_defaults.of('cnt', 'li');
+    // li(locationID)는 Release 3 에서 생성·갱신 모두 NP 라 본문에 오면 그 앞에서 거절된다(resource.js 의
+    // create_np_attr_list). 컬럼이 NOT NULL 이라 빈 문자열로 둔다 — 응답에서는 빠진다.
+    resource_Obj[rootnm].li = '';
     resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : attr_defaults.of('cnt', 'or');
     // cr 은 서버가 정한다. 본문 값을 받으면 남의 이름으로 리소스를 만들 수 있고
     // (실측: 201 로 통과하고 cr 이 피해자 ID 로 저장됐다), security.js 의

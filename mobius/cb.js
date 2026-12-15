@@ -82,10 +82,34 @@ function cb_create_action(connection, callback) {
     resource_Obj[rootnm].ncp = '';
     resource_Obj[rootnm].cst = '1';
 
+    // contentSerialization — 이 CSE 는 json 만 다룬다(xml·cbor 는 400-64). Release 3 의 CSEBase 속성이고
+    // 컬럼은 024 가 만든다 — 그 이력이 있을 때(스위치)만 채운다. 기존 설치의 cb 행은 아래 기동 갱신이 채운다.
+    var r3 = !!global.r3_attr_columns;
+    if (r3) {
+        resource_Obj[rootnm].csz = ['application/json'];
+    }
+
     db_sql.select_ri_lookup(connection, resource_Obj[rootnm].ri, function (err, results_ri) {
         if(!err) {
             if(results_ri.length == 1) {
-                db_sql.update_cb_poa_csi(connection, JSON.stringify(resource_Obj[rootnm].poa), resource_Obj[rootnm].csi, JSON.stringify(resource_Obj[rootnm].srt), resource_Obj[rootnm].ri, function (err, results) {
+                // csz 는 poa·csi 갱신 **뒤에** 쓰고 그다음에 콜백한다 — 콜백이 커넥션을 반납하므로 앞지르면
+                // 반납한 커넥션에 문장이 남는다.
+                var update_poa_then_csz = function (next) {
+                    db_sql.update_cb_poa_csi(connection, JSON.stringify(resource_Obj[rootnm].poa), resource_Obj[rootnm].csi, JSON.stringify(resource_Obj[rootnm].srt), resource_Obj[rootnm].ri, function (err, results) {
+                        if (err || !r3) {
+                            next(err, results);
+                            return;
+                        }
+                        db_sql.update_cb_csz(connection, resource_Obj[rootnm], function (cerr) {
+                            if (cerr) {
+                                // 기동을 막지 않는다 — csz 가 응답에서 빠질 뿐이다
+                                console.error('[cb] csz 를 쓰지 못했다');
+                            }
+                            next(err, results);
+                        });
+                    });
+                };
+                update_poa_then_csz(function (err, results) {
                     if (!err) {
                         usecseid = resource_Obj[rootnm].csi;
                         rspObj.rsc = '2004';

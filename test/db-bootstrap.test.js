@@ -35,7 +35,9 @@ test('자동 적용 대상은 명시적으로 밝힌 것뿐이다', function () 
     // 테이블을 다시 쓰지 않고 메타데이터만 바꾼다(MySQL 8.0.12+).
     // 값을 채우는 일(012)은 성격이 완전히 달라 여기 들어오면 안 된다.
     // 022 는 컬럼 이름만 바꾼다(RENAME COLUMN, ALGORITHM=INSTANT — MySQL 8.0.28+, SQLite 3.25+).
-    assert.deepStrictEqual(names, ['010-server-durability', '011-lookup-cin-attrs', '022-mgo-rename-dbl-dlb'],
+    // 024 는 NULL 허용 컬럼을 표 끝에 더하기만 한다(ADD COLUMN, ALGORITHM=INSTANT — 011 과 같다).
+    assert.deepStrictEqual(names, ['010-server-durability', '011-lookup-cin-attrs', '022-mgo-rename-dbl-dlb',
+        '024-release3-attrs'],
         '자동 적용 목록이 바뀌었다: ' + names.join(', ') +
         '\n새로 추가하려면 그 마이그레이션이 **데이터 양과 무관하게 즉시** ' +
         '끝나는지 확인할 것. 001 은 배포에서 20.6분 걸렸다.');

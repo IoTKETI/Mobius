@@ -196,8 +196,34 @@ exports.get_ri_sri = function (connection, sri, callback) {
 // 겸사겸사 MySQL 갈래의 잠재 크래시도 없앴다. 예전에는 obj.acpi 가 undefined
 // 면 JSON.stringify 가 undefined 를 돌려주고 그 뒤 .replace 에서 TypeError 로
 // 워커가 죽었다. SQLite 갈래는 `|| []` 로 막고 있었다 — 그쪽에 맞췄다.
+// Release 3 맞추기 2단계(2026-12-15)의 새 컬럼(migrations/024)에 쓸 값을 row 에 더한다.
+//
+// **보내지 않은 속성(undefined)은 컬럼째 뺀다.** 024 이력이 없는 DB 에는 그 컬럼이 없다 — 그때는
+// resource.js 가 새 속성을 400-25 로 받지 않으므로 obj 에 없고, 문장에 컬럼이 안 나와 생성·갱신이
+// 그대로 선다(코드가 024 보다 먼저 올라가도 된다). 024 뒤에 보내지 않은 속성은 NULL 로 남는다.
+// null 은 갱신의 "지워라"(resource.null_on_update)라 NULL 로 쓴다. 목록·복합형은 JSON 문자열이다 —
+// 배열·객체를 그대로 바인딩하면 드라이버마다 다르게 깨진다(test/attr-storage.test.js).
+function put_r3(row, obj, cols, json_cols) {
+    cols.forEach(function (c) {
+        if (obj[c] === undefined) {
+            return;
+        }
+        if (obj[c] === null) {
+            row[c] = null;
+            return;
+        }
+        row[c] = (json_cols.indexOf(c) >= 0) ? JSON.stringify(obj[c]) : obj[c];
+    });
+    return row;
+}
+
+// 손으로 쓴 생성·갱신 함수의 새 컬럼(024). 표로 접은 것(BODY_TABLES · BODY_UPDATES)은 그 표의 넷째 칸이다.
+var ACP_R3 = ['adri', 'apri', 'airi'];
+var AE_R3 = ['esi', 'mei', 'regs', 'trps', 'scp', 'tren', 'ape'];
+var AE_R3_JSON = ['esi', 'scp', 'ape'];
+
 exports.insert_lookup = function (connection, obj, callback) {
-    facade.run(facade.k('lookup').insert({
+    facade.run(facade.k('lookup').insert(put_r3({
         pi: obj.pi,
         ri: obj.ri,
         ty: obj.ty,
@@ -228,7 +254,9 @@ exports.insert_lookup = function (connection, obj, callback) {
         // 0 으로 두면 본문이 빈 진짜 CIN 과 구분이 안 된다.
         cs: (obj.ty == 4 && obj.cs != null) ? obj.cs : null,
         cnf: (obj.ty == 4 && obj.cnf != null) ? obj.cnf : null
-    }), connection, callback);
+    // daci(dynamicAuthorizationConsultationIDs)는 acpi 를 가진 모든 타입의 속성이라 acpi 옆, lookup 에 둔다(024).
+    // cin 처럼 daci 가 없는 타입은 obj.daci 가 없어 컬럼이 문장에 나오지 않는다 — NULL 이다.
+    }, obj, ['daci'], ['daci'])), connection, callback);
 };
 
 exports.insert_cb = function (connection, obj, callback) {
@@ -236,7 +264,8 @@ exports.insert_cb = function (connection, obj, callback) {
         if (!err) {
             // 두 분기는 같은 INSERT 였고 수동 이스케이프만 달랐다
             // (SQLite 는 '' 로, MySQL 은 \" \' 로). 바인딩을 쓰면 둘 다 필요 없다.
-            var qb = facade.k('cb').insert({
+            // csz(contentSerialization)는 024 의 컬럼이다 — cb.js 가 스위치가 켜졌을 때만 채운다.
+            var qb = facade.k('cb').insert(put_r3({
                 ri: obj.ri,
                 cst: obj.cst,
                 csi: obj.csi,
@@ -245,7 +274,7 @@ exports.insert_cb = function (connection, obj, callback) {
                 nl: obj.nl,
                 ncp: obj.ncp,
                 srv: JSON.stringify(obj.srv)
-            });
+            }, obj, ['csz'], ['csz']));
 
             facade.run(qb, connection, function (err2, results2) {
                 if (!err2) {
@@ -272,11 +301,12 @@ exports.insert_acp = function (connection, obj, callback) {
             return;
         }
 
-        facade.run(facade.k('acp').insert({
+        // adri·apri·airi(m2m:listOfURIs)는 024 의 컬럼이다 — 저장·반환만 하고 평가하지 않는다.
+        facade.run(facade.k('acp').insert(put_r3({
             ri: obj.ri,
             pv: JSON.stringify(obj.pv),
             pvs: JSON.stringify(obj.pvs)
-        }), connection, function (err2, results2) {
+        }, obj, ACP_R3, ACP_R3)), connection, function (err2, results2) {
             if (!err2) {
                 callback(err2, results2);
                 return;
@@ -296,7 +326,7 @@ exports.insert_ae = function (connection, obj, callback) {
             // 두 갈래의 차이는 예약어 or 의 인용(SQLite `"or"` vs MySQL `ae.or`)과
             // 비표준 키워드(`value` vs `values`), 그리고 수동 이스케이프뿐이었다.
             // 빌더가 방언별로 식별자를 인용하므로 셋 다 사라진다.
-            facade.run(facade.k('ae').insert({
+            facade.run(facade.k('ae').insert(put_r3({
                 ri: obj.ri,
                 apn: obj.apn,
                 api: obj.api,
@@ -310,7 +340,7 @@ exports.insert_ae = function (connection, obj, callback) {
                 // 어긋났다. srv 와 같이 JSON 으로 두고 makeObject 가 푼다.
                 csz: JSON.stringify(obj.csz || []),
                 srv: JSON.stringify(obj.srv || [])
-            }), connection, function (aerr, ares) {
+            }, obj, AE_R3, AE_R3_JSON)), connection, function (aerr, ares) {
                 if (!aerr) {
                     callback(aerr, ares);
                     return;
@@ -455,6 +485,8 @@ exports.insert_cin = function (connection, obj, callback) {
             if (global.cin_has_con_type) {
                 row.con_type = stored.type;
             }
+            // conr(m2m:contentRef)은 024 의 컬럼이다 — 보냈을 때만 쓴다(put_r3).
+            put_r3(row, obj, ['conr'], ['conr']);
             facade.run(facade.k('cin').insert(row), connection, function (ierr, ires) {
                 if (!ierr) {
                     callback(ierr, ires);
@@ -493,28 +525,28 @@ exports.insert_cin = function (connection, obj, callback) {
 // 테이블로 한정해 예약어를 피했는데, 그건 MySQL 이 봐 주는 것이지 표준이
 // 아니다. 빌더가 방언에 맞게 식별자를 인용한다.
 //
-//   [테이블, 컬럼(공백 구분), JSON 으로 저장할 컬럼]
+//   [테이블, 컬럼(공백 구분), JSON 으로 저장할 컬럼, 024 의 새 컬럼(값이 있을 때만 쓴다 — put_r3)]
 var BODY_TABLES = {
-    insert_grp:      ['grp',  'ri cr mt cnm mnm mid macp mtv csy gn', 'mid macp'],
+    insert_grp:      ['grp',  'ri cr mt cnm mnm mid macp mtv csy gn', 'mid macp spty nar', 'spty nar'],
     // cr 이 빠져 있었다. lcp.cr 은 NOT NULL 이고 기본값이 없어서, 배포의
     // STRICT_TRANS_TABLES 아래에서 **lcp 생성이 언제나 실패했다** —
     // ER_NO_DEFAULT_FOR_FIELD: Field 'cr' doesn't have a default value.
     // (로컬 MySQL 에 lcp 사본을 만들어 실제로 거부되는 것을 확인했다.)
     // 형제들(grp, fcnt, hd_* 여덟)은 전부 cr 을 갖고 있었고 여기만 없었다.
-    insert_lcp:      ['lcp',  'ri los lou lot lor loi lon lost cr'],
-    insert_fcnt:     ['fcnt', 'ri cnd cr'],
+    insert_lcp:      ['lcp',  'ri los lou lot lor loi lon lost cr', 'gta', 'lit gta gec aid rlkl luec'],
+    insert_fcnt:     ['fcnt', 'ri cnd cr', '', 'or nl'],
 
     // hd_* 여덟은 전부 fcnt 테이블이고 가운데 컬럼 하나만 다르다.
     // dooLk 다 — 'dooLK' 였다. update_hd_dooLk 와 대소문자가 달라 이름 표로
     // 못 접었다. 이 키가 곧 export 이름이라 호출부(resource.js)도 같이 바꿨다.
-    insert_hd_dooLk: ['fcnt', 'ri cnd lock cr'],
-    insert_hd_bat:   ['fcnt', 'ri cnd lvl cr'],
-    insert_hd_tempe: ['fcnt', 'ri cnd curT0 cr'],
-    insert_hd_binSh: ['fcnt', 'ri cnd powerSe cr'],
-    insert_hd_fauDn: ['fcnt', 'ri cnd sus cr'],
-    insert_hd_colSn: ['fcnt', 'ri cnd colSn cr'],
-    insert_hd_brigs: ['fcnt', 'ri cnd brigs cr'],
-    insert_hd_color: ['fcnt', 'ri cnd red green blue cr'],
+    insert_hd_dooLk: ['fcnt', 'ri cnd lock cr', '', 'or nl'],
+    insert_hd_bat:   ['fcnt', 'ri cnd lvl cr', '', 'or nl'],
+    insert_hd_tempe: ['fcnt', 'ri cnd curT0 cr', '', 'or nl'],
+    insert_hd_binSh: ['fcnt', 'ri cnd powerSe cr', '', 'or nl'],
+    insert_hd_fauDn: ['fcnt', 'ri cnd sus cr', '', 'or nl'],
+    insert_hd_colSn: ['fcnt', 'ri cnd colSn cr', '', 'or nl'],
+    insert_hd_brigs: ['fcnt', 'ri cnd brigs cr', '', 'or nl'],
+    insert_hd_color: ['fcnt', 'ri cnd red green blue cr', '', 'or nl'],
 
     // mgo 족.
     insert_fwr:      ['mgo',  'ri mgd objs obps dc vr fwnnam url ud uds', 'uds'],
@@ -524,14 +556,15 @@ var BODY_TABLES = {
     insert_dvc:      ['mgo',  'ri mgd objs obps dc can att cas cus ena dis', 'cas'],
     insert_rbo:      ['mgo',  'ri mgd objs obps dc rbo far'],
 
-    insert_nod:      ['nod',  'ri ni hcl mgca cr'],
-    insert_csr:      ['csr',  'ri cst poa cb csi mei tri rr nl srv', 'poa srv'],
-    insert_smd:      ['smd',  'ri cr dsp dcrp soe rels or', 'rels'],
+    insert_nod:      ['nod',  'ri ni hcl mgca cr', 'hael hsl', 'hael hsl'],
+    insert_csr:      ['csr',  'ri cst poa cb csi mei tri rr nl srv', 'poa srv esi csz dcse ape',
+                      'esi trn csz dcse mtcc egid tren ape'],
+    insert_smd:      ['smd',  'ri cr dsp dcrp soe rels or', 'rels', 'vlde'],
     // Release 3 multimediaSession(46) — osd·asd 는 SDP 문자열의 목록이라 JSON 으로 둔다(migrations/023).
     insert_mms:      ['mms',  'ri soi asd osd sst cr', 'asd osd']
 };
 
-function make_body_insert(name, table, cols, json_cols) {
+function make_body_insert(name, table, cols, json_cols, r3_cols) {
     return function (connection, obj, callback) {
 
         _this.insert_lookup(connection, obj, function (err, results) {
@@ -569,6 +602,7 @@ function make_body_insert(name, table, cols, json_cols) {
                 // 의미를 정하는 일이라 이 전환의 범위가 아니다.
                 row[c] = (obj[c] === undefined || obj[c] === null) ? '' : obj[c];
             });
+            put_r3(row, obj, r3_cols, json_cols);
 
             facade.run(facade.k(table).insert(row), connection, function (err2, results2) {
                 if (!err2) {
@@ -590,7 +624,7 @@ function make_body_insert(name, table, cols, json_cols) {
 Object.keys(BODY_TABLES).forEach(function (name) {
     var t = BODY_TABLES[name];
     exports[name] = make_body_insert(
-        name, t[0], t[1].split(' '), (t[2] || '').split(' ').filter(Boolean));
+        name, t[0], t[1].split(' '), (t[2] || '').split(' ').filter(Boolean), (t[3] || '').split(' ').filter(Boolean));
 });
 // ---------------------------------------------------------------------------
 
@@ -2579,6 +2613,12 @@ exports.update_cb_poa_csi = function (connection, poa, csi, srt, ri, callback) {
         });
 };
 
+// CSEBase 의 csz(contentSerialization) — 024 의 컬럼이라 update_cb_poa_csi 와 따로 둔다. cb.js 가 스위치
+// (global.r3_attr_columns)가 켜졌을 때만 기동마다 부른다 — 기존 설치의 cb 행도 재기동만으로 채워진다.
+exports.update_cb_csz = function (connection, obj, callback) {
+    facade.run(facade.k('cb').update({ csz: JSON.stringify(obj.csz) }).where({ ri: obj.ri }), connection, callback);
+};
+
 // update_st 는 여기 있었다. 호출부가 하나도 없었고, `set st = <값>` 대입식이라
 // 동시에 두 워커가 부르면 하나가 다른 하나를 덮는다. stateTag 를 올리는 일은
 // update_parent_st(증분식)가 맡는다.
@@ -2595,7 +2635,7 @@ exports.update_cb_poa_csi = function (connection, poa, csi, srt, ri, callback) {
 // subl 사본은 읽는 이도 쓰는 이도 없다. 컬럼 자체도 015 로 지웠다(2026-09-06).
 // 스펙: docs/superpowers/specs/2026-09-05-notification-routing-source-design.md
 exports.update_lookup = function (connection, obj, callback) {
-    facade.run(facade.k('lookup').update({
+    facade.run(facade.k('lookup').update(put_r3({
         lt: obj.lt,
         acpi: JSON.stringify(obj.acpi),
         et: obj.et,
@@ -2603,7 +2643,7 @@ exports.update_lookup = function (connection, obj, callback) {
         lbl: JSON.stringify(obj.lbl),
         at: JSON.stringify(obj.at),
         aa: JSON.stringify(obj.aa)
-    }).where({ ri: obj.ri }), connection, function (err, results) {
+    }, obj, ['daci'], ['daci'])).where({ ri: obj.ri }), connection, function (err, results) {
         callback(err, results);
     });
 };
@@ -2618,10 +2658,10 @@ exports.update_acp = function (connection, obj, callback) {
         _this.update_lookup(conn, obj, function (err, results) {
             if (err) { return finish(err, results); }
 
-            facade.run(facade.k('acp').update({
+            facade.run(facade.k('acp').update(put_r3({
                 pv: JSON.stringify(obj.pv),
                 pvs: JSON.stringify(obj.pvs)
-            }).where({ ri: obj.ri }), conn, function (err2, results2) {
+            }, obj, ACP_R3, ACP_R3)).where({ ri: obj.ri }), conn, function (err2, results2) {
                 finish(err2, err2 ? results2 : results);
             });
         });
@@ -2640,7 +2680,7 @@ exports.update_ae = function (connection, obj, callback) {
             // nl·csz·srv 가 빠져 있었다 — PUT 이 200 과 새 값을 돌려주고 저장하지 않아,
             // 다시 읽으면 옛 값이었다. 갱신할 수 있는 속성(update_opt_attr_list.ae)은 전부
             // 쓴다(test/attr-storage.test.js). nl 은 NOT NULL 이라 없으면 ''.
-            facade.run(facade.k('ae').where({ ri: obj.ri }).update({
+            facade.run(facade.k('ae').where({ ri: obj.ri }).update(put_r3({
                 apn: obj.apn,
                 poa: JSON.stringify(obj.poa || []),
                 or: obj.or,
@@ -2648,7 +2688,7 @@ exports.update_ae = function (connection, obj, callback) {
                 nl: (obj.nl === undefined || obj.nl === null) ? '' : obj.nl,
                 csz: JSON.stringify(obj.csz || []),
                 srv: JSON.stringify(obj.srv || [])
-            }), connection, function (uerr, ures) {
+            }, obj, AE_R3, AE_R3_JSON)), connection, function (uerr, ures) {
                 callback(uerr, ures);
             });
         }
@@ -2662,12 +2702,14 @@ exports.update_cnt = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
         if (!err) {
             // update_ae 와 같은 이유로 갈렸다 — `cnt.or` vs `"or"`.
+            // disr 은 Release 3 에서 갱신할 수 있다(2026-12-15) — 컬럼은 원래 있었다.
             facade.run(facade.k('cnt').where({ ri: obj.ri }).update({
                 mni: obj.mni,
                 mbs: obj.mbs,
                 mia: obj.mia,
                 li: obj.li,
                 or: obj.or,
+                disr: obj.disr,
                 cni: obj.cni,
                 cbs: obj.cbs
             }), connection, function (uerr, ures) {
@@ -2683,12 +2725,12 @@ exports.update_cnt = function (connection, obj, callback) {
 exports.update_grp = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
         if (!err) {
-            facade.run(facade.k('grp').update({
+            facade.run(facade.k('grp').update(put_r3({
                 mnm: obj.mnm,
                 mid: JSON.stringify(obj.mid),
                 macp: JSON.stringify(obj.macp),
                 gn: obj.gn
-            }).where({ ri: obj.ri }), connection, function (err2, results2) {
+            }, obj, ['nar'], ['nar'])).where({ ri: obj.ri }), connection, function (err2, results2) {
                 if (!err2) {
                 }
                 callback(err2, results2);
@@ -2703,7 +2745,8 @@ exports.update_grp = function (connection, obj, callback) {
 exports.update_lcp = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
         if (!err) {
-            facade.run(facade.k('lcp').update({ lou: obj.lou, lon: obj.lon })
+            facade.run(facade.k('lcp').update(put_r3({ lou: obj.lou, lon: obj.lon }, obj,
+                ['lit', 'gta', 'gec', 'rlkl', 'luec'], ['gta']))
                 .where({ ri: obj.ri }), connection, function (err2, results2) {
                 if (!err2) {
                 }
@@ -2716,14 +2759,22 @@ exports.update_lcp = function (connection, obj, callback) {
     });
 };
 
+// moduleclass(hd_*)의 갱신도 여기로 온다(resource.js 의 update_action). or·nl 은 024 의 컬럼이라 값이
+// 있을 때만 쓴다 — 없으면 fcnt 문장 자체를 내지 않는다(빈 update 는 빌더가 던진다).
 exports.update_fcnt = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
+        if (err) {
             callback(err, results);
+            return;
         }
-        else {
+        var row = put_r3({}, obj, ['or', 'nl'], []);
+        if (Object.keys(row).length === 0) {
             callback(err, results);
+            return;
         }
+        facade.run(facade.k('fcnt').update(row).where({ ri: obj.ri }), connection, function (err2, results2) {
+            callback(err2, err2 ? results2 : results);
+        });
     });
 };
 
@@ -2893,21 +2944,22 @@ exports.update_hd_color = function (connection, obj, callback) {
 // 컬럼만이다 (예: mgo 는 생성이 mgd/objs/obps 까지 넣지만 수정은 안 건드린다).
 // 그래서 표를 따로 둔다.
 //
-//   [테이블, set 할 컬럼(공백 구분), JSON 으로 저장할 컬럼]
+//   [테이블, set 할 컬럼(공백 구분), JSON 으로 저장할 컬럼, 024 의 새 컬럼(값이 있을 때만 — put_r3)]
 var BODY_UPDATES = {
     update_fwr: ['mgo', 'dc vr fwnnam url ud uds', 'uds'],
     update_bat: ['mgo', 'dc btl bts'],
     update_dvi: ['mgo', 'dc dlb man mod dty fwv swv hwv'],
     update_dvc: ['mgo', 'dc can att cas cus ena dis', 'cas'],
     update_rbo: ['mgo', 'dc rbo far'],
-    update_nod: ['nod', 'ni mgca'],
+    // hcl 은 Release 3 에서 갱신할 수 있다(2026-12-15). hsl 은 갱신 불가라 쓰지 않는다.
+    update_nod: ['nod', 'ni mgca hcl', 'hael', 'hael'],
     // srv 가 빠져 있었다(갱신 응답만 바뀌고 저장 안 됨) — test/attr-storage.test.js
-    update_csr: ['csr', 'poa mei tri rr nl srv', 'poa srv'],
-    update_smd: ['smd', 'dsp dcrp soe rels or', 'rels'],
+    update_csr: ['csr', 'poa mei tri rr nl srv', 'poa srv esi csz dcse ape', 'esi trn csz dcse mtcc egid tren ape'],
+    update_smd: ['smd', 'dsp dcrp soe rels or', 'rels', 'vlde'],
     update_mms: ['mms', 'asd osd sst', 'asd osd']
 };
 
-function make_body_update(name, table, cols, json_cols) {
+function make_body_update(name, table, cols, json_cols, r3_cols) {
     return function (connection, obj, callback) {
 
         _this.update_lookup(connection, obj, function (err, results) {
@@ -2929,6 +2981,7 @@ function make_body_update(name, table, cols, json_cols) {
                 // 빌더가 NULL 로 보내면 NOT NULL 컬럼에서 그대로 실패한다.
                 row[c] = (obj[c] === undefined || obj[c] === null) ? '' : obj[c];
             });
+            put_r3(row, obj, r3_cols, json_cols);
 
             facade.run(facade.k(table).update(row).where({ ri: obj.ri }), connection,
                 function (err2, results2) {
@@ -2941,7 +2994,7 @@ function make_body_update(name, table, cols, json_cols) {
 Object.keys(BODY_UPDATES).forEach(function (name) {
     var t = BODY_UPDATES[name];
     exports[name] = make_body_update(
-        name, t[0], t[1].split(' '), (t[2] || '').split(' ').filter(Boolean));
+        name, t[0], t[1].split(' '), (t[2] || '').split(' ').filter(Boolean), (t[3] || '').split(' ').filter(Boolean));
 });
 // ---------------------------------------------------------------------------
 

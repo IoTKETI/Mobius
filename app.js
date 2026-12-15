@@ -1237,6 +1237,19 @@ function all_strings(list) {
     return true;
 }
 
+// 원소가 문자열이어야 하는 목록 속성. ae csz(MIME 형식) · mms osd·asd(SDP)와 Release 3 의 새 목록
+// (2026-12-15) — daci·adri·apri·airi 는 m2m:listOfURIs, scp 는 MediaType, dcse·hael·hsl 은 m2m:listOfM2MID.
+var STRING_LIST_ATTRS = ['csz', 'osd', 'asd', 'daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl'];
+
+// 문자열 하나인 속성 — nl(nodeLink)·or(ontologyRef)는 URI, soi 는 m2m:ID, mei·egid·aid 는 m2m:externalID,
+// sub nfu(notificationForwardingURI)는 URI 다. nfu 는 Release 3 에서 갱신할 수 있게 되며 더했다 — 목록·객체가
+// SQL 바인딩으로 가면 MySQL 이 500 이다.
+var STRING_ATTRS = ['nl', 'soi', 'or', 'mei', 'egid', 'aid', 'nfu'];
+
+// 복합형(객체) 속성 — 저장은 JSON 이고 안을 보지 않는다(저장·반환만). esi m2m:e2eSecInfo ·
+// ape m2m:activityPatternElements · spty m2m:specializationType · nar m2m:batchNotify · conr m2m:contentRef.
+var OBJECT_ATTRS = ['esi', 'ape', 'spty', 'nar', 'conr'];
+
 function parse_body_format(request, response, callback) {
     parse_to_json(request, response, (code) => {
         if (code === '200') {
@@ -1254,7 +1267,7 @@ function parse_body_format(request, response, callback) {
                         if (body_Obj[prop].hasOwnProperty(attr)) {
                             if (attr == 'aa' || attr == 'at' || attr == 'poa' || attr == 'acpi' || attr == 'srt' ||
                                 attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv' ||
-                                attr == 'csz' || attr == 'osd' || attr == 'asd') {
+                                STRING_LIST_ATTRS.indexOf(attr) !== -1) {
                                 // 갱신의 null 은 "그 속성을 지워라" 다(oneM2M). 지울 수 있는지·무엇으로
                                 // 돌아가는지는 resource.js 의 null_on_update 가 정한다. 생성의 null 은
                                 // 그대로 400-8 이다.
@@ -1270,7 +1283,7 @@ function parse_body_format(request, response, callback) {
                                 }
                                 // ae csz 는 MIME 형식 문자열의 목록이다. 원소가 문자열이 아니면 저장한 JSON 과
                                 // 규격의 모양이 어긋난다. mms(46)의 osd·asd 도 SDP 문자열의 목록이다.
-                                else if ((attr == 'csz' || attr == 'osd' || attr == 'asd') && !all_strings(body_Obj[prop][attr])) {
+                                else if (STRING_LIST_ATTRS.indexOf(attr) !== -1 && !all_strings(body_Obj[prop][attr])) {
                                     callback('400-77');
                                     return;
                                 }
@@ -1298,8 +1311,17 @@ function parse_body_format(request, response, callback) {
                             // 드라이버가 배열을 펼쳐 열 수가 어긋나 500 이었고, 갱신은 보낸 값을 돌려주면서
                             // "[object Object]" 를 저장했다(2026-12-10, 두 백엔드 실측). 숫자·불리언은
                             // make_short_nametype 이 이미 문자열로 바꿨다. mms 의 soi(m2m:ID)도 문자열 하나다.
-                            else if ((attr == 'nl' || attr == 'soi') && typeof body_Obj[prop][attr] === 'object') {
+                            // or·mei·egid·aid 도 같다(STRING_ATTRS) — or 는 ae·cnt·cin 이 varchar(45) 라 객체가
+                            // 같은 500 이었다.
+                            else if (STRING_ATTRS.indexOf(attr) !== -1 && typeof body_Obj[prop][attr] === 'object') {
                                 callback('400-77');
+                                return;
+                            }
+                            // 복합형 속성은 객체여야 한다. 문자열·목록·숫자를 받아 두면 JSON 으로 저장되어
+                            // 규격과 다른 모양으로 돌아간다(Release 3 맞추기 2단계, 2026-12-15).
+                            else if (OBJECT_ATTRS.indexOf(attr) !== -1 &&
+                                     (typeof body_Obj[prop][attr] !== 'object' || Array.isArray(body_Obj[prop][attr]))) {
+                                callback('400-79');
                                 return;
                             }
                             else if (attr == 'enc') {

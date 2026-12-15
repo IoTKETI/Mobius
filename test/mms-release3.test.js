@@ -67,10 +67,11 @@ test('app.js 의 부모-자식 검사 — mms 는 ae·csr 아래, sub 는 mms(46
 
 test('속성 표 — soi·osd 필수, asd·sst 는 생성 불가, soi 는 갱신 불가, sid·soid·stid 는 없다', function () {
     assert.deepStrictEqual(global.create_m_attr_list.mms.slice().sort(), ['osd', 'soi']);
-    assert.deepStrictEqual(global.create_opt_attr_list.mms.slice().sort(), ['aa', 'acpi', 'at', 'et', 'lbl', 'rn']);
+    // daci 는 Release 3 맞추기 2단계(migrations/024)가 acpi 를 가진 모든 타입에 더했다
+    assert.deepStrictEqual(global.create_opt_attr_list.mms.slice().sort(), ['aa', 'acpi', 'at', 'daci', 'et', 'lbl', 'rn']);
     assert.ok(global.update_np_attr_list.mms.indexOf('soi') >= 0);
     assert.deepStrictEqual(global.update_m_attr_list.mms, []);
-    assert.deepStrictEqual(global.update_opt_attr_list.mms.slice().sort(), ['aa', 'acpi', 'asd', 'at', 'et', 'lbl', 'osd', 'sst']);
+    assert.deepStrictEqual(global.update_opt_attr_list.mms.slice().sort(), ['aa', 'acpi', 'asd', 'at', 'daci', 'et', 'lbl', 'osd', 'sst']);
     const all = [].concat(global.create_m_attr_list.mms, global.create_opt_attr_list.mms,
         global.update_np_attr_list.mms, global.update_opt_attr_list.mms);
     ['sid', 'soid', 'stid'].forEach((a) => assert.strictEqual(all.indexOf(a), -1, a + ' 가 남았다'));

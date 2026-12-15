@@ -227,7 +227,10 @@ const LEGACY_UPD = legacyUpdateShapes();
 // UPDATE 쪽의 일부러 갈라지는 자리 — 위 LEGACY_DIVERGENCE 와 같은 규칙.
 const LEGACY_UPD_DIVERGENCE = {
     update_dvi: { renamed: { dbl: 'dlb' } },  // insert_dvi 와 같은 이유(migrations/022)
-    update_mms: { removed: ['stid'] }         // insert_mms 와 같은 이유(migrations/023)
+    update_mms: { removed: ['stid'] },        // insert_mms 와 같은 이유(migrations/023)
+    // nod 의 hcl(hostedCSELink)은 Release 3 에서 갱신할 수 있다(O O). 옛 코드는 갱신 불가로 두어 set 에 없었다.
+    // Release 3 의 새 컬럼(024 — hael 등)은 값이 있을 때만 set 에 나오므로 여기 적지 않는다.
+    update_nod: { added: ['hcl'] }
 };
 
 test('전환 전 커밋에서 옛 UPDATE 모양을 읽을 수 있다', function (t) {
@@ -240,7 +243,8 @@ test('전환 전 커밋에서 옛 UPDATE 모양을 읽을 수 있다', function 
 if (LEGACY_UPD) {
     for (const [name, want] of Object.entries(LEGACY_UPD)) {
         test('표가 옛 UPDATE 와 같다: ' + name, function () {
-            const expect = renamed(want.cols, LEGACY_UPD_DIVERGENCE[name]);
+            const udiv = LEGACY_UPD_DIVERGENCE[name];
+            const expect = renamed(want.cols, udiv).concat((udiv && udiv.added) || []);
             const seen = capture(name, objFor(expect.concat(['ri', 'lt', 'st'])));
 
             const body = seen.filter(function (s) {

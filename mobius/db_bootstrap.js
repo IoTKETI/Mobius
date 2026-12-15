@@ -127,6 +127,16 @@ function set_data_switches(applied) {
     if (global.cin_has_con_type) {
         console.log('[db_bootstrap] cin.con_type 있음 — con 의 타입을 지킨다');
     }
+
+    // Release 3 의 새 속성 컬럼이 있는가(024, autoApply). 없으면 false — 새 속성을 400-25 로 받지 않고
+    // (mobius/attr_lists.js 의 r3_unavailable) 그 컬럼을 쓰지 않는다. 컬럼이 없는 DB 에서 그 컬럼에 쓰면
+    // 생성이 전부 실패한다. 024 는 기동이 적용하므로 보통은 첫 기동부터 켜진다 — 잠금 대기로 적용이
+    // 실패한 기동만 꺼진 채로 돈다(다음 기동이 다시 한다).
+    global.r3_attr_columns = has('024-release3-attrs');
+
+    if (global.r3_attr_columns) {
+        console.log('[db_bootstrap] Release 3 속성 컬럼 있음 — 새 속성을 받는다');
+    }
 }
 
 // 데이터 상태 스위치만 읽는다. **워커가 부른다.**
@@ -231,7 +241,15 @@ exports.run = function (callback) {
 
                 console.log('[db_bootstrap] 즉시 끝나는 마이그레이션 ' +
                             auto.length + '개를 적용한다');
-                migrate.apply(ctx, auto, finish);
+                // 자동 적용이 스위치를 켤 수 있다(024). 위에서 세운 스위치는 적용 **전** 이력이라,
+                // 다시 읽지 않으면 이번 기동의 마스터(cb.create 의 csz)가 꺼진 채로 돈다. 워커는 포크된
+                // 뒤 readDataSwitches 로 따로 읽는다.
+                migrate.apply(ctx, auto, function (err) {
+                    migrate.appliedIds(ctx, function (aerr2, applied2) {
+                        if (!aerr2) { set_data_switches(applied2 || []); }
+                        finish(err);
+                    });
+                });
             });
         });
     });

@@ -84,7 +84,8 @@ test('subl 컬럼이 남은 옛 DB 에서는 015 를 적지 않는다 — 컬럼
         'st INTEGER NOT NULL, rn TEXT NOT NULL, lt TEXT NOT NULL, et TEXT NOT NULL, acpi TEXT, lbl TEXT, at TEXT, aa TEXT, ' +
         'sri TEXT, spi TEXT, subl TEXT, cs INTEGER, cnf TEXT)'));
     const r = await boot();
-    assert.deepStrictEqual(r.pending, ['015-drop-lookup-subl']);
+    // 옛 lookup 에는 daci(024)도 없다 — 024 도 적지 않는다(autoApply 라 실제 기동은 db_bootstrap 이 더한다)
+    assert.deepStrictEqual(r.pending, ['015-drop-lookup-subl', '024-release3-attrs']);
 });
 
 test('con_type 이 없는 옛 cin 에서는 020 을 적지 않고, 020 을 적용하면 컬럼과 이력이 선다', async () => {
@@ -93,7 +94,8 @@ test('con_type 이 없는 옛 cin 에서는 020 을 적지 않고, 020 을 적�
     await direct((d) => d.run('CREATE TABLE cin (ri TEXT PRIMARY KEY, pi TEXT NOT NULL, cr TEXT NOT NULL, ' +
         'cnf TEXT NOT NULL, cs TEXT NOT NULL, "or" TEXT NOT NULL, con TEXT NOT NULL)'));
     const r = await boot();
-    assert.deepStrictEqual(r.pending, ['020-cin-con-type'],
+    // 020 전의 cin 에는 conr(024)도 없다 — 024 도 남는다. 여기서는 020 만 적용한다
+    assert.deepStrictEqual(r.pending, ['020-cin-con-type', '024-release3-attrs'],
         '컬럼이 없는데 이력이 섰다 — 코어가 없는 컬럼에 쓰려 해 cin 쓰기가 전부 실패한다');
 
     // 마이그레이션 러너로 실제로 적용한다 (node tools/migrate.js --apply sqlite 와 같은 길)
@@ -120,7 +122,7 @@ test('con_type 이 없는 옛 cin 에서는 020 을 적지 않고, 020 을 적�
     }
     finally { console.log = quiet; }
     const after = await boot();
-    assert.deepStrictEqual(after.pending, []);
+    assert.deepStrictEqual(after.pending, ['024-release3-attrs']);
     const cols = await new Promise((resolve, reject) => {
         const d = new sqlite3.Database(FILE);
         // 닫힌 뒤에 넘긴다 — Windows 는 열린 파일을 못 지워 다음 시험의 wipe() 가 조용히 실패한다
@@ -178,6 +180,55 @@ test('dbl 컬럼이 남은 옛 mgo 에서는 022 를 적지 않고, 022 를 적�
     });
     assert.ok(got.cols.indexOf('dlb') !== -1 && got.cols.indexOf('dbl') === -1, 'mgo 컬럼: ' + got.cols.join(','));
     assert.deepStrictEqual(got.rows.map((x) => x.dlb), ['label-1'], '이름을 바꾸면서 값을 잃었다');
+});
+
+test('Release 3 컬럼이 없는 옛 ae 에서는 024 를 적지 않고, 024 를 적용하면 컬럼과 이력이 서고 행은 그대로다', async () => {
+    wipe();
+    // 024 전의 ae — 스키마 파일의 CREATE TABLE IF NOT EXISTS 가 건너뛰어 esi 등이 안 생긴다
+    await direct((d) => {
+        d.run('CREATE TABLE ae (ri TEXT PRIMARY KEY, apn TEXT NOT NULL, api TEXT NOT NULL, aei TEXT NOT NULL, poa TEXT NOT NULL, ' +
+              '"or" TEXT NOT NULL, rr TEXT NOT NULL, nl TEXT NOT NULL, csz TEXT DEFAULT NULL, srv TEXT DEFAULT NULL)');
+        d.run('INSERT INTO ae (ri, apn, api, aei, poa, "or", rr, nl) VALUES ' + "('/M/a', 'x', 'Nx', 'Sold', '[]', '', 'true', '')");
+    });
+    const r = await boot();
+    assert.deepStrictEqual(r.pending, ['024-release3-attrs'],
+        '컬럼이 없는데 이력이 섰다 — 스위치가 켜져 새 속성을 받고 없는 컬럼에 쓰려 한다');
+
+    delete require.cache[require.resolve(DB)];
+    delete require.cache[require.resolve(path.join(DB, 'sqlite.js'))];
+    const db = require(DB);
+    const adapter = require(path.join(DB, 'sqlite.js'));
+    const quiet = console.log; console.log = () => {};
+    try {
+        await new Promise((resolve, reject) => {
+            db.connect((rsc) => {
+                if (rsc !== '1') { return reject(new Error('connect ' + rsc)); }
+                db.getConnection((code, conn) => {
+                    if (code !== '200') { return reject(new Error('getConnection ' + code)); }
+                    const ctx = { db, conn, backend: 'sqlite' };
+                    const m = migrate.loadMigrations().filter((x) => x.id === '024-release3-attrs');
+                    migrate.apply(ctx, m, (e) => {
+                        try { db.release(conn); } catch (x) { /* */ }
+                        adapter.end(() => (e ? reject(e) : resolve()));
+                    });
+                });
+            });
+        });
+    }
+    finally { console.log = quiet; }
+    const after = await boot();
+    assert.deepStrictEqual(after.pending, []);
+    const got = await new Promise((resolve, reject) => {
+        const d = new sqlite3.Database(FILE);
+        d.all("select name from pragma_table_info('ae')", (e, cols) => {
+            if (e) { return d.close(() => reject(e)); }
+            d.all("select aei, esi, scp from ae where ri = '/M/a'", (e2, rows) => {
+                d.close(() => (e2 ? reject(e2) : resolve({ cols: cols.map((x) => x.name), rows })));
+            });
+        });
+    });
+    ['esi', 'mei', 'regs', 'trps', 'scp', 'tren', 'ape'].forEach((c) => assert.ok(got.cols.indexOf(c) !== -1, 'ae.' + c + ' 가 없다'));
+    assert.deepStrictEqual(got.rows, [{ aei: 'Sold', esi: null, scp: null }], '옛 행이 바뀌었다');
 });
 
 test('중복 sri 가 있는 옛 DB 에서는 017 을 적지 않는다 — 017 의 groups() 와 같은 조건', async () => {

@@ -6,7 +6,8 @@
 //   가. 컬럼이 있는데 SQL 이 쓰지 않았다 — ae 의 nl·csz·srv 와 csr 의 srv 갱신(PUT 200, 다시
 //       읽으면 옛 값), ae 의 nl 생성(빌더가 '' 로 덮었다), ae 의 csz(배열을 그대로 바인딩해
 //       SQLite 는 "[object Object]", MySQL 은 첫 원소만 남았다).
-//   나. 컬럼이 없다 — daci·esi·cmlk·conr. 목록에서 뺐다(사용자 결정, 400-25).
+//   나. 컬럼이 없다 — cmlk. 목록에서 뺐다(사용자 결정, 400-25). 같이 뺐던 daci·esi·conr 은 Release 3
+//       맞추기 2단계에서 컬럼(migrations/024)을 만들어 되살렸다(사용자 결정 E6, 2026-12-15).
 //
 // 그물 넷: 목록의 속성은 두 스키마에 컬럼이 있다 · 생성 SQL 이 쓴다 · 갱신 SQL 이 쓴다 ·
 // 읽을 때 목록으로 푼다. 실제 저장·재조회는 두 백엔드 실물 프로브로 봤다(이 파일 밖).
@@ -77,12 +78,12 @@ test('목록의 속성은 두 스키마 모두에 컬럼이 있다 (lookup 또�
     assert.deepStrictEqual(missing, []);
 });
 
-test('저장할 곳이 없는 속성은 목록에 없다 — daci · esi · cmlk · conr (사용자 결정 2026-12-10)', function () {
+test('저장할 곳이 없는 속성은 목록에 없다 — cmlk (사용자 결정 2026-12-10 · daci·esi·conr 은 024 로 되살림)', function () {
     const back = [];
     TYPES.forEach(function (t) {
         ['create', 'update'].forEach(function (kind) {
             listed(kind, t).forEach(function (a) {
-                if (['daci', 'esi', 'cmlk', 'conr'].indexOf(a) >= 0) { back.push(kind + ' ' + t + '.' + a); }
+                if (['cmlk'].indexOf(a) >= 0) { back.push(kind + ' ' + t + '.' + a); }
             });
         });
     });
@@ -130,8 +131,9 @@ function update_cols(seen, table) {
     return (s.slice(0, s.indexOf(' where ')).match(/`(\w+)` = /g) || []).map((c) => c.replace(/[`= ]/g, ''));
 }
 
-const LISTS = ['acpi', 'lbl', 'aa', 'at', 'poa', 'srv', 'csz', 'nu', 'mid', 'macp', 'rels', 'uds', 'srt', 'osd', 'asd'];
-const OBJS = ['enc', 'bn', 'pv', 'pvs', 'cas'];
+const LISTS = ['acpi', 'lbl', 'aa', 'at', 'poa', 'srv', 'csz', 'nu', 'mid', 'macp', 'rels', 'uds', 'srt', 'osd', 'asd',
+    'daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl'];
+const OBJS = ['enc', 'bn', 'pv', 'pvs', 'cas', 'esi', 'ape', 'spty', 'nar', 'conr'];
 // 드라이버는 배열·객체 바인딩을 저마다 다르게 다룬다 — SQLite 는 "[object Object]", MySQL 은 원소를
 // 펼쳐 자리를 밀거나 첫 값만 남겼다(ae csz, 2026-12-10 실측). 쓰는 값은 전부 문자열·숫자·null 이어야 한다.
 function object_bindings(fn_name, seen) {

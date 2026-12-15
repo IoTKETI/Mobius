@@ -33,7 +33,11 @@ CREATE TABLE IF NOT EXISTS lookup (
   -- MySQL 은 int / varchar(45) 다. SQLite 는 타입 친화라 INTEGER / TEXT 로 적되
   -- 비교할 때 파사드가 numericExpr 로 CAST 를 씌운다(mobius/db/sqlite.js).
   cs INTEGER,
-  cnf TEXT
+  cnf TEXT,
+  -- dynamicAuthorizationConsultationIDs(Release 3 · 마이그레이션 024) — JSON 으로 저장하고 돌려주기만 한다
+  -- 이 주석에는 쉼표를 쓰지 않는다 — 마지막 컬럼을 DROP COLUMN 하면 SQLite 가 앞의 쉼표를 거꾸로 찾다가
+  -- 주석 속 쉼표에서 멈춰 표 정의가 깨진다(SQLITE_ERROR incomplete input)
+  daci TEXT
   -- acpl 은 여기 있었다. SQLite 에만 있던 컬럼인데 저장소 어디서도 읽지
   -- 않았고, 그 값을 채우려고 리소스를 만들 때마다 acp 를 한 번 더 조회했다.
   -- MySQL 에는 애초에 없다. 기존 SQLite DB 에는 컬럼이 남아 있지만
@@ -45,6 +49,9 @@ CREATE TABLE IF NOT EXISTS acp (
   ri TEXT PRIMARY KEY,
   pv TEXT NOT NULL,
   pvs TEXT NOT NULL,
+  adri TEXT,
+  apri TEXT,
+  airi TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -76,6 +83,8 @@ CREATE TABLE IF NOT EXISTS cb (
   nl TEXT NOT NULL,
   ncp TEXT NOT NULL,
   srv TEXT,
+  -- supportedContentSerializations — CSE 가 채운다(mobius/cb.js, 마이그레이션 024)
+  csz TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -91,6 +100,14 @@ CREATE TABLE IF NOT EXISTS ae (
   nl TEXT NOT NULL,
   csz TEXT DEFAULT NULL,
   srv TEXT DEFAULT NULL,
+  -- Release 3 의 선택 속성(마이그레이션 024) — 저장하고 돌려주기만 한다. 목록·복합형은 JSON
+  esi TEXT,
+  mei TEXT,
+  regs TEXT,
+  trps TEXT,
+  scp TEXT,
+  tren TEXT,
+  ape TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -120,6 +137,8 @@ CREATE TABLE IF NOT EXISTS cin (
   con TEXT NOT NULL,
   -- con 의 타입 한 글자(s · n · b · j). NULL 은 020 전에 만든 행 — mobius/con_value.js
   con_type TEXT,
+  -- contentRef(Release 3, 마이그레이션 024) — JSON
+  conr TEXT,
   CONSTRAINT cin_ri FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE,
   CONSTRAINT cin_pi FOREIGN KEY (pi) REFERENCES cnt(ri) ON DELETE CASCADE
 );
@@ -170,6 +189,8 @@ CREATE TABLE IF NOT EXISTS grp (
   mtv TEXT NOT NULL,
   csy TEXT NOT NULL,
   gn TEXT NOT NULL,
+  spty TEXT,
+  nar TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -184,6 +205,12 @@ CREATE TABLE IF NOT EXISTS lcp (
   lon TEXT NOT NULL,
   lost TEXT NOT NULL,
   cr TEXT NOT NULL,
+  lit TEXT,
+  gta TEXT,
+  gec TEXT,
+  aid TEXT,
+  rlkl TEXT,
+  luec TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -229,6 +256,8 @@ CREATE TABLE IF NOT EXISTS nod (
   hcl TEXT DEFAULT NULL,
   mgca TEXT DEFAULT NULL,
   cr TEXT DEFAULT NULL,
+  hael TEXT,
+  hsl TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -244,6 +273,14 @@ CREATE TABLE IF NOT EXISTS csr (
   rr TEXT NOT NULL,
   nl TEXT NOT NULL,
   srv TEXT DEFAULT NULL,
+  esi TEXT,
+  trn TEXT,
+  csz TEXT,
+  dcse TEXT,
+  mtcc TEXT,
+  egid TEXT,
+  tren TEXT,
+  ape TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -256,6 +293,7 @@ CREATE TABLE IF NOT EXISTS smd (
   soe TEXT DEFAULT NULL,
   rels TEXT DEFAULT NULL,
   dcrp TEXT,
+  vlde TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -287,6 +325,8 @@ CREATE TABLE IF NOT EXISTS fcnt (
   blue TEXT DEFAULT NULL,
   brigs TEXT DEFAULT NULL,
   cr TEXT DEFAULT NULL,
+  "or" TEXT,
+  nl TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -396,6 +436,23 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '023-mms-release3')
     AND NOT EXISTS (SELECT 1 FROM pragma_table_info('mms') WHERE name IN ('soid', 'sid', 'stid'))
     AND NOT EXISTS (SELECT 1 FROM lookup WHERE ty = 27);
+
+-- 024: Release 3 의 새 속성 컬럼 — 표마다 그 컬럼이 다 있을 때만(옛 DB 는 위의 CREATE TABLE IF NOT EXISTS 가
+-- 컬럼을 못 넣는다. 024 는 autoApply 라 옛 DB 는 첫 기동이 더하고 이력을 적는다). 목록은 migrations/024 의 COLUMNS.
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '024-release3-attrs', '20261215T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '024-release3-attrs')
+    AND (SELECT count(*) FROM pragma_table_info('lookup') WHERE name = 'daci') = 1
+    AND (SELECT count(*) FROM pragma_table_info('cb') WHERE name = 'csz') = 1
+    AND (SELECT count(*) FROM pragma_table_info('acp') WHERE name IN ('adri', 'apri', 'airi')) = 3
+    AND (SELECT count(*) FROM pragma_table_info('ae') WHERE name IN ('esi', 'mei', 'regs', 'trps', 'scp', 'tren', 'ape')) = 7
+    AND (SELECT count(*) FROM pragma_table_info('csr') WHERE name IN ('esi', 'trn', 'csz', 'dcse', 'mtcc', 'egid', 'tren', 'ape')) = 8
+    AND (SELECT count(*) FROM pragma_table_info('cin') WHERE name = 'conr') = 1
+    AND (SELECT count(*) FROM pragma_table_info('lcp') WHERE name IN ('lit', 'gta', 'gec', 'aid', 'rlkl', 'luec')) = 6
+    AND (SELECT count(*) FROM pragma_table_info('grp') WHERE name IN ('spty', 'nar')) = 2
+    AND (SELECT count(*) FROM pragma_table_info('nod') WHERE name IN ('hael', 'hsl')) = 2
+    AND (SELECT count(*) FROM pragma_table_info('smd') WHERE name = 'vlde') = 1
+    AND (SELECT count(*) FROM pragma_table_info('fcnt') WHERE name IN ('or', 'nl')) = 2;
 
 -- ============================================================================
 -- 유일성 — MySQL 과 같은 두 제약 (2026-12-08)

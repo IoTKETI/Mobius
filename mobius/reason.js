@@ -39,7 +39,8 @@ var REASON = {
     '400-2': { code: RSC.BAD_REQUEST, msg: "X-M2M-Origin header is Mandatory" },
     '400-3': { code: RSC.BAD_REQUEST, msg: "not supported resource type requested" },
     '400-7': { code: RSC.BAD_REQUEST, msg: "root tag of body does not match a known resource type", detail: 'parse_to_json: rootnm' },
-    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv, csz, osd, asd) attribute should be json array format" },
+    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv, csz, osd, asd, " +
+                                           "daci, scp, dcse, adri, apri, airi, hael, hsl) attribute should be json array format" },
     '400-9': { code: RSC.BAD_REQUEST, msg: "(lbl) attribute should be json array format" },
     '400-10': { code: RSC.BAD_REQUEST, msg: "(enc.net) attribute should be json array format" },
     '400-11': { code: RSC.BAD_REQUEST, msg: "(enc) attribute should have net key as child in json format" },
@@ -156,6 +157,8 @@ var REASON = {
     '403-7': { code: RSC.ORIGINATOR_HAS_ALREADY_REGISTERED, msg: "aei is already registered", detail: 'create_action: aei duplicate' },
     // ONLINE 인 세션(mms sst=2)의 osd·asd 를 sst 를 1(OFFLINE)로 바꾸지 않고 갱신 — resource.js 의 update_resource.
     '403-8': { code: RSC.SESSION_IS_ONLINE, msg: "session is online — set sst to 1 (OFFLINE) to change osd or asd" },
+    // mms 를 만들 부모 AE 에 sessionCapabilities(scp)가 없다(TS-0004 7.4.56.2.1) — mms.build_mms.
+    '403-9': { code: RSC.TARGET_HAS_NO_SESSION_CAPABILITY, msg: "parent AE has no sessionCapabilities (scp)" },
 
     // detail 을 일부러 두지 않는다. 이 사유는 정상 운영에서 가장 흔한 404 이고,
     // responder.respond 가 detail 이 있으면 console.error 를 찍기 때문에
@@ -278,7 +281,14 @@ var REASON = {
     // 입구(app.js 의 parse_body_format)가 본다. 받아 두면 MySQL 생성은 500(드라이버가 배열을 펼쳐
     // 열 수가 어긋난다), 갱신은 보낸 값을 돌려주면서 "[object Object]" 를 저장했다(2026-12-10 실측).
     // csz 자체가 목록이 아니면 400-8 이다(lbl 의 400-9 와 원소 null 의 400-71 을 가른 것과 같다).
-    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi) attribute and (csz, osd, asd) entries should be strings" },
+    // Release 3 맞추기 2단계(2026-12-15)에서 or·mei·egid·aid·nfu 와 새 목록 속성의 원소를 더했다(app.js 의 STRING_ATTRS ·
+    // STRING_LIST_ATTRS).
+    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi, or, mei, egid, aid, nfu) attribute and (csz, osd, asd, daci, scp, dcse, adri, " +
+                                            "apri, airi, hael, hsl) entries should be strings" },
+    // 복합형 속성(esi·ape·spty·nar·conr)에 객체가 아닌 값 — 입구(app.js 의 OBJECT_ATTRS)가 본다(2026-12-15).
+    // 저장·반환만 하는 속성이라 안은 보지 않는다. 받아 두면 문자열·목록이 JSON 으로 저장되어 규격과 다른
+    // 모양으로 돌아간다.
+    '400-79': { code: RSC.BAD_REQUEST, msg: "(esi, ape, spty, nar, conr) attribute should be a json object" },
     // 실수 속성(hd_tempe curT0)에 유한한 숫자가 아닌 값 — 입구가 numeric_attrs.FLOAT 로 본다(2026-12-10).
     // 400-73 은 "0 이상의 정수" 라 온도(음수·소수)를 담지 못해 따로 둔다. 받아 두면 "warm" · "1e400" 이
     // 201 로 저장되고 응답이 null 을 냈다.

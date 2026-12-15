@@ -83,6 +83,10 @@ var RSC = {
     // ONLINE 인 multimediaSession(46)의 osd·asd 를 OFFLINE 으로 바꾸지 않고 갱신하려 할 때(TS-0004 7.4.56.2.3).
     // 번호·HTTP 는 TS-0009 V3.3.1 의 매핑 표("5215 (SESSION_IS_ONLINE)" → 403)에서 확인했다.
     SESSION_IS_ONLINE:  { name: 'SESSION_IS_ONLINE',  rsc: '5215', http: 403, coap: null },
+    // multimediaSession 을 만들 부모 AE 에 sessionCapabilities 가 없을 때(TS-0004 7.4.56.2.1).
+    // 번호·HTTP 는 같은 TS-0009 V3.3.1 매핑 표("5214 (TARGET_HAS_NO_SESSION_CAPABILITY)" → 403).
+    TARGET_HAS_NO_SESSION_CAPABILITY:
+        { name: 'TARGET_HAS_NO_SESSION_CAPABILITY', rsc: '5214', http: 403, coap: null },
 
     // ── 413 ──────────────────────────────────────────────────────────────
     // oneM2M 에는 "본문이 너무 크다" 에 해당하는 rsc 가 없다. 그래서 rsc 는

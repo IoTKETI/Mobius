@@ -20,8 +20,28 @@ var responder = require('./responder');
 var attr_defaults = require('./attr_defaults');   // 생성 기본값 — 갱신 null 도 같은 표를 읽는다
 
 
+// 부모가 AE 인데 sessionCapabilities(scp)가 없는가 — TS-0004 7.4.56.2.1 은 "대상 <AE> 에 scp 가 없으면
+// TARGET_HAS_NO_SESSION_CAPABILITY" 라고만 말한다. remoteCSE 에는 scp 속성이 없어 보지 않는다.
+// scp 는 024 의 컬럼이라 그 전(스위치 꺼짐)에는 저장할 곳이 없다 — 보지 않는다. 안 그러면 mms 를 하나도
+// 못 만든다.
+function parent_lacks_scp(request) {
+    if (!global.r3_attr_columns || !request.targetObject) {
+        return false;
+    }
+    var parent = request.targetObject[Object.keys(request.targetObject)[0]];
+    if (!parent || String(parent.ty) !== '2') {
+        return false;
+    }
+    return !Array.isArray(parent.scp) || parent.scp.length === 0;
+}
+
 exports.build_mms = function(request, response, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
+
+    if (parent_lacks_scp(request)) {
+        callback('403-9');
+        return;
+    }
 
     // Release 3 multimediaSession(46, TS-0004 7.4.56). soi·osd 는 필수라 생성 검사가 이미 봤고, asd·sst 는
     // 생성 불가라 본문에 올 수 없다 — 기본값(빈 목록 · 1 OFFLINE)으로 시작한다.

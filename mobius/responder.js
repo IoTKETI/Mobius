@@ -236,7 +236,8 @@ function typeCheckAction(index1, body_Obj) {
                 index2 == 'cs' || index2 == 'st' || index2 == 'ty' || index2 == 'cbs' || index2 == 'cni' || index2 == 'mni' ||
                 index2 == 'cnm' || index2 == 'mia' || index2 == 'mbs' || index2 == 'mgd' || index2 == 'btl' || index2 == 'bts' ||
                 index2 == 'mnm' || index2 == 'exc' || index2 == 'rs' || index2 == 'ors' ||
-                index2 == 'psn' || index2 == 'pn' || index2 == 'nsp' || index2 == 'nec' || index2 == 'sst') {
+                index2 == 'psn' || index2 == 'pn' || index2 == 'nsp' || index2 == 'nec' || index2 == 'sst' ||
+                index2 == 'regs' || index2 == 'trn' || index2 == 'mtcc' || index2 == 'lit' || index2 == 'gec' || index2 == 'luec') {
 
                 if ((index1 == 'm2m:cb' || index1 == 'm2m:cin' || index1 == 'm2m:nod' || index1 == 'm2m:ae' || index1 == 'm2m:sub' || index1 == 'm2m:acp' ||
                         index1 == 'm2m:csr' || index1 == 'm2m:grp' || index1 == 'm2m:fwr' || index1 == 'm2m:bat' || index1 == 'm2m:dvi' || index1 == 'm2m:dvc' ||
@@ -328,7 +329,9 @@ function typeCheckAction(index1, body_Obj) {
                 }
             }
             else if (index2 == 'srv' || index2 == 'aa' || index2 == 'at' || index2 == 'poa' || index2 == 'lbl' || index2 == 'acpi' || index2 == 'srt' || index2 == 'nu' || index2 == 'mid' || index2 == 'macp' ||
-                index2 == 'osd' || index2 == 'asd') {
+                index2 == 'osd' || index2 == 'asd' ||
+                index2 == 'daci' || index2 == 'scp' || index2 == 'dcse' || index2 == 'adri' || index2 == 'apri' || index2 == 'airi' ||
+                index2 == 'hael' || index2 == 'hsl') {
                 if (!Array.isArray(body_Obj[index2])) {
                     // 여기 오는 값은 이미 한 번 파싱에 실패한 것이다.
                     // resource.js 의 makeObject 가 같은 컬럼을 try/catch 로 파싱하는데,
@@ -408,8 +411,21 @@ function typeCheckAction(index1, body_Obj) {
                 }
             }
             else if (index2 == 'rr' || index2 == 'mtv' || index2 == 'ud' || index2 == 'att' || index2 == 'cus' || index2 == 'ena' || index2 == 'dis' || index2 == 'rbo' ||
-                index2 == 'far' || index2 == 'disr' || index2 == 'ln') {
+                index2 == 'far' || index2 == 'disr' || index2 == 'ln' ||
+                index2 == 'trps' || index2 == 'tren' || index2 == 'rlkl' || index2 == 'vlde') {
                 body_Obj[index2] = as_bool(body_Obj[index2]);
+            }
+            // Release 3 의 복합형 속성(024) — JSON 으로 저장한다. makeObject 를 거치지 않은 행이면 여기서 푼다.
+            // 못 풀면 그대로 둔다(던지면 응답도 커넥션 반납도 못 한다 — parse_db_array 와 같은 이유).
+            // gta(anyType)는 넣지 않는다 — makeObject 가 푼 값이 문자열 "123" 일 수 있고, 한 번 더 풀면 숫자가 된다.
+            else if (index2 == 'esi' || index2 == 'ape' || index2 == 'spty' || index2 == 'nar' || index2 == 'conr') {
+                if (typeof body_Obj[index2] === 'string') {
+                    try {
+                        body_Obj[index2] = JSON.parse(body_Obj[index2]);
+                    }
+                    catch (e) {
+                    }
+                }
             }
             else if (index2 == 'sri') {
                 body_Obj.ri = body_Obj[index2];

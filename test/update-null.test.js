@@ -79,7 +79,11 @@ test('실측에서 깨졌던 자리 — 필수는 400-72, NOT NULL 컬럼은 기
     assert.strictEqual(v('cnt', 'mni'), '3153600000');
     assert.strictEqual(v('cnt', 'mbs'), '3153600000');
     assert.strictEqual(v('cnt', 'mia'), '31536000');
-    assert.strictEqual(v('cnt', 'li'), '');
+    // li 는 Release 3 에서 갱신 불가(update_np)라 null 이 여기까지 안 온다. 대신 갱신할 수 있게 된 disr —
+    // SQLite 의 cnt.disr 는 NOT NULL 이다. sub nfu · nod hcl 도 같이 갱신할 수 있게 됐다(2026-12-15)
+    assert.strictEqual(v('cnt', 'disr'), '');
+    assert.strictEqual(v('sub', 'nfu'), '');
+    assert.strictEqual(v('nod', 'hcl'), '');
     assert.strictEqual(v('grp', 'gn'), '');
     assert.strictEqual(v('lcp', 'lou'), '0');
     assert.deepStrictEqual(v('sub', 'enc'), { net: ['1'] }, 'enc 를 비워 두면 알림이 끊긴다');

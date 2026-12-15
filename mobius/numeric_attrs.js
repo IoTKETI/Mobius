@@ -41,8 +41,12 @@ var LIMIT = { mia: 4294967295 };
 // lvl:1.5 → 1, lvl:"12abc" → 12, lvl:"abc" → null, 모두 201. 잔량·밝기·채도·RGB 라 음수는
 // 뜻이 없어 다른 숫자와 같은 규칙(0 이상의 정수)이다. 0~100 · 0~255 같은 범위는 보지 않는다.
 // sst 는 mms(46)의 sessionState — 1 OFFLINE · 2 ONLINE(Release 3). 옛 Mobius 는 'OFFLINE' 문자열을 받았다.
+// Release 3 맞추기 2단계(2026-12-15)의 새 정수 — ae regs(AERegistrationStatus) · csr trn(unsignedInt)·mtcc
+// (MulticastCapability) · lcp lit(LocationInformationType)·gec(GeofenceEventCriteria)·luec(LocationUpdateEventCriteria).
+// 열거값의 범위는 다른 숫자처럼 보지 않는다.
 var NUMERIC = ['mni', 'mbs', 'mia', 'mnm', 'mt', 'csy', 'nct', 'exc', 'los', 'cst', 'mgd', 'btl', 'bts',
                'psn', 'pn', 'nsp', 'nec', 'sst',
+               'regs', 'trn', 'mtcc', 'lit', 'gec', 'luec',
                'lvl', 'colSn', 'red', 'green', 'blue', 'brigs'];
 
 // 실수 속성 — hd_tempe 의 curT0(온도, 음수·소수). 응답의 hd 갈래가 parseFloat 로 되돌린다.
@@ -59,7 +63,9 @@ var FLOAT_TEXT = /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 // 받아 두면 그대로 저장되고 응답은 false 로 나간다 — rr:"yes" 로 등록한 AE 가 rr:false 를 받는다.
 // ae rr 은 필수라 빈 문자열(→ null)이 생성은 400-26, 갱신은 400-72 다.
 // 뒤의 셋은 hd_* 의 lock · powerSe · sus(2026-12-10) — lock:"yes" 가 201 로 false, lock:1 이 true 였다.
+// trps·tren(ae·csr) · rlkl(lcp) · vlde(smd)는 Release 3 맞추기 2단계(2026-12-15)의 새 불리언이다.
 var BOOLEAN = ['rr', 'disr', 'ln', 'ud', 'att', 'cus', 'ena', 'dis', 'rbo', 'far',
+               'trps', 'tren', 'rlkl', 'vlde',
                'lock', 'powerSe', 'sus'];
 
 // 그 타입의 생성·갱신 목록에 있는 속성만 본다. 같은 이름이 다른 타입에서는 숫자가

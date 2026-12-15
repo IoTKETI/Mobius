@@ -83,7 +83,8 @@ var create_np_attr_list = {};
 create_np_attr_list.acp = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list.csr = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list.ae = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'aei'];
-create_np_attr_list.cnt = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cni', 'cbs'];
+// li(locationID)는 Release 3 에서 생성·갱신 모두 불가다(NP NP) — 위치 정책이 채운다(2026-12-15).
+create_np_attr_list.cnt = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cni', 'cbs', 'li'];
 create_np_attr_list.cin = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cs'];
 create_np_attr_list.sub = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list.lcp = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'loi', 'lost'];
@@ -114,7 +115,7 @@ create_np_attr_list['hd_color'] = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list['hd_brigs'] = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 
 // 타입별 속성 목록은 mobius/attr_lists.js 에 있다 — 전역을 거기서 세운다.
-require('./attr_lists');
+var attr_lists = require('./attr_lists');
 
 exports.t_isr = function (id, param1, param2, param3) {
     console.log(id, param1, param2, param3);
@@ -730,6 +731,11 @@ function build_resource(request, response, callback) {
                     callback('400-22');
                     return;
                 }
+                // 024 가 만든 컬럼에 저장하는 속성 — 이력이 없는 DB 에는 그 컬럼이 없다(attr_lists.R3_COLUMNS)
+                else if (attr_lists.r3_unavailable(rootnm, attr)) {
+                    callback('400-25');
+                    return;
+                }
                 else {
                     if (create_opt_attr_list[rootnm].includes(attr)) {
                     }
@@ -788,6 +794,14 @@ function build_resource(request, response, callback) {
     resource_Obj[rootnm].lbl = (body_Obj[rootnm].lbl) ? body_Obj[rootnm].lbl : attr_defaults.of(rootnm, 'lbl');
     resource_Obj[rootnm].at = (body_Obj[rootnm].at) ? body_Obj[rootnm].at : attr_defaults.of(rootnm, 'at');
     resource_Obj[rootnm].aa = (body_Obj[rootnm].aa) ? body_Obj[rootnm].aa : attr_defaults.of(rootnm, 'aa');
+
+    // Release 3 의 새 속성(024 의 컬럼)은 보낸 것만 옮긴다 — 저장·반환만 하고 기본값이 없다.
+    // 보내지 않은 것은 SQL 이 컬럼을 쓰지 않아 NULL 로 남고, 응답에서 빠진다.
+    (attr_lists.R3_COLUMNS[rootnm] || []).forEach(function (a) {
+        if (body_Obj[rootnm][a] != null) {
+            resource_Obj[rootnm][a] = body_Obj[rootnm][a];
+        }
+    });
 
     if (body_Obj[rootnm].et == '') {
         if (body_Obj[rootnm].et < resource_Obj[rootnm].ct) {
@@ -1180,6 +1194,8 @@ function read_csz(raw) {
     return [raw];
 }
 
+var R3_JSON_ATTRS = ['daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl', 'esi', 'ape', 'spty', 'nar', 'conr', 'gta'];
+
 global.makeObject = function (obj) {
     if(getType(obj) == 'object') {
         // cin 의 con — 저장할 때 적은 타입(con_type)으로 되돌린다. 표시가 없는 옛 행은 지금까지처럼
@@ -1211,6 +1227,19 @@ global.makeObject = function (obj) {
                         }
                         catch (e) {
                             console.log(e.message);
+                        }
+                    }
+                    // Release 3 의 새 목록·복합 속성(024) — JSON 으로 저장한다. gta(anyType)도 JSON 이다.
+                    // **NULL 은 NULL 그대로 둔다.** 위 갈래처럼 빈 목록으로 바꾸면, 갱신이 읽은 행(targetObject)을 그대로
+                    // SQL 에 넘기므로 보내지 않은 속성이 PUT 마다 NULL → '[]' 로 바뀐다. 응답에서는 둘 다 빠진다.
+                    else if (R3_JSON_ATTRS.indexOf(attr) !== -1) {
+                        if (obj[attr] !== null && obj[attr] !== undefined) {
+                            try {
+                                obj[attr] = JSON.parse(obj[attr] === '' ? '[]' : obj[attr]);
+                            }
+                            catch (e) {
+                                console.log(e.message);
+                            }
                         }
                     }
                     else if (attr == 'trqp') {
@@ -1910,6 +1939,8 @@ exports.null_on_update = null_on_update;
 exports._create_action = create_action;
 // 시험용 — 갱신 검사(속성 표 · null 지우기 · mms 의 5215)를 DB 없이 돈다
 exports._update_resource = update_resource;
+// 시험용 — 생성 검사와 타입 빌더(속성 표 · Release 3 새 속성의 스위치)를 DB 없이 돈다
+exports._build_resource = build_resource;
 
 function update_resource(request, response, callback) {
     var rootnm = request.headers.rootnm;
@@ -1938,6 +1969,10 @@ function update_resource(request, response, callback) {
             if (body_Obj[rootnm].hasOwnProperty(attr)) {
                 if (update_np_attr_list[rootnm].includes(attr)) {
                     callback('400-22');
+                    return;
+                }
+                else if (attr_lists.r3_unavailable(rootnm, attr)) {
+                    callback('400-25');
                     return;
                 }
                 else {

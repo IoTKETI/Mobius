@@ -26,6 +26,9 @@ CREATE TABLE `acp` (
   `ri` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
   `pv` longtext NOT NULL,
   `pvs` longtext NOT NULL,
+  `adri` text,
+  `apri` text,
+  `airi` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `acp_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -79,6 +82,14 @@ CREATE TABLE `ae` (
   `nl` varchar(45) NOT NULL,
   `csz` varchar(45) DEFAULT NULL,
   `srv` varchar(45) DEFAULT NULL,
+  -- Release 3 의 선택 속성(마이그레이션 024) — 저장하고 돌려주기만 한다. 목록·복합형은 JSON
+  `esi` text,
+  `mei` text,
+  `regs` varchar(45) DEFAULT NULL,
+  `trps` varchar(45) DEFAULT NULL,
+  `scp` text,
+  `tren` varchar(45) DEFAULT NULL,
+  `ape` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `path_UNIQUE` (`ri`),
   UNIQUE KEY `aei_UNIQUE` (`aei`),
@@ -102,6 +113,8 @@ CREATE TABLE `cb` (
   `nl` varchar(45) NOT NULL,
   `ncp` varchar(45) NOT NULL,
   `srv` varchar(45) DEFAULT NULL,
+  -- supportedContentSerializations — CSE 가 채운다(["application/json"], mobius/cb.js, 마이그레이션 024)
+  `csz` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `path_UNIQUE` (`ri`),
   CONSTRAINT `cb_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -126,6 +139,8 @@ CREATE TABLE `cin` (
   -- con 의 타입 한 글자(s 문자열 · n 숫자 · b 불리언 · j JSON). NULL 은 020 전에 만든 행 —
   -- 지금까지처럼 읽는다. mobius/con_value.js · migrations/020-cin-con-type.js
   `con_type` char(1) DEFAULT NULL,
+  -- contentRef(Release 3, 마이그레이션 024) — JSON
+  `conr` text,
   PRIMARY KEY (`ri`,`pi`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   KEY `cin_ri_idx` (`pi`,`ri`,`cs`),
@@ -175,6 +190,15 @@ CREATE TABLE `csr` (
   `rr` varchar(45) NOT NULL,
   `nl` varchar(45) NOT NULL,
   `srv` varchar(45) DEFAULT NULL,
+  -- Release 3 의 선택 속성(마이그레이션 024) — 저장하고 돌려주기만 한다. 목록·복합형은 JSON
+  `esi` text,
+  `trn` varchar(45) DEFAULT NULL,
+  `csz` text,
+  `dcse` text,
+  `mtcc` varchar(45) DEFAULT NULL,
+  `egid` text,
+  `tren` varchar(45) DEFAULT NULL,
+  `ape` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   KEY `csr_ri_idx` (`ri`),
@@ -241,6 +265,9 @@ CREATE TABLE `fcnt` (
   `blue` varchar(45) COLLATE utf8_bin DEFAULT NULL,
   `brigs` varchar(45) COLLATE utf8_bin DEFAULT NULL,
   `cr` varchar(45) COLLATE utf8_bin DEFAULT NULL,
+  -- creator 옆의 originator · nodeLink(Release 3, 마이그레이션 024)
+  `or` text,
+  `nl` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `fcnt_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -265,6 +292,9 @@ CREATE TABLE `grp` (
   `mtv` varchar(45) NOT NULL,
   `csy` varchar(45) NOT NULL,
   `gn` varchar(45) NOT NULL,
+  -- specializationType · notifyAggregation(Release 3, 마이그레이션 024) — JSON
+  `spty` text,
+  `nar` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `grp_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -305,6 +335,13 @@ CREATE TABLE `lcp` (
   `lon` varchar(45) NOT NULL,
   `lost` varchar(45) NOT NULL,
   `cr` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  -- Release 3 의 선택 속성(마이그레이션 024) — gta 는 JSON
+  `lit` varchar(45) DEFAULT NULL,
+  `gta` text,
+  `gec` varchar(45) DEFAULT NULL,
+  `aid` text,
+  `rlkl` varchar(45) DEFAULT NULL,
+  `luec` varchar(45) DEFAULT NULL,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `lcp_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -367,6 +404,9 @@ CREATE TABLE `lookup` (
   -- INVISIBLE 이 필수다 — 안 그러면 `select *` 로 읽는 리소스 조회 응답에
   -- not_cin 이 그대로 실려 나간다 (배포 서버에서 실제로 한 번 샜다).
   `not_cin` tinyint unsigned GENERATED ALWAYS AS (`ty` <> 4) VIRTUAL INVISIBLE,
+  -- dynamicAuthorizationConsultationIDs(Release 3, 마이그레이션 024) — acpi 를 가진 모든 타입. JSON,
+  -- 저장하고 돌려주기만 한다(동적 권한 평가는 없다)
+  `daci` text,
   PRIMARY KEY (`pi`,`ri`,`ty`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   KEY `idx_lookup_ty` (`ty`) USING BTREE,
@@ -462,6 +502,9 @@ CREATE TABLE `nod` (
   `hcl` varchar(45) DEFAULT NULL,
   `mgca` varchar(45) DEFAULT NULL,
   `cr` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL,
+  -- hostedAELinks · hostedServiceLinks(Release 3, 마이그레이션 024) — JSON
+  `hael` text,
+  `hsl` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `nod_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -532,7 +575,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('020-cin-con-type', '20261210T000000', NULL),
 ('021-acp-audit-origin-text', '20261210T000000', NULL),
 ('022-mgo-rename-dbl-dlb', '20261210T000000', NULL),
-('023-mms-release3', '20261215T000000', NULL);
+('023-mms-release3', '20261215T000000', NULL),
+('024-release3-attrs', '20261215T000000', NULL);
 
 --
 -- Table structure for table `smd`
@@ -549,6 +593,8 @@ CREATE TABLE `smd` (
   `soe` varchar(200) DEFAULT NULL,
   `rels` varchar(400) DEFAULT NULL,
   `dcrp` longtext,
+  -- validationEnable(Release 3, 마이그레이션 024)
+  `vlde` varchar(45) DEFAULT NULL,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `sd_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
