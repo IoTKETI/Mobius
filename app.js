@@ -2239,7 +2239,11 @@ function get_target_url(request, response, callback) {
     // 접근 로그 이틀 390,877건 중 구조 주소가 390,872건이다 (ri/sri 설계 메모 §3 A2).
     var head = absolute_url_arr[1].split('?')[0];
     request.sri = (head === usecsebase) ? null : head;
-    if (absolute_url_arr[absolute_url_arr.length - 1] == 'la') {
+    // 가상 리소스(la · latest · ol · oldest · fopt)는 마지막 조각을 쿼리를 떼고 본다 — 'la?rcn=1' ·
+    // 'fopt?rt=2' 도 가상 리소스다. 쿼리째 비교하면 그 경로를 리소스 이름으로 찾아 404 였다(2026-12-16).
+    // ri 는 아래 갈래마다 absolute_url 에서 쿼리를 떼고 계산한다. test/virtual-resource-query.test.js
+    var last = absolute_url_arr[absolute_url_arr.length - 1].split('?')[0];
+    if (last == 'la') {
         if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
             request.ri = absolute_url.split('?')[0];
             request.ri = request.ri.substr(0, request.ri.length-3);
@@ -2253,7 +2257,7 @@ function get_target_url(request, response, callback) {
             return;
         }
     }
-    else if (absolute_url_arr[absolute_url_arr.length - 1] == 'latest') {
+    else if (last == 'latest') {
         if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
             request.ri = absolute_url.split('?')[0];
             request.ri = request.ri.substr(0, request.ri.length-7);
@@ -2267,7 +2271,7 @@ function get_target_url(request, response, callback) {
             return;
         }
     }
-    else if (absolute_url_arr[absolute_url_arr.length - 1] == 'ol') {
+    else if (last == 'ol') {
         if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
             request.ri = absolute_url.split('?')[0];
             request.ri = request.ri.substr(0, request.ri.length-3);
@@ -2279,7 +2283,7 @@ function get_target_url(request, response, callback) {
             return;
         }
     }
-    else if (absolute_url_arr[absolute_url_arr.length - 1] == 'oldest') {
+    else if (last == 'oldest') {
         if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
             request.ri = absolute_url.split('?')[0];
             request.ri = request.ri.substr(0, request.ri.length-7);
@@ -2291,7 +2295,7 @@ function get_target_url(request, response, callback) {
             return;
         }
     }
-    else if (absolute_url_arr[absolute_url_arr.length - 1] == 'fopt') {
+    else if (last == 'fopt') {
         request.ri = absolute_url.split('?')[0].replace('/fopt', '');
         request.option = '/fopt';
     }
