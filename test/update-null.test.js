@@ -87,7 +87,8 @@ test('실측에서 깨졌던 자리 — 필수는 400-72, NOT NULL 컬럼은 기
     assert.strictEqual(v('grp', 'gn'), '');
     assert.strictEqual(v('lcp', 'lou'), '0');
     assert.deepStrictEqual(v('sub', 'enc'), { net: ['1'] }, 'enc 를 비워 두면 알림이 끊긴다');
-    assert.strictEqual(v('sub', 'nct'), '2');
+    // nct 를 주지 않으면 all attributes(1) — TS-0004 7.4.8.2.1 Recv-6.5 3). 2 였다(2026-12-16 사용자 결정, migrations/025)
+    assert.strictEqual(v('sub', 'nct'), '1');
     assert.strictEqual(v('sub', 'exc'), '100');
     assert.deepStrictEqual(v('ae', 'poa'), []);
     assert.deepStrictEqual(v('cnt', 'acpi'), []);
@@ -190,11 +191,11 @@ test('갱신 경로 — null 은 저장 직전에 기본값이 된다', async fu
     assert.deepStrictEqual(c.stored.lbl, []);
     assert.strictEqual(c.stored.mbs, '100', '보내지 않은 속성은 그대로다');
 
-    const s = await update('sub', '23', { ri: '/Mobius/ae/c/s', nu: ['http://h/x'], enc: { net: ['3'] }, nct: '1' },
+    const s = await update('sub', '23', { ri: '/Mobius/ae/c/s', nu: ['http://h/x'], enc: { net: ['3'] }, nct: '3' },
         { enc: null, nct: null });
     assert.strictEqual(s.code, null, '갱신이 실패했다: ' + s.code);
     assert.deepStrictEqual(s.stored.enc, { net: ['1'] }, 'enc 를 비워 두면 그 구독의 알림이 끊긴다');
-    assert.strictEqual(s.stored.nct, '2');
+    assert.strictEqual(s.stored.nct, '1');
 });
 
 test('갱신 경로 — 필수 속성의 null 은 저장 전에 400-72 다', async function () {

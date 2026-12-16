@@ -36,8 +36,10 @@ test('자동 적용 대상은 명시적으로 밝힌 것뿐이다', function () 
     // 값을 채우는 일(012)은 성격이 완전히 달라 여기 들어오면 안 된다.
     // 022 는 컬럼 이름만 바꾼다(RENAME COLUMN, ALGORITHM=INSTANT — MySQL 8.0.28+, SQLite 3.25+).
     // 024 는 NULL 허용 컬럼을 표 끝에 더하기만 한다(ADD COLUMN, ALGORITHM=INSTANT — 011 과 같다).
+    // 025 는 DDL 이 아니라 sub 행의 값을 고친다(nct 2 → 1). sub 는 수천 행이라(배포 3,4xx) 즉시 끝나고,
+    // 코드와 같은 기동에 적용되어야 기존 구독의 알림이 바뀌지 않는다 — 데이터를 바꾸는 것 중 처음으로 여기 둔다.
     assert.deepStrictEqual(names, ['010-server-durability', '011-lookup-cin-attrs', '022-mgo-rename-dbl-dlb',
-        '024-release3-attrs'],
+        '024-release3-attrs', '025-sub-nct-all-attributes'],
         '자동 적용 목록이 바뀌었다: ' + names.join(', ') +
         '\n새로 추가하려면 그 마이그레이션이 **데이터 양과 무관하게 즉시** ' +
         '끝나는지 확인할 것. 001 은 배포에서 20.6분 걸렸다.');

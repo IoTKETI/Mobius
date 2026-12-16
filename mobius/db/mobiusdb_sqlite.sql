@@ -454,6 +454,13 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
     AND (SELECT count(*) FROM pragma_table_info('smd') WHERE name = 'vlde') = 1
     AND (SELECT count(*) FROM pragma_table_info('fcnt') WHERE name IN ('or', 'nl')) = 2;
 
+-- 025: sub.nct 2 → 1 — nct 2 인 구독이 없을 때만(migrations/025 의 inspect 와 같은 조건). 옛 DB 는 autoApply 라
+-- 첫 기동이 바꾸고 이력을 적는다. 이력이 선 뒤 새로 2 로 만든 구독은 OR IGNORE 라 다시 보지 않는다.
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '025-sub-nct-all-attributes', '20261216T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '025-sub-nct-all-attributes')
+    AND NOT EXISTS (SELECT 1 FROM sub WHERE nct = '2');
+
 -- ============================================================================
 -- 유일성 — MySQL 과 같은 두 제약 (2026-12-08)
 --

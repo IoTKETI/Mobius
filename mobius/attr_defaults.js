@@ -47,9 +47,12 @@ var BY_TYPE = {
     // Release 3(TS-0004 6.3.4.2.59): sst 는 1 OFFLINE(기본) · 2 ONLINE. asd 는 생성 불가라 언제나 빈 목록으로
     // 시작한다. osd 는 생성 필수라 표에 없다(갱신 null 은 400-72).
     mms: { asd: [], sst: '1' },
+    // nct 를 주지 않으면 all attributes(1)다 — TS-0004 7.4.8.2.1 Recv-6.5 3), TS-0001 표 9.6.8-4. 2(modified
+    // attributes)였고 발송이 1 과 2 를 같은 전체 본문으로 보내 드러나지 않았다. 4단계(2026-12-16)에서 2 를
+    // 규격대로 보내게 되며 기본값을 맞췄고, 이미 2 로 저장된 구독은 migrations/025 가 1 로 바꾼다(사용자 결정).
     sub: {
         enc: { net: ['1'] }, exc: '100', gpi: '', nfu: '', bn: {}, rl: '', pn: '',
-        nsp: '', ln: '', nct: '2', nec: ''
+        nsp: '', ln: '', nct: '1', nec: ''
     },
     fwr: { dc: '', uds: '' },
     bat: { dc: '' },

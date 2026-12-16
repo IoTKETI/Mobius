@@ -231,6 +231,74 @@ test('Release 3 컬럼이 없는 옛 ae 에서는 024 를 적지 않고, 024 를
     assert.deepStrictEqual(got.rows, [{ aei: 'Sold', esi: null, scp: null }], '옛 행이 바뀌었다');
 });
 
+// 025 — nct 2 로 저장된 구독이 있으면 이력을 적지 않는다. 기동(db_bootstrap)이 자동 적용해 2 만 1 로 바꾼다.
+// 1·3·NULL 은 그대로 두고, 한 번 적용한 뒤에 새로 2 로 만든 구독은 다시 바꾸지 않는다(이력이 있다).
+test('nct 2 구독이 있는 옛 DB 에서는 025 를 적지 않고, 025 를 적용하면 2 만 1 이 된다', async () => {
+    wipe();
+    await boot();
+    await direct((d) => {
+        d.run("DELETE FROM schema_migrations WHERE id = '025-sub-nct-all-attributes'");
+        d.run("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri) VALUES ('/M', '/M/c', 3, '1', 0, 'c', '1', '1', 'c1')");
+        ['s1:2', 's2:1', 's3:3', 's4:'].forEach((x) => {
+            const [rn, nct] = x.split(':');
+            d.run('INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri) VALUES ' +
+                  "('/M/c', '/M/c/" + rn + "', 23, '1', 0, '" + rn + "', '1', '1', 'x" + rn + "')");
+            d.run('INSERT INTO sub (ri, pi, nu, nct, cr) VALUES ' +
+                  "('/M/c/" + rn + "', '/M/c', '[]', " + (nct ? "'" + nct + "'" : 'NULL') + ", 'C')");
+        });
+    });
+    const r = await boot();
+    assert.deepStrictEqual(r.pending, ['025-sub-nct-all-attributes'], 'nct 2 행이 있는데 이력이 섰다 — 기존 구독의 갱신 알림이 줄어든다');
+
+    const mig = require(path.join(__dirname, '..', 'migrations', '025-sub-nct-all-attributes.js'));
+    assert.strictEqual(mig.autoApply, true, '코드와 같은 기동에 적용되어야 한다');
+    assert.deepStrictEqual(mig.backends, ['mysql', 'sqlite']);
+
+    delete require.cache[require.resolve(DB)];
+    delete require.cache[require.resolve(path.join(DB, 'sqlite.js'))];
+    const db = require(DB);
+    const adapter = require(path.join(DB, 'sqlite.js'));
+    const quiet = console.log; console.log = () => {};
+    let seen;
+    try {
+        seen = await new Promise((resolve, reject) => {
+            db.connect((rsc) => {
+                if (rsc !== '1') { return reject(new Error('connect ' + rsc)); }
+                db.getConnection((code, conn) => {
+                    if (code !== '200') { return reject(new Error('getConnection ' + code)); }
+                    const ctx = { db, conn, backend: 'sqlite' };
+                    mig.inspect(ctx, (e0, before) => {
+                        if (e0) { return reject(e0); }
+                        const m = migrate.loadMigrations().filter((x) => x.id === '025-sub-nct-all-attributes');
+                        migrate.apply(ctx, m, (e) => {
+                            if (e) { return reject(e); }
+                            mig.up(ctx, (e2, again) => {
+                                mig.inspect(ctx, (e3, after) => {
+                                    try { db.release(conn); } catch (x) { /* */ }
+                                    adapter.end(() => (e2 || e3 ? reject(e2 || e3) : resolve({ before, again, after })));
+                                });
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    }
+    finally { console.log = quiet; }
+    assert.match(String(seen.before), /1행/, 'inspect 가 바꿀 행 수를 말하지 않는다: ' + seen.before);
+    assert.strictEqual(seen.again.affectedRows, 0, '두 번째는 바꿀 것이 없다');
+    assert.match(String(seen.after), /없다/);
+
+    const after = await boot();
+    assert.deepStrictEqual(after.pending, []);
+    const rows = await new Promise((resolve, reject) => {
+        const d = new sqlite3.Database(FILE);
+        d.all('select ri, nct from sub order by ri', (e, rs) => { d.close(() => (e ? reject(e) : resolve(rs))); });
+    });
+    assert.deepStrictEqual(rows.map((x) => x.ri + '=' + x.nct),
+        ['/M/c/s1=1', '/M/c/s2=1', '/M/c/s3=3', '/M/c/s4=null']);
+});
+
 test('중복 sri 가 있는 옛 DB 에서는 017 을 적지 않는다 — 017 의 groups() 와 같은 조건', async () => {
     wipe();
     await boot();   // 새 모양으로 깐다(017 이 기록된다)

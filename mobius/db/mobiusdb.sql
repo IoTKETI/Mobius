@@ -576,7 +576,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('021-acp-audit-origin-text', '20261210T000000', NULL),
 ('022-mgo-rename-dbl-dlb', '20261210T000000', NULL),
 ('023-mms-release3', '20261215T000000', NULL),
-('024-release3-attrs', '20261215T000000', NULL);
+('024-release3-attrs', '20261215T000000', NULL),
+('025-sub-nct-all-attributes', '20261216T000000', NULL);
 
 --
 -- Table structure for table `smd`
