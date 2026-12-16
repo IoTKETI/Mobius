@@ -1196,8 +1196,18 @@ function read_csz(raw) {
 
 var R3_JSON_ATTRS = ['daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl', 'esi', 'ape', 'spty', 'nar', 'conr', 'gta'];
 
+// makeObject 가 고친 행에 붙이는 표시. 같은 행을 다시 받으면 아무것도 하지 않는다 — gta(anyType)는
+// 푼 값이 다시 문자열일 수 있어("123"), 한 번 더 풀면 숫자가 된다. 저장된 JSON 글과 푼 문자열은 모양으로
+// 가를 수 없어 행 단위로 막는다. 열거되지 않는 Symbol 이라 for-in · Object.keys · JSON 에 나오지 않는다
+// (JSON 으로 복사한 사본에는 없다 — 사본을 다시 makeObject 하는 곳은 없다).
+var MADE = Symbol('makeObject');
+
 global.makeObject = function (obj) {
     if(getType(obj) == 'object') {
+        if (obj[MADE]) {
+            return;
+        }
+        Object.defineProperty(obj, MADE, { value: true });
         // cin 의 con — 저장할 때 적은 타입(con_type)으로 되돌린다. 표시가 없는 옛 행은 지금까지처럼
         // 읽는다(JSON 모양이면 객체). con_type 은 저장소의 표시라 응답에 내지 않는다 —
         // 행을 select * 로 읽으므로 여기서 지우지 않으면 그대로 샌다(mobius/con_value.js).

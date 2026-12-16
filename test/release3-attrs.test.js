@@ -295,6 +295,19 @@ test('읽을 때 목록·복합 속성을 JSON 에서 푼다 — 저장된 적 �
     assert.strictEqual(row.gta, 'area-1');
 });
 
+// gta(anyType)는 푼 값이 다시 문자열일 수 있다 — "123" · "true" · "null" · '{"a":1}' 를 한 번 더 풀면
+// 숫자·불리언·null·객체가 된다. 저장된 글과 푼 문자열은 모양으로 가를 수 없으므로, makeObject 가
+// 같은 행을 두 번 고치지 않아야 한다. 표시는 응답(JSON)에 실리지 않는다.
+test('makeObject 를 같은 행에 두 번 불러도 gta 는 한 번 푼 값 그대로다', function () {
+    ['123', 'true', 'null', '{"a":1}', '"x"', 'area-1'].forEach(function (v) {
+        const row = { ri: '/Mobius/l', ty: 10, gta: JSON.stringify(v) };
+        global.makeObject(row);
+        global.makeObject(row);
+        assert.strictEqual(row.gta, v, JSON.stringify(v));
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(row)), { ri: '/Mobius/l', ty: 10, gta: v });
+    });
+});
+
 test('응답 — 숫자·불리언으로 되돌리고, 목록·복합 속성은 문자열로 와도 푼다', function () {
     const body = { 'm2m:ae': { ri: 'x', regs: '1', trps: 'true', tren: 'false', daci: '["/d"]', scp: ['audio'],
         esi: '{"sef":["1"]}', mei: 'ext' } };
