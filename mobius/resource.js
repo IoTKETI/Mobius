@@ -793,8 +793,11 @@ function build_resource(request, response, callback) {
     resource_Obj[rootnm].acpi = (body_Obj[rootnm].acpi) ? body_Obj[rootnm].acpi : attr_defaults.of(rootnm, 'acpi');
     // et — 지난 값·틀린 형식은 거절하고, 부모 et 보다 늦으면(안 줘서 기본값인 경우도) 부모 et 로 맞춘다
     // (TS-0004 7.3.3.3, mobius/et_rules.js). 부모 et 가 이미 지났어도 맞춘다 — 그 자식은 지난 et 를 받는다.
+    // 부모가 CSEBase 면 보지 않는다 — CSEBase 에는 expirationTime 이 없다(TS-0001 표 9.6.3-2). 옛 판이 cb 행에
+    // et(생성 + 10년)를 남겼고, 그것에 맞추면 그 날이 지난 설치에서 새 AE 가 모두 지난 et 를 받는다.
     var parent_row = request.targetObject && request.targetObject[Object.keys(request.targetObject)[0]];
-    var et_got = et_rules.for_create(body_Obj[rootnm].et, parent_row && parent_row.et, et_rules.now());
+    var parent_et = (parent_row && parent_row.ty != 5) ? parent_row.et : undefined;
+    var et_got = et_rules.for_create(body_Obj[rootnm].et, parent_et, et_rules.now());
     if (et_got.code) {
         callback(et_got.code);
         return;

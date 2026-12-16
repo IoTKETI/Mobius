@@ -231,9 +231,9 @@ test('새 사유 400-80 · 400-81 은 BAD_REQUEST 다', function () {
 const resource = require(M('resource.js'));
 const sql_action = require(M('sql_action.js'));
 
-function build(ty, rootnm, body, parent_et) {
+function build(ty, rootnm, body, parent_et, parent_row) {
     return new Promise(function (resolve) {
-        const parent = { 'm2m:ae': { ty: 2, sri: 'x', ri: '/Mobius/a' } };
+        const parent = { 'm2m:ae': parent_row || { ty: 2, sri: 'x', ri: '/Mobius/a' } };
         if (parent_et !== undefined) { parent['m2m:ae'].et = parent_et; }
         const request = { ty: ty, url: '/Mobius/a', method: 'POST', bodyObj: {}, query: {},
             headers: { rootnm: rootnm, 'x-m2m-origin': 'Ca' }, targetObject: parent };
@@ -257,6 +257,16 @@ test('생성 경로 — cnt 의 et 를 부모 et 로 맞추고, 지난 값·틀�
     assert.strictEqual(r.obj.et, '20280101T000000');
     assert.strictEqual((await build('3', 'cnt', { et: '20200101T000000' }, P)).code, '400-27');
     assert.strictEqual((await build('3', 'cnt', { et: '2028-01-01' }, P)).code, '400-80');
+});
+
+test('부모가 CSEBase 면 맞추지 않는다 — CSEBase 에는 expirationTime 이 없다(TS-0001 표 9.6.3-2)', async function () {
+    // 옛 판이 cb 행에 남긴 et(생성 + 10년)가 지났어도 새 AE 는 기본값을 받는다(로컬 개발 DB 에서 2036 으로 맞춰졌다)
+    const cb = { ty: 5, sri: '5-x', ri: '/Mobius' };
+    let r = await build('3', 'cnt', {}, '20200101T000000', cb);
+    assert.strictEqual(r.code, '200');
+    assert.strictEqual(r.obj.et, '20991231T235959');
+    r = await build('3', 'cnt', { et: '20350101T000000' }, '20300101T000000', Object.assign({}, cb, { ty: '5' }));
+    assert.strictEqual(r.obj.et, '20350101T000000', 'ty 가 문자열이어도');
 });
 
 function update(stored_et, body, children_later) {
