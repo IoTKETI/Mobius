@@ -1633,13 +1633,15 @@ function run_operation(request, response, settle, method, lookup) {
     // 먼저 내고, 연산은 응답 대역으로 돌려 결과를 m2m:rsp 로 알린다(mobius/nonblocking.js, TS-0004 7.3.2.2 ·
     // 7.5.1.2.5). 정산기는 그대로 — 결과를 응답 배출구가 request.deliver 로 넘기고, 커넥션도 같은 자리에서 반납한다.
     if (request.query.rt == 2) {
-        nonblocking.accept(request, response, function (sink) {
-            lookup(request, sink, (code, out) => { settle.done(code, out); });
-        }, { resolve: nu_resolve.resolve, respond: responder.respond, post: sgn_man.post });
+        nonblocking.accept(request, response, run, { resolve: nu_resolve.resolve, respond: responder.respond, post: sgn_man.post });
         return;
     }
+    run(response);
 
-    lookup(request, response, (code, out) => { settle.done(code, out); });
+    // 연산이 쓰는 응답 — 블로킹이면 진짜 응답, rt=2 면 nonblocking 의 대역이다. 정산은 이 한 자리다.
+    function run(response) {
+        lookup(request, response, (code, out) => { settle.done(code, out); });
+    }
 }
 
 /**

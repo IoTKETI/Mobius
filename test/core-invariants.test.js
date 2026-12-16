@@ -66,8 +66,10 @@ const INVARIANTS = [
       re: /org\.onem2m\.home\.moduleclass/, allow: ['mobius/shape.js'] },
     { name: 'typeRsrc 순회로 ty 를 정하는 것은 type_resolver 에만 — test/type-resolver',
       re: /for \(var key in responder\.typeRsrc\)/, allow: ['mobius/type_resolver.js'] },
-    { name: '성공 응답의 배출구 respond({status:) 는 settle.js 에만 — test/responder-exit',
-      re: /respond\([^)]*\{\s*status:/, allow: ['mobius/settle.js'] },
+    // nonblocking.js 는 rt=2 의 확인 응답(1002/202) 하나다 — 정산 전에 따로 나가는 두 번째 응답이라 settle 을
+    // 거칠 수 없다(정산기는 한 번만 보내고 그 자리에서 커넥션을 반납한다). 결과는 settle 을 거친다(Release 3 3단계)
+    { name: '성공 응답의 배출구 respond({status:) 는 settle.js 에만(rt=2 확인 응답은 nonblocking.js) — test/responder-exit',
+      re: /respond\([^)]*\{\s*status:/, allow: ['mobius/settle.js', 'mobius/nonblocking.js'] },
     { name: 'global.usedb / global.usespid 를 세우는 것은 conf_load 에만 — test/conf-load',
       re: /global\.(usedb|usespid)\s*=/, allow: ['mobius/conf_load.js'] },
     { name: 'shortid 는 요청 id(rqi · lease id) 용으로만 — 리소스 id 는 short_ri (test/short-ri)',
