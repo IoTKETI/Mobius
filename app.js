@@ -1508,33 +1508,50 @@ function check_request_query_rt(request, response, callback) {
  *   4. 멤버마다 요청을 흘려보낸다 (fopt.check)
  *
  * 거부 코드가 일반 경로와 다르다 — 권한 없음이 403-3 이 아니라 403-5 다.
+ *
+ * rt 는 다른 라우트와 같이 판정한다(check_request_query_rt) — rt=1 은 501-5(5206), 모르는 값은 405-4.
+ * rt=2 는 위 넷을 통과한 요청에 확인 응답을 내고, 멤버 응답을 모은 결과를 알린다(TS-0004 7.4.14.2.5).
+ * 멤버에게는 블로킹으로 묻는다 — rt 와 X-M2M-RTU 는 fanout.js 가 멤버 요청에서 뺀다.
  */
 function run_fanout(request, response, settle, access_value, parse_body) {
-    check_grp(request, response, (rsc, result_grp) => {
-        if (rsc !== '1') {
-            // '2' 는 그룹이지만 mid 가 비었다는 뜻, 그 밖은 그룹이 아니다.
-            settle.error(rsc === '2' ? '403-6' : '404-4');
-            return;
-        }
+    check_request_query_rt(request, response, (rt_code) => {
+        if (rt_code !== '200') { settle.error(rt_code); return; }
 
-        var body_Obj = {};
-        var target_ty = request.targetObject[Object.keys(request.targetObject)[0]].ty;
-
-        security.check(request, response, target_ty, result_grp.macp, access_value, result_grp.cr, (code) => {
-            if (code === '0') { settle.error('403-5'); return; }
-            if (code !== '1') { settle.error(code); return; }
-
-            function fan_out() {
-                fopt.check(request, response, result_grp, body_Obj, (code, out) => {
-                    settle.done(code, out);
-                });
+        check_grp(request, response, (rsc, result_grp) => {
+            if (rsc !== '1') {
+                // '2' 는 그룹이지만 mid 가 비었다는 뜻, 그 밖은 그룹이 아니다.
+                settle.error(rsc === '2' ? '403-6' : '404-4');
+                return;
             }
 
-            if (!parse_body) { fan_out(); return; }
+            var body_Obj = {};
+            var target_ty = request.targetObject[Object.keys(request.targetObject)[0]].ty;
 
-            parse_body_format(request, response, (code) => {
-                if (code !== '200') { settle.error(code); return; }
-                fan_out();
+            security.check(request, response, target_ty, result_grp.macp, access_value, result_grp.cr, (code) => {
+                if (code === '0') { settle.error('403-5'); return; }
+                if (code !== '1') { settle.error(code); return; }
+
+                function fan_out() {
+                    if (request.query.rt == 2) {
+                        accept_nonblocking(request, response, run);
+                        return;
+                    }
+                    run(response);
+                }
+
+                // 블로킹이면 진짜 응답, rt=2 면 nonblocking 의 대역이다. 정산은 이 한 자리다.
+                function run(response) {
+                    fopt.check(request, response, result_grp, body_Obj, (code, out) => {
+                        settle.done(code, out);
+                    });
+                }
+
+                if (!parse_body) { fan_out(); return; }
+
+                parse_body_format(request, response, (code) => {
+                    if (code !== '200') { settle.error(code); return; }
+                    fan_out();
+                });
             });
         });
     });
@@ -1633,7 +1650,7 @@ function run_operation(request, response, settle, method, lookup) {
     // 먼저 내고, 연산은 응답 대역으로 돌려 결과를 m2m:rsp 로 알린다(mobius/nonblocking.js, TS-0004 7.3.2.2 ·
     // 7.5.1.2.5). 정산기는 그대로 — 결과를 응답 배출구가 request.deliver 로 넘기고, 커넥션도 같은 자리에서 반납한다.
     if (request.query.rt == 2) {
-        nonblocking.accept(request, response, run, { resolve: nu_resolve.resolve, respond: responder.respond, post: sgn_man.post });
+        accept_nonblocking(request, response, run);
         return;
     }
     run(response);
@@ -1642,6 +1659,14 @@ function run_operation(request, response, settle, method, lookup) {
     function run(response) {
         lookup(request, response, (code, out) => { settle.done(code, out); });
     }
+}
+
+/**
+ * rt=2 — 확인 응답(1002/202)을 내고 run(대역 응답)으로 연산을 돌려 결과를 m2m:rsp 로 알린다.
+ * run_operation 과 run_fanout(그룹이면 집계 결과를 알린다, TS-0004 7.4.14.2.5)이 같이 쓴다.
+ */
+function accept_nonblocking(request, response, run) {
+    nonblocking.accept(request, response, run, { resolve: nu_resolve.resolve, respond: responder.respond, post: sgn_man.post });
 }
 
 /**

@@ -102,6 +102,24 @@ function check_body(res, res_body, callback) {
     return '1';
 }
 
+/**
+ * 멤버 경로에 붙일 접미 — 원 요청 URL 의 '/fopt' 뒤(하위 경로와 쿼리)에서 쿼리의 rt 만 뺀다.
+ *
+ * 멤버에게는 블로킹으로 묻는다. rt 를 처리하는 것은 그룹을 가진 이 CSE 다 — rt=2 면 멤버 응답을
+ * 모아 이 CSE 가 알린다(TS-0004 7.4.14.2.5, app.js 의 run_fanout). rt=2 를 실어 보내면 멤버마다
+ * 확인 응답(1002)을 내고 결과를 따로 알려, 집계에는 확인 응답만 담긴다. 나머지 쿼리는 글자
+ * 그대로 둔다(다시 인코딩하지 않는다).
+ */
+exports.member_suffix = function (request_url) {
+    var suffix = String(request_url).split('/fopt')[1] || '';
+    var q = suffix.indexOf('?');
+    if (q < 0) { return suffix; }
+    var kept = suffix.slice(q + 1).split('&').filter(function (p) {
+        return p !== '' && p.split('=')[0] !== 'rt';
+    });
+    return suffix.slice(0, q) + (kept.length ? '?' + kept.join('&') : '');
+};
+
 // 멤버 하나에 요청을 보낸다. 콜백은 결과 객체({fr, rsc, rqi, rvi, pc}) 또는 제외면 null.
 function request_to_member(request, target, callback) {
     // 이 콜백은 응답 경로(body.read)와 에러 경로(req.on('error')) 양쪽에서
@@ -109,12 +127,10 @@ function request_to_member(request, target, callback) {
     // 최종 콜백이 두 번 나간다.
     callback = once(callback, 'fanout request_to_member ' + target.ri);
 
-    var ri_prefix = request.url.split('/fopt')[1];
-
     var options = {
         hostname: target.hostname,
         port: target.port,
-        path: target.ri + ri_prefix,
+        path: target.ri + exports.member_suffix(request.url),
         method: request.method,
         // 클라이언트의 Accept 를 원격 멤버에게 그대로 묻지 않는다.
         // 규격을 지키는 상대가 그것을 존중해 XML 을 주면 check_body 의
@@ -122,6 +138,10 @@ function request_to_member(request, target, callback) {
         // **조용히 빠진다.** 받는 쪽은 멤버가 빠진 것을 알 수 없다.
         headers: outbound_headers(request.headers)
     };
+    // X-M2M-RTU 는 원 요청의 결과를 받을 곳이다 — 멤버 요청은 블로킹이라 싣지 않는다(member_suffix).
+    Object.keys(options.headers).forEach(function (k) {
+        if (k.toLowerCase() === 'x-m2m-rtu') { delete options.headers[k]; }
+    });
 
     var req = http.request(options, function (res) {
         // 예전에는 여기서 `responseBody += chunk` 로 모았고, 바로 위의

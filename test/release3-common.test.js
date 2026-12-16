@@ -472,8 +472,11 @@ test('rt=2 는 받는다 — check_request_query_rt 가 rtu 와 상관없이 200
         assert.strictEqual(code, '200', 'rtu=' + JSON.stringify(rtu));
     });
     const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    const at = src.indexOf('\nfunction run_operation(');
-    const body = src.slice(at, src.indexOf('\nfunction ', at + 10));
-    assert.match(body, /request\.query\.rt == 2[\s\S]*nonblocking\.accept\(/);
+    const fn = (name) => {
+        const at = src.indexOf('\nfunction ' + name + '(');
+        return src.slice(at, src.indexOf('\nfunction ', at + 10));
+    };
+    assert.match(fn('run_operation'), /request\.query\.rt == 2[\s\S]*accept_nonblocking\(/);
+    assert.match(fn('accept_nonblocking'), /nonblocking\.accept\(/);
     assert.strictEqual(reason_mod.get('400-21'), null, 'rtu 가 없어도 잘못된 요청이 아니다 — 400-21 은 없다');
 });
