@@ -122,6 +122,71 @@ test('nct 4 · 모르는 값 — 보내지 않는다', async () => {
     assert.deepStrictEqual(who(), ['/M/p/ok']);
 });
 
+// ── net 2 — 구독한 리소스의 삭제 (resource.js 의 deleted_subs 가 지우기 전에 모은 묶음) ─────────────
+
+function deleted(groups) {
+    return quiet(() => new Promise((resolve) => sgn.check_deleted(groups, () => resolve())));
+}
+const CNT = { ri: '/M/a/c', sri: '3-c', pi: '/M/a', spi: '2-a', ty: 3, rn: 'c', mni: '10', st: 4,
+    ct: '20261216T100000', lt: '20261216T100000', et: '20291216T000000', cr: 'C' };
+
+test('net 2 — 지워진 리소스 전체를 net 2 로, 조건과 nct 를 적용해서', async () => {
+    posts.length = 0;
+    await deleted([
+        { ri: '/M/a/c', res: Object.assign({}, CNT), rows: [
+            sub('all', { net: [2] }, '1'), sub('uri', { net: [2, 3] }, '3'), sub('mod', { net: [2] }, '2'),
+            sub('cond', { net: [2], sts: 2 }, '1'), sub('n1', { net: [1] }, '1')] },
+        { ri: '/M/a', res: { ri: '/M/a', sri: '2-a', pi: '/M', spi: '5-M', ty: 2, rn: 'a', aei: 'Ca', st: 0, cr: 'Ca' },
+          rows: [sub('ae', { net: [2] }, '1')] }
+    ]);
+    const by = {};
+    posts.forEach((p) => { by[p.sub] = p.sgn; });
+    assert.deepStrictEqual(Object.keys(by).sort(), ['/M/p/ae', '/M/p/all', '/M/p/mod', '/M/p/uri'],
+        'net 1 만 있는 구독과 조건(sts 2 — st 가 4)이 맞지 않는 구독은 받지 않는다');
+    assert.strictEqual(by['/M/p/all'].nev.net, 2);
+    assert.strictEqual(by['/M/p/all'].nev.rep['m2m:cnt'].ri, '3-c');
+    assert.strictEqual(by['/M/p/all'].nev.rep['m2m:cnt'].pi, '2-a');
+    assert.strictEqual(by['/M/p/all'].nev.rep['m2m:cnt'].mni, 10);
+    assert.strictEqual(by['/M/p/mod'].nev.rep['m2m:cnt'].mni, 10, 'nct 2 의 삭제는 전체');
+    assert.deepStrictEqual(by['/M/p/uri'].nev.rep, { 'm2m:uri': 'M/a/c' });
+    assert.strictEqual(by['/M/p/ae'].nev.rep['m2m:ae'].aei, 'Ca', '묶음마다 자기 리소스 타입');
+    assert.strictEqual(by['/M/p/all'].sud, undefined, '구독 삭제(sud)가 아니다');
+});
+
+test('net 2 — 부른 직후 응답이 리소스를 바꿔도(rcn 1 의 shape.single) 알림은 부른 때의 리소스다', async () => {
+    // 지운 리소스 자신의 묶음은 request.resourceObj[rootnm] 를 그대로 가리키고, 라우트는 check_deleted 를 부른 뒤
+    // 곧바로 응답을 낸다. shape.single 이 그 객체를 제자리에서 정규화한다(sri→ri, spi→pi, 숫자 되돌리기).
+    const orig = db.getConnection;
+    db.getConnection = (cb) => setImmediate(() => orig(cb));
+    const res = Object.assign({}, CNT);
+    posts.length = 0;
+    const l = console.log, e = console.error; console.log = () => {}; console.error = () => {};
+    try {
+        // deleted() 는 부르기를 마이크로태스크로 미루므로 쓰지 않는다 — 부른 바로 다음 줄에서 바꿔야 한다
+        const done = new Promise((resolve) => sgn.check_deleted(
+            [{ ri: '/M/a/c', res: res, rows: [sub('all', { net: [2] }, '1'), sub('uri', { net: [2] }, '3')] }], () => resolve()));
+        res.ri = res.sri; delete res.sri; res.pi = res.spi; delete res.spi; res.mni = 10;
+        await done;
+    }
+    finally { db.getConnection = orig; console.log = l; console.error = e; }
+    const by = {};
+    posts.forEach((p) => { by[p.sub] = p.sgn; });
+    assert.strictEqual(by['/M/p/all'].nev.rep['m2m:cnt'].ri, '3-c');
+    assert.strictEqual(by['/M/p/all'].nev.rep['m2m:cnt'].pi, '2-a');
+    assert.deepStrictEqual(by['/M/p/uri'].nev.rep, { 'm2m:uri': 'M/a/c' });
+});
+
+test('net 2 — 묶음이 없으면 커넥션도 빌리지 않고 끝난다', async () => {
+    const orig = db.getConnection;
+    let borrowed = 0;
+    db.getConnection = (cb) => { borrowed++; orig(cb); };
+    try {
+        await deleted([]);
+        assert.strictEqual(borrowed, 0);
+    }
+    finally { db.getConnection = orig; }
+});
+
 test('갱신 경로가 갱신된 속성을 sgn.check 에 넘긴다', async () => {
     const saved = { up: db_sql.update_cnt, check: sgn.check, audit: global.acp_audit };
     let seen = null;

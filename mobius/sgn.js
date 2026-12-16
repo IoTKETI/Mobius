@@ -378,6 +378,46 @@ exports.check = function(request, notiObj, check_value, callback, updated) {
     }, callback);
 };
 
+/**
+ * net 2(Delete_of_Resource) — 구독한 리소스가 지워졌다(Release 3 맞추기 4단계, 2026-12-16 사용자 결정).
+ *
+ * groups 는 resource.js 의 deleted_subs 가 **지우기 전에** 모은 묶음 { ri, res, rows } 다 — 지운 뒤에는 sub 행이 없다.
+ * 묶음마다 구독한 리소스(res)를 본문으로 삼고, 구독 행마다 enc 의 조건과 nct 를 sgn_action 이 그대로 본다.
+ * 묶음이 없으면(대부분의 삭제) 커넥션을 빌리지 않는다.
+ *
+ * 본문은 **부른 자리에서** 사본으로 뜬다 — 지운 리소스 자신의 res 는 request.resourceObj[rootnm] 이고, 라우트가 곧바로
+ * 응답을 내면서 shape.single 이 그 객체를 제자리에서 정규화한다(sri→ri). 커넥션을 받은 뒤에 뜨면 ri 가 빠진다(rcn 1).
+ */
+exports.check_deleted = function (groups, callback) {
+    if (!Array.isArray(groups) || groups.length === 0) {
+        callback('200');
+        return;
+    }
+    var jobs = groups.map(function (g) {
+        var res = JSON.parse(JSON.stringify(g.res));
+        var noti_Obj = JSON.parse(JSON.stringify(g.res));
+        noti_Obj.ri = noti_Obj.sri;
+        delete noti_Obj.sri;
+        noti_Obj.pi = noti_Obj.spi;
+        delete noti_Obj.spi;
+        return { res: res, rows: g.rows, noti_Obj: noti_Obj,
+                 ev: { updated: null, uri: String(res.ri).replace(/^\//, '') } };
+    });
+    with_connection(function (connection, release) {
+        (function next(i) {
+            if (i >= jobs.length) {
+                release();
+                callback('200');
+                return;
+            }
+            var j = jobs[i];
+            sgn_action(connection, responder.typeRsrc[j.res.ty], 2, j.rows, 0, j.noti_Obj, j.res, j.ev, function () {
+                next(i + 1);
+            });
+        })(0);
+    }, callback);
+};
+
 // 자기 커넥션을 빌려 넘긴다. release 는 몇 번 불려도 한 번만 반납한다.
 //
 // 예전에는 "이 알림에 DB 조회가 필요한가"(needs_connection — nu 가 ID 형일 때만)를

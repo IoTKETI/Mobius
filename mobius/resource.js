@@ -69,6 +69,7 @@ var defaults = require('./defaults');
 var et_rules = require('./et_rules');
 var modified_attrs = require('./modified_attrs');
 var sub_enc = require('./sub_enc');
+var child_types = require('./child_types');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
 
@@ -2468,6 +2469,57 @@ function delete_action(request, response, callback) {
     });
 }
 
+// net 2(Delete_of_Resource) — 지울 리소스와 그 자손에 걸린 구독 중 net 에 2 가 있는 것을 구독한 리소스별로 묶는다
+// (Release 3 맞추기 4단계, 2026-12-16 사용자 결정). **지우기 전에** 부른다 — 지운 뒤에는 sub 행이 CASCADE 로 사라진다
+// (sql_action.select_subs_under). 묶음은 { ri, res, rows } — res 는 알림 본문으로 쓸 리소스다. 지울 리소스 자신은 받은
+// 객체를 그대로 두고(응답과 같은 정리를 거친 뒤 보낸다), 자손은 한 번에 읽어 둔다. 조건(enc 의 crb~szb)·nct 는
+// 보낼 때 sgn.check_deleted 가 본다. 읽다 실패하면 삭제를 막지 않고 알림만 건너뛴다 — 알림은 fire-and-forget 이다.
+function deleted_subs(request, root, callback) {
+    // 잎이면서 구독이 붙을 수 없는 타입(cin · sub)은 묻지 않는다 — 가장 잦은 삭제가 cin 이다
+    if (leaf_ty_list.indexOf(String(root.ty)) >= 0 && !child_types.allowed(23, root.ty)) {
+        callback([]);
+        return;
+    }
+    db_sql.select_subs_under(request.db_connection, root.ri, function (err, rows) {
+        if (err) {
+            console.error('[delete] net 2 구독을 읽지 못해 삭제 알림을 건너뛴다 — ' + root.ri);
+            callback([]);
+            return;
+        }
+        var groups = [];
+        var by_ri = {};
+        (rows || []).forEach(function (row) {
+            var net = sub_enc.net_of(row.enc);
+            if (!net || net.indexOf(2) === -1) { return; }
+            if (!by_ri[row.pi]) {
+                by_ri[row.pi] = { ri: row.pi, res: (row.pi === root.ri) ? root : null, rows: [] };
+                groups.push(by_ri[row.pi]);
+            }
+            by_ri[row.pi].rows.push(row);
+        });
+        var need = groups.filter(function (g) { return g.res === null; }).map(function (g) { return g.ri; });
+        if (need.length === 0) {
+            callback(groups);
+            return;
+        }
+        db_sql.select_resources_in(request.db_connection, need, [], function (err2, found) {
+            if (err2) {
+                console.error('[delete] net 2 구독의 리소스를 읽지 못해 자손의 삭제 알림을 건너뛴다 — ' + root.ri);
+            }
+            (err2 ? [] : (found || [])).forEach(function (r) {
+                if (by_ri[r.ri] && by_ri[r.ri].res === null) {
+                    makeObject(r);
+                    by_ri[r.ri].res = r;
+                }
+            });
+            callback(groups.filter(function (g) { return g.res !== null; }));
+        });
+    });
+}
+
+// 시험용 — net 2 구독 모으기를 실제 DB 로 돈다
+exports._deleted_subs = deleted_subs;
+
 exports.delete = function (request, response, callback) {
     request.resourceObj = JSON.parse(JSON.stringify(request.targetObject));
     var rootnm = Object.keys(request.resourceObj)[0];
@@ -2488,6 +2540,7 @@ exports.delete = function (request, response, callback) {
 
     _this.set_rootnm(request, ty);
 
+    deleted_subs(request, request.resourceObj[rootnm], function (net2_groups) {
     delete_action(request, response, function (code) {
         if (code === '200') {
             var gone = request.resourceObj[rootnm];
@@ -2502,6 +2555,12 @@ exports.delete = function (request, response, callback) {
             _this.remove_no_value(request, request.resourceObj);
 
             sgn.check(request, request.resourceObj[rootnm], 4, function (code) {
+
+            });
+
+            // net 2 — 지운 리소스와 그 자손에 걸린 구독. 지운 리소스 자신의 묶음은 위 remove_no_value 를 거친
+            // request.resourceObj[rootnm] 를 그대로 가리킨다(deleted_subs)
+            sgn.check_deleted(net2_groups, function () {
 
             });
 
@@ -2521,6 +2580,7 @@ exports.delete = function (request, response, callback) {
         else {
             callback(code);
         }
+    });
     });
 };
 

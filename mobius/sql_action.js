@@ -638,6 +638,17 @@ exports.select_subs_by_pi = function (connection, pi, callback) {
                      .where({ pi: pi }).orderBy('ri', 'asc'), connection, callback);
 };
 
+// net 2(Delete_of_Resource) — 지울 리소스와 그 자손에 걸린 구독(resource.js 의 deleted_subs). 지우기 **전에** 읽는다 —
+// 지운 뒤에는 sub 행이 lookup 의 CASCADE 로 사라진다. 자손은 pi 가 '<ri>/' 로 시작하는 것이다. LIKE 대신 범위로 묻는다 —
+// '/' 다음 글자가 '0' 이라 '<ri>/' < pi < '<ri>0' 이 정확히 그 앞부분이고, LIKE 는 ri 의 '_'·'%' 를 와일드카드로
+// 읽는다('/M/a_b' 가 '/M/aXb' 에 맞는다). 둘 다 sub.pi 인덱스(013)의 범위다. 4단계(2026-12-16).
+exports.select_subs_under = function (connection, ri, callback) {
+    facade.run(facade.k('sub').select('ri', 'pi', 'nu', 'enc', 'nct', 'nec', 'cr')
+                     .where('pi', ri)
+                     .orWhere(function () { this.where('pi', '>', ri + '/').andWhere('pi', '<', ri + '0'); })
+                     .orderBy('pi', 'asc').orderBy('ri', 'asc'), connection, callback);
+};
+
 // cin 조회·삭제 앞에서 부모 컨테이너의 disableRetrieval 을 본다(mobius/disable_retrieval.js).
 // cnt 의 PK 하나 — 대상이 cin 일 때만 부른다.
 exports.select_cnt_disr = function (connection, ri, callback) {
