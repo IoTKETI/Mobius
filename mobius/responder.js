@@ -98,7 +98,11 @@ function apply_headers(request, response, rsc) {
     var h = request.headers || {};
 
     if (h.hasOwnProperty('x-m2m-ri'))  { response.header('X-M2M-RI',  h['x-m2m-ri']); }
-    if (h.hasOwnProperty('x-m2m-rvi')) { response.header('X-M2M-RVI', h['x-m2m-rvi']); }
+    // rvi 는 "이 응답이 따르는 판"이다(TS-0001 8.1.3) — 요청 값을 되돌려 주지 않고 CSE 의 판을 낸다.
+    // 상대가 Release 1 이면 빼라고 하지만(같은 절 NOTE 2) rvi 로 가르지 않는다(사용자 결정 2026-12-15).
+    // 값은 conf_load 가 언제나 세운다. 전역을 읽어 두는 것은 세우지 않은 호출(시험)에서 던지지 않게 — 응답 도중에
+    // 던지면 커넥션 반납도 못 한다.
+    if (global.uservi) { response.header('X-M2M-RVI', global.uservi); }
     if (h.hasOwnProperty('locale'))    { response.header('Locale',    h['locale']); }
 
     // 여기 `request.usebodytype = 'json'` 이 있었다. **지웠다** (2026-09-03).

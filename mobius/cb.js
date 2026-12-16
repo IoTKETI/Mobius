@@ -47,9 +47,12 @@ function cb_create_action(connection, callback) {
     resource_Obj[rootnm].st = '0';
     resource_Obj[rootnm].srv = [];
 
+    // 3 은 Release 3 맞추기 3단계(2026-12-16) — 응답·알림 rvi 의 기본이 3 이다. 1·2·2a 를 남길지는 결정 E2.
+    // 기존 설치의 cb 행은 아래 기동 갱신(update_cb_srv)이 다시 쓴다.
     resource_Obj[rootnm].srv.push('1');
     resource_Obj[rootnm].srv.push('2');
     resource_Obj[rootnm].srv.push('2a');
+    resource_Obj[rootnm].srv.push('3');
 
     resource_Obj[rootnm].csi = usecseid;
 
@@ -92,20 +95,30 @@ function cb_create_action(connection, callback) {
     db_sql.select_ri_lookup(connection, resource_Obj[rootnm].ri, function (err, results_ri) {
         if(!err) {
             if(results_ri.length == 1) {
-                // csz 는 poa·csi 갱신 **뒤에** 쓰고 그다음에 콜백한다 — 콜백이 커넥션을 반납하므로 앞지르면
+                // srv·csz 는 poa·csi 갱신 **뒤에** 쓰고 그다음에 콜백한다 — 콜백이 커넥션을 반납하므로 앞지르면
                 // 반납한 커넥션에 문장이 남는다.
                 var update_poa_then_csz = function (next) {
                     db_sql.update_cb_poa_csi(connection, JSON.stringify(resource_Obj[rootnm].poa), resource_Obj[rootnm].csi, JSON.stringify(resource_Obj[rootnm].srt), resource_Obj[rootnm].ri, function (err, results) {
-                        if (err || !r3) {
+                        if (err) {
                             next(err, results);
                             return;
                         }
-                        db_sql.update_cb_csz(connection, resource_Obj[rootnm], function (cerr) {
-                            if (cerr) {
-                                // 기동을 막지 않는다 — csz 가 응답에서 빠질 뿐이다
-                                console.error('[cb] csz 를 쓰지 못했다');
+                        db_sql.update_cb_srv(connection, resource_Obj[rootnm], function (verr) {
+                            if (verr) {
+                                // 기동을 막지 않는다 — srv 가 예전 목록으로 남을 뿐이다
+                                console.error('[cb] srv 를 쓰지 못했다');
                             }
-                            next(err, results);
+                            if (!r3) {
+                                next(err, results);
+                                return;
+                            }
+                            db_sql.update_cb_csz(connection, resource_Obj[rootnm], function (cerr) {
+                                if (cerr) {
+                                    // 기동을 막지 않는다 — csz 가 응답에서 빠질 뿐이다
+                                    console.error('[cb] csz 를 쓰지 못했다');
+                                }
+                                next(err, results);
+                            });
                         });
                     });
                 };

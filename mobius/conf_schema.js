@@ -392,10 +392,10 @@ var SCHEMA = {
     },
     releaseVersion: {
         group: 'CSE 신원',
-        type: 'enum', valid: ['1', '2', '2a'], dflt: '2a', apply: 'runtime',
+        type: 'enum', valid: ['1', '2', '2a', '3'], dflt: '3', apply: 'runtime',
         label: '릴리스 버전(rvi)',
-        help: '응답과 알림의 X-M2M-RVI. mobius/cb.js 가 광고하는 srv 목록과 같아야 한다 — ' +
-              'test/conf-schema.test.js 가 대조한다.'
+        help: '응답과 알림의 X-M2M-RVI — 이 CSE 가 따르는 판. 요청 rvi 를 되돌려 주지 않는다. ' +
+              'mobius/cb.js 가 광고하는 srv 목록과 같아야 한다 — test/conf-schema.test.js 가 대조한다.'
     },
 
     // ── 네트워크 (MQTT·TLS) ───────────────────────────────────────────────

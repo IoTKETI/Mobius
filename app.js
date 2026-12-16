@@ -2026,9 +2026,11 @@ function check_xm2m_headers(request, callback) {
         return;
     }
 
-    // Check X-M2M-RVI Header
+    // X-M2M-RVI — 없으면 Receiver CSE 가 1 로 채운다(TS-0004 7.3.2.1). 값은 검사하지 않는다(사용자 결정
+    // 2026-12-15, 4001 을 내지 않는다). 응답의 rvi 는 요청과 상관없이 CSE 의 판이다(responder.apply_headers).
+    // 채운 값은 원격 CSE 포워딩·팬아웃 멤버 요청에 그대로 실린다.
     if (!request.headers.hasOwnProperty('x-m2m-rvi')) {
-        request.headers['x-m2m-rvi'] = uservi;
+        request.headers['x-m2m-rvi'] = '1';
     }
 
     // request.ty — 이 요청이 만들거나 고칠 리소스의 타입. 안 줬으면 null.

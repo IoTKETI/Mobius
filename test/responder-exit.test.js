@@ -91,12 +91,14 @@ test('respond — 성공 spec: 헤더 → status → end 순서, 본문은 JSON'
     const r = rec();
     let done = 0;
     responder.respond(req(), r.res, { status: '200', rsc: '2000', body: { 'm2m:cnt': { rn: 'c' } } }, function () { done++; });
+    // X-M2M-RVI 는 요청에 없어도 언제나 싣는다 — CSE 의 판(uservi)이다(Release 3 맞추기 3단계, 2026-12-16)
     assert.deepStrictEqual(r.log.map(function (x) { return x[0]; }),
-        ['header', 'header', 'header', 'status', 'end'],
-        'X-M2M-RI · Content-Type · X-M2M-RSC → status → end');
-    assert.deepStrictEqual(r.log[2], ['header', 'X-M2M-RSC', '2000']);
-    assert.deepStrictEqual(r.log[3], ['status', 200], "status 는 '200' 문자열을 받아 정수로 보낸다");
-    assert.deepStrictEqual(r.log[4], ['end', '{"m2m:cnt":{"rn":"c"}}']);
+        ['header', 'header', 'header', 'header', 'status', 'end'],
+        'X-M2M-RI · X-M2M-RVI · Content-Type · X-M2M-RSC → status → end');
+    assert.deepStrictEqual(r.log[1], ['header', 'X-M2M-RVI', '2a']);
+    assert.deepStrictEqual(r.log[3], ['header', 'X-M2M-RSC', '2000']);
+    assert.deepStrictEqual(r.log[4], ['status', 200], "status 는 '200' 문자열을 받아 정수로 보낸다");
+    assert.deepStrictEqual(r.log[5], ['end', '{"m2m:cnt":{"rn":"c"}}']);
     assert.strictEqual(done, 1, '전송 뒤 done 을 정확히 한 번');
 });
 
@@ -110,7 +112,7 @@ test('respond — spec.headers 는 apply_headers 뒤에 얹는다', function () 
     const r = rec();
     responder.respond(req(), r.res, { status: 201, rsc: '2001', body: {}, headers: { 'Content-Location': '/a' } }, function () {});
     const keys = r.log.filter(function (x) { return x[0] === 'header'; }).map(function (x) { return x[1]; });
-    assert.deepStrictEqual(keys, ['X-M2M-RI', 'Content-Type', 'X-M2M-RSC', 'Content-Location']);
+    assert.deepStrictEqual(keys, ['X-M2M-RI', 'X-M2M-RVI', 'Content-Type', 'X-M2M-RSC', 'Content-Location']);
 });
 
 // ── 행위: 에러 경로 — 옛 sendError 와 글자 그대로 같아야 한다 ─────────────
@@ -119,9 +121,9 @@ test('respond — code 경로: 카탈로그가 status·rsc·본문을 정하고 
     const r = rec();
     const rq = req();
     responder.respond(rq, r.res, { code: RSC.NOT_FOUND, dbg: 'no such thing' }, function () {});
-    assert.deepStrictEqual(r.log[2], ['header', 'X-M2M-RSC', RSC.NOT_FOUND.rsc]);
-    assert.deepStrictEqual(r.log[3], ['status', RSC.NOT_FOUND.http]);
-    assert.deepStrictEqual(r.log[4], ['end', '{"m2m:dbg":"no such thing"}']);
+    assert.deepStrictEqual(r.log[3], ['header', 'X-M2M-RSC', RSC.NOT_FOUND.rsc]);
+    assert.deepStrictEqual(r.log[4], ['status', RSC.NOT_FOUND.http]);
+    assert.deepStrictEqual(r.log[5], ['end', '{"m2m:dbg":"no such thing"}']);
     // 옛 sendError 가 하던 것. 응답에 안 나타나지만 하네스가 queryAfter 로 본다.
     assert.strictEqual(rq.query.rt, 3);
 });
@@ -146,9 +148,9 @@ test('send — rsc 에 객체가 오면 [object Object] 대신 500 으로', func
         responder.respond(req(), r.res, { status: '200', rsc: { rsc: 2000 }, body: { a: 1 } }, function () { done++; });
     });
     assert.strictEqual(lines.length, 1, '잘못된 명세는 로그에 남는다');
-    assert.deepStrictEqual(r.log[2], ['header', 'X-M2M-RSC', '5000']);
-    assert.deepStrictEqual(r.log[3], ['status', 500]);
-    assert.deepStrictEqual(r.log[4], ['end', '{"m2m:dbg":"internal error"}']);
+    assert.deepStrictEqual(r.log[3], ['header', 'X-M2M-RSC', '5000']);
+    assert.deepStrictEqual(r.log[4], ['status', 500]);
+    assert.deepStrictEqual(r.log[5], ['end', '{"m2m:dbg":"internal error"}']);
     assert.strictEqual(done, 1, '500 이어도 done 은 불려야 한다 — 안 그러면 커넥션이 안 돌아온다');
 });
 
@@ -162,7 +164,7 @@ test('send — status 가 숫자가 아니면 던지지 않고 500 으로', func
             responder.respond(req(), r.res, { status: 'nope', rsc: '2000', body: {} }, function () { done++; });
         });
     });
-    assert.deepStrictEqual(r.log[3], ['status', 500]);
+    assert.deepStrictEqual(r.log[4], ['status', 500]);
     assert.strictEqual(done, 1);
 });
 

@@ -76,8 +76,9 @@ function apply_conf(conf) {
     applied.cseId = global.usecseid;
     global.usespid = conf.spId || '//keti.re.kr';
     applied.spId = global.usespid;
-    // 유효값(1/2/2a)은 표가 저장 때 막는다. 손으로 고친 파일의 이상한 값은 그대로 헤더에 실린다.
-    global.uservi = conf.releaseVersion || '2a';
+    // 유효값(1/2/2a/3)은 표가 저장 때 막는다. 손으로 고친 파일의 이상한 값은 그대로 헤더에 실린다.
+    // 기본 3 — 모든 요청에 Release 3 규칙을 적용한다(Release 3 맞추기 3단계, 2026-12-16).
+    global.uservi = conf.releaseVersion || '3';
     applied.releaseVersion = global.uservi;
     // 예전에는 conf.csebaseport 를 그대로 심어 파일에 키가 없으면 undefined 였다
     // (listen 이 임의 포트를 잡는다). 표의 dflt 와 같은 7579 로 떨어뜨린다.

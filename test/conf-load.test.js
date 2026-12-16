@@ -38,7 +38,8 @@ test('C1 빈 conf.json 으로도 지금 동작이 그대로다', function (t, do
         assert.strictEqual(global.use_mqtt_broker, 'localhost');
         assert.strictEqual(global.use_secure, 'disable');
         assert.strictEqual(global.use_mqtt_port, '1883');
-        assert.strictEqual(global.uservi, '2a');
+        // 응답·알림의 rvi — Release 3 맞추기 3단계(2026-12-16)에서 2a → 3. 모든 요청에 Release 3 규칙을 적용한다
+        assert.strictEqual(global.uservi, '3');
         assert.deepStrictEqual(global.allowed_ae_ids, []);
         assert.deepStrictEqual(global.allowed_app_ids, []);
         assert.strictEqual(global.usesuperuser, 'Sponde');

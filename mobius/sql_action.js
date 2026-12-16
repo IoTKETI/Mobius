@@ -2613,6 +2613,12 @@ exports.update_cb_poa_csi = function (connection, poa, csi, srt, ri, callback) {
         });
 };
 
+// CSEBase 의 srv(supportedReleaseVersions) — 기동마다 cb.js 가 다시 쓴다. 판을 더하거나 뺄 때 기존 설치의
+// cb 행도 재기동만으로 바뀌게(Release 3 맞추기 3단계에서 3 을 더했다). 컬럼은 Release 2 부터 있다.
+exports.update_cb_srv = function (connection, obj, callback) {
+    facade.run(facade.k('cb').update({ srv: JSON.stringify(obj.srv) }).where({ ri: obj.ri }), connection, callback);
+};
+
 // CSEBase 의 csz(contentSerialization) — 024 의 컬럼이라 update_cb_poa_csi 와 따로 둔다. cb.js 가 스위치
 // (global.r3_attr_columns)가 켜졌을 때만 기동마다 부른다 — 기존 설치의 cb 행도 재기동만으로 채워진다.
 exports.update_cb_csz = function (connection, obj, callback) {
