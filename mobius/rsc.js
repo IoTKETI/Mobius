@@ -105,6 +105,11 @@ var RSC = {
     // "잘못된 요청" 까지만 말한다. 그것이 이 세 값이 갈리는 이유다.
     CONTENT_TOO_LARGE: { name: 'CONTENT_TOO_LARGE', rsc: '4000', http: 413, coap: '4.00' },
 
+    // ── 415 ──────────────────────────────────────────────────────────────
+    // 받지 않는 본문 형식(xml·cbor — 이 CSE 는 json 만 다룬다). TS-0004 7.3.2.1 "may be rejected with
+    // UNSUPPORTED_MEDIA_TYPE", TS-0009 V3.3.1 매핑 4015 → 415. Release 3 맞추기 3단계(2026-12-16), 옛 400-64(4000).
+    UNSUPPORTED_MEDIA_TYPE: { name: 'UNSUPPORTED_MEDIA_TYPE', rsc: '4015', http: 415, coap: null },
+
     // ── 423 / 500 / 501 ──────────────────────────────────────────────────
     LOCKED:                { name: 'LOCKED',                rsc: '4230', http: 423, coap: null },
     INTERNAL_SERVER_ERROR: { name: 'INTERNAL_SERVER_ERROR', rsc: '5000', http: 500, coap: '5.00' },

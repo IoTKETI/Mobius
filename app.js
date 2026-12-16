@@ -2453,7 +2453,7 @@ var onem2mParser = body.collect;
  *
  * ── 이 거절이 곧 계측이다 ───────────────────────────────────────────
  * 요청 경로의 xml/cbor 사용량은 지금까지 기록이 없었다(hit 테이블은 프로토콜
- * 별로만 센다). 400-64 의 detail 이 console.error 로 찍히므로, 이 로그가
+ * 별로만 센다). 415-1(옛 400-64)의 detail 이 console.error 로 찍히므로, 이 로그가
  * 비어 있으면 xml/cbor 코드를 지워도 되는 근거가 된다.
  */
 var JSON_ONLY_DENY = /^(application|text)\/(.*\+)?(xml|cbor)$/;
@@ -2487,7 +2487,8 @@ app.use((req, res, next) => {
     //
     // detail 은 위에서 이미 더 자세히 찍었으므로 넘기지 않는다. 넘기면
     // `[BAD_REQUEST] json_only` 가 한 줄 더 붙어 계측만 흐려진다.
-    var r = reason.get('400-64');
+    // 4015 UNSUPPORTED_MEDIA_TYPE(HTTP 415) — TS-0004 7.3.2.1(Release 3 맞추기 3단계, 옛 400-64).
+    var r = reason.get('415-1');
     responder.respond(req, res, { code: r.code, dbg: r.msg }, function () {});
 });
 

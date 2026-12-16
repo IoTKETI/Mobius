@@ -9,6 +9,8 @@
 //   나. rcn 을 주지 않으면 생성·조회·갱신은 1, 삭제는 0(nothing)이다(TS-0004 7.3.3.12 · TS-0001 표 8.1.2-1)
 //   다. From(X-M2M-Origin)이 없는 요청은 AE 생성만 받는다(TS-0004 7.3.2.1). AE-ID 는 CSE 가 정한다 —
 //       TS-0001 10.1.2 step 002 v) "선호가 없으면 From 을 보내지 않는다", 빈 From 과 같이 'S' 로 받는다
+//   라. 받지 않는 본문 형식(xml·cbor)은 4015 UNSUPPORTED_MEDIA_TYPE(HTTP 415)로 거절한다(TS-0004 7.3.2.1,
+//       TS-0009 V3.3.1 매핑). 옛 사유 400-64(4000)
 //
 // app.js 의 함수는 서버를 띄우지 않고 떼어 내 돌린다(test/relay-headers.test.js 와 같은 방식).
 
@@ -163,4 +165,19 @@ test('X-M2M-Origin 이 없는 요청은 AE 생성이 아니면 400 이다', func
     assert.strictEqual(headers_check('GET', {}).code, '400-2');
     assert.strictEqual(headers_check('PUT', { 'content-type': 'application/json;ty=2' }).code, '400-2', '생성만');
     assert.strictEqual(headers_check('DELETE', {}).code, '400-2');
+});
+
+// ── 라. 4015 ───────────────────────────────────────────────────────────
+
+test('xml·cbor 본문은 415-1 — 4015 UNSUPPORTED_MEDIA_TYPE, HTTP 415', function () {
+    const reason = require(M('reason.js'));
+    const r = reason.get('415-1');
+    assert.ok(r, '415-1 이 없다');
+    assert.strictEqual(r.code.name, 'UNSUPPORTED_MEDIA_TYPE');
+    assert.strictEqual(r.code.rsc, '4015');
+    assert.strictEqual(r.code.http, 415);
+    assert.strictEqual(r.detail, 'json_only', '계측 로그는 그대로');
+    assert.strictEqual(reason.get('400-64'), null, '옛 사유는 없다');
+    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    assert.match(src, /reason\.get\('415-1'\)/);
 });

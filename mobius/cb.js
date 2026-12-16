@@ -85,7 +85,7 @@ function cb_create_action(connection, callback) {
     resource_Obj[rootnm].ncp = '';
     resource_Obj[rootnm].cst = '1';
 
-    // contentSerialization — 이 CSE 는 json 만 다룬다(xml·cbor 는 400-64). Release 3 의 CSEBase 속성이고
+    // contentSerialization — 이 CSE 는 json 만 다룬다(xml·cbor 는 415-1, 4015). Release 3 의 CSEBase 속성이고
     // 컬럼은 024 가 만든다 — 그 이력이 있을 때(스위치)만 채운다. 기존 설치의 cb 행은 아래 기동 갱신이 채운다.
     var r3 = !!global.r3_attr_columns;
     if (r3) {

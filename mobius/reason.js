@@ -107,7 +107,10 @@ var REASON = {
     //
     // detail 은 응답에 안 나가고 responder.respond 가 console.error 로 찍는다.
     // 어떤 형식이 왔는지가 거기 남으므로 이 사유의 로그가 곧 계측이다.
-    '400-64': { code: RSC.BAD_REQUEST, msg: "only json is supported; send the request body as application/json", detail: 'json_only' },
+    //
+    // 키는 415-1 이다 — 4015 UNSUPPORTED_MEDIA_TYPE(HTTP 415, TS-0004 7.3.2.1). 옛 키 400-64(4000/400)는
+    // Release 3 맞추기 3단계(2026-12-16)에서 옮겼다. 400-64 번호는 비워 둔다(다시 쓰지 않는다).
+    '415-1': { code: RSC.UNSUPPORTED_MEDIA_TYPE, msg: "only json is supported; send the request body as application/json", detail: 'json_only' },
     // cty(contentType) 필터는 받지 않는다.
     //
     // 이 필터는 cin.cnf 와 정확 일치로 견준다. 그런데 cnf 에 들어가는 값은
