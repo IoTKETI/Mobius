@@ -6,6 +6,7 @@
 //   가. 응답의 rvi 는 "이 응답이 따르는 판"(TS-0001 8.1.3)이다 — 요청 값을 되돌려 주지 않고 CSE 의 판(uservi)을
 //       낸다. 기본은 3. 요청에 rvi 가 없으면 Receiver CSE 가 1 로 채운다(TS-0004 7.3.2.1). 값은 검사하지 않는다
 //       (사용자 결정 2026-12-15). CSEBase srv 에 3 을 더한다 — 결정 E2 의 세 선택지가 모두 3 을 갖는다
+//   나. rcn 을 주지 않으면 생성·조회·갱신은 1, 삭제는 0(nothing)이다(TS-0004 7.3.3.12 · TS-0001 표 8.1.2-1)
 //
 // app.js 의 함수는 서버를 띄우지 않고 떼어 내 돌린다(test/relay-headers.test.js 와 같은 방식).
 
@@ -129,4 +130,18 @@ test('releaseVersion 의 기본은 3 이고, 고를 수 있는 값에 3 이 있�
     const schema = require(M('conf_schema.js'));
     assert.strictEqual(schema.get('releaseVersion').dflt, '3');
     assert.ok(schema.choices('releaseVersion').indexOf('3') >= 0);
+});
+
+// ── 나. 삭제의 기본 rcn ─────────────────────────────────────────────────
+
+test('rcn 을 주지 않은 삭제는 0(본문 없음), 나머지는 1 이다', function () {
+    assert.strictEqual(headers_check('DELETE', { 'x-m2m-origin': 'Cae' }).request.query.rcn, 0);
+    ['GET', 'POST', 'PUT'].forEach(function (m) {
+        assert.strictEqual(headers_check(m, { 'x-m2m-origin': 'Cae' }).request.query.rcn, 1, m);
+    });
+    assert.strictEqual(headers_check('DELETE', { 'x-m2m-origin': 'Cae' }, { rcn: '1' }).request.query.rcn, '1', '준 값은 그대로');
+});
+
+test('삭제 응답은 rcn 0 이면 본문이 없다', function () {
+    assert.strictEqual(responder.body_of({ shape: 'single', body: { cnt: { rn: 'c', ty: 3 } } }, 0), null);
 });

@@ -2130,8 +2130,10 @@ function check_xm2m_headers(request, callback) {
         request.query.fu = 2;
     }
 
+    // rcn 을 주지 않으면 생성·조회·갱신은 1(attributes), 삭제는 0(nothing)이다(TS-0004 7.3.3.12,
+    // Release 3 맞추기 3단계 2026-12-16). 삭제 응답에 지운 리소스를 받으려면 rcn=1 을 준다.
     if (!request.query.hasOwnProperty('rcn')) {
-        request.query.rcn = 1;
+        request.query.rcn = (request.method === 'DELETE') ? 0 : 1;
     }
 
     if (!request.query.hasOwnProperty('rt')) {
