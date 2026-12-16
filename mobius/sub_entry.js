@@ -36,7 +36,10 @@ function read(entry) {
     if (typeof enc === 'string') {
         try { enc = JSON.parse(enc); } catch (e) { return null; }
     }
-    if (!enc || typeof enc !== 'object' || !Array.isArray(enc.net)) { return null; }
+    if (!enc || typeof enc !== 'object' || Array.isArray(enc)) { return null; }
+    // net 이 없으면 Update_of_Resource(1)다(TS-0004 7.5.1.2.2 1.0) — 입구가 net 없는 enc 를 받는다(4단계, 2026-12-16)
+    var net = (enc.net == null) ? [1] : enc.net;
+    if (!Array.isArray(net)) { return null; }
 
     var nu = entry.nu;
     if (typeof nu === 'string') {
@@ -44,8 +47,9 @@ function read(entry) {
     }
     if (!Array.isArray(nu)) { return null; }
 
+    // enc 는 발송 판정(조건·chty·atr)에 통째로 쓴다
     return { ri: entry.ri, cr: entry.cr, exc: entry.exc,
-             nct: entry.nct, nec: entry.nec, net: enc.net, nu: nu };
+             nct: entry.nct, nec: entry.nec, net: net, enc: enc, nu: nu };
 }
 
 exports.read = read;

@@ -79,6 +79,10 @@ var poa_util = require('./mobius/poa');
 // 숫자 속성의 입구 검사 — parse_body_format 이 부른다 (400-73)
 var numeric_attrs = require('./mobius/numeric_attrs');
 var name_limits = require('./mobius/name_limits');
+// 구독 enc 의 모양 검사 — parse_body_format 이 부른다(400-82~84 · 501-8)
+var sub_enc = require('./mobius/sub_enc');
+// 부모·자식 타입 표 — lookup_create 가 묻는다(403-2). 구독 enc 의 chty 도 같은 표다
+var child_types = require('./mobius/child_types');
 
 // 컨테이너의 disr 이 켜져 있으면 그 아래 cin 의 조회·삭제를 405-6 으로 — lookup_retrieve · lookup_delete
 var disable_retrieval = require('./mobius/disable_retrieval');
@@ -1328,19 +1332,13 @@ function parse_body_format(request, response, callback) {
                                 callback('400-79');
                                 return;
                             }
+                            // 구독 enc 의 모양 — mobius/sub_enc.js(Release 3 맞추기 4단계, 2026-12-16). net 이 없으면 1 이라
+                            // 받는다(TS-0004 7.5.1.2.2). chty 가 구독한 리소스의 자식 타입인지 · nct 는 대상을 알아야 해서
+                            // 뒤 단계(sub.build_sub · resource.update_resource)가 본다.
                             else if (attr == 'enc') {
-                                if (body_Obj[prop][attr].net) {
-                                    if (!Array.isArray(body_Obj[prop][attr].net)) {
-                                        callback('400-10');
-                                        return;
-                                    }
-                                    if (has_null_entry(body_Obj[prop][attr].net)) {
-                                        callback('400-71');
-                                        return;
-                                    }
-                                }
-                                else {
-                                    callback('400-11');
+                                var enc_code = sub_enc.check_enc(body_Obj[prop][attr], { update: request.method === 'PUT' });
+                                if (enc_code) {
+                                    callback(enc_code);
                                     return;
                                 }
                             }
@@ -1782,37 +1780,9 @@ function lookup_create(request, response, callback) {
         if (code === '200') {
             var parentObj = request.targetObject[Object.keys(request.targetObject)[0]];
 
-                if ((request.ty == 1) && (parentObj.ty == 5 || parentObj.ty == 16 || parentObj.ty == 2)) { // accessControlPolicy
-                }
-                else if ((request.ty == 9) && (parentObj.ty == 5 || parentObj.ty == 16 || parentObj.ty == 2)) { // group
-                }
-                else if ((request.ty == 16) && (parentObj.ty == 5)) { // remoteCSE
-                    // 여기 있던 검사는 ASN-CSE 전용이었다. 이 CSE 는 IN 이고
-                    // ASN/MN 모드는 제거했다(2026-08-31). 400-28 도 함께 빠졌다.
-                }
-                else if ((request.ty == 10) && (parentObj.ty == 5)) { // locationPolicy
-                }
-                else if ((request.ty == 2) && (parentObj.ty == 5)) { // ae
-                }
-                else if ((request.ty == 3) && (parentObj.ty == 5 || parentObj.ty == 2 || parentObj.ty == 3)) { // container
-                }
-                else if ((request.ty == 23) && (parentObj.ty == 5 || parentObj.ty == 16 || parentObj.ty == 2 || parentObj.ty == 3 || parentObj.ty == 24 || parentObj.ty == 9 || parentObj.ty == 1 || parentObj.ty == 46 || parentObj.ty == 28)) { // sub
-                }
-                else if ((request.ty == 4) && (parentObj.ty == 3)) { // contentInstance
-                }
-                else if ((request.ty == 24) && (parentObj.ty == 2 || parentObj.ty == 3 || parentObj.ty == 4)) { // semanticDescriptor
-                }
-                else if ((request.ty == 46) && (parentObj.ty == 2 || parentObj.ty == 16)) { // multimediaSession (Release 3 의 46)
-                }
-                else if ((request.ty == 14) && (parentObj.ty == 5)) { // node
-                }
-                else if ((request.ty == 13) && (parentObj.ty == 14)) { // mgmtObj
-                }
-                else if ((request.ty == 28) && (parentObj.ty == 5 || parentObj.ty == 2 || parentObj.ty == 3 || parentObj.ty == 28)) { // flexcontainer
-                }
-                else if ((request.ty == 98 || request.ty == 97 || request.ty == 96 || request.ty == 95 || request.ty == 94 || request.ty == 93 || request.ty == 92 || request.ty == 91) && (parentObj.ty == 28)) { // flexcontainer
-                }
-                else {
+                // 어느 타입 아래에 무엇을 만들 수 있는가 — 표는 mobius/child_types.js 다(여기 if-else 사슬이었다,
+                // 구독 enc 의 chty 가 같은 표를 쓰게 옮겼다 — 4단계, 2026-12-16, test/child-types.test.js 가 옛 사슬과 대조)
+                if (!child_types.allowed(request.ty, parentObj.ty)) {
                     callback('403-2');
                     return;
                 }

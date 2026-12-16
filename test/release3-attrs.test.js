@@ -208,6 +208,7 @@ const parse_body_format = (function () {
         'function parse_to_json(request, response, callback) { callback(\'200\'); }\n' +
         'var numeric_attrs = require(' + JSON.stringify(M('numeric_attrs.js')) + ');\n' +
         'var name_limits = require(' + JSON.stringify(M('name_limits.js')) + ');\n' +
+        'var sub_enc = require(' + JSON.stringify(M('sub_enc.js')) + ');\n' +
         src.slice(s, e) + '\nmodule.exports = parse_body_format;\n', 'utf8');
     try { return require(tmp); }
     finally { fs.unlinkSync(tmp); }

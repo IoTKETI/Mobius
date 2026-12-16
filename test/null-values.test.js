@@ -105,6 +105,7 @@ const parse_body_format = (function () {
         'function parse_to_json(request, response, callback) { callback(\'200\'); }\n' +
         'var numeric_attrs = require(' + JSON.stringify(M('numeric_attrs.js')) + ');\n' +
         'var name_limits = require(' + JSON.stringify(M('name_limits.js')) + ');\n' +
+        'var sub_enc = require(' + JSON.stringify(M('sub_enc.js')) + ');\n' +
         src.slice(s, e) + '\nmodule.exports = parse_body_format;\n', 'utf8');
     try { return require(tmp); }
     finally { fs.unlinkSync(tmp); }
@@ -210,7 +211,18 @@ const PARSE = [
     ['갱신 mms asd=[1]',          { mms: { asd: [1] } },                          '400-77', 'PUT'],
     ['갱신 mms asd=null 은 지우기', { mms: { asd: null } },                        '200', 'PUT'],
     ['mms osd=[null]',            { mms: { osd: [null] } },                       '400-71'],
-    ['mms soi={x:1}',             { mms: { soi: { x: 1 } } },                     '400-77']
+    ['mms soi={x:1}',             { mms: { soi: { x: 1 } } },                     '400-77'],
+    // 구독 enc — mobius/sub_enc.js(Release 3 맞추기 4단계). net 이 없으면 1 이라 받는다(400-11 은 없다)
+    ['enc 에 net 이 없음',        { sub: { enc: {} } },                           '200'],
+    ['enc={chty:[4]}',            { sub: { enc: { chty: [4] } } },                '200'],
+    ['enc="net"',                 { sub: { enc: 'net' } },                        '400-82'],
+    ['enc=[1]',                   { sub: { enc: [1] } },                          '400-82'],
+    ['enc.net=3',                 { sub: { enc: { net: 3 } } },                   '400-10'],
+    ['enc.net=[9]',               { sub: { enc: { net: [9] } } },                 '400-83'],
+    ['enc.cra 형식',              { sub: { enc: { cra: '2026-12-16' } } },        '400-83'],
+    ['enc.om',                    { sub: { enc: { om: { ops: 1 } } } },           '501-8'],
+    ['갱신 enc.net=[7]',          { sub: { enc: { net: [7] } } },                 '400-84', 'PUT'],
+    ['생성 enc.net=[7]',          { sub: { enc: { net: [7] } } },                 '200']
 ];
 
 PARSE.forEach(function ([label, body, want, method]) {

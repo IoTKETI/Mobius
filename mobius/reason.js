@@ -43,7 +43,6 @@ var REASON = {
                                            "daci, scp, dcse, adri, apri, airi, hael, hsl) attribute should be json array format" },
     '400-9': { code: RSC.BAD_REQUEST, msg: "(lbl) attribute should be json array format" },
     '400-10': { code: RSC.BAD_REQUEST, msg: "(enc.net) attribute should be json array format" },
-    '400-11': { code: RSC.BAD_REQUEST, msg: "(enc) attribute should have net key as child in json format" },
     '400-12': { code: RSC.BAD_REQUEST, msg: "(pv.acr, pvs.acr) attribute should be json array format" },
     '400-13': { code: RSC.BAD_REQUEST, msg: "(pv.acr.acor, pvs.acr.acor) attribute should be json array format" },
     '400-14': { code: RSC.BAD_REQUEST, msg: "(pv.acr.acco, pvs.acr.acco) attribute should be json array format" },
@@ -304,6 +303,19 @@ var REASON = {
     '400-80': { code: RSC.BAD_REQUEST, msg: "expirationTime must be a timestamp YYYYMMDDThhmmss (optionally ,ffffff)" },
     // et 를 앞당기는 갱신인데 그보다 늦게 만료되는 자식이 있다(TS-0004 7.3.3.4) — resource.js 의 update_resource.
     '400-81': { code: RSC.BAD_REQUEST, msg: "a child resource expires later than the requested expirationTime" },
+    // 구독 enc(eventNotificationCriteria)와 nct — mobius/sub_enc.js(Release 3 맞추기 4단계, 2026-12-16).
+    // net 이 없는 enc 는 받는다(net 1 이다, TS-0004 7.5.1.2.2) — 그래서 옛 400-11(net 없음)은 없다.
+    '400-82': { code: RSC.BAD_REQUEST, msg: "(enc) attribute should be a json object" },
+    '400-83': { code: RSC.BAD_REQUEST,
+                msg: "(enc) condition has an invalid value — net 1~8, crb/cra/ms/us/exb/exa timestamps, sts/szb >= 1, " +
+                     "stb/sza >= 0, atr a list of attribute names, chty a list of resource types, fo 1 or 2" },
+    // 갱신으로 Blocking_Update(7)를 넣을 수 없다(TS-0004 7.4.8.2.3 Recv-6.4).
+    '400-84': { code: RSC.BAD_REQUEST, msg: "(enc.net) Blocking_Update (7) can not be set by an update" },
+    // chty 에 구독한 리소스의 자식이 될 수 없는 타입이 있다(TS-0004 7.4.8.2.1 · 7.4.8.2.3 Recv-6.5) — 표는 mobius/child_types.js.
+    '400-85': { code: RSC.BAD_REQUEST, msg: "(enc.chty) contains a type that can not be a child of the subscribed-to resource" },
+    // nct 는 1~4, 4(Trigger Payload)는 net 6 이 있을 때만(TS-0001 9.6.8).
+    '400-86': { code: RSC.BAD_REQUEST,
+                msg: "(nct) must be 1, 2, 3, or 4 — 4 (Trigger Payload) only with notificationEventType 6" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면
@@ -342,7 +354,10 @@ var REASON = {
     // rt=2 에 X-M2M-RTU 가 없다. 원문은 결과를 Originator 에게 보내라고 하지만(TS-0004 7.5.1.2.5) 지원하지
     // 않는다(사용자 결정 2026-12-16) — 결과는 요청자가 X-M2M-RTU 에 적은 곳으로만 보낸다. Originator 의 poa 는
     // 등록 때 검증하지 않은 값이고, rt=2 AE 등록이면 그 AE 가 아직 없다. app.js 의 accept_nonblocking 이 낸다.
-    '501-7': { code: RSC.NOT_IMPLEMENTED, msg: "non-blocking asynchronous request (rt=2) without X-M2M-RTU is not supported" }
+    '501-7': { code: RSC.NOT_IMPLEMENTED, msg: "non-blocking asynchronous request (rt=2) without X-M2M-RTU is not supported" },
+    // 구독 enc 의 om(operationMonitor) · md(missingData)는 받지 않는다(사용자 결정 2026-12-16) — 저장해 두면
+    // 알림이 안 가는데 구독자는 감시한다고 믿는다. md 는 timeSeries 용이고 이 CSE 에 timeSeries 가 없다. mobius/sub_enc.js.
+    '501-8': { code: RSC.NOT_IMPLEMENTED, msg: "(enc) operationMonitor (om) and missingData (md) are not supported" }
 };
 
 // app.js 가 쓰던 { key: [status, rsc, msg] } 형태를 그대로 만들어 준다.

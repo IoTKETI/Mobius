@@ -54,13 +54,14 @@ test('mms 는 타입 46 이다 — ty_list · 응답 루트 표 · 생성·빌�
     assert.doesNotMatch(src, /'27'/);
 });
 
-test('app.js 의 부모-자식 검사 — mms 는 ae·csr 아래, sub 는 mms(46) 아래에 만든다', function () {
-    const src = code(path.join(ROOT, 'app.js'));
-    assert.match(src, /\(request\.ty == 46\) && \(parentObj\.ty == 2 \|\| parentObj\.ty == 16\)/);
-    const sub = /\(request\.ty == 23\) && \(([^)]*)\)/.exec(src);
-    assert.ok(sub, 'sub 의 부모 검사를 못 찾았다');
-    assert.match(sub[1], /parentObj\.ty == 46\b/);
-    assert.doesNotMatch(src, /ty == 27\b/);
+test('부모-자식 표 — mms 는 ae·csr 아래, sub 는 mms(46) 아래에 만든다', function () {
+    // 표는 app.js 의 사슬에서 mobius/child_types.js 로 옮겼다(4단계, 2026-12-16 — test/child-types.test.js)
+    const child_types = require(M('child_types.js'));
+    assert.deepStrictEqual([2, 16, 5, 3].map((p) => child_types.allowed(46, p)), [true, true, false, false]);
+    assert.strictEqual(child_types.allowed(23, 46), true);
+    assert.strictEqual(child_types.allowed(27, 2), false);
+    assert.strictEqual(child_types.allowed(23, 27), false);
+    assert.doesNotMatch(code(path.join(ROOT, 'app.js')), /ty == 27\b/);
 });
 
 // ── 속성 ─────────────────────────────────────────────────────────────────

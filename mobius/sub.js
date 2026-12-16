@@ -20,6 +20,7 @@ var util = require('util');
 var responder = require('./responder');
 var attr_defaults = require('./attr_defaults');
 var db_sql = require('./sql_action');
+var sub_enc = require('./sub_enc');
 
 function verify_nu(request, response, body_Obj, req_count, callback) {
     var rootnm = request.headers.rootnm;
@@ -76,6 +77,18 @@ exports.build_sub = function(request, response, resource_Obj, body_Obj, callback
     var rootnm = request.headers.rootnm;
 
     // body
+
+    // enc 의 모양은 입구(app.js 의 parse_body_format)가 봤다. 여기서는 구독할 리소스를 알아야 하는 둘을 본다
+    // (Release 3 맞추기 4단계, 2026-12-16, mobius/sub_enc.js) — chty 가 그 리소스의 자식 타입인가(Recv-6.5, 400-85),
+    // nct 4 면 net 6 이 있는가(400-86). nu 검증(DB 조회)보다 먼저 본다.
+    var parent = request.targetObject ? request.targetObject[Object.keys(request.targetObject)[0]] : null;
+    var enc_given = body_Obj[rootnm].enc ? body_Obj[rootnm].enc : attr_defaults.of('sub', 'enc');
+    var enc_code = sub_enc.check_chty(enc_given, parent ? parent.ty : null) ||
+                   sub_enc.check_nct(body_Obj[rootnm].nct, enc_given);
+    if (enc_code) {
+        callback(enc_code);
+        return;
+    }
 
     // verify nu
     verify_nu(request, response, body_Obj, 0, function (code) {

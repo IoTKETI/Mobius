@@ -208,6 +208,19 @@ function as_bool(v) {
 
 exports.as_bool = as_bool;
 
+// enc 의 목록 원소와 숫자 조건을 숫자로 — 객체가 아니면 그대로 둔다
+function enc_numbers(enc) {
+    if (enc === null || typeof enc !== 'object' || Array.isArray(enc)) { return; }
+    ['net', 'chty'].forEach(function (k) {
+        if (Array.isArray(enc[k])) {
+            enc[k] = enc[k].map(function (x) { return parseInt(x); });
+        }
+    });
+    ['sts', 'stb', 'sza', 'szb', 'fo'].forEach(function (k) {
+        if (enc[k] != null) { enc[k] = parseInt(enc[k]); }
+    });
+}
+
 function typeCheckAction(index1, body_Obj) {
     for (var index2 in body_Obj) {
         if(body_Obj.hasOwnProperty(index2)) {
@@ -374,22 +387,15 @@ function typeCheckAction(index1, body_Obj) {
                     }
                 }
             }
+            // 구독 enc — 목록(net·chty)의 원소와 숫자 조건(sts·stb·sza·szb·fo)을 숫자로 낸다. 입구는 enc 안을 문자열로
+            // 바꾸지 않아 받은 그대로("3" 이나 3) 저장된다. 저장된 행은 JSON 문자열이다. 첫 키가 net 이 아니면 문자열로
+            // 보고 JSON.parse 하던 판정은 net 없는 enc 를 받으면서(4단계, 2026-12-16) 객체에서 던지게 되어 타입으로 가른다.
             else if (index2 == 'enc') {
-                if (Object.keys(body_Obj[index2])[0] != 'net') {
-                    body_Obj[index2] = JSON.parse(body_Obj[index2]);
+                if (typeof body_Obj[index2] === 'string') {
+                    try { body_Obj[index2] = JSON.parse(body_Obj[index2]); }
+                    catch (e) { console.error('[typeCheckAction] enc 를 읽을 수 없어 원본 그대로 내보낸다'); }
                 }
-
-                for (var index3 in body_Obj[index2]) {
-                    if (body_Obj[index2].hasOwnProperty(index3)) {
-                        if(index3 == 'net') {
-                            for (var index4 in body_Obj[index2][index3]) {
-                                if (body_Obj[index2][index3].hasOwnProperty(index4)) {
-                                    body_Obj[index2][index3][index4] = parseInt(body_Obj[index2][index3][index4]);
-                                }
-                            }
-                        }
-                    }
-                }
+                enc_numbers(body_Obj[index2]);
             }
             else if (index2 == 'bn') {
                 if(Object.keys(body_Obj[index2]).length == 0) {

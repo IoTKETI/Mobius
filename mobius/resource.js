@@ -68,6 +68,7 @@ var HD_UPDATE = {
 var defaults = require('./defaults');
 var et_rules = require('./et_rules');
 var modified_attrs = require('./modified_attrs');
+var sub_enc = require('./sub_enc');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
 
@@ -2065,6 +2066,37 @@ function update_resource(request, response, callback) {
             return;
         }
 
+        // 구독 — 갱신 뒤의 nct 가 갱신 뒤의 enc 와 맞는가(4 는 net 6 이 있을 때만, 400-86), 본문 enc 의 chty 가 구독한
+        // 리소스의 자식 타입인가(TS-0004 7.4.8.2.3 Recv-6.5, 400-85). 모양은 입구가 봤다(mobius/sub_enc.js, 4단계 2026-12-16).
+        // 구독한 리소스(부모)의 타입은 chty 를 보낸 갱신에서만 읽는다. 부모 행이 없으면(옛 데이터) 막지 않는다.
+        if (rootnm === 'sub') {
+            var sub_body = body_Obj[rootnm];
+            var enc_after = sub_body.hasOwnProperty('enc') ? sub_body.enc : resource_Obj[rootnm].enc;
+            var nct_after = sub_body.hasOwnProperty('nct') ? sub_body.nct : resource_Obj[rootnm].nct;
+            var nct_code = sub_enc.check_nct(nct_after, enc_after);
+            if (nct_code) {
+                callback(nct_code);
+                return;
+            }
+            if (sub_body.enc && Array.isArray(sub_body.enc.chty) && sub_body.enc.chty.length) {
+                db_sql.select_lookup(request.db_connection, resource_Obj[rootnm].pi, function (err, rows) {
+                    if (err) {
+                        callback('500-1');
+                        return;
+                    }
+                    var chty_code = (rows && rows.length) ? sub_enc.check_chty(sub_body.enc, rows[0].ty) : null;
+                    if (chty_code) {
+                        callback(chty_code);
+                        return;
+                    }
+                    check_et();
+                });
+                return;
+            }
+        }
+        check_et();
+
+        function check_et() {
         // et — 지난 값·틀린 형식은 거절하고, 지금 et 보다 앞당기면 그보다 늦게 만료되는 자식이 없어야 한다
         // (TS-0004 7.3.3.4, mobius/et_rules.js). 본문의 et:null 은 위에서 기본값(2099)으로 바뀌었다.
         // et 를 보내지 않은 갱신은 여기서 멈추지 않고 그대로 이어진다(DB 를 묻지 않는다).
@@ -2090,6 +2122,7 @@ function update_resource(request, response, callback) {
             }
         }
         after_et();
+        }
 
         function after_et() {
         // macp 도 같은 길로 권한 검사에 들어간다(app.js 의 그룹 팬아웃이

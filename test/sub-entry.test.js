@@ -81,6 +81,19 @@ test('sub 테이블 그대로의 모양을 읽는다 — select_subs_by_pi 가 �
     assert.deepStrictEqual(r.net, ['1', '2', '3', '4']);
 });
 
+test('enc 에 net 이 없으면 1(Update_of_Resource) 로 읽는다 — TS-0004 7.5.1.2.2 1.0 (4단계, 2026-12-16)', function () {
+    [{}, '{}', { net: null }, { chty: [4] }].forEach(function (enc) {
+        const r = read_sub(entry({ enc: enc }));
+        assert.ok(r, JSON.stringify(enc) + ' 을 버렸다');
+        assert.deepStrictEqual(r.net, [1]);
+    });
+});
+
+test('발송 판정에 쓸 enc 전체를 함께 준다', function () {
+    const r = read_sub(entry({ enc: '{"net":[3],"chty":[4],"fo":2}' }));
+    assert.deepStrictEqual(r.enc, { net: [3], chty: [4], fo: 2 });
+});
+
 test('FIELDS 는 select_subs_by_pi 가 고르는 컬럼과 같다', function () {
     assert.deepStrictEqual(sub_entry.FIELDS, ['ri', 'nu', 'enc', 'nct', 'nec', 'cr']);
     const at = SQL.indexOf('exports.select_subs_by_pi = function');
@@ -102,7 +115,7 @@ const BROKEN = [
     ['enc 없음', entry({ enc: undefined })],
     ['enc 가 null', entry({ enc: null })],
     ['enc 가 JSON 이 아닌 문자열', entry({ enc: 'net=3' })],
-    ['enc 에 net 이 없음', entry({ enc: {} })],
+    ['enc 가 배열', entry({ enc: [1] })],
     ['enc.net 이 배열이 아님', entry({ enc: { net: '3' } })],
     ['nu 없음', entry({ nu: undefined })],
     ['nu 가 JSON 이 아닌 문자열', entry({ nu: 'mqtt://h/AE' })],
