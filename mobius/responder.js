@@ -539,7 +539,7 @@ exports.typeCheckforJson2 = typeCheckforJson2;
 
 exports.body_of = function (out, rcn) {
     switch (out.shape) {
-        case 'single':  return shape.single(out.body, rcn, _this.typeCheckforJson);
+        case 'single':  return shape.single(out.body, rcn, _this.typeCheckforJson, out.keep);
         case 'rce':     return shape.rce(out.body, out.rootnm, _this.typeCheckforJson);
         case 'uril':    return shape.uril(out.body, out.rootnm);
         case 'grouped': return shape.grouped(out.body, out.rootnm, typeCheckforJson2);

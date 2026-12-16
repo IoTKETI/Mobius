@@ -67,6 +67,7 @@ var HD_UPDATE = {
 };
 var defaults = require('./defaults');
 var et_rules = require('./et_rules');
+var modified_attrs = require('./modified_attrs');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
 
@@ -917,6 +918,9 @@ exports.create = function (request, response, callback) {
         return;
     }
 
+    // rcn 9(modified attributes)는 요청한 값과 견준다 — acpi 정규화·빌더가 본문을 고치기 전에 뜬다
+    var requested = (request.query && request.query.rcn == 9) ? modified_attrs.snapshot(request.bodyObj[rootnm]) : null;
+
     // acpi 를 실제로 보낸 요청에만 붙는다. 안 보내면 질의가 한 번도 안 나간다
     // (배포 34,313 비-CIN 행 중 acpi 가 채워진 것은 2건이다).
     var body = request.bodyObj && request.bodyObj[rootnm] ? request.bodyObj[rootnm] : {};
@@ -1008,6 +1012,10 @@ exports.create = function (request, response, callback) {
 
                             // rcn=3 은 rce 모양 — 옛 라우트가 '201-3' 을 보고 rcn3 갈래를 골랐다.
                             callback(null, { rsc: 'CREATED', shape: 'rce', rootnm: rootnm, body: request.resourceObj });
+                        }
+                        else if (request.query.rcn == 9) { // modified attributes — CSE 가 넣거나 요청과 다르게 정한 것만
+                            callback(null, { rsc: 'CREATED', shape: 'single', rootnm: rootnm, body: request.resourceObj,
+                                keep: modified_attrs.keys(request.resourceObj[rootnm], requested, null) });
                         }
                         else {
                             callback(null, { rsc: 'CREATED', shape: 'single', rootnm: rootnm, body: request.resourceObj });
@@ -2212,6 +2220,12 @@ exports.update = function (request, response, callback) {
         updateObj[rootnm].cr = updateObj[rootnm].cb;
     }
 
+    // rcn 9(modified attributes)는 갱신 전 값과 요청한 값에 견준다 — update_resource 가 대상 행과
+    // 본문(null → 기본값)을 제자리에서 고치기 전에 뜬다
+    var rcn9 = !!(request.query && request.query.rcn == 9);
+    var before_all = rcn9 ? modified_attrs.snapshot(updateObj[rootnm]) : null;
+    var requested = rcn9 ? modified_attrs.snapshot(request.bodyObj[rootnm]) : null;
+
     // update_resource 가 resourceObj 를 새로 만들기 전에 옛 값을 붙잡는다.
     var before_acpi = acpi_of(updateObj[rootnm]);
     var before_pv = updateObj[rootnm].pv;
@@ -2237,7 +2251,11 @@ exports.update = function (request, response, callback) {
                     });
 
                     // 결과가 인자로 올라간다 — 옛 라우트가 '200' 을 보고 result 200/2004 를 골랐다. 2단계 9번.
-                    callback(null, { rsc: 'UPDATED', shape: 'single', rootnm: rootnm, body: request.resourceObj });
+                    var out = { rsc: 'UPDATED', shape: 'single', rootnm: rootnm, body: request.resourceObj };
+                    if (rcn9) {
+                        out.keep = modified_attrs.keys(request.resourceObj[rootnm], requested, before_all);
+                    }
+                    callback(null, out);
                     });
                     });
                 }

@@ -16,10 +16,12 @@
  */
 'use strict';
 
+// rcn 9(modified attributes)는 생성·갱신에만 유효하다(TS-0001 표 8.1.2-1) — Release 3 맞추기 3단계(2026-12-16).
+// 응답에 남길 속성은 mobius/modified_attrs.js 가 고른다.
 var GATE = {
-    POST:   { fu: [2],    rcn: [0, 1, 2, 3],    reject: '400-43' },
+    POST:   { fu: [2],    rcn: [0, 1, 2, 3, 9], reject: '400-43' },
     GET:    { fu: [1, 2], rcn: [1, 4, 5, 6, 7], reject: '400-44' },
-    PUT:    { fu: [2],    rcn: [0, 1],          reject: '400-45' },
+    PUT:    { fu: [2],    rcn: [0, 1, 9],       reject: '400-45' },
     DELETE: { fu: [2],    rcn: [0, 1],          reject: '400-46' }
 };
 

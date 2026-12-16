@@ -228,7 +228,7 @@ exports.root_key = function (rootnm, obj) {
  * 그 변형을 차분 하네스로 돌려 봤다 — 응답 바이트는 그대로이고
  * `request.resourceObj` 의 사후 모양만 달라진다. 전선에는 안 나타난다.
  */
-exports.single = function (resourceObj, rcn, normalize) {
+exports.single = function (resourceObj, rcn, normalize, keep) {
     if (typeof normalize !== 'function') {
         throw new TypeError('shape.single: normalize 함수가 필요하다');
     }
@@ -265,6 +265,15 @@ exports.single = function (resourceObj, rcn, normalize) {
     // 리소스 하나를 통째로 typeCheckAction 에 넘긴다. 두 겹짜리
     // (typeCheckforJson2) 는 discovery 처럼 배열이 한 겹 더 있을 때 쓴다.
     normalize(resourceObj);
+
+    // rcn 9(modified attributes) — 남길 속성 이름(mobius/modified_attrs.js)이 오면 나머지를 지운다.
+    // 접두와 정규화가 **끝난 뒤에** 지운다 — 접두는 mgd · cnd 로, 정규화는 리소스 전체를 보고 정해지는데,
+    // 요청에 있던 cnd 는 남길 목록에 없다(fcnt 가 m2m:fcnt 로 떨어진다).
+    if (Array.isArray(keep) && resourceObj[key] && typeof resourceObj[key] === 'object') {
+        Object.keys(resourceObj[key]).forEach(function (a) {
+            if (keep.indexOf(a) < 0) { delete resourceObj[key][a]; }
+        });
+    }
 
     return resourceObj;
 };

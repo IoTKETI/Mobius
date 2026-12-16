@@ -14,6 +14,8 @@
 //   마. expirationTime(et) — 형식은 m2m:timestamp(YYYYMMDDThhmmss, 소수 초 6자리까지, 6.3.3). 지난 시각이면 400
 //       (7.3.3.3·7.3.3.4). 생성은 부모 et 보다 늦으면(안 주면 기본값도) 부모 et 로 맞춘다(7.3.3.3). 갱신으로 et 를
 //       앞당길 때 그보다 늦게 만료되는 자식이 있으면 400(7.3.3.4)
+//   바. rcn 9(modified attributes)는 생성·갱신에 받는다(TS-0001 표 8.1.2-1). 응답은 요청에 없던 속성 중 CSE 가
+//       넣거나 바꾼 것과, 요청과 다른 값으로 정해진 속성만 담는다(TS-0001 8.1.2 Result Content)
 //
 // app.js 의 함수는 서버를 띄우지 않고 떼어 내 돌린다(test/relay-headers.test.js 와 같은 방식).
 
@@ -313,4 +315,56 @@ test('자식 조회는 pi 와 et 로 한 건만 묻는다', function () {
     assert.strictEqual(seen.length, 1);
     assert.strictEqual(seen[0].sql, 'select `ri` from `lookup` where `pi` = ? and `et` > ? limit ?');
     assert.deepStrictEqual(seen[0].bindings, ['/Mobius/a/c', '20280101T000000', 1]);
+});
+
+// ── 바. rcn 9 (modified attributes) ───────────────────────────────────────
+
+const gate = require(M('route_gate.js'));
+test('rcn 9 는 생성·갱신에 받고 조회·삭제에는 받지 않는다', function () {
+    assert.strictEqual(gate.reject('POST', { fu: 2, rcn: '9' }), null);
+    assert.strictEqual(gate.reject('PUT', { fu: 2, rcn: '9' }), null);
+    assert.strictEqual(gate.reject('GET', { fu: 2, rcn: '9' }), '400-44');
+    assert.strictEqual(gate.reject('DELETE', { fu: 2, rcn: '9' }), '400-46');
+});
+
+test('생성 — 요청에 없던 속성(CSE 가 넣은 것)과 요청과 다른 값만 고른다', function () {
+    const mod = require(M('modified_attrs.js'));
+    const final = { rn: 'c', ty: '3', ri: '/Mobius/a/c', pi: '/Mobius/a', ct: 'T1', et: '20301231T000000',
+        mni: '10', lbl: ['x'], acpi: ['/Mobius/acp1'] };
+    const requested = { rn: 'c', mni: 10, lbl: ['x'], et: '20350101T000000', acpi: ['acp1-sri'] };
+    assert.deepStrictEqual(mod.keys(final, requested, null).sort(), ['acpi', 'ct', 'et', 'pi', 'ri', 'ty']);
+});
+
+test('갱신 — 요청에 없던 속성은 바뀐 것만, 요청한 속성은 다른 값으로 정해진 것만 고른다', function () {
+    const mod = require(M('modified_attrs.js'));
+    const before = { ri: '/Mobius/a/c', lt: 'T1', st: '0', lbl: ['a'], et: '20301231T000000', mni: '10' };
+    // lbl 만 바꾼 갱신 — CSE 가 바꾼 것은 lt·st 뿐이다
+    const final1 = Object.assign({}, before, { lt: 'T2', st: '1', lbl: ['b'] });
+    assert.deepStrictEqual(mod.keys(final1, { lbl: ['b'] }, before).sort(), ['lt', 'st']);
+    // et:null 은 기본값(2099)이 된다 — 요청(null)과 다르다
+    const final2 = Object.assign({}, before, { lt: 'T2', st: '1', et: '20991231T235959' });
+    assert.deepStrictEqual(mod.keys(final2, { et: null }, before).sort(), ['et', 'lt', 'st']);
+    // 숫자 10 과 저장된 "10" 은 같은 값이다
+    const final3 = Object.assign({}, before, { lt: 'T2', st: '1' });
+    assert.deepStrictEqual(mod.keys(final3, { mni: 10 }, before).sort(), ['lt', 'st']);
+});
+
+test('응답 본문 — 접두는 전체로 정하고, 정규화한 뒤 고른 속성만 남긴다', function () {
+    const shape = require(M('shape.js'));
+    const id = (o) => o;
+    assert.deepStrictEqual(shape.single({ cnt: { ri: 'x', rn: 'c', lt: 'T2' } }, '9', id, ['ri', 'lt']),
+        { 'm2m:cnt': { ri: 'x', lt: 'T2' } });
+    // fcnt 의 접두는 cnd 로 정한다 — 요청에 있던 cnd 가 고른 것에 없어도 hd: 로 나간다
+    const out = shape.single({ fcnt: { cnd: 'org.onem2m.home.moduleclass.battery', ri: 'y', lvl: '5' } }, '9', id, ['ri']);
+    assert.deepStrictEqual(Object.keys(out), ['hd:bat']);
+    assert.deepStrictEqual(out['hd:bat'], { ri: 'y' });
+    // keep 이 없으면 그대로
+    assert.deepStrictEqual(shape.single({ cnt: { ri: 'x', rn: 'c' } }, '1', id), { 'm2m:cnt': { ri: 'x', rn: 'c' } });
+});
+
+test('resource.js 는 rcn 9 일 때 생성·갱신 결과에 keep 을 싣고, responder 가 shape 로 넘긴다', function () {
+    const src = fs.readFileSync(M('resource.js'), 'utf8');
+    assert.strictEqual((src.match(/modified_attrs\.keys\(/g) || []).length, 2, '생성·갱신 두 자리');
+    const rsp = fs.readFileSync(M('responder.js'), 'utf8');
+    assert.match(rsp, /shape\.single\(out\.body, rcn, _this\.typeCheckforJson, out\.keep\)/);
 });
