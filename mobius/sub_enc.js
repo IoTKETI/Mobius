@@ -22,6 +22,7 @@
 
 var et_rules = require('./et_rules');
 var child_types = require('./child_types');
+var modified_attrs = require('./modified_attrs');
 
 var TIMESTAMPS = ['crb', 'cra', 'ms', 'us', 'exb', 'exa'];
 var MIN_ONE = ['sts', 'szb'];        // positiveInteger
@@ -154,6 +155,103 @@ exports.check_nct = function (nct, enc) {
         if (net.indexOf(6) === -1) { return '400-86'; }
     }
     return null;
+};
+
+// ── 알림 판정 (TS-0004 7.5.1.2.2 Step 1.0) ──────────────────────────────────
+//
+// 조건과 그 조건이 보는 리소스 속성. 시각은 초까지, 크기는 cin 의 cs 다(TS-0001 표 9.6.8-3).
+var CONDITIONS = {
+    crb: { attr: 'ct', ts: true, hit: function (r, v) { return r < v; } },
+    cra: { attr: 'ct', ts: true, hit: function (r, v) { return r > v; } },
+    ms:  { attr: 'lt', ts: true, hit: function (r, v) { return r > v; } },
+    us:  { attr: 'lt', ts: true, hit: function (r, v) { return r < v; } },
+    exb: { attr: 'et', ts: true, hit: function (r, v) { return r < v; } },
+    exa: { attr: 'et', ts: true, hit: function (r, v) { return r > v; } },
+    sts: { attr: 'st', hit: function (r, v) { return r < v; } },
+    stb: { attr: 'st', hit: function (r, v) { return r > v; } },
+    sza: { attr: 'cs', hit: function (r, v) { return r >= v; } },
+    szb: { attr: 'cs', hit: function (r, v) { return r < v; } }
+};
+
+function value_of(spec, v) {
+    return spec.ts ? et_rules.seconds(v) : int_of(v);
+}
+
+function int_list(v) {
+    if (!Array.isArray(v)) { return null; }
+    return v.map(int_of).filter(function (x) { return x !== null; });
+}
+
+/**
+ * 사건이 구독의 enc 에 맞는가.
+ *
+ * @param enc  저장된 enc(JSON 문자열이나 객체). 없으면 net 1 만 있는 것과 같다
+ * @param ev   { net: 사건 종류(1~4), res: 조건을 볼 리소스(net 1·2 는 구독한 리소스, 3·4 는 그 자식),
+ *               updated: net 1 에서 갱신된 속성 이름 목록 — 모르면 null }
+ *
+ * 입구 검사(4단계) 전에 저장된 행의 읽을 수 없는 조건은 없는 것으로 본다 — 지금까지 그 행은 조건 없이 알림을
+ * 받았다. 조건을 볼 리소스 값이 없거나 형식이 아니면 그 조건은 거짓이다(크기 조건은 cin 에만 맞는다).
+ */
+exports.matches = function (enc, ev) {
+    var e = (enc == null) ? {} : parse(enc);
+    if (!e) { return false; }
+    var nets = exports.net_of(e);
+    if (!nets || nets.indexOf(ev.net) === -1) { return false; }
+
+    var res = ev.res || {};
+
+    // chty — 자식 생성·삭제(3·4)에서 그 자식의 타입
+    if (ev.net === 3 || ev.net === 4) {
+        var chty = int_list(e.chty);
+        if (chty && chty.length && chty.indexOf(int_of(res.ty)) === -1) { return false; }
+    }
+
+    // atr — 갱신(1)에서 갱신된 속성. 무엇이 갱신됐는지 모르면 막지 않는다
+    if (ev.net === 1 && Array.isArray(e.atr) && e.atr.length && Array.isArray(ev.updated)) {
+        var hit = e.atr.some(function (a) { return ev.updated.indexOf(a) !== -1; });
+        if (!hit) { return false; }
+    }
+
+    // crb~szb — 서로 다른 조건은 fo 로 묶는다(1 AND 기본 · 2 OR). net · chty · atr 는 묶지 않는다
+    var results = [];
+    Object.keys(CONDITIONS).forEach(function (k) {
+        if (e[k] == null) { return; }
+        var spec = CONDITIONS[k];
+        var want = value_of(spec, e[k]);
+        if (want === null) { return; }
+        var got = value_of(spec, res[spec.attr]);
+        results.push(got !== null && spec.hit(got, want));
+    });
+    if (!results.length) { return true; }
+    return int_of(e.fo) === 2 ? results.indexOf(true) !== -1 : results.indexOf(false) === -1;
+};
+
+/**
+ * nct 로 무엇을 담을지 — 'all'(리소스 전체) · 'modified'(갱신된 속성만) · 'uri'(리소스 URI) · null(보내지 않는다).
+ *
+ * nct 2(modified attributes)는 규격상 갱신(1)의 것이다(TS-0001 표 9.6.8-4). 그 밖의 사건에는 전체를 담는다 —
+ * 공개 nCube 가 nct 2 · net 3 으로 구독하고 nev.rep['m2m:cin'] 을 읽는다(사용자 결정 2026-12-16).
+ * nct 4(Trigger Payload)는 net 6 의 것이고 이 CSE 는 net 6 을 일으키지 않는다.
+ */
+exports.content_of = function (nct, net) {
+    var n = (nct == null || nct === '') ? 1 : int_of(nct);
+    if (n === 1) { return 'all'; }
+    if (n === 2) { return net === 1 ? 'modified' : 'all'; }
+    if (n === 3) { return 'uri'; }
+    return null;
+};
+
+/**
+ * 갱신된 속성 — 갱신 요청에 있던 속성(값이 같아도)과, 갱신 전과 값이 달라졌거나 새로 생긴 속성(lt · st …).
+ * 갱신 뒤에 없는 속성(지운 것)은 내지 않는다 — 알림이 값으로 나타낼 수 없다. 값은 modified_attrs 와 같이 견준다.
+ */
+exports.updated_attrs = function (final, requested, before) {
+    var has = Object.prototype.hasOwnProperty;
+    var req = requested || {};
+    var old = before || {};
+    return Object.keys(final || {}).filter(function (k) {
+        return has.call(req, k) || !has.call(old, k) || !modified_attrs.same(final[k], old[k]);
+    });
 };
 
 exports.int_of = int_of;

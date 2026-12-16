@@ -33,6 +33,10 @@ exports.valid = function (et) {
     return seconds(et) !== null;
 };
 
+// 초까지의 부분('YYYYMMDDThhmmss') — 같은 형식끼리 문자열로 견주면 시각 순서다. 형식이 아니면 null.
+// 구독 enc 의 시각 조건(mobius/sub_enc.js)도 이것으로 견준다.
+exports.seconds = seconds;
+
 exports.now = function () {
     return moment().utc().format('YYYYMMDDTHHmmss');
 };

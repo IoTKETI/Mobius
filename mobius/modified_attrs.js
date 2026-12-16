@@ -29,6 +29,9 @@ function same(a, b) {
     return JSON.stringify(a) === JSON.stringify(b);
 }
 
+// 알림의 "갱신된 속성"(mobius/sub_enc.js 의 updated_attrs)도 같은 견줌을 쓴다
+exports.same = same;
+
 exports.keys = function (final, requested, before) {
     var has = Object.prototype.hasOwnProperty;
     requested = requested || {};

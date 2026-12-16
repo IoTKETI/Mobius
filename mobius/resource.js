@@ -2253,11 +2253,11 @@ exports.update = function (request, response, callback) {
         updateObj[rootnm].cr = updateObj[rootnm].cb;
     }
 
-    // rcn 9(modified attributes)는 갱신 전 값과 요청한 값에 견준다 — update_resource 가 대상 행과
-    // 본문(null → 기본값)을 제자리에서 고치기 전에 뜬다
+    // rcn 9(modified attributes)의 응답과 알림의 "갱신된 속성"(구독 enc 의 atr · nct 2, sub_enc.updated_attrs)은
+    // 갱신 전 값과 요청한 값에 견준다 — update_resource 가 대상 행과 본문(null → 기본값)을 제자리에서 고치기 전에 뜬다
     var rcn9 = !!(request.query && request.query.rcn == 9);
-    var before_all = rcn9 ? modified_attrs.snapshot(updateObj[rootnm]) : null;
-    var requested = rcn9 ? modified_attrs.snapshot(request.bodyObj[rootnm]) : null;
+    var before_all = modified_attrs.snapshot(updateObj[rootnm]);
+    var requested = modified_attrs.snapshot(request.bodyObj[rootnm]);
 
     // update_resource 가 resourceObj 를 새로 만들기 전에 옛 값을 붙잡는다.
     var before_acpi = acpi_of(updateObj[rootnm]);
@@ -2279,9 +2279,10 @@ exports.update = function (request, response, callback) {
 
                     _this.remove_no_value(request, request.resourceObj);
 
+                    // 갱신된 속성을 함께 넘긴다 — 구독 enc 의 atr 와 nct 2(갱신된 속성만 담는다)가 쓴다
                     sgn.check(request, request.resourceObj[rootnm], 1, function (code) {
 
-                    });
+                    }, sub_enc.updated_attrs(request.resourceObj[rootnm], requested, before_all));
 
                     // 결과가 인자로 올라간다 — 옛 라우트가 '200' 을 보고 result 200/2004 를 골랐다. 2단계 9번.
                     var out = { rsc: 'UPDATED', shape: 'single', rootnm: rootnm, body: request.resourceObj };

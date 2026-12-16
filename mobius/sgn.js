@@ -36,6 +36,8 @@ var sub_entry = require('./sub_entry');
 // 스펙: docs/superpowers/specs/2026-09-05-notification-routing-source-design.md
 var sub_source = require('./sub_source');
 var nu_resolve = require('./nu_resolve');
+// 구독 enc 의 판정과 nct 로 담을 것(Release 3 맞추기 4단계, 2026-12-16)
+var sub_enc = require('./sub_enc');
 
 var sgn_man = require('./sgn_man');
 
@@ -203,7 +205,11 @@ function sgn_action_send(nu_arr, req_count, node, short_flag, check_value, ss_cr
 }
 
 // rows 는 sub_source.rows_for 가 준 sub 행 목록이다(옛 인자 이름은 subl — 부모 행의 사본).
-function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, parentObj, callback) {
+//
+// ev 는 사건이다 — { updated: 갱신된 속성(net 1, 모르면 null), uri: 리소스의 구조 경로(앞 / 없이) }.
+// 구독마다 enc 로 거르고(sub_enc.matches) nct 로 담을 것을 정한다(sub_enc.content_of) — Release 3 맞추기 4단계
+// (2026-12-16). 그 전에는 net 만 보고 nct 1·2 를 같은 전체 본문으로 보냈다.
+function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, parentObj, ev, callback) {
     if(rows.length <= req_count) {
         callback('200');
         return;
@@ -215,16 +221,35 @@ function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, 
         console.error('[sgn] 구독 행을 읽을 수 없어 건너뛴다 — 부모=' +
                       ((parentObj && parentObj.ri) || '?') + ' 항목 ' + req_count +
                       ' sub=' + ((broken && broken.ri) || '?'));
-        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, function (code) {
+        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, ev, function (code) {
+            callback(code);
+        });
+        return;
+    }
+
+    // 구독 삭제(128)는 enc 를 보지 않는다 — 지워진 구독 자신에게 sud 를 보낸다
+    var event_net = parseInt(check_value, 10);
+    var content = (check_value == 128) ? 'all' : sub_enc.content_of(results_ss.nct, event_net);
+    if (check_value != 128 &&
+        (!sub_enc.matches(results_ss.enc, { net: event_net, res: noti_Obj, updated: ev.updated }) || content === null)) {
+        if (content === null) {
+            console.log('[sgn] nct ' + results_ss.nct + ' 는 보내지 않는다 — sub=' + results_ss.ri);
+        }
+        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, ev, function (code) {
             callback(code);
         });
         return;
     }
 
     var notiObj = Object.assign({}, noti_Obj);
+    // nct 2 의 갱신은 갱신된 속성만 담는다
+    if (content === 'modified' && Array.isArray(ev.updated)) {
+        notiObj = {};
+        ev.updated.forEach(function (k) {
+            if (Object.prototype.hasOwnProperty.call(noti_Obj, k)) { notiObj[k] = noti_Obj[k]; }
+        });
+    }
 
-    var nct = results_ss.nct;
-    var net_arr = JSON.parse(JSON.stringify(results_ss.net));
     var nu_arr = JSON.parse(JSON.stringify(results_ss.nu));
 
     var xm2mri = require('shortid').generate();
@@ -258,60 +283,46 @@ function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, 
     // 옛 갈래를 글자 그대로 옮긴 함수와 rootnm x cnd x mgd 6,624 조합을 대조해
     // 키와 던지는 자리(rootnm 이 undefined 면 .includes 에서 TypeError)가 전부
     // 같은 것을 확인했다. cnd 가 없을 수 있다는 것(#attr 필터로 사라진 fcnt)도
-    // root_key 안의 typeof 가드가 그대로 받는다.
-    node['m2m:sgn'].nev.rep[shape.root_key(rootnm, notiObj)] = JSON.parse(JSON.stringify(notiObj));
-
-    responder.typeCheckforJson(node['m2m:sgn'].nev.rep);
+    // root_key 안의 typeof 가드가 그대로 받는다. 접두는 전체 리소스로 정한다 — nct 2 의 부분 본문에는
+    // cnd·mgd 가 없을 수 있다.
+    //
+    // nct 3 은 리소스의 URI 다(TS-0004 표 6.3.5.62-1 의 m2m:URI) — discovery 의 uril 과 같이 구조 경로를 앞 / 없이.
+    if (content === 'uri') {
+        node['m2m:sgn'].nev.rep['m2m:uri'] = ev.uri;
+    }
+    else {
+        node['m2m:sgn'].nev.rep[shape.root_key(rootnm, noti_Obj)] = JSON.parse(JSON.stringify(notiObj));
+        responder.typeCheckforJson(node['m2m:sgn'].nev.rep);
+    }
 
     notiObj = null;
 
-    var matched = false;
-    for (var j = 0; j < net_arr.length; j++) {
-        if (net_arr[j] == check_value || check_value == 128) { // 1 : Update_of_Subscribed_Resource, 3 : Create_of_Direct_Child_Resource, 4 : Delete_of_Direct_Child_Resource, 128 : 구독 삭제
-            matched = true;
-            node['m2m:sgn'].nev.net = parseInt(net_arr[j].toString());
+    // 1 갱신 · 3 자식 생성 · 4 자식 삭제. 128(구독 삭제)은 아래 sgn_action_send 가 nev 를 지우고 sud 를 단다
+    node['m2m:sgn'].nev.net = event_net;
 
-            // ID 형 nu 는 질의 3번으로 한꺼번에 푼다(옛 get_nu_arr 은 nu 마다 2번, 순차).
-            // resolve 는 코드를 주지 않고 언제나 부른다 — 못 푼 nu 는 빼고 로그를 남긴다.
-            // 그래서 "다음 구독으로" 는 갈래 없이 한 줄이다.
-            nu_resolve.resolve(connection, nu_arr, results_ss.ri, function (resolved) {
-                if (nct == 2 || nct == 1) {
-                    // 발송 앞에 setTimeout(1~10ms 랜덤) 이 두 자리(여기와 sgn_action_send 의
-                    // sgn_man.post 앞) 있었다. 처음 넣은 이유는 "워커 여럿이 같은 순간에 같은
-                    // 메시지를 보내면 충돌하지 않을까" 였다(작성자 확인, 2026-09-06). 충돌은
-                    // 없다 — 발송은 워커마다 자기 소켓으로 나간다. HTTP 는 알림마다 새 연결,
-                    // MQTT 는 워커당 클라이언트 하나가 자기 연결에서 순서대로 쓴다(QoS 0 이라
-                    // 패킷 ID 도 없다). 프로세스 사이를 1~10ms 지터로 조정할 수도 없고, 한 워커
-                    // 안에서는 지터 없이도 직렬이다.
-                    //
-                    // 지연이 실제로 한 일은 순서를 흔드는 것이었다. 같은 워커에서 10ms 안에
-                    // 사건이 둘 나면 각각 독립된 난수 지연을 받아 **나중 사건의 알림이 먼저**
-                    // 나갈 수 있었다. 응답은 어차피 DB 콜백 뒤에 발송이 도니 지연 없이도 먼저
-                    // 나간다. 그래서 곧바로 보낸다 — test/sgn-send-order.test.js 가 순서를 잠근다.
-                    sgn_action_send(resolved, 0, node, short_flag, check_value, results_ss.cr, results_ss.ri, xm2mri, results_ss.exc, parentObj, function (code) {
-                        console.log('[sgn_action_send] - ' + code);
-                    });
-                }
-                else {
-                    console.log('nct except 2 (All Attribute) do not support');
-                }
-                sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, function (code) {
-                    callback(code);
-                });
-            });
-            break;
-        }
-    }
-
-    // net_arr에 check_value가 없는 경우에도 다음 subl로 진행
-    if (!matched) {
-        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, function (code) {
+    // ID 형 nu 는 질의 3번으로 한꺼번에 푼다(옛 get_nu_arr 은 nu 마다 2번, 순차).
+    // resolve 는 코드를 주지 않고 언제나 부른다 — 못 푼 nu 는 빼고 로그를 남긴다.
+    // 그래서 "다음 구독으로" 는 갈래 없이 한 줄이다.
+    nu_resolve.resolve(connection, nu_arr, results_ss.ri, function (resolved) {
+        // 발송 앞에 setTimeout(1~10ms 랜덤) 이 두 자리(여기와 sgn_action_send 의 sgn_man.post 앞) 있었다 —
+        // 충돌을 막지 못하고 같은 워커의 사건 순서만 뒤집었다(2026-09-06). 곧바로 보낸다 —
+        // test/sgn-send-order.test.js 가 순서를 잠근다.
+        sgn_action_send(resolved, 0, node, short_flag, check_value, results_ss.cr, results_ss.ri, xm2mri, results_ss.exc, parentObj, function (code) {
+            console.log('[sgn_action_send] - ' + code);
+        });
+        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, ev, function (code) {
             callback(code);
         });
-    }
+    });
 }
 
-exports.check = function(request, notiObj, check_value, callback) {
+/**
+ * 사건 하나의 알림. 구독한 리소스(request.targetObject)에 걸린 구독마다 enc 로 거르고 nct 대로 담아 보낸다.
+ *
+ * check_value  1 갱신 · 3 자식 생성 · 4 자식 삭제 · 128 구독 삭제(지워진 구독 자신에게 sud)
+ * updated      갱신(1)에서 갱신된 속성 이름 — enc 의 atr 와 nct 2 가 쓴다(sub_enc.updated_attrs). 그 밖은 없다
+ */
+exports.check = function(request, notiObj, check_value, callback, updated) {
     var rootnm = request.headers.rootnm;
 
     if((request.method.toLowerCase() == "put" && check_value == 1)) {
@@ -354,9 +365,12 @@ exports.check = function(request, notiObj, check_value, callback) {
     // 반납 후 질의가 6건 찍혔다(get_ri_sri, select_resource_from_url).
     //
     // 원천은 sub 테이블이다(sub_source) — 그래서 커넥션이 언제나 필요하다.
+    var ev = { updated: Array.isArray(updated) ? updated : null,
+               uri: (typeof notiObj.ri === 'string') ? notiObj.ri.replace(/^\//, '') : notiObj.ri };
+
     with_connection(function (connection, release) {
         sub_source.rows_for(connection, parentObj, notiObj, check_value, function (rows) {
-            sgn_action(connection, rootnm, check_value, rows, 0, noti_Obj, parentObj, function (code) {
+            sgn_action(connection, rootnm, check_value, rows, 0, noti_Obj, parentObj, ev, function (code) {
                 release();
                 callback(code);
             });
