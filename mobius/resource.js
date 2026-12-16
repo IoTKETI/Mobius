@@ -66,6 +66,7 @@ var HD_UPDATE = {
     fauDn: 'update_hd_fauDn', colSn: 'update_hd_colSn', color: 'update_hd_color', brigs: 'update_hd_brigs'
 };
 var defaults = require('./defaults');
+var et_rules = require('./et_rules');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
 
@@ -790,7 +791,15 @@ function build_resource(request, response, callback) {
     }
 
     resource_Obj[rootnm].acpi = (body_Obj[rootnm].acpi) ? body_Obj[rootnm].acpi : attr_defaults.of(rootnm, 'acpi');
-    resource_Obj[rootnm].et = (body_Obj[rootnm].et) ? body_Obj[rootnm].et : resource_Obj[rootnm].et;
+    // et — 지난 값·틀린 형식은 거절하고, 부모 et 보다 늦으면(안 줘서 기본값인 경우도) 부모 et 로 맞춘다
+    // (TS-0004 7.3.3.3, mobius/et_rules.js). 부모 et 가 이미 지났어도 맞춘다 — 그 자식은 지난 et 를 받는다.
+    var parent_row = request.targetObject && request.targetObject[Object.keys(request.targetObject)[0]];
+    var et_got = et_rules.for_create(body_Obj[rootnm].et, parent_row && parent_row.et, et_rules.now());
+    if (et_got.code) {
+        callback(et_got.code);
+        return;
+    }
+    resource_Obj[rootnm].et = et_got.et;
     resource_Obj[rootnm].lbl = (body_Obj[rootnm].lbl) ? body_Obj[rootnm].lbl : attr_defaults.of(rootnm, 'lbl');
     resource_Obj[rootnm].at = (body_Obj[rootnm].at) ? body_Obj[rootnm].at : attr_defaults.of(rootnm, 'at');
     resource_Obj[rootnm].aa = (body_Obj[rootnm].aa) ? body_Obj[rootnm].aa : attr_defaults.of(rootnm, 'aa');
@@ -802,13 +811,6 @@ function build_resource(request, response, callback) {
             resource_Obj[rootnm][a] = body_Obj[rootnm][a];
         }
     });
-
-    if (body_Obj[rootnm].et == '') {
-        if (body_Obj[rootnm].et < resource_Obj[rootnm].ct) {
-            callback('400-27');
-            return;
-        }
-    }
 
     switch (request.ty) {
         case '1':
@@ -2052,6 +2054,33 @@ function update_resource(request, response, callback) {
             return;
         }
 
+        // et — 지난 값·틀린 형식은 거절하고, 지금 et 보다 앞당기면 그보다 늦게 만료되는 자식이 없어야 한다
+        // (TS-0004 7.3.3.4, mobius/et_rules.js). 본문의 et:null 은 위에서 기본값(2099)으로 바뀌었다.
+        // et 를 보내지 않은 갱신은 여기서 멈추지 않고 그대로 이어진다(DB 를 묻지 않는다).
+        if (body_Obj[rootnm].hasOwnProperty('et')) {
+            var et_got = et_rules.for_update(body_Obj[rootnm].et, resource_Obj[rootnm].et, et_rules.now());
+            if (et_got.code) {
+                callback(et_got.code);
+                return;
+            }
+            if (et_got.shorten) {
+                db_sql.select_child_et_later(request.db_connection, resource_Obj[rootnm].ri, body_Obj[rootnm].et, function (err, rows) {
+                    if (err) {
+                        callback('500-1');
+                        return;
+                    }
+                    if (rows && rows.length) {
+                        callback('400-81');
+                        return;
+                    }
+                    after_et();
+                });
+                return;
+            }
+        }
+        after_et();
+
+        function after_et() {
         // macp 도 같은 길로 권한 검사에 들어간다(app.js 의 그룹 팬아웃이
         // security.check 에 macp 를 그대로 넘긴다). 검증을 안 하면 원소에
         // 숫자 하나로 워커가 죽는다.
@@ -2097,12 +2126,6 @@ function update_resource(request, response, callback) {
                 resource_Obj[rootnm].st = (parseInt(resource_Obj[rootnm].st, 10) + 1).toString();
                 resource_Obj[rootnm].lt = moment().utc().format('YYYYMMDDTHHmmss');
 
-                if (body_Obj[rootnm].et == '') {
-                    if (body_Obj[rootnm].et < resource_Obj[rootnm].ct) {
-                        callback('400-27');
-                        return;
-                    }
-                }
                 request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
 
                 callback('200');
@@ -2114,6 +2137,7 @@ function update_resource(request, response, callback) {
                 callback(code);
             }
         });
+        }
         }
         }
     }

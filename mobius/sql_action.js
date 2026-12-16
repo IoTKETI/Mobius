@@ -644,6 +644,13 @@ exports.select_cnt_disr = function (connection, ri, callback) {
     facade.run(facade.k('cnt').select('disr').where({ ri: ri }), connection, callback);
 };
 
+// et 를 앞당기는 갱신에서 그보다 늦게 만료되는 자식이 하나라도 있는가(TS-0004 7.3.3.4) — resource.js 의
+// update_resource 가 부른다. et 는 m2m:timestamp 라 문자열 비교가 시각 비교다. pi 앞부분 인덱스
+// (idx_lookup_pi_ty_ct)로 자식을 훑고 et 는 행에서 본다 — 맞는 자식이 있으면 첫 건에서 끝나고, 없으면 자식 수만큼 읽는다.
+exports.select_child_et_later = function (connection, pi, et, callback) {
+    facade.run(facade.k('lookup').select('ri').where('pi', pi).andWhere('et', '>', et).limit(1), connection, callback);
+};
+
 exports.insert_sub = function (connection, obj, callback) {
     _this.insert_lookup(connection, obj, function (err, results) {
         if (!err) {

@@ -298,6 +298,11 @@ var REASON = {
     '400-78': { code: RSC.BAD_REQUEST,
                 msg: "numeric attribute (" + NUMERIC.FLOAT.join(', ') + ") must be a finite number " +
                      "(no longer than " + NUMERIC.FLOAT_MAX_LEN + " characters as text)" },
+    // et(expirationTime)가 m2m:timestamp 가 아니다(TS-0004 6.3.3) — mobius/et_rules.js. 받아 두면 문자열
+    // 비교로 만료를 판정하는 자리(부모 et 맞추기 · 자식 et 검사)가 엉뚱한 답을 낸다(Release 3 맞추기 3단계, 2026-12-16).
+    '400-80': { code: RSC.BAD_REQUEST, msg: "expirationTime must be a timestamp YYYYMMDDThhmmss (optionally ,ffffff)" },
+    // et 를 앞당기는 갱신인데 그보다 늦게 만료되는 자식이 있다(TS-0004 7.3.3.4) — resource.js 의 update_resource.
+    '400-81': { code: RSC.BAD_REQUEST, msg: "a child resource expires later than the requested expirationTime" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면
