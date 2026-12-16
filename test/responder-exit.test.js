@@ -70,7 +70,7 @@ test('responder.js 에서 response.status().end() 는 한 자리뿐이다', func
 test('rt==3 게이트가 없다 — 헤더는 무조건 세운다', function () {
     const src = code('mobius/responder.js');
     assert.strictEqual(/request\.query\.rt\s*==\s*3/.test(src), false,
-        'rt 게이트가 되살아났다. app.js 가 rt 를 3 으로 고정하고 1/2 를 405-4 로 막으므로 갈릴 이유가 없다');
+        'rt 게이트가 되살아났다. rt=1 은 5206 으로 막고 rt=2 는 request.deliver 로 갈리므로 rt 로 갈릴 이유가 없다');
 });
 
 test('옛 세 응답 함수가 없고, 본문 조립은 body_of 하나다', function () {

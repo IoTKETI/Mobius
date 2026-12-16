@@ -368,3 +368,112 @@ test('resource.js 는 rcn 9 일 때 생성·갱신 결과에 keep 을 싣고, re
     const rsp = fs.readFileSync(M('responder.js'), 'utf8');
     assert.match(rsp, /shape\.single\(out\.body, rcn, _this\.typeCheckforJson, out\.keep\)/);
 });
+
+// ── 사. rt=2 (nonBlockingRequestAsynch) ─────────────────────────────────
+//
+// <request> 를 지원하지 않는 CSE 는 받을 수 있는 요청에 참조 없는 확인 응답(1002, HTTP 202)을 낸다(TS-0004 7.3.2.2).
+// 처리한 결과는 m2m:rsp 로 Notify 한다(7.5.1.2.5) — rtu 가 비어 있으면 보내지 않고, 없으면 Originator 에게,
+// 있으면 각 항목에. HTTP 의 X-M2M-RTU 는 notificationURI 목록을 '&' 로 잇는다(TS-0009 6.4.11).
+
+const nonblocking = () => require(M('nonblocking.js'));
+
+test('rtu — 없으면 Originator(null), 비었으면 보내지 않음([]), 있으면 & 로 나눈다', function () {
+    const nb = nonblocking();
+    assert.strictEqual(nb.targets(undefined), null);
+    assert.deepStrictEqual(nb.targets(''), []);
+    assert.deepStrictEqual(nb.targets('http://a:1/x'), ['http://a:1/x']);
+    assert.deepStrictEqual(nb.targets('http://a:1/x&mqtt://b/y& Cae1 '), ['http://a:1/x', 'mqtt://b/y', 'Cae1']);
+});
+
+test('결과는 m2m:rsp 다 — rsc 는 숫자, rqi 는 원래 요청의 것, 본문은 pc, 판은 rvi', function () {
+    const nb = nonblocking();
+    const request = { headers: { 'x-m2m-ri': 'req-1', 'x-m2m-origin': 'Cae1' } };
+    assert.deepStrictEqual(nb.primitive(request, '2001', { 'm2m:cnt': { rn: 'c' } }, {}),
+        { 'm2m:rsp': { rsc: 2001, rqi: 'req-1', pc: { 'm2m:cnt': { rn: 'c' } }, fr: '/Mobius', rvi: '3' } });
+    assert.deepStrictEqual(nb.primitive(request, '2002', null, {}),
+        { 'm2m:rsp': { rsc: 2002, rqi: 'req-1', fr: '/Mobius', rvi: '3' } }, '본문이 없으면 pc 도 없다');
+    const d = nb.primitive(request, '2000', { 'm2m:uril': [] }, { 'X-M2M-CTS': 1, 'X-M2M-CTO': '20' });
+    assert.strictEqual(d['m2m:rsp'].cnst, 1);
+    assert.strictEqual(d['m2m:rsp'].cnot, 20);
+    assert.ok(!('to' in d['m2m:rsp']), 'to(Originator)는 싣지 않는다 — 선택 항목이고 수퍼유저 값이 나갈 수 있다');
+});
+
+function accept_run(headers, run_result) {
+    const nb = nonblocking();
+    const seen = { resolved: null, acks: [], posts: [], sink: null };
+    const request = { headers: Object.assign({ 'x-m2m-ri': 'req-9', 'x-m2m-origin': 'Cae1' }, headers),
+        query: { rt: '2' }, db_connection: {} };
+    const deps = {
+        resolve: function (conn, list, tag, cb) { seen.resolved = list.slice(); cb(list.map((x) => (/:\/\//.test(x) ? x : 'http://poa.test/' + x))); },
+        respond: function (req, res, spec, done) { seen.acks.push(spec); done(); },
+        post: function (url, rqi, s, tag) { seen.posts.push({ url: url, rqi: rqi, body: JSON.parse(s), tag: tag }); }
+    };
+    nb.accept(request, { real: true }, function (sink) {
+        seen.sink = sink;
+        sink.header('X-M2M-CTS', 1);   // discovery 가 응답에 거는 헤더 — 확인 응답 뒤라 진짜 응답에 걸면 던진다
+        request.deliver(run_result.rsc, run_result.body);
+    }, deps);
+    return seen;
+}
+
+test('accept — 확인 응답(202·1002, 본문 없음)을 먼저 내고, 결과를 rtu 각 항목에 m2m:rsp 로 보낸다', function () {
+    const seen = accept_run({ 'x-m2m-rtu': 'http://r1.test/n&Cae2' }, { rsc: '2001', body: { 'm2m:cnt': { rn: 'c' } } });
+    assert.deepStrictEqual(seen.acks, [{ status: 202, rsc: '1002', body: null }]);
+    assert.deepStrictEqual(seen.resolved, ['http://r1.test/n', 'Cae2']);
+    assert.deepStrictEqual(seen.posts.map((p) => p.url), ['http://r1.test/n', 'http://poa.test/Cae2']);
+    seen.posts.forEach((p) => {
+        assert.strictEqual(p.body['m2m:rsp'].rsc, 2001);
+        assert.strictEqual(p.body['m2m:rsp'].rqi, 'req-9');
+        assert.strictEqual(p.body['m2m:rsp'].cnst, 1, '대역 응답에 건 헤더가 결과에 실린다');
+        assert.notStrictEqual(p.rqi, 'req-9', 'Notify 는 새 요청이다 — 자기 RI');
+    });
+    assert.notStrictEqual(seen.sink.real, true, '연산은 진짜 응답이 아니라 대역에 쓴다');
+});
+
+test('accept — rtu 가 없으면 Originator 에게, 비어 있으면 아무에게도 보내지 않는다', function () {
+    let seen = accept_run({}, { rsc: '4004', body: { 'm2m:dbg': 'x' } });
+    assert.deepStrictEqual(seen.resolved, ['Cae1']);
+    assert.deepStrictEqual(seen.posts.map((p) => p.url), ['http://poa.test/Cae1']);
+    assert.deepStrictEqual(seen.posts[0].body['m2m:rsp'].pc, { 'm2m:dbg': 'x' }, '실패도 결과로 알린다');
+    seen = accept_run({ 'x-m2m-rtu': '' }, { rsc: '2001', body: null });
+    assert.strictEqual(seen.acks.length, 1, '확인 응답은 낸다');
+    assert.deepStrictEqual(seen.posts, []);
+});
+
+test('accept — rtu 가 없고 Originator 가 수퍼유저면 보내지 않는다(그 값을 nu 해석 로그에 남기지 않는다)', function () {
+    const saved = global.usesuperuser;
+    global.usesuperuser = 'SuperKey';
+    try {
+        const seen = accept_run({ 'x-m2m-origin': 'SuperKey' }, { rsc: '2001', body: null });
+        assert.strictEqual(seen.resolved, null, 'nu 해석에 넘기지 않는다');
+        assert.deepStrictEqual(seen.posts, []);
+    }
+    finally { global.usesuperuser = saved; }
+});
+
+test('배출구 — request.deliver 가 있으면 응답에 쓰지 않고 그리로 넘긴다', function () {
+    const got = [];
+    const request = { method: 'POST', url: '/Mobius', headers: { 'x-m2m-ri': 'r' }, query: {},
+        deliver: function (rsc, body) { got.push([rsc, body]); } };
+    const boom = { header: () => { throw new Error('응답에 썼다'); }, status: () => { throw new Error('응답에 썼다'); } };
+    let done = 0;
+    responder.respond(request, boom, { status: 201, rsc: '2001', body: { 'm2m:cnt': {} } }, () => { done++; });
+    responder.respond(request, boom, { code: require(M('rsc.js')).RSC.NOT_FOUND, dbg: 'nope' }, () => { done++; });
+    assert.deepStrictEqual(got, [['2001', { 'm2m:cnt': {} }], ['4004', { 'm2m:dbg': 'nope' }]]);
+    assert.strictEqual(done, 2, '정산기의 반납은 그대로 부른다');
+});
+
+test('rt=2 는 받는다 — check_request_query_rt 가 rtu 와 상관없이 200, run_operation 이 nonblocking.accept 로 보낸다', function () {
+    const rt = app_fn('check_request_query_rt');
+    ['http://x/y', '', undefined].forEach((rtu) => {
+        let code;
+        const request = { query: { rt: '2' }, headers: rtu === undefined ? {} : { 'x-m2m-rtu': rtu } };
+        rt(request, {}, (c) => { code = c; });
+        assert.strictEqual(code, '200', 'rtu=' + JSON.stringify(rtu));
+    });
+    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const at = src.indexOf('\nfunction run_operation(');
+    const body = src.slice(at, src.indexOf('\nfunction ', at + 10));
+    assert.match(body, /request\.query\.rt == 2[\s\S]*nonblocking\.accept\(/);
+    assert.strictEqual(reason_mod.get('400-21'), null, 'rtu 가 없어도 잘못된 요청이 아니다 — 400-21 은 없다');
+});

@@ -585,6 +585,14 @@ function send(request, response, status, rsc, body, headers, done) {
         headers = null;
     }
 
+    // rt=2 — 확인 응답은 이미 나갔다. 결과는 응답이 아니라 Notify 로 간다(mobius/nonblocking.js).
+    // 반납(done)은 블로킹과 같이 부른다.
+    if (typeof request.deliver === 'function') {
+        request.deliver(rsc, body);
+        done();
+        return;
+    }
+
     apply_headers(request, response, rsc);
     if (headers) {
         Object.keys(headers).forEach(function (k) { response.header(k, headers[k]); });

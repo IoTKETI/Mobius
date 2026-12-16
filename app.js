@@ -68,6 +68,10 @@ var once = require('./mobius/once');
 // 응답 전송과 커넥션 반납을 한 번만 하도록 모은다
 var settle_mod = require('./mobius/settle');
 var route_gate = require('./mobius/route_gate');
+// rt=2 의 결과 알림 — 발송기·nu 해석은 구독 알림과 같은 것을 쓴다(sgn 이 이미 sgn_man 을 연다)
+var nonblocking = require('./mobius/nonblocking');
+var nu_resolve = require('./mobius/nu_resolve');
+var sgn_man = require('./mobius/sgn_man');
 
 // DB 의 poa 컬럼을 안전하게 배열로 읽는다
 var poa_util = require('./mobius/poa');
@@ -1462,21 +1466,10 @@ function check_request_query_rt(request, response, callback) {
         callback('501-5');
     }
     else if (request.query.rt == 2) { // nonBlockingRequestAsynch
-        // rt=2 는 결과를 받을 주소를 X-M2M-RTU 로 함께 줘야 한다. 없으면
-        // 잘못된 요청이다.
-        //
-        // 원래 조건이 `rtu == null && rtu == ''` 였다. 두 조건이 동시에 참일 수
-        // 없으므로 언제나 거짓이었고, 그래서 400-21 이 한 번도 나가지 않았다.
-        var rtu = request.headers['x-m2m-rtu'];
-        if (rtu == null || rtu === '') {
-            callback('400-21');
-            return;
-        }
-
-        // 원문은 rt=2 를 받아 확인 응답을 내고 처리한 결과를 rtu 로 알리게 한다 — Release 3
-        // 맞추기 3단계에서 한다. 그때까지는 지원하지 않는다고 답한다.
-        console.log('[check_request_query_rt] 논블로킹(rt=2)은 지원하지 않는다');
-        callback('405-4');
+        // 받는다 — 확인 응답은 run_operation 이 이미 냈고 지금은 연산을 대역 응답으로 돌리는 중이다
+        // (mobius/nonblocking.js, Release 3 맞추기 3단계 2026-12-16). X-M2M-RTU 가 없어도 잘못된 요청이
+        // 아니다 — 결과를 Originator 에게 보낸다(TS-0004 7.5.1.2.5). 옛 400-21("X-M2M-RTU is none")은 지웠다.
+        callback('200');
     }
     else {
         callback('405-4');
@@ -1635,6 +1628,16 @@ function run_operation(request, response, settle, method, lookup) {
 
     var reject = route_gate.reject(method, request.query);
     if (reject) { settle.error(reject); return; }
+
+    // rt=2(nonBlockingRequestAsynch) — 여기까지 온 요청이 "받을 수 있는 요청" 이다. 확인 응답(1002/202)을
+    // 먼저 내고, 연산은 응답 대역으로 돌려 결과를 m2m:rsp 로 알린다(mobius/nonblocking.js, TS-0004 7.3.2.2 ·
+    // 7.5.1.2.5). 정산기는 그대로 — 결과를 응답 배출구가 request.deliver 로 넘기고, 커넥션도 같은 자리에서 반납한다.
+    if (request.query.rt == 2) {
+        nonblocking.accept(request, response, function (sink) {
+            lookup(request, sink, (code, out) => { settle.done(code, out); });
+        }, { resolve: nu_resolve.resolve, respond: responder.respond, post: sgn_man.post });
+        return;
+    }
 
     lookup(request, response, (code, out) => { settle.done(code, out); });
 }

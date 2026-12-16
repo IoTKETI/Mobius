@@ -55,7 +55,8 @@ var REASON = {
     // 한다" 로 좁혔다 — 예전 문구는 알림 본문이면 통과한다는 뜻이었다.
     '400-19': { code: RSC.BAD_REQUEST, msg: "POST must carry ty in Content-Type", detail: 'check_post_content_type' },
     '400-20': { code: RSC.BAD_REQUEST, msg: "Content-Type header is required", detail: 'check_notification' },
-    '400-21': { code: RSC.BAD_REQUEST, msg: "X-M2M-RTU is none" },
+    // 400-21("X-M2M-RTU is none")이 여기 있었다 — rt=2 에 rtu 가 없으면 결과를 Originator 에게 보낸다
+    // (TS-0004 7.5.1.2.5, Release 3 맞추기 3단계 2026-12-16). 번호는 다시 쓰지 않는다.
     '400-22': { code: RSC.BAD_REQUEST, msg: "'Not Present' attribute" },
     '400-23': { code: RSC.BAD_REQUEST, msg: ".acr must have values" },
     '400-24': { code: RSC.BAD_REQUEST, msg: "nu must have values" },

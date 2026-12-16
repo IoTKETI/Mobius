@@ -74,16 +74,16 @@ test('표준과 다른 뜻의 4106 · 표준에 없는 6011 은 카탈로그에 
     assert.ok(used.indexOf('6011') < 0, '6011 을 내는 항목이 있다');
 });
 
-// ── rt=1 은 5206, rt=2 는 아직 405-4(3단계에서 처리한다) ────────────────
+// ── rt=1 은 5206, rt=2 는 받는다(3단계, test/release3-common.test.js 의 「사」) ────────
 
-test('check_request_query_rt 가 rt=1 을 501-5 로, rt=2 를 405-4 로 거절한다', function () {
+test('check_request_query_rt 가 rt=1 을 501-5 로 거절하고 rt=2 는 받는다', function () {
     const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
     const at = src.indexOf('function check_request_query_rt(');
     assert.ok(at >= 0, 'check_request_query_rt 를 못 찾았다');
     const rest = src.slice(at);
     const body = rest.slice(0, rest.search(/\r?\n\}\r?\n/));
     assert.match(body, /request\.query\.rt == 1\)\s*\{[\s\S]*?callback\('501-5'\)/, 'rt=1 이 501-5 가 아니다');
-    assert.match(body, /request\.query\.rt == 2\)\s*\{[\s\S]*?callback\('405-4'\)/, 'rt=2 갈래가 없다');
+    assert.match(body, /request\.query\.rt == 2\)\s*\{[\s\S]*?callback\('200'\)/, 'rt=2 갈래가 없다');
 });
 
 // ── 내용 기반 탐색(cfs · cfq)은 501 NOT_IMPLEMENTED ─────────────────────────
