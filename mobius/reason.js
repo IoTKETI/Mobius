@@ -55,8 +55,8 @@ var REASON = {
     // 한다" 로 좁혔다 — 예전 문구는 알림 본문이면 통과한다는 뜻이었다.
     '400-19': { code: RSC.BAD_REQUEST, msg: "POST must carry ty in Content-Type", detail: 'check_post_content_type' },
     '400-20': { code: RSC.BAD_REQUEST, msg: "Content-Type header is required", detail: 'check_notification' },
-    // 400-21("X-M2M-RTU is none")이 여기 있었다 — rt=2 에 rtu 가 없으면 결과를 Originator 에게 보낸다
-    // (TS-0004 7.5.1.2.5, Release 3 맞추기 3단계 2026-12-16). 번호는 다시 쓰지 않는다.
+    // 400-21("X-M2M-RTU is none")이 여기 있었다 — rtu 가 없는 rt=2 는 잘못된 요청이 아니라 이 CSE 가
+    // 지원하지 않는 것이라 501-7 로 옮겼다(2026-12-16). 번호는 다시 쓰지 않는다.
     '400-22': { code: RSC.BAD_REQUEST, msg: "'Not Present' attribute" },
     '400-23': { code: RSC.BAD_REQUEST, msg: ".acr must have values" },
     '400-24': { code: RSC.BAD_REQUEST, msg: "nu must have values" },
@@ -335,11 +335,14 @@ var REASON = {
     '501-3': { code: RSC.NOT_IMPLEMENTED, msg: "forwarding with mqtt is not supported" },
     '501-4': { code: RSC.NOT_IMPLEMENTED, msg: "protocol in poa of csr is not supported" },
     // rt=1(nonBlockingRequestSynch). <request> 리소스가 없는 CSE 의 원문 응답이다(TS-0004 7.3.2.2).
-    // rt=2 는 아직 405-4 — 받아서 처리하고 결과를 rtu 로 알리는 일은 Release 3 맞추기 3단계다.
     '501-5': { code: RSC.NON_BLOCKING_SYNCH_REQUEST_NOT_SUPPORTED, msg: "non-blocking synchronous request (rt=1) is not supported" },
     // 내용 기반 탐색 조건(cfs · cfq). 원문은 지원하지 않는 CSE 가 NOT_IMPLEMENTED 로 답하게 한다
     // (TS-0004 7.3.3.17.13.2). resource.js 의 presearch_action 이 DB 에 가기 전에 끊는다.
-    '501-6': { code: RSC.NOT_IMPLEMENTED, msg: "content-based discovery (cfs, cfq) is not supported" }
+    '501-6': { code: RSC.NOT_IMPLEMENTED, msg: "content-based discovery (cfs, cfq) is not supported" },
+    // rt=2 에 X-M2M-RTU 가 없다. 원문은 결과를 Originator 에게 보내라고 하지만(TS-0004 7.5.1.2.5) 지원하지
+    // 않는다(사용자 결정 2026-12-16) — 결과는 요청자가 X-M2M-RTU 에 적은 곳으로만 보낸다. Originator 의 poa 는
+    // 등록 때 검증하지 않은 값이고, rt=2 AE 등록이면 그 AE 가 아직 없다. app.js 의 accept_nonblocking 이 낸다.
+    '501-7': { code: RSC.NOT_IMPLEMENTED, msg: "non-blocking asynchronous request (rt=2) without X-M2M-RTU is not supported" }
 };
 
 // app.js 가 쓰던 { key: [status, rsc, msg] } 형태를 그대로 만들어 준다.

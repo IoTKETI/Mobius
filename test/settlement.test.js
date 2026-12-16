@@ -97,8 +97,9 @@ function decide_rt(rt, rtu, hasRtKey) {
     if (rt == 3) { return '200'; }
     // rt=1 은 <request> 가 없는 CSE 의 원문 응답 5206/501 (TS-0004 7.3.2.2, 2026-12-15)
     if (rt == 1) { return '501-5'; }
-    // rt=2 는 rtu 와 상관없이 받는다 — 없으면 Originator 에게, 비었으면 알리지 않는다(TS-0004 7.5.1.2.5)
-    if (rt == 2) { return '200'; }
+    // rt=2 는 X-M2M-RTU 가 있을 때만 받는다 — 비었으면 받고 알리지 않는다. 없으면 501-7(5001, 사용자 결정
+    // 2026-12-16 — 원문의 "Originator 에게" 는 지원하지 않는다). 판정 자리는 app.js 의 accept_nonblocking 이다
+    if (rt == 2) { return (rtu === undefined) ? '501-7' : '200'; }
     return '405-4';                     // rt 가 1/2/3 이 아니다
 }
 
@@ -110,8 +111,8 @@ test('rt=3 은 블로킹이다', function () {
     assert.strictEqual(decide_rt('3', undefined, true), '200');
 });
 
-test('rt=2 는 RTU 가 없거나 비어도 받는다', function () {
-    assert.strictEqual(decide_rt('2', undefined, true), '200');
+test('rt=2 는 RTU 가 있거나 비었으면 받고, 없으면 501-7 이다', function () {
+    assert.strictEqual(decide_rt('2', undefined, true), '501-7');
     assert.strictEqual(decide_rt('2', '', true), '200');
     assert.strictEqual(decide_rt('2', 'http://x/y', true), '200');
 });

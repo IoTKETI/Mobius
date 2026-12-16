@@ -372,12 +372,14 @@ test('resource.js 는 rcn 9 일 때 생성·갱신 결과에 keep 을 싣고, re
 // ── 사. rt=2 (nonBlockingRequestAsynch) ─────────────────────────────────
 //
 // <request> 를 지원하지 않는 CSE 는 받을 수 있는 요청에 참조 없는 확인 응답(1002, HTTP 202)을 낸다(TS-0004 7.3.2.2).
-// 처리한 결과는 m2m:rsp 로 Notify 한다(7.5.1.2.5) — rtu 가 비어 있으면 보내지 않고, 없으면 Originator 에게,
-// 있으면 각 항목에. HTTP 의 X-M2M-RTU 는 notificationURI 목록을 '&' 로 잇는다(TS-0009 6.4.11).
+// 처리한 결과는 m2m:rsp 로 Notify 한다(7.5.1.2.5) — rtu 의 각 항목에 보내고, 비어 있으면 보내지 않는다.
+// HTTP 의 X-M2M-RTU 는 notificationURI 목록을 '&' 로 잇는다(TS-0009 6.4.11).
+// **rtu 가 없는 rt=2 는 지원하지 않는다**(사용자 결정 2026-12-16, 501-7 — 5001 NOT_IMPLEMENTED). 원문은 결과를
+// Originator 에게 보내라고 하지만, 등록 때 검증하지 않은 poa 로 요청자가 적지 않은 곳에 보내는 일이 된다.
 
 const nonblocking = () => require(M('nonblocking.js'));
 
-test('rtu — 없으면 Originator(null), 비었으면 보내지 않음([]), 있으면 & 로 나눈다', function () {
+test('rtu — 없으면 null(app.js 가 501-7 로 거절), 비었으면 보내지 않음([]), 있으면 & 로 나눈다', function () {
     const nb = nonblocking();
     assert.strictEqual(nb.targets(undefined), null);
     assert.deepStrictEqual(nb.targets(''), []);
@@ -430,25 +432,40 @@ test('accept — 확인 응답(202·1002, 본문 없음)을 먼저 내고, 결�
     assert.notStrictEqual(seen.sink.real, true, '연산은 진짜 응답이 아니라 대역에 쓴다');
 });
 
-test('accept — rtu 가 없으면 Originator 에게, 비어 있으면 아무에게도 보내지 않는다', function () {
-    let seen = accept_run({}, { rsc: '4004', body: { 'm2m:dbg': 'x' } });
-    assert.deepStrictEqual(seen.resolved, ['Cae1']);
-    assert.deepStrictEqual(seen.posts.map((p) => p.url), ['http://poa.test/Cae1']);
+test('accept — 실패도 결과로 알리고, rtu 가 비어 있으면 확인 응답만 낸다', function () {
+    let seen = accept_run({ 'x-m2m-rtu': 'http://r1.test/n' }, { rsc: '4004', body: { 'm2m:dbg': 'x' } });
     assert.deepStrictEqual(seen.posts[0].body['m2m:rsp'].pc, { 'm2m:dbg': 'x' }, '실패도 결과로 알린다');
     seen = accept_run({ 'x-m2m-rtu': '' }, { rsc: '2001', body: null });
     assert.strictEqual(seen.acks.length, 1, '확인 응답은 낸다');
     assert.deepStrictEqual(seen.posts, []);
 });
 
-test('accept — rtu 가 없고 Originator 가 수퍼유저면 보내지 않는다(그 값을 nu 해석 로그에 남기지 않는다)', function () {
-    const saved = global.usesuperuser;
-    global.usesuperuser = 'SuperKey';
+test('accept — Originator 에게 보내는 갈래는 없다(rtu 없이 불려도 Originator 의 poa 를 풀지 않는다)', function () {
+    const seen = accept_run({}, { rsc: '2001', body: null });
+    assert.strictEqual(seen.resolved, null, 'Originator 를 nu 해석에 넘기지 않는다');
+    assert.deepStrictEqual(seen.posts, []);
+});
+
+test('accept_nonblocking — X-M2M-RTU 가 없으면 확인 응답 없이 501-7(5001 NOT_IMPLEMENTED), 있거나 비었으면 받는다', function () {
+    const accept_nonblocking = app_fn('accept_nonblocking');
+    const real = nonblocking();
+    const calls = [];
+    global.nonblocking = { targets: real.targets, accept: function () { calls.push('accept'); } };
+    global.nu_resolve = { resolve: function () {} };
+    global.sgn_man = { post: function () {} };
+    global.responder = responder;
     try {
-        const seen = accept_run({ 'x-m2m-origin': 'SuperKey' }, { rsc: '2001', body: null });
-        assert.strictEqual(seen.resolved, null, 'nu 해석에 넘기지 않는다');
-        assert.deepStrictEqual(seen.posts, []);
+        [[undefined, ['error:501-7']], ['', ['accept']], ['http://r1.test/n', ['accept']]].forEach(([rtu, want]) => {
+            calls.length = 0;
+            const request = { query: { rt: '2' }, headers: rtu === undefined ? {} : { 'x-m2m-rtu': rtu } };
+            accept_nonblocking(request, {}, { error: (c) => calls.push('error:' + c) }, function () {});
+            assert.deepStrictEqual(calls, want, 'rtu=' + JSON.stringify(rtu));
+        });
     }
-    finally { global.usesuperuser = saved; }
+    finally { delete global.nonblocking; delete global.nu_resolve; delete global.sgn_man; delete global.responder; }
+    const r = reason_mod.get('501-7');
+    assert.strictEqual(r.code.rsc, '5001');
+    assert.strictEqual(r.code.http, 501);
 });
 
 test('배출구 — request.deliver 가 있으면 응답에 쓰지 않고 그리로 넘긴다', function () {
@@ -463,7 +480,7 @@ test('배출구 — request.deliver 가 있으면 응답에 쓰지 않고 그리
     assert.strictEqual(done, 2, '정산기의 반납은 그대로 부른다');
 });
 
-test('rt=2 는 받는다 — check_request_query_rt 가 rtu 와 상관없이 200, run_operation 이 nonblocking.accept 로 보낸다', function () {
+test('rt=2 는 check_request_query_rt 가 200 — rtu 판정은 확인 응답 직전의 accept_nonblocking 한 자리다', function () {
     const rt = app_fn('check_request_query_rt');
     ['http://x/y', '', undefined].forEach((rtu) => {
         let code;
@@ -478,5 +495,5 @@ test('rt=2 는 받는다 — check_request_query_rt 가 rtu 와 상관없이 200
     };
     assert.match(fn('run_operation'), /request\.query\.rt == 2[\s\S]*accept_nonblocking\(/);
     assert.match(fn('accept_nonblocking'), /nonblocking\.accept\(/);
-    assert.strictEqual(reason_mod.get('400-21'), null, 'rtu 가 없어도 잘못된 요청이 아니다 — 400-21 은 없다');
+    assert.strictEqual(reason_mod.get('400-21'), null, 'rtu 가 없는 것은 잘못된 요청(400)이 아니라 지원하지 않는 것(501-7)이다');
 });

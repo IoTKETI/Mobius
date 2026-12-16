@@ -16,7 +16,7 @@ const reason = require('../mobius/reason');
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
 
-test('사유 110개가 있다', function () {
+test('사유 111개가 있다', function () {
     // 501-1 과 400-4 를 걷어내고, 301-5 / 404-8 을 더했다.
     // 400-4("not parse your body")는 check_resource_supported 가 파싱 실패를
     // 전부 이 하나로 뭉개던 코드였다. 파싱이 한 곳으로 모이면서
@@ -58,7 +58,8 @@ test('사유 110개가 있다', function () {
     // 부모 AE 에 scp 가 없는 mms 생성(403-9, 5214)을 더해 109.
     // Release 3 맞추기 3단계(2026-12-16): 400-64 를 415-1(4015)로 옮기고(개수 그대로), et 형식(400-80)과
     // 앞당긴 et 보다 늦게 만료되는 자식(400-81)을 더해 111. rt=2 를 받게 되며 400-21(rtu 없음)이 참조를 잃어 110.
-    assert.strictEqual(Object.keys(reason.REASON).length, 110);
+    // rtu 가 없는 rt=2 를 지원하지 않는 501-7(5001)을 더해 111(2026-12-16).
+    assert.strictEqual(Object.keys(reason.REASON).length, 111);
 });
 
 test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', function () {
@@ -74,7 +75,7 @@ test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', functi
 
 test('toLegacyTable 이 app.js 가 쓰던 형태를 만든다', function () {
     const t = reason.toLegacyTable();
-    assert.strictEqual(Object.keys(t).length, 110);
+    assert.strictEqual(Object.keys(t).length, 111);
 
     Object.keys(t).forEach(function (k) {
         const row = t[k];

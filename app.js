@@ -1467,8 +1467,8 @@ function check_request_query_rt(request, response, callback) {
     }
     else if (request.query.rt == 2) { // nonBlockingRequestAsynch
         // 받는다 — 확인 응답은 run_operation 이 이미 냈고 지금은 연산을 대역 응답으로 돌리는 중이다
-        // (mobius/nonblocking.js, Release 3 맞추기 3단계 2026-12-16). X-M2M-RTU 가 없어도 잘못된 요청이
-        // 아니다 — 결과를 Originator 에게 보낸다(TS-0004 7.5.1.2.5). 옛 400-21("X-M2M-RTU is none")은 지웠다.
+        // (mobius/nonblocking.js, Release 3 맞추기 3단계 2026-12-16). X-M2M-RTU 가 없는 rt=2 는 확인 응답
+        // 앞(accept_nonblocking)에서 501-7 로 끝나 여기 오지 않는다.
         callback('200');
     }
     else {
@@ -1511,6 +1511,7 @@ function check_request_query_rt(request, response, callback) {
  *
  * rt 는 다른 라우트와 같이 판정한다(check_request_query_rt) — rt=1 은 501-5(5206), 모르는 값은 405-4.
  * rt=2 는 위 넷을 통과한 요청에 확인 응답을 내고, 멤버 응답을 모은 결과를 알린다(TS-0004 7.4.14.2.5).
+ * X-M2M-RTU 가 없으면 확인 응답 대신 501-7 이다(accept_nonblocking).
  * 멤버에게는 블로킹으로 묻는다 — rt 와 X-M2M-RTU 는 fanout.js 가 멤버 요청에서 뺀다.
  */
 function run_fanout(request, response, settle, access_value, parse_body) {
@@ -1533,7 +1534,7 @@ function run_fanout(request, response, settle, access_value, parse_body) {
 
                 function fan_out() {
                     if (request.query.rt == 2) {
-                        accept_nonblocking(request, response, run);
+                        accept_nonblocking(request, response, settle, run);
                         return;
                     }
                     run(response);
@@ -1650,7 +1651,7 @@ function run_operation(request, response, settle, method, lookup) {
     // 먼저 내고, 연산은 응답 대역으로 돌려 결과를 m2m:rsp 로 알린다(mobius/nonblocking.js, TS-0004 7.3.2.2 ·
     // 7.5.1.2.5). 정산기는 그대로 — 결과를 응답 배출구가 request.deliver 로 넘기고, 커넥션도 같은 자리에서 반납한다.
     if (request.query.rt == 2) {
-        accept_nonblocking(request, response, run);
+        accept_nonblocking(request, response, settle, run);
         return;
     }
     run(response);
@@ -1664,8 +1665,14 @@ function run_operation(request, response, settle, method, lookup) {
 /**
  * rt=2 — 확인 응답(1002/202)을 내고 run(대역 응답)으로 연산을 돌려 결과를 m2m:rsp 로 알린다.
  * run_operation 과 run_fanout(그룹이면 집계 결과를 알린다, TS-0004 7.4.14.2.5)이 같이 쓴다.
+ *
+ * X-M2M-RTU 가 없으면 확인 응답 없이 501-7 이다(5001 NOT_IMPLEMENTED, 사용자 결정 2026-12-16). 원문은 결과를
+ * Originator 에게 보내라고 하지만(7.5.1.2.5), 그 주소는 등록 때 검증하지 않은 poa 이고 rt=2 AE 등록이면 그 AE 가
+ * 아직 없다. 결과는 요청자가 X-M2M-RTU 에 적은 곳으로만 간다 — 비어 있으면 아무 데도 보내지 않는다.
+ * 확인 응답으로 가는 문은 여기 하나라 이 판정도 여기 하나다.
  */
-function accept_nonblocking(request, response, run) {
+function accept_nonblocking(request, response, settle, run) {
+    if (nonblocking.targets(request.headers['x-m2m-rtu']) === null) { settle.error('501-7'); return; }
     nonblocking.accept(request, response, run, { resolve: nu_resolve.resolve, respond: responder.respond, post: sgn_man.post });
 }
 
