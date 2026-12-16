@@ -7,6 +7,8 @@
 //       낸다. 기본은 3. 요청에 rvi 가 없으면 Receiver CSE 가 1 로 채운다(TS-0004 7.3.2.1). 값은 검사하지 않는다
 //       (사용자 결정 2026-12-15). CSEBase srv 에 3 을 더한다 — 결정 E2 의 세 선택지가 모두 3 을 갖는다
 //   나. rcn 을 주지 않으면 생성·조회·갱신은 1, 삭제는 0(nothing)이다(TS-0004 7.3.3.12 · TS-0001 표 8.1.2-1)
+//   다. From(X-M2M-Origin)이 없는 요청은 AE 생성만 받는다(TS-0004 7.3.2.1). AE-ID 는 CSE 가 정한다 —
+//       TS-0001 10.1.2 step 002 v) "선호가 없으면 From 을 보내지 않는다", 빈 From 과 같이 'S' 로 받는다
 //
 // app.js 의 함수는 서버를 띄우지 않고 떼어 내 돌린다(test/relay-headers.test.js 와 같은 방식).
 
@@ -144,4 +146,21 @@ test('rcn 을 주지 않은 삭제는 0(본문 없음), 나머지는 1 이다', 
 
 test('삭제 응답은 rcn 0 이면 본문이 없다', function () {
     assert.strictEqual(responder.body_of({ shape: 'single', body: { cnt: { rn: 'c', ty: 3 } } }, 0), null);
+});
+
+// ── 다. From 이 없는 AE 생성 ────────────────────────────────────────────
+
+test('X-M2M-Origin 이 없는 AE 생성은 받는다 — CSE 가 AE-ID 를 정한다(S)', function () {
+    const a = headers_check('POST', { 'content-type': 'application/json;ty=2' });
+    assert.strictEqual(a.code, '200');
+    assert.strictEqual(a.request.headers['x-m2m-origin'], 'S');
+});
+
+test('X-M2M-Origin 이 없는 요청은 AE 생성이 아니면 400 이다', function () {
+    assert.strictEqual(headers_check('POST', { 'content-type': 'application/json;ty=3' }).code, '400-2');
+    assert.strictEqual(headers_check('POST', { 'content-type': 'application/json;ty=16' }).code, '400-2', 'remoteCSE 등록은 From 이 필요하다');
+    assert.strictEqual(headers_check('POST', { 'content-type': 'application/json' }).code, '400-2', 'ty 가 없으면 AE 생성인지 모른다');
+    assert.strictEqual(headers_check('GET', {}).code, '400-2');
+    assert.strictEqual(headers_check('PUT', { 'content-type': 'application/json;ty=2' }).code, '400-2', '생성만');
+    assert.strictEqual(headers_check('DELETE', {}).code, '400-2');
 });

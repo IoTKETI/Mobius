@@ -2121,6 +2121,12 @@ function check_xm2m_headers(request, callback) {
             }
         }
     }
+    // From 이 아예 없으면 AE 생성만 받는다(TS-0004 7.3.2.1). AE 는 "AE-ID 선호가 없으면 From 을 보내지
+    // 않는다"(TS-0001 10.1.2 step 002 v) — CSE 가 정하고, 빈 From 과 같이 'S' 로 받는다. remoteCSE 등록은
+    // From 이 필요하다. 아직 본문을 안 읽어 헤더의 ty 로만 판단한다.
+    else if (request.method === 'POST' && request.ty == '2') {
+        request.headers['x-m2m-origin'] = 'S';
+    }
     else {
         callback('400-2');
         return;
