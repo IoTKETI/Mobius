@@ -52,6 +52,7 @@ var db_sql = require('./sql_action');
 var db_errors = require('./db/errors');
 var shape = require('./shape');
 var con_value = require('./con_value');   // cin con 을 저장한 타입으로 되돌린다 (makeObject)
+var cin_limit = require('./cin_limit');   // 한도를 넘은 cin 을 생성 요청 안에서 지운다 (E4 (가))
 
 // moduleclass 약칭 -> sql_action 의 insert/update 함수 **이름**. cnd -> 약칭은
 // shape.MODULE_CLASS 가 단일 진실원이고, 여기는 약칭 -> DB 함수만 안다.
@@ -355,13 +356,20 @@ function create_action(request, response, callback) {
                 // 초당 3.6건이고 컨테이너가 30,284개라 묶을 것이 없었다. 대신
                 // 델타가 인메모리라 재시작하면 최대 11초분이 사라졌다.
                 //
-                // 한도 정리는 여기서 하지 않는다. 마스터의 purge 스윕이 맡는다
-                // (app.js). 정리 주체가 하나여야 delete_oldest 가 잠금 없이
-                // 단순해지고, 그래야 백엔드를 가를 이유가 사라진다.
+                // 한도(mni · mbs)를 넘었으면 응답 전에 가장 오래된 cin 을 지운다 — mobius/cin_limit.js
+                // (TS-0004 7.4.7.2.1, ATS DMR_CRE_007 · 008, 결정 E4 (가)). 한 요청은 자기가 더한 몫(1건 ·
+                // 자기 cs 바이트)만 지우고, 그보다 많이 넘은 것과 놓친 것은 마스터 purge 스윕이 실측한 뒤
+                // 치운다(app.js). 요청 시작 때 읽은 부모로 거르므로 한도와 먼 컨테이너에서는 질의가 늘지 않는다.
                 db_sql.update_parent_counters(request.db_connection, parent_ri, cs,
                     function () {
                         results = null;
-                        callback('200');
+                        if (!cin_limit.may_exceed(request.targetObject[parent_rootnm], cs)) {
+                            callback('200');
+                            return;
+                        }
+                        cin_limit.enforce(request.db_connection, parent_ri, resource_Obj[rootnm].ri, cs, function () {
+                            callback('200');
+                        });
                     });
             }
             else {

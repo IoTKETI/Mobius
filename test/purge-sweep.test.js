@@ -373,3 +373,58 @@ test('관문: 용량 초과는 실제 cs 를 누적해 필요한 만큼만 자�
         });
     });
 });
+
+// --- 앞 바퀴 확인 (2026-12-17, cin 생성 요청도 지우면서) ------------------------------
+//
+// cin 생성 요청이 자기 몫을 지우므로(mobius/cin_limit.js), 한도에 닿은 컨테이너는 요청이 진행 중인 몇 ms 동안
+// 저장값이 한도를 넘어 보인다. 스윕이 그 순간을 잡아 실측하면 진행 중인 요청 몫까지 지우고, 그 요청들도 자기 몫을
+// 지워 한도 아래로 내려간다(로컬 동시 24 측정에서 mni 100 → 95). 그래서 previous 를 주면 앞 바퀴에도 넘어 있던
+// 컨테이너만 지운다 — 요청이 남긴 초과분은 다음 바퀴까지 남아 있고, 진행 중이던 것은 그 사이 사라진다.
+test('앞 바퀴: 마스터(app.js)가 앞 바퀴의 over 를 넘기고 바퀴마다 갈아 끼운다', function () {
+    // app.js 는 require 하면 서버가 뜬다 — 원문으로 본다
+    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const at = src.indexOf('function purge_sweep_tick()');
+    assert.ok(at > 0);
+    const body = src.slice(at, src.indexOf('\n}\n', at));
+    assert.match(body, /db_sql\.purge_sweep\(connection,\s*\{[\s\S]*?previous:\s*purge_prev_over/, 'previous 를 넘기지 않는다 — 진행 중인 요청과 겹쳐 지운다');
+    assert.match(body, /purge_prev_over\s*=\s*new Set\(report\.over\)/, '앞 바퀴 목록을 갈아 끼우지 않는다 — 한 번도 안 지우거나 처음 본 것을 지운다');
+});
+
+test('앞 바퀴: previous 를 주면 처음 넘어 보인 컨테이너는 지우지 않고 다음 바퀴로 미룬다', function (t, done) {
+    const rows = [
+        lookupRow('/M/twice', '/M', '3', '20260101T000500'),
+        cntRow('/M/twice', 4, 40, 2, 1000000)
+    ];
+    for (let i = 0; i < 4; i++) {
+        const ri = '/M/twice/c' + i;
+        rows.push(lookupRow(ri, '/M/twice', '4', '20260101T0005' + (10 + i)));
+        rows.push(cinRow(ri, '/M/twice', 10));
+    }
+    const db = require('../mobius/db');
+    const left = (cb) => db.execRaw("select count(*) as n from lookup where pi = '/M/twice' and ty = 4", conn,
+        function (e, r) { cb(parseInt(r[0].n, 10)); });
+
+    seed(rows, function (err) {
+        if (err) { return done(err); }
+        sql_action.purge_sweep(conn, { limit: 100, previous: new Set() }, function (e, first) {
+            if (e) { return done(new Error('스윕 실패: ' + JSON.stringify(first))); }
+            try {
+                assert.strictEqual(first.deleted, 0, '앞 바퀴에 없던 컨테이너를 지웠다');
+                assert.strictEqual(first.scanned, 0, '미룬 것을 정리 대상으로 셌다 — 할 일 없는 바퀴가 로그를 찍는다');
+                assert.ok(Array.isArray(first.over) && first.over.indexOf('/M/twice') >= 0,
+                    '다음 바퀴에 넘길 목록(over)이 없다: ' + JSON.stringify(first));
+            } catch (x) { return done(x); }
+            left(function (n) {
+                try { assert.strictEqual(n, 4); } catch (x) { return done(x); }
+                sql_action.purge_sweep(conn, { limit: 100, previous: new Set(first.over) }, function (e2, second) {
+                    if (e2) { return done(new Error('스윕 실패: ' + JSON.stringify(second))); }
+                    try { assert.strictEqual(second.deleted, 2, '두 바퀴 연속 넘었는데 지우지 않았다'); }
+                    catch (x) { return done(x); }
+                    left(function (n2) {
+                        try { assert.strictEqual(n2, 2); done(); } catch (x) { done(x); }
+                    });
+                });
+            });
+        });
+    });
+});

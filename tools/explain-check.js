@@ -90,6 +90,20 @@ async function explainMatching(re, label, tables, goodKeys) {
         const latest = []; await p((cb) => sql.select_latest_resource(conn, parent, 0, latest, (code) => cb(code === '200' ? null : new Error(code))));
         await explainMatching(/from `lookup`.*order by/i, 'la (최신 CIN)', ['lookup']);
 
+        // cin 생성 요청 안의 한도 정리(mobius/cin_limit.js)가 고르는 가장 오래된 cin — 읽기만 한다(k=1).
+        // (pi, ty, ct) 인덱스를 정렬 없이 타야 한다. filesort 면 그 컨테이너의 cin 을 전부 읽는다 —
+        // 예전에 생성 안에서 지우던 판이 느렸던 원인(생성마다 O(n))과 같은 꼴이라 BAD 로 본다.
+        seen.length = 0;
+        await p((cb) => sql.select_oldest_cin(conn, cnt.pi, cnt.pi + '/-', 1, cb));
+        const oh = seen.filter((s) => /from `lookup` as `l`/.test(s.sql)).pop();
+        const op = oh ? await raw('explain ' + oh.sql, oh.bindings) : [];
+        const ol = op.find((r) => r.table === 'l');
+        const obad = !ol || ol.type === 'ALL' || String(ol.key) !== 'idx_lookup_pi_ty_ct' || /filesort/i.test(String(ol.Extra)) ||
+            op.some((r) => r.table === 'c' && r.type === 'ALL');
+        console.log((obad ? 'BAD ' : 'ok  ') + '  ' + '한도 정리 후보 (가장 오래된 cin)'.padEnd(34) +
+            op.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
+        if (obad) { problems.push('한도 정리 후보 (가장 오래된 cin)'); }
+
         seen.length = 0;
         const found = {};
         await p((cb) => sql.search_lookup(conn, cnt.pi, { fu: '1', ty: '4', lim: 20 }, 20, [cnt.pi], 0, found, 0, '0', '2026-01-02 00:00:00', 0, (code) => cb(code === '200' ? null : new Error(code))));

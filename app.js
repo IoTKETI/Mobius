@@ -389,9 +389,14 @@ var RECONCILE_GAP_MS = 60 * 1000;
 // 정리 주체를 하나로 만들자 그 사슬이 뿌리에서 끊겼다 — 경쟁이 없으니 잠금이
 // 필요 없고, 잠금이 없으니 백엔드를 가를 이유가 없다.
 //
+// 2026-12-17 부터 cin 생성 요청도 그 안에서 자기가 더한 몫(1건 · 자기 cs 바이트)을 지운다 — ATS 는
+// 생성 직후 오래된 cin 이 없어야 한다(mobius/cin_limit.js, 결정 E4 (가)). delete_oldest 를 부르지 않고
+// 잠그지도 않는다. 이 스윕은 그 요청이 남긴 것(mni 를 낮춘 PUT 의 초과분, 놓친 것)을 실측한 뒤 치운다.
+//
 // 비용은 실측했다: 찾는 질의가 배포 서버에서 13ms(cnt 30,284행 전수), 한 번에
 // 걸리는 컨테이너가 14개였다.
 var purge_running = false;
+var purge_prev_over = new Set();   // 앞 바퀴에서 한도를 넘어 있던 컨테이너(ri) — 첫 바퀴는 지우지 않는다
 
 // ── 래치 감시 ────────────────────────────────────────────────────────────
 //
@@ -484,12 +489,16 @@ function purge_sweep_tick() {
         try {
             db_sql.purge_sweep(connection, {
                 limit: 100,
+                // 앞 바퀴에도 넘어 있던 컨테이너만 지운다 — cin 생성 요청이 진행 중이라 잠깐 넘어 보이는
+                // 컨테이너를 같이 지우지 않으려는 것이다(sql_action.purge_sweep 의 '앞 바퀴 확인').
+                previous: purge_prev_over,
                 // 컨테이너 하나를 끝낼 때마다 진전으로 센다. purge 는 예산이
                 // 없어 한 바퀴 길이에 상한이 없으므로, 한 바퀴로 재면 정상
                 // 백로그 스윕이 그대로 오탐이 된다.
                 onProgress: function () { latch.progress('purge_sweep'); }
             }, once(function (err, report) {
                 try {
+                    if (report && Array.isArray(report.over)) { purge_prev_over = new Set(report.over); }
                     if (err) {
                         console.error('[purge_sweep] 실패: ' + ((report && report.message) || report));
                         return;

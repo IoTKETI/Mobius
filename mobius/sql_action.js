@@ -441,9 +441,11 @@ global.getType = function (p) {
 // 진입한 워커가 재확인 없이 다음 100건을 더 지운다. lookup 삭제는
 // FK(cin_ri ON DELETE CASCADE)라 cin 본문까지 되돌릴 수 없이 사라진다.
 //
-// 정리를 여기서 빼면 한도 강제가 삽입/수정과 동기가 아니게 되지만, 그것은
-// 이 설계가 이미 받아들인 것이다 — 스윕 주기(global.purge_sweep_ms) 안의
+// 정리를 여기서 빼면 mni 를 낮춘 PUT 의 한도 강제가 수정과 동기가 아니게 되지만,
+// 그것은 이 설계가 받아들인 것이다 — 스윕 주기(global.purge_sweep_ms) 안의
 // 최종적 정리다. 요청 경로에서 최대 10라운드를 돌던 재귀도 함께 사라진다.
+// cin **생성**은 다르다 — 그 요청 안에서 자기 몫(1건 · 자기 cs 바이트)을 지운다(mobius/cin_limit.js, 2026-12-17).
+// 그쪽은 delete_oldest 를 부르지 않고, 잠그지 않으며, 실제로 지운 건수만 상대 감산한다.
 exports.get_cni_count = function (connection, obj, callback) {
     _this.select_cni_parent(connection, obj.ri, function (err, rows) {
         if (err || !rows || rows.length !== 1) {
@@ -2409,6 +2411,12 @@ exports.select_cni_parent = function (connection, ri, callback) {
 // 아예 다른 갈래를 들고 있었다.** 정리 주체를 마스터 하나로 만들어 없앴다.
 // 그 전제는 get_cni_count 에서 정리를 걷어내면서 비로소 참이 되었다 —
 // 그전에는 컨테이너 PUT 이 워커에서 같은 함수를 부르고 있었다.
+//
+// 2026-12-17 부터 워커도 cin 생성 요청 안에서 자기 몫을 지운다(mobius/cin_limit.js). 이 함수를 부르지 않고
+// 한 건씩 지워 실제로 지운 건수만 상대 감산하므로 둘이 같은 행을 지워도 겹쳐 세지 않는다. 같은 초과분을
+// 둘이 지우는 것은 purge_sweep 의 '앞 바퀴 확인' 이 막는다(두 바퀴 연속 넘은 컨테이너만 여기 온다).
+// 남는 틈은 아래 7) 의 절대값 대입이다 — 실측과 대입 사이에 워커가 행을 더하거나 지우면 그만큼 저장값이
+// 어긋난다. 몇 ms 의 창이라 잠금을 들이지 않는다. 정합이 기동 때와 하루 한 번 실측으로 맞춘다.
 function delete_oldest(connection, obj, count, callback) {
     var del_id = 'delete_oldest (' + count + ') ' + obj.ri + ' - ' + require('shortid').generate() + '';
     console.time(del_id);
@@ -3435,6 +3443,16 @@ exports.purge_sweep = function (connection, opts, callback) {
         // reconcile 과 같은 이유로 계약을 명시적으로 만든다. 배열이 아니면
         // rows.length 가 undefined 가 되어 루프를 통과하고 rows[0] 에서 던진다.
         rows = Array.isArray(rows) ? rows : [];
+
+        // 앞 바퀴 확인(2026-12-17). cin 생성 요청도 자기 몫을 지운다(cin_limit.js). 그래서 한도에 닿은
+        // 컨테이너는 요청이 진행 중인 몇 ms 동안 저장값이 넘어 보이고, 그 순간 실측하면 진행 중인 요청의
+        // 몫까지 지워 그 요청들의 삭제와 겹친다 — 한도 아래로 내려간다(로컬 동시 24 측정, mni 100 → 95).
+        // previous(앞 바퀴의 over)를 받으면 거기 있던 컨테이너만 지운다. 요청이 남긴 초과분(mni 를 낮춘
+        // PUT, 한도 바로 아래에서 몰린 요청)은 다음 바퀴에도 남아 있어 한 바퀴 늦게 지워진다.
+        report.over = rows.map(function (r) { return r.ri; });
+        if (o.previous) {
+            rows = rows.filter(function (r) { return o.previous.has(r.ri); });
+        }
         report.scanned = rows.length;
         if (!rows.length) { return callback(null, report); }
 
@@ -3597,6 +3615,45 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
         }
         callback(err, results);
     });
+};
+
+// ── 생성 요청 안의 한도 정리 (mobius/cin_limit.js) ─────────────────────────
+//
+// 워커가 부른다. 그래서 아래 셋은 잠그지 않고, 카운터는 상대값으로만 고친다(test/counter-increment).
+
+// 가장 오래된 cin k 건(cin_limit 은 1) — 방금 만든 것은 뺀다. ct 는 초 단위라 같은 초에 만든 cin 은 ri 로 줄을 세우는데,
+// 새 cin 의 이름이 앞서면 그것이 "가장 오래된" 것으로 뽑혀 201 을 낸 리소스를 지웠다.
+// (pi, ty, ct) 인덱스가 ri(PK)까지 담고 있어 정렬이 인덱스 순서 그대로다 — 자식 수와 상관없이 k 건만 읽는다
+// (test/mysql/cin-limit 가 EXPLAIN 으로 본다). cs 는 cin 에서 읽는다 — 지울 행이라 어차피 읽는 쪽이다.
+exports.select_oldest_cin = function (connection, pi, exclude_ri, k, callback) {
+    facade.run(facade.k('lookup as l')
+        .leftJoin('cin as c', 'l.ri', 'c.ri')
+        .select('l.ri as ri', 'c.cs as cs')
+        .where({ 'l.pi': pi, 'l.ty': '4' })
+        .whereNot('l.ri', exclude_ri)
+        .orderBy([{ column: 'l.ct', order: 'asc' }, { column: 'l.ri', order: 'asc' }])
+        .limit(k), connection, callback);
+};
+
+// cin 한 건을 지운다 — lookup 을 지우면 cin 본문은 FK(ON DELETE CASCADE)가 지운다.
+// 콜백의 둘째 값은 **실제로 지운 건수**다. 다른 요청이 같은 행을 먼저 지웠으면 0 이고,
+// 그러면 호출부가 그 행을 감산하지 않는다 — 잠그지 않고도 카운터가 어긋나지 않는 근거다.
+exports.delete_cin_one = function (connection, ri, callback) {
+    facade.run(facade.k('lookup').where({ ri: ri, ty: '4' }).del(), connection, function (err, res) {
+        callback(err, err ? res : ((res && res.affectedRows) || 0));
+    });
+};
+
+// 지운 만큼 cni·cbs 를 내린다. 상대값이라 동시에 착지한 다른 워커의 증감을 덮지 않는다.
+// 0 밑으로 내려가지 않게 막는다 — MySQL 의 cbs 는 bigint unsigned 라 음수가 되는 순간 문장이 실패한다.
+// SQLite 는 두 컬럼이 TEXT 라 수로 비교한다(numericExpr).
+exports.decrement_cnt_counters = function (connection, pi, n, cs, callback) {
+    var cni = facade.numericExpr('cni');
+    var cbs = facade.numericExpr('cbs');
+    facade.run(facade.k('cnt').update({
+        cni: facade.raw('case when ' + cni + ' > ? then ' + cni + ' - ? else 0 end', [n, n]),
+        cbs: facade.raw('case when ' + cbs + ' > ? then ' + cbs + ' - ? else 0 end', [cs, cs])
+    }).where({ ri: pi }), connection, callback);
 };
 
 // 이전에는 MySQL 전용 다중 테이블 UPDATE(`update cnt, lookup set ...`)를
