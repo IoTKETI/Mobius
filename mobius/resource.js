@@ -1406,17 +1406,22 @@ exports.retrieve = function (request, response, callback) {
                                         '(찾으려면 ty=4 와 더 좁은 대상) url=' + request.url);
                                 }
 
+                                // drt(Desired Identifier Result Type)는 discovery 의 주소 형식이다 — 2 면
+                                // 비구조 주소(밖으로 나가는 ri 인 sri, 빗금이 없다), 그 밖(없음 · 1 · 모르는 값)은
+                                // 구조 주소(TS-0004 7.3.3.17.11 NOTE 2, ATS DIS_004 · DIS_010 · DIS_011).
+                                // 잘못된 값을 거절하지 않는 것은 다른 discovery 인자와 같다(sanitize_discovery_query).
+                                var unstructured = (request.query.fu == 1 && request.query.drt == 2);
                                 if (Object.keys(foundObj).length >= 1) {
                                     for (var index in foundObj) {
                                         if (foundObj.hasOwnProperty(index)) {
-                                            ri_list.push(foundObj[index].ri);
+                                            ri_list.push(unstructured ? foundObj[index].sri : foundObj[index].ri);
                                         }
                                     }
                                 }
 
                                 if (request.query.fu == 1) {
                                     request.headers.rootnm = 'uril';
-                                    make_cse_relative(ri_list);
+                                    if (!unstructured) { make_cse_relative(ri_list); }
                                     request.resourceObj = {};
                                     request.resourceObj.uril = {};
                                     request.resourceObj.uril = ri_list;
