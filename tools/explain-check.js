@@ -104,6 +104,28 @@ async function explainMatching(re, label, tables, goodKeys) {
             op.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
         if (obad) { problems.push('한도 정리 후보 (가장 오래된 cin)'); }
 
+        // 카운터 트리거(026)가 있을 때 한도 정리가 쓰는 한 문장 삭제 — EXPLAIN 만 한다(DELETE 는 실행되지 않는다).
+        // 단일 표 DELETE 의 옵티마이저는 ORDER BY 를 인덱스 고르기에 넣지 않아 힌트 없이는 PRIMARY + filesort 로
+        // 그 컨테이너의 자식을 전부 읽는다(mobius/db/mysql.js 의 deleteOldestCinSql). 힌트가 먹지 않으면 BAD.
+        const dq = db.deleteOldestCin(cnt.pi, cnt.pi + '/-', 1).toSQL();
+        const dn = dq.toNative ? dq.toNative() : dq;
+        const dp = await raw('explain ' + dn.sql, dn.bindings);
+        const dl = dp.find((r) => r.table === 'lookup');
+        const dbad = !dl || String(dl.key) !== 'idx_lookup_pi_ty_ct' || /filesort/i.test(String(dl.Extra));
+        console.log((dbad ? 'BAD ' : 'ok  ') + '  ' + '한도 정리 삭제 (한 문장, 026)'.padEnd(34) +
+            dp.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
+        if (dbad) { problems.push('한도 정리 삭제 (한 문장, 026)'); }
+
+        // 정합·스윕의 스냅숏 측정 — 실제 컨테이너로 돌리면 자식 전부를 센다(운영에서 무거울 수 있다). 없는 ri 로
+        // 한 번 돌려 문장 모양만 얻고, 바인딩을 표본 컨테이너로 바꿔 EXPLAIN 한다.
+        seen.length = 0;
+        await p((cb) => sql.measure_cnt_counters(conn, '/explain-check/none', 0, cb));
+        const mh = seen.filter((s) => /from `cnt`/.test(s.sql)).pop();
+        if (mh) {
+            const mp = await raw('explain ' + mh.sql, mh.bindings.map((b) => (b === '/explain-check/none' ? cnt.pi : b)));
+            check('카운터 스냅숏 측정 (026)', mp.map((r) => ({ table: r.table, type: r.type, key: r.key })), ['cnt', 'lookup', 'cin']);
+        } else { console.log('??  카운터 스냅숏 측정 (026) — 기록된 문장이 없다'); problems.push('카운터 스냅숏 측정 (문장 없음)'); }
+
         seen.length = 0;
         const found = {};
         await p((cb) => sql.search_lookup(conn, cnt.pi, { fu: '1', ty: '4', lim: 20 }, 20, [cnt.pi], 0, found, 0, '0', '2026-01-02 00:00:00', 0, (code) => cb(code === '200' ? null : new Error(code))));

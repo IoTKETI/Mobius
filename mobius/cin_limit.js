@@ -29,11 +29,18 @@
 //   3. 한 번에 수백 건을 지웠다(행당 약 40ms 랜덤 I/O, 500건 패스가 20초).
 //      → 자기 몫만 지운다. 개수 한도는 평소 1건이다. 후보도 한 건씩 읽어 지울 것보다 많이 읽지 않는다.
 //
+// ── 카운터 트리거(026)가 있을 때 ────────────────────────────────────────────────────
+// cni · cbs 는 lookup 트리거가 cin 행과 같은 문장 안에서 바꾼다(migrations/026). 그때는 2 의 '읽고 지우고 감산'
+// 대신 가장 오래된 것을 **한 문장으로** 지운다(by_trigger · delete_oldest_cin). 감산은 그 문장 안에서 트리거가
+// 한다. 두 요청이 같은 행을 고르면 MySQL 은 뒤 요청이 앞 요청의 행 잠금을 기다렸다가 다음 행을 지운다 — 잠그는
+// 것은 지울 행 하나뿐이고(트랜잭션 · FOR UPDATE 없음), 2 의 락 컨보이와 다르다. 자기 몫 규칙은 그대로다.
+//
 // ── 알고 받아들이는 것 ──────────────────────────────────────────────────────────────
 // - 저장값을 믿는다. 카운터가 실제보다 부풀어 있으면 한도 아래인 컨테이너에서도 생성마다 한 건씩 지운다(개수가
-//   그대로 유지된다). 부풀리는 경로는 지금 코드에 없다(만료 삭제 delete_lookup_et 은 아무도 부르지 않고, 관리
-//   콘솔은 oneM2M DELETE 로 지운다). 직접 DB 를 고친 경우와 마스터 스윕의 절대값 대입이 이 경로의 삭제와
-//   엇갈린 경우뿐이고, 정합(reconcile)이 기동 때와 하루 한 번 실측으로 맞춘다.
+//   그대로 유지된다). 트리거가 있으면 어느 삭제 경로든 그 문장 안에서 내리므로, 부풀어 있는 것은 트리거가 서기
+//   전에 쌓인 어긋남과 트리거를 지운 채 손댄 DB 뿐이다 — 정합(reconcile)이 기동 때 실측으로 맞춘다. 트리거가
+//   없으면 직접 DB 를 고친 경우와 마스터 스윕의 절대값 대입이 이 경로의 삭제와 엇갈린 경우가 더 있고(만료 삭제
+//   delete_lookup_et 은 아무도 부르지 않고, 관리 콘솔은 oneM2M DELETE 로 지운다), 정합이 하루 한 번 맞춘다.
 // - 삭제는 알림을 내지 않는다 — 스윕(delete_oldest)과 같다.
 // - 부모 st 는 생성이 이미 올렸다. 지운 것으로 한 번 더 올리지 않는다 — 새 cin 의 st 와 부모 st 가 같게 남는다.
 // - 실패해도 생성은 성공이다(cin 은 이미 저장됐다). 넘은 채 남은 것은 스윕이 치운다.
@@ -91,6 +98,8 @@ exports.enforce = function (connection, pi, new_ri, own_cs, callback) {
         var q_cs = Math.min(Math.max(0, cbs - mbs), Math.max(0, num(own_cs) || 0));
         if (q_cnt === 0 && q_cs === 0) { return done(0); }
 
+        if (global.cnt_counter_trigger) { return by_trigger(connection, pi, new_ri, q_cnt, q_cs, done); }
+
         var rounds = 0;
         var deleted = 0;
         var deleted_cs = 0;
@@ -134,3 +143,39 @@ exports.enforce = function (connection, pi, new_ri, own_cs, callback) {
         next();
     });
 };
+
+// 카운터 트리거(026)가 있을 때 — 지울 건수를 정하고 **한 문장으로** 지운다. 카운터는 그 문장이 트리거로 내린다.
+//   개수 몫만 있으면(q_cs 0) 1건을 바로 지운다 — 부모 재확인과 삭제, 문장 둘이다.
+//   크기 몫이 있으면 가장 오래된 cin 몇 건의 cs 를 먼저 읽어 몫을 채우는 건수 k 를 정하고(MAX_ROUNDS 건까지),
+//   k 건을 한 문장으로 지운다.
+// 두 요청이 같은 후보를 고르면 뒤 요청은 앞 요청이 잡은 행을 기다렸다가 **다음 행**을 지운다 — 0건으로 돌아와 다시
+// 읽는 일이 없다. 그래서 크기 몫에서 미리 읽은 cs 와 실제로 지운 행의 cs 가 다를 수 있다(동시에 지운 요청이 있을 때만).
+// 한 컨테이너의 cin 은 크기가 비슷해 그 차이가 작고, 넘은 채 남은 것은 스윕이 치운다.
+function by_trigger(connection, pi, new_ri, q_cnt, q_cs, done) {
+    function del(k) {
+        db_sql.delete_oldest_cin(connection, pi, new_ri, k, function (err, n) {
+            if (err) {
+                console.error('[cin_limit] 삭제 실패 pi=' + pi + ' — 남은 것은 스윕에 맡긴다');
+                return done(0);
+            }
+            done(n);
+        });
+    }
+
+    if (q_cs === 0) { return del(1); }
+
+    db_sql.select_oldest_cin(connection, pi, new_ri, MAX_ROUNDS, function (err, rows) {
+        if (err) {
+            console.error('[cin_limit] 후보를 못 읽었다 pi=' + pi + ' — 스윕에 맡긴다');
+            return done(0);
+        }
+        var k = 0, sum = 0;
+        (Array.isArray(rows) ? rows : []).some(function (r) {
+            k++;
+            sum += num(r.cs) || 0;
+            return k >= q_cnt && sum >= q_cs;
+        });
+        if (k === 0) { return done(0); }   // 새 cin 말고는 없다
+        del(k);
+    });
+}

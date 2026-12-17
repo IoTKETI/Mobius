@@ -577,7 +577,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('022-mgo-rename-dbl-dlb', '20261210T000000', NULL),
 ('023-mms-release3', '20261215T000000', NULL),
 ('024-release3-attrs', '20261215T000000', NULL),
-('025-sub-nct-all-attributes', '20261216T000000', NULL);
+('025-sub-nct-all-attributes', '20261216T000000', NULL),
+('026-cnt-counter-triggers', '20261217T000000', NULL);
 
 --
 -- Table structure for table `smd`
@@ -730,5 +731,24 @@ CREATE TABLE `sub` (
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
+
+--
+-- 컨테이너 카운터 트리거 (migrations/026-cnt-counter-triggers.js, 2026-12-17)
+--
+-- cnt.cni · cbs 를 lookup 의 cin 행이 들어오고 나가는 그 문장 안에서 바꾼다 — 어느 경로로 지워도 맞는다.
+-- 앱은 이력(026)이 있으면 자기 증감을 하지 않는다(global.cnt_counter_trigger). 본문이 한 문장이라 mysql
+-- 클라이언트로 넣어도 DELIMITER 가 필요 없다. SQL_MODE 를 되돌린 **뒤에** 둔다 — 트리거는 만들 때의 sql_mode 로
+-- 돌므로, 마이그레이션이 앱 커넥션으로 만든 것과 같은 모드여야 한다. DEFINER 는 넣는 계정이다.
+-- 글자는 migrations/026 의 statements('mysql') 와 같아야 한다(test/cnt-counter-trigger).
+--
+
+CREATE TRIGGER `lookup_cin_counter_ins` AFTER INSERT ON `lookup` FOR EACH ROW
+  UPDATE `cnt` SET `cni` = `cni` + 1, `cbs` = `cbs` + COALESCE(NEW.`cs`, 0)
+   WHERE `ri` = NEW.`pi` AND NEW.`ty` = 4;
+
+CREATE TRIGGER `lookup_cin_counter_del` AFTER DELETE ON `lookup` FOR EACH ROW
+  UPDATE `cnt` SET `cni` = CASE WHEN `cni` > 0 THEN `cni` - 1 ELSE 0 END,
+                   `cbs` = CASE WHEN `cbs` > COALESCE(OLD.`cs`, 0) THEN `cbs` - COALESCE(OLD.`cs`, 0) ELSE 0 END
+   WHERE `ri` = OLD.`pi` AND OLD.`ty` = 4;
 
 -- Dump completed on 2020-11-05  0:01:36

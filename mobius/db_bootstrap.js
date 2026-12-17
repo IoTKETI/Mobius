@@ -137,6 +137,16 @@ function set_data_switches(applied) {
     if (global.r3_attr_columns) {
         console.log('[db_bootstrap] Release 3 속성 컬럼 있음 — 새 속성을 받는다');
     }
+
+    // 컨테이너 카운터를 lookup 트리거가 세는가(026, autoApply). 켜지면 앱은 cni · cbs 를 올리고 내리지 않는다 —
+    // 트리거가 cin 행과 같은 문장 안에서 한다. 꺼져 있으면 지금까지처럼 앱이 센다(트리거를 만들 권한이 없는
+    // 서버 · 잠금 대기로 적용이 실패한 기동). **켜진 채 트리거가 없거나 꺼진 채 트리거가 있으면 어긋난다** —
+    // 그래서 이력과 트리거는 한 마이그레이션이 함께 만들고, 기동이 적용해 워커가 뜨기 전에 정한다.
+    global.cnt_counter_trigger = has('026-cnt-counter-triggers');
+
+    if (global.cnt_counter_trigger) {
+        console.log('[db_bootstrap] 컨테이너 카운터 트리거 있음 — 앱은 cni · cbs 를 세지 않는다');
+    }
 }
 
 // 데이터 상태 스위치만 읽는다. **워커가 부른다.**

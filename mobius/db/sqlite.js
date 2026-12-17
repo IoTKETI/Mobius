@@ -149,6 +149,14 @@ exports.numericExpr = function (expr) {
     return 'CAST(' + expr + ' AS INTEGER)';
 };
 
+// 한 컨테이너의 가장 오래된 cin k 건을 지우는 한 문장(파사드의 deleteOldestCin, 바인딩 [pi, exclude_ri, k]).
+// SQLite 의 DELETE 는 ORDER BY ... LIMIT 을 받지 않는다(SQLITE_ENABLE_UPDATE_DELETE_LIMIT 없이 빌드됨 — 3.44.2 실측
+// 문법 오류). 하위 질의로 고른다. 쓰는 문장은 시작할 때 쓰기 잠금을 잡으므로 고르기와 지우기 사이에 남이 끼지 않는다.
+exports.deleteOldestCinSql = function () {
+    return 'delete from lookup where ri in (select ri from lookup where pi = ? and ty = 4 and ri <> ?' +
+           ' order by ct asc, ri asc limit ?)';
+};
+
 // SQLite 에는 동시 접속 상한이라는 개념이 없다. 서버가 없고 프로세스가 파일을
 // 직접 여니 "몇 개까지 받는가" 를 물을 대상이 없다. 그래서 아무것도 하지 않는다.
 //

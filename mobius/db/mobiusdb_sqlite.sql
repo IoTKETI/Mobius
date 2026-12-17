@@ -377,6 +377,29 @@ CREATE INDEX IF NOT EXISTS idx_cin_pi ON cin (pi, ri, cs);
 CREATE INDEX IF NOT EXISTS idx_sub_pi ON sub (pi);
 
 -- ============================================================================
+-- 컨테이너 카운터 트리거 (migrations/026-cnt-counter-triggers.js)
+--
+-- cnt.cni · cbs 를 lookup 의 cin 행이 들어오고 나가는 그 문장 안에서 바꾼다 — 어느 경로로 지워도 맞는다.
+-- 앱은 이력(026)이 있으면 자기 증감을 하지 않는다(global.cnt_counter_trigger). 두 컬럼이 TEXT 라 CAST 해서
+-- 수로 비교한다. 이 파일은 기동마다 돌므로 옛 DB 에도 여기서 선다 — 그래서 아래 이력 행의 조건도 옛 DB 에서 참이다.
+-- 옛 DB 에 쌓여 있던 어긋남은 기동 때 정합(reconcile)이 실측으로 맞춘다.
+-- 글자는 migrations/026 의 statements('sqlite') 와 같아야 한다(test/cnt-counter-trigger).
+-- ============================================================================
+CREATE TRIGGER IF NOT EXISTS lookup_cin_counter_ins AFTER INSERT ON lookup FOR EACH ROW WHEN NEW.ty = 4
+BEGIN
+  UPDATE cnt SET cni = CAST(cni AS INTEGER) + 1,
+                 cbs = CAST(cbs AS INTEGER) + COALESCE(NEW.cs, 0)
+   WHERE ri = NEW.pi;
+END;
+
+CREATE TRIGGER IF NOT EXISTS lookup_cin_counter_del AFTER DELETE ON lookup FOR EACH ROW WHEN OLD.ty = 4
+BEGIN
+  UPDATE cnt SET cni = CASE WHEN CAST(cni AS INTEGER) > 0 THEN CAST(cni AS INTEGER) - 1 ELSE 0 END,
+                 cbs = CASE WHEN CAST(cbs AS INTEGER) > COALESCE(OLD.cs, 0) THEN CAST(cbs AS INTEGER) - COALESCE(OLD.cs, 0) ELSE 0 END
+   WHERE ri = OLD.pi;
+END;
+
+-- ============================================================================
 -- 마이그레이션 이력 (schema_migrations)
 --
 -- tools/migrate.js 의 ensureTable 이 만드는 것과 같은 표다 — 컬럼을 바꾸면 그쪽도 같이.
@@ -460,6 +483,13 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '025-sub-nct-all-attributes', '20261216T000000', NULL
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '025-sub-nct-all-attributes')
     AND NOT EXISTS (SELECT 1 FROM sub WHERE nct = '2');
+
+-- 026: 컨테이너 카운터 트리거 — 둘 다 있을 때만(위 절이 만든다. 이력이 이 조건으로만 서야 스위치를 믿을 수 있다).
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '026-cnt-counter-triggers', '20261217T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '026-cnt-counter-triggers')
+    AND (SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
+          AND name IN ('lookup_cin_counter_ins', 'lookup_cin_counter_del')) = 2;
 
 -- ============================================================================
 -- 유일성 — MySQL 과 같은 두 제약 (2026-12-08)

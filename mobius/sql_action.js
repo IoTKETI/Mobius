@@ -2398,7 +2398,8 @@ exports.select_cni_parent = function (connection, ri, callback) {
 // 한때 실측을 삭제 **뒤로** 옮긴 판이 있었다(더 짧아 보였다). 그러면 삭제
 // 건수의 유일한 근거가 저장값이 되는데, 저장값은 실제보다 클 수 있다 —
 // 이 파일이 스스로 적어 둔 원인이 둘이다: delete_lookup_et 과
-// delete_descendants_background 가 lookup 을 지우면서 cnt 를 감산하지 않는다.
+// delete_descendants_background 가 lookup 을 지우면서 cnt 를 감산하지 않는다
+// (카운터 트리거 026 이 있으면 트리거가 내린다 — 그래도 실측을 먼저 한다. 트리거가 서기 전의 어긋남이 남아 있을 수 있다).
 // 그러면 **한도 안에 있는 컨테이너에서 살아 있는 CIN 을 지운다.** lookup 삭제는
 // FK(cin_ri ON DELETE CASCADE)라 cin 본문까지 되돌릴 수 없이 사라진다.
 //
@@ -2413,10 +2414,12 @@ exports.select_cni_parent = function (connection, ri, callback) {
 // 그전에는 컨테이너 PUT 이 워커에서 같은 함수를 부르고 있었다.
 //
 // 2026-12-17 부터 워커도 cin 생성 요청 안에서 자기 몫을 지운다(mobius/cin_limit.js). 이 함수를 부르지 않고
-// 한 건씩 지워 실제로 지운 건수만 상대 감산하므로 둘이 같은 행을 지워도 겹쳐 세지 않는다. 같은 초과분을
+// 한 건씩 지워 실제로 지운 건수만 상대 감산하므로(트리거 026 이 있으면 지운 문장 안에서 트리거가 내리므로)
+// 둘이 같은 행을 지워도 겹쳐 세지 않는다. 같은 초과분을
 // 둘이 지우는 것은 purge_sweep 의 '앞 바퀴 확인' 이 막는다(두 바퀴 연속 넘은 컨테이너만 여기 온다).
-// 남는 틈은 아래 7) 의 절대값 대입이다 — 실측과 대입 사이에 워커가 행을 더하거나 지우면 그만큼 저장값이
-// 어긋난다. 몇 ms 의 창이라 잠금을 들이지 않는다. 정합이 기동 때와 하루 한 번 실측으로 맞춘다.
+// 트리거 026 이 없으면 남는 틈은 아래 7) 의 절대값 대입이다 — 실측과 대입 사이에 워커가 행을 더하거나 지우면 그만큼
+// 저장값이 어긋난다. 몇 ms 의 창이라 잠금을 들이지 않는다. 정합이 기동 때와 하루 한 번 실측으로 맞춘다.
+// 트리거가 있으면 7) 을 하지 않는다 — 지우는 문장이 트리거로 내렸다. 그 틈이 없다.
 function delete_oldest(connection, obj, count, callback) {
     var del_id = 'delete_oldest (' + count + ') ' + obj.ri + ' - ' + require('shortid').generate() + '';
     console.time(del_id);
@@ -2441,23 +2444,56 @@ function delete_oldest(connection, obj, count, callback) {
         return done(null, 0);
     }
 
+    // 카운터 트리거(026)가 있으면 카운터에 절대값을 쓰지 않는다 — 지우는 문장이 트리거로 이미 내렸고, 실측과 대입
+    // 사이에 들어오고 나간 cin 도 트리거가 셌다. 대입하면 그 몫을 덮는다. 드리프트 보정(2)은 저장값과 실측을 한
+    // 문장으로 읽어 차이만 상대로 더한다(정합과 같은 방법).
+    var by_trigger = !!global.cnt_counter_trigger;
+
     // 1) 실측한다. 여기서 나온 값만 삭제 판단의 근거다.
-    facade.run(facade.k('cin')
-        .count('* as n')
-        .sum({ s: facade.raw('coalesce(cs, 0)') })
-        .where({ pi: obj.ri }), connection, function (err0, rc) {
-
-        if (err0 || !rc || !rc.length) {
-            console.error('[delete_oldest] 실측 실패 ri=' + obj.ri + ' — 아무것도 지우지 않는다');
-            return done(err0 || true, rc);
+    function measure(cb) {
+        if (by_trigger) {
+            _this.measure_cnt_counters(connection, obj.ri, 0, function (e, rows) {
+                var m = e ? null : _this.counter_drift(rows);
+                if (!m) { return cb(e || true, rows); }
+                cb(null, m.nc, m.sc, m);
+            });
+            return;
         }
+        facade.run(facade.k('cin')
+            .count('* as n')
+            .sum({ s: facade.raw('coalesce(cs, 0)') })
+            .where({ pi: obj.ri }), connection, function (e, rc) {
+            if (e || !rc || !rc.length) { return cb(e || true, rc); }
+            cb(null, parseInt(rc[0].n || 0, 10), parseInt(rc[0].s || 0, 10), null);
+        });
+    }
 
-        var actual_cni = parseInt(rc[0].n || 0, 10);
-        var actual_cbs = parseInt(rc[0].s || 0, 10);
+    measure(function (err0, actual_cni, actual_cbs, snap) {
+
+        if (err0) {
+            console.error('[delete_oldest] 실측 실패 ri=' + obj.ri + ' — 아무것도 지우지 않는다');
+            return done(err0, actual_cni);
+        }
 
         // 2) 한도 안이면 지우지 않는다. 저장값이 어긋나 있었으면 실측으로
         //    고쳐 두고 끝낸다 — 드리프트 자가 치유. 이 관문이 없으면
         //    "cnt.cni 가 부풀어 있다" 가 곧 "멀쩡한 데이터를 지운다" 가 된다.
+        if (actual_cni <= mni && actual_cbs <= mbs && by_trigger) {
+            // 생성이 두 문장 사이에 있으면(busy) 차이가 진짜 어긋남이 아니다 — 고치지 않고 다음 바퀴(또는 정합)에 맡긴다.
+            if (snap.busy || (snap.d_cni === 0 && snap.d_cbs === 0)) { return done(null, 0); }
+            _this.adjust_cnt_counters(connection, obj.ri, snap.d_cni, snap.d_cbs, function (eh, rh) {
+                if (eh) {
+                    console.error('[delete_oldest] 드리프트 보정 실패 ri=' + obj.ri +
+                                  ' : ' + ((rh && rh.message) || rh));
+                }
+                else {
+                    console.log('[delete_oldest] 이미 한도 안 — 드리프트만 보정했다 ri=' +
+                                obj.ri + ' cni->' + actual_cni + ' cbs->' + actual_cbs);
+                }
+                done(null, 0);
+            });
+            return;
+        }
         if (actual_cni <= mni && actual_cbs <= mbs) {
             facade.run(facade.k('cnt')
                 .update({ cni: actual_cni, cbs: actual_cbs })
@@ -2526,6 +2562,24 @@ function delete_oldest(connection, obj, count, callback) {
 
                 var deleted = del_ri.length;
 
+                // 자식이 사라졌으니 부모 stateTag 를 올린다.
+                // 실패하면 자식은 없는데 st 는 그대로다 — 캐시를 든
+                // 클라이언트가 변경을 놓치므로 조용히 넘기지 않는다.
+                function bump_st() {
+                    facade.run(facade.k('lookup')
+                        .update({ st: facade.raw('st + 1') })
+                        .where({ ri: obj.ri }), connection, function (err5, r5) {
+                        if (err5) {
+                            console.error('[delete_oldest] st 갱신 실패 ri=' + obj.ri +
+                                          ' : ' + ((r5 && r5.message) || r5));
+                        }
+                        done(null, deleted);
+                    });
+                }
+
+                // 카운터 트리거가 있으면 지운 문장이 이미 내렸다 — 7) 을 건너뛴다.
+                if (by_trigger) { return bump_st(); }
+
                 // 7) 카운터는 실측에서 뺀 절대값이다. 상대 감산이 아니라서
                 //    과거에 쌓인 드리프트가 정리할 때마다 스스로 낫는다 —
                 //    배포 실측으로 컨테이너 30,278개 중 1,659개(5.5%)가
@@ -2554,19 +2608,7 @@ function delete_oldest(connection, obj, count, callback) {
                         console.error('[delete_oldest] cnt 보정 실패 ri=' + obj.ri +
                                       ' : ' + ((r4 && r4.message) || r4));
                     }
-
-                    // 자식이 사라졌으니 부모 stateTag 를 올린다.
-                    // 실패하면 자식은 없는데 st 는 그대로다 — 캐시를 든
-                    // 클라이언트가 변경을 놓치므로 조용히 넘기지 않는다.
-                    facade.run(facade.k('lookup')
-                        .update({ st: facade.raw('st + 1') })
-                        .where({ ri: obj.ri }), connection, function (err5, r5) {
-                        if (err5) {
-                            console.error('[delete_oldest] st 갱신 실패 ri=' + obj.ri +
-                                          ' : ' + ((r5 && r5.message) || r5));
-                        }
-                        done(null, deleted);
-                    });
+                    bump_st();
                 });
             });
         });
@@ -2728,15 +2770,16 @@ exports.update_cnt = function (connection, obj, callback) {
         if (!err) {
             // update_ae 와 같은 이유로 갈렸다 — `cnt.or` vs `"or"`.
             // disr 은 Release 3 에서 갱신할 수 있다(2026-12-15) — 컬럼은 원래 있었다.
+            //
+            // cni · cbs 는 쓰지 않는다(2026-12-17). 클라이언트가 바꿀 수 없는 속성이고, 여기 오는 값은 요청 시작 때 읽은
+            // 부모 값이라 그 사이 들어오고 나간 cin 의 몫을 덮는다. 세는 일은 생성·삭제 경로(또는 트리거, 026)가 한다.
             facade.run(facade.k('cnt').where({ ri: obj.ri }).update({
                 mni: obj.mni,
                 mbs: obj.mbs,
                 mia: obj.mia,
                 li: obj.li,
                 or: obj.or,
-                disr: obj.disr,
-                cni: obj.cni,
-                cbs: obj.cbs
+                disr: obj.disr
             }), connection, function (uerr, ures) {
                 callback(uerr, ures);
             });
@@ -3068,18 +3111,15 @@ exports.update_cnt_cni = function (connection, obj, callback) {
 // 저장된 cni/cbs 를 실제 cin 집계와 맞춘다.
 //
 // get_cni_count 가 저장값을 읽게 되면서 "매번 재집계" 라는 안전망이 사라졌다.
-// 아직 감산하지 않는 경로가 남아 있어 드리프트가 생길 수 있다:
+// 카운터 트리거(026)가 없으면 감산하지 않는 경로가 남아 있어 드리프트가 생길 수 있다:
 //   - delete_descendants_background (subtree 배경 삭제)
 //   - delete_lookup_et (만료 스윕)
 //   - 프로세스 중단, 직접 DB 조작
+// 트리거가 있으면 위 삭제도 그 문장 안에서 트리거가 내린다. 남는 원인은 트리거가 서기 전에 쌓인 어긋남과
+// 트리거를 지운 채 손댄 DB 다 — 기동 때 한 바퀴가 앞의 것을 맞춘다. 그때는 절대값 대신 차이만 더한다(아래 분기).
 //
 // 한 번에 limit 건씩만 본다. 컨테이너가 많아도 한 패스가 길어지지 않게 하려는 것이다.
 // 하위 질의는 cin_ri_idx(pi, ri, cs) 커버링 인덱스만 읽는다.
-// 저장된 cni/cbs 를 실제 cin 집계와 맞춘다.
-//
-// get_cni_count 가 저장값을 읽게 되면서 "매번 재집계" 라는 안전망이 사라졌다.
-// 아직 감산하지 않는 경로(subtree 배경 삭제, 만료 스윕, 프로세스 중단)가
-// 남아 있어 드리프트가 생길 수 있다.
 //
 // ── 운영 규모를 견디도록 설계했다 ──────────────────────────────────────
 // 배포 환경: 컨테이너 30,279개, CIN 1억 4558만 행, 그중 593만 건짜리 컨테이너 존재.
@@ -3160,6 +3200,7 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
         var fixed = 0;
         var failed = [];      // 집계가 실패한 컨테이너 (타임아웃 등)
         var deferred = [];    // maxCni 를 넘어 집계를 건너뛴 컨테이너
+        var busy = [];        // 트리거 모드에서 생성이 두 문장 사이에 있어 미룬 컨테이너 (다음 바퀴가 본다)
         var lastRi = cursor;
 
         // finish 는 **콜백을 부르지 않는다.** 결과만 여기 놓고, 부르는 것은
@@ -3171,10 +3212,11 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
             // console.timeEnd 는 여기서 부르지 않는다 — 트램펄린의 단일
             // 출구에서만 부른다. 양쪽에서 부르면 thrown 갈래에서 라벨이
             // 이미 소비돼 Node 가 "No such label" 경고를 낸다.
-            if (fixed > 0 || failed.length > 0 || deferred.length > 0) {
+            if (fixed > 0 || failed.length > 0 || deferred.length > 0 || busy.length > 0) {
                 console.log('[reconcile_cnt_counters] ' + idx + '건 확인, ' + fixed + '건 교정' +
                             (failed.length ? ', ' + failed.length + '건 실패' : '') +
-                            (deferred.length ? ', ' + deferred.length + '건 유예(대형)' : ''));
+                            (deferred.length ? ', ' + deferred.length + '건 유예(대형)' : '') +
+                            (busy.length ? ', ' + busy.length + '건 생성 중이라 미룸' : ''));
             }
             result = {
                 checked: idx,
@@ -3183,6 +3225,8 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
                 failedRis: failed,
                 deferred: deferred.length,
                 deferredRis: deferred,
+                busy: busy.length,
+                busyRis: busy,
                 nextCursor: lastRi,
                 // 배치를 다 채웠거나 예산이 끊겼으면 아직 남았다.
                 done: !outOfBudget && rows.length < limit
@@ -3296,24 +3340,59 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
                 return setImmediate(next);
             }
 
+            // 집계 상한은 남은 예산보다 클 수 없다. 안 그러면 마지막 컨테이너
+            // 하나가 예산을 넘겨 버린다.
+            var capMs = 0;
+            if (aggTimeoutMs) {
+                var left = hasBudget ? (budgetMs - (Date.now() - started)) : 0;
+                capMs = (left > 0 && left < aggTimeoutMs) ? left : aggTimeoutMs;
+            }
+
+            // 카운터 트리거(026)가 있으면 절대값을 쓰지 않는다. 저장값과 실측을 한 문장(같은 스냅숏)으로 읽어
+            // 차이만 상대로 더한다 — 잰 뒤 고치기 전에 들어오고 나간 cin 은 트리거가 이미 셌으므로 덮으면 안 된다.
+            // lookup 과 cin 의 개수가 다르면 생성이 두 문장 사이에 있는 것이라 다음 바퀴로 미룬다(busy).
+            if (global.cnt_counter_trigger) {
+                _this.measure_cnt_counters(connection, row.ri, capMs, function (merr, mrows) {
+                    if (merr) {
+                        failed.push(row.ri);
+                        console.error('[reconcile_cnt_counters] 집계 실패 ri=' + row.ri + ': ' +
+                                      ((mrows && (mrows.driverCode || mrows.code)) || mrows));
+                        return next();
+                    }
+                    var m = _this.counter_drift(mrows);
+                    if (!m) { return next(); }   // 그 사이 컨테이너가 지워졌다
+                    if (m.busy) { busy.push(row.ri); return next(); }
+                    if (m.d_cni === 0 && m.d_cbs === 0) { return next(); }
+
+                    console.log('[reconcile_cnt_counters] drift ri=' + row.ri +
+                                ' cni ' + m.cni + '->' + m.nc + ' cbs ' + m.cbs + '->' + m.sc);
+                    _this.adjust_cnt_counters(connection, row.ri, m.d_cni, m.d_cbs, function (uerr, ures) {
+                        if (uerr) {
+                            console.error('[reconcile_cnt_counters] 교정 실패 ri=' + row.ri + ': ' +
+                                          ((ures && (ures.driverCode || ures.code)) || ures));
+                        }
+                        else {
+                            fixed++;
+                        }
+                        next();
+                    });
+                });
+                return;
+            }
+
             // 리터럴 pi 로 집계한다 — cin_ri_idx(pi, ri, cs) 커버링 인덱스만 읽는다.
             var agg = facade.k('cin')
                 .count('* as n')
                 .sum('cs as s')
                 .where({ pi: row.ri });
 
-            // 집계 상한은 남은 예산보다 클 수 없다. 안 그러면 마지막 컨테이너
-            // 하나가 예산을 넘겨 버린다.
-            //
-            // 상한은 **서버 측** 힌트로 건다. 드라이버 타임아웃(run 의
+            // 상한(capMs, 위에서 남은 예산으로 조였다)은 **서버 측** 힌트로 건다. 드라이버 타임아웃(run 의
             // opts.timeoutMs)을 쓰면 안 된다 — 한 번 걸리는 순간 커넥션이
             // 죽어서 남은 컨테이너가 전부 PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR
             // 로 연쇄 실패한다. 로컬 MySQL 실측으로 확인했다: 첫 건이
             // PROTOCOL_SEQUENCE_TIMEOUT 으로 죽자 뒤의 4건이 그대로 무너졌다.
             // 서버 힌트는 그 문장만 중단하고 커넥션을 살려 둔다.
-            if (aggTimeoutMs) {
-                var remain = hasBudget ? (budgetMs - (Date.now() - started)) : 0;
-                var capMs = (remain > 0 && remain < aggTimeoutMs) ? remain : aggTimeoutMs;
+            if (capMs) {
                 // `var h = hint(capMs); if (h) { agg = agg.hintComment(h); }` 였다.
                 // null 검사가 곧 "이 백엔드에 상한 힌트가 있는가" 를 코어가 아는 것이다.
                 agg = facade.withStatementTimeout(agg, capMs);
@@ -3533,7 +3612,7 @@ exports.purge_sweep = function (connection, opts, callback) {
 
             // mni/mbs 를 함께 넘긴다. delete_oldest 는 이 둘로 **실측을 판정**해서
             // 한도 안이면 한 건도 지우지 않는다. 위 cni/cbs 는 저장값이라
-            // 실제보다 클 수 있고(delete_lookup_et 등이 감산하지 않는다),
+            // 실제보다 클 수 있고(트리거 026 이 없으면 delete_lookup_et 등이 감산하지 않는다),
             // 그것만 믿으면 멀쩡한 컨테이너를 비운다. count 는 상한일 뿐이다.
             delete_oldest(connection, { ri: r.ri, ty: r.ty, mni: mni, mbs: mbs },
                 count, function (e, deleted) {
@@ -3586,8 +3665,26 @@ exports.select_over_limit = function (connection, limit, callback) {
 // 이쪽만 감싸지 않았다(남은 일 §4.3). 첫 문장이 성공하고 둘째가 실패하면
 // cni 는 올라갔는데 st 는 안 올라간 채 남았다. 같은 모양으로 맞춘다 — MySQL 은
 // 실제 BEGIN/COMMIT, SQLite 는 능력이 없어 본문만 돈다(기존과 같다).
+//
+// 카운터 트리거(026)가 있으면 cni · cbs 는 lookup 에 cin 행이 들어간 그 문장이 이미 올렸다 — 여기서는 st 만 올린다
+// (한 문장이라 트랜잭션이 필요 없다). 또 올리면 두 번 센다(test/cnt-counter-trigger).
 exports.update_parent_counters = function (connection, pi, cs, callback) {
     var n = (typeof cs === 'number' && isFinite(cs)) ? cs : 0;
+
+    if (global.cnt_counter_trigger) {
+        facade.run(facade.k('lookup')
+            .update({ st: facade.raw('st + 1') })
+            .where({ ri: pi })
+            .whereExists(facade.k('cnt').select('*').whereRaw('cnt.ri = ?', [pi])),
+            connection, function (err, results) {
+            if (err) {
+                console.error('[update_parent_counters] 부모 st 갱신 실패 pi=' + pi +
+                              ' : ' + ((results && results.message) || results));
+            }
+            callback(err, results);
+        });
+        return;
+    }
 
     facade.transaction(connection, function (conn, finish) {
         facade.run(facade.k('cnt').update({
@@ -3644,6 +3741,61 @@ exports.delete_cin_one = function (connection, ri, callback) {
     });
 };
 
+// 가장 오래된 cin k 건을 **한 문장으로** 지운다(새 cin 은 뺀다). 카운터 트리거(026)가 있을 때 cin_limit 이 쓴다.
+// 고르고 지우는 것이 한 문장이라, 두 요청이 같은 행을 고르면 MySQL 은 뒤 요청이 앞 요청의 행 잠금을 기다렸다가
+// **다음 행**을 지운다(2026-12-17 로컬 실측 — 둘 다 1건씩, 서로 다른 행). 0건으로 돌아와 다시 읽는 일이 없다.
+// SQLite 는 문장이 쓰기 잠금을 쥔 채 돈다. 문장 모양이 백엔드마다 달라(MySQL 은 DELETE ... ORDER BY ... LIMIT,
+// SQLite 는 그 문법이 없어 하위 질의) 어댑터가 정한다. 콜백의 둘째 값은 지운 건수다.
+exports.delete_oldest_cin = function (connection, pi, exclude_ri, k, callback) {
+    facade.run(facade.deleteOldestCin(pi, exclude_ri, k), connection, function (err, res) {
+        callback(err, err ? res : ((res && res.affectedRows) || 0));
+    });
+};
+
+// 저장된 cni · cbs 와 실측을 **한 문장으로** 읽는다 — 같은 스냅숏이다. 카운터 트리거(026)가 있을 때 정합과 스윕이 쓴다.
+//   nl  lookup 의 cin 행 수 — 트리거가 세는 것과 같은 것((pi, ty, ct) 인덱스만 읽는다)
+//   nc  cin 행 수 · sc  cin 의 cs 합 — cin_ri_idx(pi, ri, cs) 커버링 인덱스만 읽는다
+// 트리거는 lookup 행과 같은 문장에서 돌므로 이 스냅숏에서 cni 와 nl 은 함께 움직인다. 그래서 차이(nc - cni)는 그 사이의
+// 생성·삭제가 아니라 진짜 어긋남이다 — 단 nl 과 nc 가 같을 때만. cin 생성은 lookup 과 cin 을 두 문장으로 넣으므로,
+// 그 사이에 찍힌 스냅숏은 nl 이 nc 보다 크다(그때는 고치지 않는다). capMs 는 서버 측 문장 상한이다(0 이면 없음).
+exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
+    var qb = facade.k('cnt')
+        .select('cni', 'cbs')
+        .select(facade.k('lookup').count('*').where({ pi: ri, ty: '4' }).as('nl'))
+        .select(facade.k('cin').count('*').where({ pi: ri }).as('nc'))
+        .select(facade.k('cin').sum('cs').where({ pi: ri }).as('sc'))
+        .where({ ri: ri });
+    if (capMs) { qb = facade.withStatementTimeout(qb, capMs); }
+    facade.run(qb, connection, callback);
+};
+
+// measure_cnt_counters 의 한 행을 수로 — { cni, cbs, nl, nc, sc, busy, d_cni, d_cbs }. 행이 없으면 null.
+exports.counter_drift = function (rows) {
+    var r = Array.isArray(rows) ? rows[0] : null;
+    if (!r) { return null; }
+    var n = function (v) { var x = parseInt(v, 10); return isFinite(x) ? x : 0; };
+    var m = { cni: n(r.cni), cbs: n(r.cbs), nl: n(r.nl), nc: n(r.nc), sc: n(r.sc) };
+    m.busy = (m.nl !== m.nc);
+    m.d_cni = m.nc - m.cni;
+    m.d_cbs = m.sc - m.cbs;
+    return m;
+};
+
+// cni · cbs 에 차이만 더한다 — 상대값이라 그 사이 다른 요청(또는 트리거)이 바꾼 몫을 덮지 않는다. 0 밑으로 가지 않는다
+// (MySQL 의 두 컬럼은 bigint unsigned 라 음수가 되는 순간 문장이 실패한다). SQLite 는 TEXT 라 수로 비교한다(numericExpr).
+exports.adjust_cnt_counters = function (connection, ri, d_cni, d_cbs, callback) {
+    function rel(col, d) {
+        var c = facade.numericExpr(col);
+        if (d > 0) { return facade.raw(c + ' + ?', [d]); }
+        return facade.raw('case when ' + c + ' > ? then ' + c + ' - ? else 0 end', [-d, -d]);
+    }
+    var set = {};
+    if (d_cni) { set.cni = rel('cni', d_cni); }
+    if (d_cbs) { set.cbs = rel('cbs', d_cbs); }
+    if (!set.cni && !set.cbs) { return callback(null, { affectedRows: 0 }); }
+    facade.run(facade.k('cnt').update(set).where({ ri: ri }), connection, callback);
+};
+
 // 지운 만큼 cni·cbs 를 내린다. 상대값이라 동시에 착지한 다른 워커의 증감을 덮지 않는다.
 // 0 밑으로 내려가지 않게 막는다 — MySQL 의 cbs 는 bigint unsigned 라 음수가 되는 순간 문장이 실패한다.
 // SQLite 는 두 컬럼이 TEXT 라 수로 비교한다(numericExpr).
@@ -3687,8 +3839,15 @@ exports.update_parent_st = function (connection, obj, callback) {
 // (기존 SQLite 경로도 이미 비원자적이었으므로 회귀는 아니다).
 //
 // console.time 라벨이 'update_parent_by_insert' 였던 것은 복사 실수다.
+//
+// 카운터 트리거(026)가 있으면 cni · cbs 는 lookup 행을 지운 그 문장이 이미 내렸다 — 여기서는 st 만 올린다.
 exports.update_parent_by_delete = function (connection, obj, cs, callback) {
     var tableName = responder.typeRsrc[parseInt(obj.ty, 10)];
+
+    if (global.cnt_counter_trigger) {
+        facade.run(facade.k('lookup').update({ st: facade.raw('st + 1') }).where({ ri: obj.ri }), connection, callback);
+        return;
+    }
 
     facade.transaction(connection, function (conn, finish) {
         var q1 = facade.k(tableName)

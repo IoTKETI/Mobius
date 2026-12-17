@@ -6,6 +6,10 @@
 //     자식 전부를 읽는다(배포에 593만 건짜리 컨테이너가 있다). 예전 판이 느렸던 원인 1 과 같은 꼴이다
 //   - lookup 을 지우면 cin 본문이 FK 로 따라 지워지는가
 //   - cbs(bigint unsigned)가 지울 바이트보다 작아도 감산 문장이 실패하지 않는가
+//
+// mobiusdb.sql 을 넣으면 카운터 트리거(026)와 그 이력이 함께 선다 — 배포와 같게 스위치를 켜고 돈다
+// (global.cnt_counter_trigger). 켜지 않으면 트리거와 앱이 같이 세어 카운터가 두 배로 움직인다.
+// 스위치가 꺼진 갈래(앱이 세는 것)는 test/cin-limit 이 SQLite 로 본다.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -28,7 +32,7 @@ function base(ri, ty, extra) {
 }
 const CNT = { cbs: 0, cni: 0, disr: '', li: '', mbs: 3153600000, mia: 0, mni: 3153600000 };
 
-// 요청 경로와 같은 순서 — cin 을 넣고 부모 카운터를 올린다
+// 요청 경로와 같은 순서 — cin 을 넣고(트리거가 cni · cbs 를 올린다) 부모를 갱신한다(스위치가 켜져 있어 st 만)
 async function put_cin(pri, rn, con, ct) {
     const ri = pri + '/' + rn;
     await p((cb) => sql.insert_cin(f.conn, base(ri, 4, Object.assign({ cnf: '', con: con, cs: Buffer.byteLength(con) }, ct ? { ct: ct } : {})), cb));
@@ -43,6 +47,10 @@ test.before(async () => {
     tap = lane.recordingTap();
     sql = require(path.join(lane.ROOT, 'mobius', 'sql_action'));
     limit = require(path.join(lane.ROOT, 'mobius', 'cin_limit'));
+    global.cnt_counter_trigger = undefined;
+    const q = console.log; console.log = () => {};
+    try { await new Promise((r) => require(path.join(lane.ROOT, 'mobius', 'db_bootstrap.js')).readDataSwitches(r)); } finally { console.log = q; }
+    assert.strictEqual(global.cnt_counter_trigger, true, '스키마를 넣었는데 카운터 트리거 스위치가 꺼져 있다');
     await p((cb) => sql.insert_cb(f.conn, base('/Mobius', 5, { pi: '', csi: '/Mobius2', cst: '1', ncp: '', nl: '', poa: [], pv: {}, pvs: {}, srt: '', srv: [] }), cb));
 
     // 큰 컨테이너 — 자식 3,000 건, 그 옆에 다른 컨테이너 둘(같은 인덱스 범위를 나눠 쓴다)
@@ -61,7 +69,8 @@ test.before(async () => {
         await raw('insert into cin (ri, pi, cr, cnf, cs, `or`, con) values ' + chunk.map(() => "(?, ?, 'Cowner', '', 1, '', 'v')").join(', '),
             [].concat(...chunk.map((r) => [r[1], r[0]])));
     }
-    await raw("update cnt set cni = 3000, cbs = 3000 where ri = '/Mobius/big'");
+    const big = (await raw("select cni, cbs from cnt where ri = '/Mobius/big'"))[0];
+    assert.deepStrictEqual([Number(big.cni), Number(big.cbs)], [3000, 3000], '트리거가 3,000 건을 세지 않았다');
     for (let i = 0; i < 50; i++) { await put_cin('/Mobius/big2', 'j' + i, 'v'); }
     await raw('analyze table lookup, cin, cnt');
 });

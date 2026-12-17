@@ -52,6 +52,10 @@ const REQUIRED_FUNCTIONS = [
     // sqlite 는 no-op 이고 그 사실을 결과에 적어 돌려준다.
     'ensureConnectionCeiling',
 
+    // 한 컨테이너의 가장 오래된 cin k 건을 지우는 한 문장(mobius/cin_limit.js, 2026-12-17). MySQL 은
+    // DELETE ... ORDER BY ... LIMIT, SQLite 는 그 문법이 없어 하위 질의 — 바인딩 [pi, exclude_ri, k] 는 같다.
+    'deleteOldestCinSql',
+
     // 마이그레이션 하나가 바꾼 세션 설정을 되돌린다(tools/migrate.js 의 apply). 러너가 커넥션
     // 하나로 여럿을 돌아서 020 의 lock_wait_timeout 이 다음 것에 남았다. 세션 설정이 없는
     // 백엔드도 함수는 갖는다 — sqlite 는 no-op.
@@ -165,6 +169,8 @@ for (const [name, a] of Object.entries(ADAPTERS)) {
         assert.ok(a.notCinPredicate('l').indexOf('l') >= 0,
             'notCinPredicate 가 넘긴 별칭을 안 쓴다');
         assert.strictEqual(typeof a.numericExpr('c.cs'), 'string');
+        assert.strictEqual((a.deleteOldestCinSql().match(/\?/g) || []).length, 3,
+            'deleteOldestCinSql 의 자리표시가 셋(pi, exclude_ri, k)이 아니다');
 
         // **문자열이 아니면 discovery 가 통째로 죽는다.** 코어가 이 값을
         // 'select ' 뒤에 그대로 이어 붙이므로(sql_action.js 의 세 빌더),
