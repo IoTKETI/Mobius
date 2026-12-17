@@ -32,7 +32,7 @@
           <path d="M26.48 26.48 12.62 12.62" stroke="#fd790d"/>
         </g>
       </svg>
-      Mobius <span>3.2.0</span>
+      Mobius <span>3.2.1</span>
     </a>
     <nav class="topnav">
       <a href="../">한국어</a>
@@ -57,7 +57,7 @@
       install and start it, and how to work with it in a real service.
     </p>
     <div class="hero__meta">
-      <span>Version <b>3.2.0</b></span>
+      <span>Version <b>3.2.1</b></span>
       <span>Database <b>MySQL · SQLite</b></span>
       <span>Runtime <b>Node.js</b></span>
       <span>License <b>BSD 3-Clause</b></span>
@@ -702,6 +702,15 @@
     <code>con</code> comes back with the type it was sent with only once they are applied and Mobius
     has been restarted. This release also rejects <a href="#use-types">attribute values of the wrong
     type</a> with 400, so a device that has been sending such values needs to send valid ones.</p>
+  </div>
+
+  <div class="note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>Upgrading from 3.2.0 to 3.2.1</b>
+    <p>3.2.1 raises the <code>mqtt</code> package used for notifications to 5.18.0. It fixes a
+    subscription whose <code>nu</code> makes a topic longer than 65,535 bytes keeping the
+    notifications sent after it on the same connection from reaching the broker. The store is
+    unchanged: fetch the code, run <code>npm install</code> and restart.</p>
   </div>
 
   <div class="note">
