@@ -2,7 +2,7 @@
 oneM2M IoT Server Platform
 
 ## Version
-3.2.0
+3.2.1
 
 Mobius is actively maintained and keeps being updated. [Mobius4](https://github.com/iotketi/mobius4) is a **separate edition** of Mobius built for AI integration; it is not the successor of this project. Use Mobius for a standard oneM2M IN-CSE, and Mobius4 when you need the AI integration layer on top of oneM2M.
 
@@ -17,6 +17,16 @@ A single page per language covering the whole path from first install to daily u
 - **Installation** — the two routes, MySQL and SQLite, and what each one needs
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
+
+## What's New in 3.2.1
+
+### Dependencies
+- The MQTT client `mqtt` is updated from 5.15.2 to 5.18.0. Mobius uses it to send notifications to `mqtt://` subscribers. MQTT.js 5.16.0, 5.17.0 and 5.18.0 fix eleven security advisories; most of them concern MQTT 5 or browser builds, which Mobius does not use (it connects with MQTT 3.1.1 from Node.js). One applies directly.
+- The topic of an MQTT notification is built from the subscription's `nu`. In 5.15.2 a topic longer than 65,535 bytes was not refused: part of the packet was left on the connection, the notifications sent after it on that connection never reached the broker, and the connection was dropped (GHSA-pvrg-p9m2-7qv5). With 5.18.0 that one notification fails and is logged as `[noti] fail`, and the notifications to other subscribers are delivered.
+
+### Upgrading from 3.2.0
+1. There is no schema change.
+2. Run `npm install` so that `node_modules` gets `mqtt` 5.18.0, then restart Mobius. `npm install` leaves a package alone while it satisfies `package.json`, and 3.2.1 raises the minimum to 5.18.0 for that reason.
 
 ## What's New in 3.2.0
 
