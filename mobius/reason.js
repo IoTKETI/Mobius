@@ -299,10 +299,10 @@ var REASON = {
                 msg: "numeric attribute (" + NUMERIC.FLOAT.join(', ') + ") must be a finite number " +
                      "(no longer than " + NUMERIC.FLOAT_MAX_LEN + " characters as text)" },
     // et(expirationTime)가 m2m:timestamp 가 아니다(TS-0004 6.3.3) — mobius/et_rules.js. 받아 두면 문자열
-    // 비교로 만료를 판정하는 자리(부모 et 맞추기 · 자식 et 검사)가 엉뚱한 답을 낸다(Release 3 맞추기 3단계, 2026-12-16).
+    // 비교로 만료를 판정하는 자리(관리 콘솔의 만료 목록 · 구독 enc 의 exb/exa)가 엉뚱한 답을 낸다
+    // (Release 3 맞추기 3단계, 2026-12-16). 400-81(더 늦게 만료되는 자식)은 2026-12-17 에 뺐다 — et 는
+    // 부모와 자식을 엮지 않는다(사용자 결정, et_rules.js 머리말).
     '400-80': { code: RSC.BAD_REQUEST, msg: "expirationTime must be a timestamp YYYYMMDDThhmmss (optionally ,ffffff)" },
-    // et 를 앞당기는 갱신인데 그보다 늦게 만료되는 자식이 있다(TS-0004 7.3.3.4) — resource.js 의 update_resource.
-    '400-81': { code: RSC.BAD_REQUEST, msg: "a child resource expires later than the requested expirationTime" },
     // 구독 enc(eventNotificationCriteria)와 nct — mobius/sub_enc.js(Release 3 맞추기 4단계, 2026-12-16).
     // net 이 없는 enc 는 받는다(net 1 이다, TS-0004 7.5.1.2.2) — 그래서 옛 400-11(net 없음)은 없다.
     '400-82': { code: RSC.BAD_REQUEST, msg: "(enc) attribute should be a json object" },

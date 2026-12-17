@@ -189,21 +189,6 @@ test('cin 조회·삭제 앞의 disr — cnt PK 한 건', async () => {
     assert.strictEqual(e.plan[0].key, 'PRIMARY', JSON.stringify(e));
 });
 
-test('et 를 앞당길 때의 자식 조회(select_child_et_later) — pi 인덱스, 풀스캔 없음', async () => {
-    // 씨앗의 et 는 모두 99991231T235959 다 — c2 아래 CIN 400 이 전부 그보다 늦지 않다
-    const later = await p((cb) => sql.select_child_et_later(f.conn, '/Mobius/ae1/c2', '20280101T000000', cb));
-    assert.strictEqual(later.length, 1);
-    tap.seen.length = 0;
-    const none = await p((cb) => sql.select_child_et_later(f.conn, '/Mobius/ae1/c2', '99991231T235959', cb));
-    assert.strictEqual(none.length, 0);
-    const e = await explainLast(/from `lookup` where `pi` = \? and `et` > \?/);
-    noFullScan(e.plan, ['lookup']);
-    // pi 로 시작하는 키면 된다 — PRIMARY(pi, ri, ty)는 행 자체라 et 를 보려고 다시 찾아가지 않는다
-    assert.strictEqual(e.plan[0].type, 'ref', JSON.stringify(e));
-    assert.ok(['PRIMARY', 'idx_lookup_pi_ty_ct', 'idx_lookup_pi_notcin'].indexOf(String(e.plan[0].key)) >= 0,
-        'pi 로 시작하는 키를 안 탄다: ' + JSON.stringify(e));
-});
-
 test('ACP 조회 둘 — 부모 재귀(select_acp_cnt)와 IN(select_acp_in)', async () => {
     // 실제 호출 모양: 요청 URL 을 '/' 로 쪼갠 배열, loop 0 부터 부모 → 조부모 … AE 까지
     const list = await p((cb) => sql.select_acp_cnt(f.conn, 0, '/Mobius/ae1/c1/d1/e1/j0'.split('/'), (err, acpi, from) => cb(err, { acpi, from })));

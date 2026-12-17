@@ -794,13 +794,9 @@ function build_resource(request, response, callback) {
     }
 
     resource_Obj[rootnm].acpi = (body_Obj[rootnm].acpi) ? body_Obj[rootnm].acpi : attr_defaults.of(rootnm, 'acpi');
-    // et — 지난 값·틀린 형식은 거절하고, 부모 et 보다 늦으면(안 줘서 기본값인 경우도) 부모 et 로 맞춘다
-    // (TS-0004 7.3.3.3, mobius/et_rules.js). 부모 et 가 이미 지났어도 맞춘다 — 그 자식은 지난 et 를 받는다.
-    // 부모가 CSEBase 면 보지 않는다 — CSEBase 에는 expirationTime 이 없다(TS-0001 표 9.6.3-2). 옛 판이 cb 행에
-    // et(생성 + 10년)를 남겼고, 그것에 맞추면 그 날이 지난 설치에서 새 AE 가 모두 지난 et 를 받는다.
-    var parent_row = request.targetObject && request.targetObject[Object.keys(request.targetObject)[0]];
-    var parent_et = (parent_row && parent_row.ty != 5) ? parent_row.et : undefined;
-    var et_got = et_rules.for_create(body_Obj[rootnm].et, parent_et, et_rules.now());
+    // et — 지난 값·틀린 형식은 거절하고, 그 밖은 받은 값(안 주면 기본값)이다. 부모 et 는 보지 않는다
+    // (사용자 결정 2026-12-17, mobius/et_rules.js 머리말).
+    var et_got = et_rules.for_create(body_Obj[rootnm].et, et_rules.now());
     if (et_got.code) {
         callback(et_got.code);
         return;
@@ -2098,27 +2094,12 @@ function update_resource(request, response, callback) {
         check_et();
 
         function check_et() {
-        // et — 지난 값·틀린 형식은 거절하고, 지금 et 보다 앞당기면 그보다 늦게 만료되는 자식이 없어야 한다
-        // (TS-0004 7.3.3.4, mobius/et_rules.js). 본문의 et:null 은 위에서 기본값(2099)으로 바뀌었다.
-        // et 를 보내지 않은 갱신은 여기서 멈추지 않고 그대로 이어진다(DB 를 묻지 않는다).
+        // et — 지난 값·틀린 형식만 거절한다. 앞당기든 늦추든 받은 값이고 자식은 보지 않는다(사용자 결정
+        // 2026-12-17, mobius/et_rules.js 머리말). 본문의 et:null 은 위에서 기본값(2099)으로 바뀌었다.
         if (body_Obj[rootnm].hasOwnProperty('et')) {
-            var et_got = et_rules.for_update(body_Obj[rootnm].et, resource_Obj[rootnm].et, et_rules.now());
+            var et_got = et_rules.for_update(body_Obj[rootnm].et, et_rules.now());
             if (et_got.code) {
                 callback(et_got.code);
-                return;
-            }
-            if (et_got.shorten) {
-                db_sql.select_child_et_later(request.db_connection, resource_Obj[rootnm].ri, body_Obj[rootnm].et, function (err, rows) {
-                    if (err) {
-                        callback('500-1');
-                        return;
-                    }
-                    if (rows && rows.length) {
-                        callback('400-81');
-                        return;
-                    }
-                    after_et();
-                });
                 return;
             }
         }

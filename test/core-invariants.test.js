@@ -46,6 +46,8 @@ const INVARIANTS = [
       re: /process\.argv/, scope: 'runtime' },
     { name: 'npm ip · merge (Dependabot CVE-2024-29415 · CVE-2020-28499, 2026-11-30 에 뺐다) — test/removed-paths',
       re: /require\(['"](ip|merge)['"]\)/, scope: 'all' },
+    { name: '부모-자식 et 엮기 (select_child_et_later · 400-81) — et 는 관리 콘솔 정책 (사용자 결정 2026-12-17, test/release3-common)',
+      re: /select_child_et_later|'400-81'/ },
 
     // ── 값이 오면 안 되는 곳 (보안·계약) ─────────────────────────────────
     { name: '생성자(cr)를 요청 본문에서 받음 — test/creator-assignment · body-insert-table',

@@ -199,35 +199,33 @@ test('et 형식은 m2m:timestamp 다 — YYYYMMDDThhmmss, 소수 초는 쉼표 �
         .forEach((v) => assert.ok(!et.valid(v), JSON.stringify(v)));
 });
 
-test('생성 — 지난 et 는 400-27, 형식이 틀리면 400-80, 부모보다 늦으면 부모 et 로 맞춘다', function () {
+// et 는 받은 값 그대로 저장한다 — 부모와 자식의 et 를 엮지 않는다(사용자 결정 2026-12-17). 만료된 리소스를
+// 살릴지 지울지는 관리 콘솔에서 정하고, 컨테이너 et 를 늘리거나 줄여도 그 아래 cin 은 자기 et 대로 둔다.
+// 규격(TS-0004 7.3.3.3·7.3.3.4)의 "부모 et 로 맞추기"·"앞당길 때 더 늦은 자식이면 거절" 은 ATS 가 시험하지
+// 않고, cin 은 갱신할 수 없어(405-7) 컨테이너 et 를 사실상 앞당길 수 없게 만든다.
+test('생성 — 지난 et 는 400-27, 형식이 틀리면 400-80, 그 밖은 받은 값 그대로(안 주면 기본값)', function () {
     const et = require(M('et_rules.js'));
-    const P = '20301231T000000';
-    assert.deepStrictEqual(et.for_create('20200101T000000', P, NOW), { code: '400-27' });
-    assert.deepStrictEqual(et.for_create('2027-01-01', P, NOW), { code: '400-80' });
-    assert.deepStrictEqual(et.for_create('20280101T000000', P, NOW), { et: '20280101T000000' });
-    assert.deepStrictEqual(et.for_create('20350101T000000', P, NOW), { et: P });
-    assert.deepStrictEqual(et.for_create(undefined, P, NOW), { et: P }, '안 주면 기본값(2099)도 부모 et 로');
-    assert.deepStrictEqual(et.for_create('', P, NOW), { et: P }, '빈 문자열은 안 준 것');
-    assert.deepStrictEqual(et.for_create(undefined, undefined, NOW), { et: '20991231T235959' }, '부모 et 를 모르면 기본값');
-    assert.deepStrictEqual(et.for_create('20350101T000000', 'garbage', NOW), { et: '20350101T000000' }, '읽을 수 없는 부모 et 는 보지 않는다');
+    assert.deepStrictEqual(et.for_create('20200101T000000', NOW), { code: '400-27' });
+    assert.deepStrictEqual(et.for_create('2027-01-01', NOW), { code: '400-80' });
+    assert.deepStrictEqual(et.for_create('20280101T000000', NOW), { et: '20280101T000000' });
+    assert.deepStrictEqual(et.for_create('20350101T000000', NOW), { et: '20350101T000000' });
+    assert.deepStrictEqual(et.for_create(undefined, NOW), { et: '20991231T235959' }, '안 주면 기본값');
+    assert.deepStrictEqual(et.for_create('', NOW), { et: '20991231T235959' }, '빈 문자열은 안 준 것');
 });
 
-test('갱신 — 지난 et 는 400-27, 형식이 틀리면 400-80, 앞당기는지를 알려 준다', function () {
+test('갱신 — 지난 et 는 400-27, 형식이 틀리면 400-80, 그 밖은 앞당기든 늦추든 받은 값 그대로', function () {
     const et = require(M('et_rules.js'));
-    const CUR = '20291215T000000';
-    assert.deepStrictEqual(et.for_update('20200101T000000', CUR, NOW), { code: '400-27' });
-    assert.deepStrictEqual(et.for_update('soon', CUR, NOW), { code: '400-80' });
-    assert.deepStrictEqual(et.for_update('20280101T000000', CUR, NOW), { shorten: true });
-    assert.deepStrictEqual(et.for_update('20300101T000000', CUR, NOW), { shorten: false });
-    assert.deepStrictEqual(et.for_update(CUR, CUR, NOW), { shorten: false });
+    assert.deepStrictEqual(et.for_update('20200101T000000', NOW), { code: '400-27' });
+    assert.deepStrictEqual(et.for_update('soon', NOW), { code: '400-80' });
+    assert.deepStrictEqual(et.for_update('20280101T000000', NOW), { et: '20280101T000000' });
+    assert.deepStrictEqual(et.for_update('20300101T000000', NOW), { et: '20300101T000000' });
 });
 
 const reason_mod = require(M('reason.js'));
-test('새 사유 400-80 · 400-81 은 BAD_REQUEST 다', function () {
-    ['400-80', '400-81'].forEach((k) => {
-        assert.ok(reason_mod.get(k), k);
-        assert.strictEqual(reason_mod.get(k).code.rsc, '4000', k);
-    });
+test('사유 400-80 은 BAD_REQUEST 다 — 자식 et 거절(400-81)은 없다', function () {
+    assert.ok(reason_mod.get('400-80'));
+    assert.strictEqual(reason_mod.get('400-80').code.rsc, '4000');
+    assert.ok(!reason_mod.REASON['400-81'], '400-81 이 되살아났다 — et 는 부모와 자식을 엮지 않는다');
 });
 
 const resource = require(M('resource.js'));
@@ -248,73 +246,69 @@ function build(ty, rootnm, body, parent_et, parent_row) {
     });
 }
 
-test('생성 경로 — cnt 의 et 를 부모 et 로 맞추고, 지난 값·틀린 형식은 거절한다', async function () {
+test('생성 경로 — 부모 et 를 보지 않는다(부모보다 늦어도 받은 값), 지난 값·틀린 형식은 거절한다', async function () {
     const P = '20301231T000000';
     let r = await build('3', 'cnt', { et: '20350101T000000' }, P);
     assert.strictEqual(r.code, '200');
-    assert.strictEqual(r.obj.et, P);
+    assert.strictEqual(r.obj.et, '20350101T000000', '부모 et 로 맞추지 않는다');
     r = await build('3', 'cnt', {}, P);
-    assert.strictEqual(r.obj.et, P);
+    assert.strictEqual(r.obj.et, '20991231T235959', '안 주면 기본값 — 부모 et 가 아니다');
     r = await build('3', 'cnt', { et: '20280101T000000' }, P);
     assert.strictEqual(r.obj.et, '20280101T000000');
+    r = await build('3', 'cnt', {}, '20200101T000000');
+    assert.strictEqual(r.obj.et, '20991231T235959', '부모 et 가 지났어도 기본값');
+    // 옛 판이 cb 행에 남긴 et(생성 + 10년)도 보지 않는다
+    r = await build('3', 'cnt', {}, '20200101T000000', { ty: 5, sri: '5-x', ri: '/Mobius' });
+    assert.strictEqual(r.obj.et, '20991231T235959');
     assert.strictEqual((await build('3', 'cnt', { et: '20200101T000000' }, P)).code, '400-27');
     assert.strictEqual((await build('3', 'cnt', { et: '2028-01-01' }, P)).code, '400-80');
 });
 
-test('부모가 CSEBase 면 맞추지 않는다 — CSEBase 에는 expirationTime 이 없다(TS-0001 표 9.6.3-2)', async function () {
-    // 옛 판이 cb 행에 남긴 et(생성 + 10년)가 지났어도 새 AE 는 기본값을 받는다(로컬 개발 DB 에서 2036 으로 맞춰졌다)
-    const cb = { ty: 5, sri: '5-x', ri: '/Mobius' };
-    let r = await build('3', 'cnt', {}, '20200101T000000', cb);
-    assert.strictEqual(r.code, '200');
-    assert.strictEqual(r.obj.et, '20991231T235959');
-    r = await build('3', 'cnt', { et: '20350101T000000' }, '20300101T000000', Object.assign({}, cb, { ty: '5' }));
-    assert.strictEqual(r.obj.et, '20350101T000000', 'ty 가 문자열이어도');
-});
+// db_connection 을 건드리면 던지는 대역 — 갱신이 et 때문에 DB 를 묻지 않는지 본다
+function untouchable() {
+    return new Proxy({}, { get: function (t, k) {
+        if (k === 'then' || typeof k === 'symbol') { return undefined; }
+        throw new Error('갱신이 et 때문에 DB 를 물었다: ' + String(k));
+    } });
+}
 
-function update(stored_et, body, children_later) {
+function update(stored_et, body) {
     return new Promise(function (resolve) {
         const request = { ty: 3, method: 'PUT', url: '/Mobius/a/c', headers: { rootnm: 'cnt', 'x-m2m-origin': 'Ca' },
-            bodyObj: { cnt: body }, targetObject: {}, query: {}, db_connection: {} };
+            bodyObj: { cnt: body }, targetObject: {}, query: {}, db_connection: untouchable() };
         request.targetObject['m2m:cnt'] = { ty: 3, ri: '/Mobius/a/c', pi: '/Mobius/a', rn: 'c', ct: '20261215T000000',
             lt: '20261215T000000', et: stored_et, st: '0', acpi: [], lbl: [], at: [], aa: [], sri: 'c', cr: 'Ca',
             mni: '10', mbs: '10', cni: 0, cbs: 0, disr: '' };
-        const asked = [];
-        const saved = sql_action.select_child_et_later;
-        sql_action.select_child_et_later = function (conn, pi, et, cb) {
-            asked.push([pi, et]);
-            cb(null, children_later ? [{ ri: '/Mobius/a/c/x' }] : []);
-        };
-        const timer = setTimeout(() => { sql_action.select_child_et_later = saved; resolve({ code: '콜백 없음', asked }); }, 2000);
-        resource._update_resource(request, {}, (c) => {
+        const timer = setTimeout(() => resolve({ code: '콜백 없음' }), 2000);
+        try {
+            resource._update_resource(request, {}, (c) => {
+                clearTimeout(timer);
+                resolve({ code: c, obj: request.resourceObj && request.resourceObj.cnt });
+            });
+        } catch (e) {
             clearTimeout(timer);
-            sql_action.select_child_et_later = saved;
-            resolve({ code: c, asked: asked });
-        });
+            resolve({ code: 'throw: ' + e.message });
+        }
     });
 }
 
-test('갱신 경로 — et 를 앞당길 때 더 늦게 만료되는 자식이 있으면 400-81', async function () {
+test('갱신 경로 — et 를 앞당겨도 늦춰도 자식을 보지 않고 받은 값으로 바꾼다', async function () {
     const CUR = '20291215T000000';
-    let r = await update(CUR, { et: '20280101T000000' }, true);
-    assert.strictEqual(r.code, '400-81');
-    assert.deepStrictEqual(r.asked, [['/Mobius/a/c', '20280101T000000']]);
-    r = await update(CUR, { et: '20280101T000000' }, false);
-    assert.strictEqual(r.code, '200');
-    r = await update(CUR, { et: '20300101T000000' }, true);
-    assert.strictEqual(r.code, '200', '늦추는 갱신은 자식을 보지 않는다');
-    assert.deepStrictEqual(r.asked, []);
-    r = await update(CUR, { lbl: ['x'] }, true);
-    assert.strictEqual(r.code, '200', 'et 를 안 보내면 보지 않는다');
-    assert.deepStrictEqual(r.asked, []);
-    assert.strictEqual((await update(CUR, { et: '20200101T000000' }, false)).code, '400-27');
-    assert.strictEqual((await update(CUR, { et: 'tomorrow' }, false)).code, '400-80');
+    let r = await update(CUR, { et: '20280101T000000' });
+    assert.strictEqual(r.code, '200', '앞당기기: ' + r.code);
+    assert.strictEqual(r.obj.et, '20280101T000000');
+    r = await update(CUR, { et: '20300101T000000' });
+    assert.strictEqual(r.code, '200', '늦추기');
+    assert.strictEqual(r.obj.et, '20300101T000000');
+    r = await update(CUR, { lbl: ['x'] });
+    assert.strictEqual(r.code, '200', 'et 를 안 보냄');
+    assert.strictEqual(r.obj.et, CUR);
+    assert.strictEqual((await update(CUR, { et: '20200101T000000' })).code, '400-27');
+    assert.strictEqual((await update(CUR, { et: 'tomorrow' })).code, '400-80');
 });
 
-test('자식 조회는 pi 와 et 로 한 건만 묻는다', function () {
-    const seen = capture('select_child_et_later', '/Mobius/a/c', '20280101T000000');
-    assert.strictEqual(seen.length, 1);
-    assert.strictEqual(seen[0].sql, 'select `ri` from `lookup` where `pi` = ? and `et` > ? limit ?');
-    assert.deepStrictEqual(seen[0].bindings, ['/Mobius/a/c', '20280101T000000', 1]);
+test('자식 et 조회(select_child_et_later)는 없다', function () {
+    assert.strictEqual(sql_action.select_child_et_later, undefined);
 });
 
 // ── 바. rcn 9 (modified attributes) ───────────────────────────────────────
