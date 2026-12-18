@@ -174,8 +174,9 @@ function apply_conf(conf) {
         console.log('[acp] 관찰 모드다 — ACP 거부가 허용으로 나간다. 확인이 끝나면 반드시 끈다.');
     }
 
-    // ACP 가 안 걸린 리소스에 누가 처음 acpi 를 붙일 수 있는가.
-    global.acpi_attach_policy = (conf.acpiAttachPolicy === 'creator') ? 'creator' : 'open';
+    // ACP 가 안 걸린 리소스에 누가 처음 acpi 를 붙일 수 있는가. 기본은 creator(2026-12-18) — 생성자 통과를
+    // 지운 뒤라 open 이면 남이 붙인 ACP 가 생성자를 내보낸다. open 은 conf 에 적었을 때만.
+    global.acpi_attach_policy = (conf.acpiAttachPolicy === 'open') ? 'open' : 'creator';
     applied.acpiAttachPolicy = global.acpi_attach_policy;
 
     // ACP·acpi 변경 이력(acp_audit 테이블).

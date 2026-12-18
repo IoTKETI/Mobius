@@ -64,11 +64,6 @@ const resolvedShown = computed(() => result.value?.resolved ?? [])
 
 const resultOrigins = computed(() => [...new Set(result.value?.matrix.map((m) => m.origin) ?? [])])
 const resultOps = computed(() => [...new Set(result.value?.matrix.map((m) => m.op) ?? [])])
-
-/** 생성자 때문에 통과한 칸이 하나라도 있는가 — "완전히 잠갔다"가 거짓이 되는 지점. */
-const creatorPasses = computed(
-  () => result.value?.matrix.filter((m) => m.decided_by === 'creator').length ?? 0,
-)
 </script>
 
 <template>
@@ -174,9 +169,9 @@ const creatorPasses = computed(
            무엇을 하면 볼 수 있는지까지 말한다. -->
       <p v-if="result.source === null" class="banner warnbox">
         <strong>권한 출처를 확인하지 못했습니다.</strong>
-        넣으신 원본이 전부 수퍼유저이거나 이 리소스의 생성자라서, 서버가
+        넣으신 원본이 전부 수퍼유저라서, 서버가
         <code>acpi</code> 를 풀기 전에 판정을 끝냈습니다. 출처를 보려면
-        <strong>그 둘이 아닌 원본을 하나 넣으세요.</strong>
+        <strong>수퍼유저가 아닌 원본을 하나 넣으세요.</strong>
         (아래 행렬 자체는 정확합니다.)
       </p>
 
@@ -193,13 +188,6 @@ const creatorPasses = computed(
         이 리소스에는 <code>acpi</code> 가 없어 <strong>조상의 것을 씁니다.</strong>
         컨테이너의 <code>acpi</code> 는 조상과 합쳐지지 않고 <strong>가장 가까운 것 하나만</strong>
         쓰이므로, 중간 컨테이너에 <code>acpi</code> 가 생기면 AE 의 ACP 를 고쳐도 먹지 않습니다.
-      </p>
-
-      <p v-if="creatorPasses > 0" class="banner warnbox">
-        <strong>생성자는 ACP 와 무관하게 통과합니다.</strong>
-        아래에서 {{ creatorPasses }}칸이 그렇습니다. 어떤 ACP 를 걸어도
-        <code class="mono">{{ result.cr }}</code> 는 남으므로, 이 리소스를
-        “완전히 잠갔다”고 할 수 없습니다.
       </p>
 
       <div class="table-wrap">
@@ -346,8 +334,8 @@ table.matrix th.rowh {
 .verdict .why { font-size: 0.74rem; opacity: 0.85; font-family: var(--mono); }
 .verdict.yes { background: var(--ok-wash, rgba(46, 160, 118, 0.14)); color: var(--ok); }
 .verdict.no { background: var(--danger-wash); color: var(--danger); }
-/* 생성자·수퍼유저로 통과한 칸은 "ACP 가 허용한 것"이 아니라는 뜻이라 따로 칠한다. */
-.verdict.creator, .verdict.superuser { background: var(--accent-wash); color: var(--accent-strong); }
+/* 수퍼유저로 통과한 칸은 "ACP 가 허용한 것"이 아니라는 뜻이라 따로 칠한다. */
+.verdict.superuser { background: var(--accent-wash); color: var(--accent-strong); }
 
 .legend { margin-top: 1rem; font-size: 0.92rem; }
 .legend summary { cursor: pointer; color: var(--muted); }

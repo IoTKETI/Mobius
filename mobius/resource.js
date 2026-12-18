@@ -1380,7 +1380,7 @@ exports.retrieve = function (request, response, callback) {
                             // 그래서 AE 아래 컨테이너 하나만 잠가도 그 경로가
                             // 상위 탐색 결과에 나왔다 — 내용은 안 새고 이름·구조·
                             // 개수·생성 시각이 샜다. select_spec_ri 뒤라 cr 이
-                            // 이미 붙어 있어 생성자 우회도 질의 없이 적용된다.
+                            // 이미 붙어 있다(평가기의 no_acp_row · no_acr_cr 이 본다).
                             acp_filter.filter_found(request.db_connection, request,
                                 resource_Obj[rootnm].ri, foundObj, function (ferr, fstat) {
                             if (ferr) {
@@ -1953,21 +1953,26 @@ function check_acp_update_acpi(request, response, acpi, cr, newAcpi, callback) {
         return;
     }
 
-    // 여기가 문제의 자리다. **지금은 인증된 아무나** ACP 가 안 걸린 남의
-    // 리소스에 자기 ACP 를 붙여 잠글 수 있다(실측: HTTP 200, 그 뒤 생성자
-    // 조회가 403). 붙이는 순간 잠기고, 그 사실이 아무 데도 안 남는다.
+    // ACP 가 안 걸린 리소스에 처음 붙이는 자리. acpiAttachPolicy 가 open 이면 인증된 아무나 남의 리소스에
+    // 자기 ACP 를 붙여 잠글 수 있고, ACP 가 걸리면 생성자도 그 ACP 로만 판정하므로(2026-12-18) 생성자가
+    // 밀려난다 — 되돌릴 수 있는 것은 수퍼유저뿐이다. 그래서 기본은 creator(생성자·수퍼유저만)다.
+    // 배포 acp_audit 의 부착 59건 중 생성자가 아닌 쪽이 붙인 것은 검증용 _vf_ae 40건뿐이었다.
     //
-    // 그렇다고 지금 바로 막으면 acpi 를 붙이던 정상 요청이 거부되기 시작한다.
-    // 스위치와 관측을 먼저 넣고, 켜는 것은 로그를 본 뒤에 정한다.
+    // 붙이는 것이 없으면(acpi 를 안 보낸 갱신 · 빈 목록) 정책을 보지 않는다 — 대상 권한은 앞에서 봤다.
+    // 안 보낸 갱신도 이 함수를 지나므로(update_resource 의 run_acp_check([])), 이 줄이 없으면 creator 에서
+    // 생성자가 아닌 쪽의 모든 갱신이 403 이다(cr 이 없는 ACP 는 언제나 — ATS 12건, test/acpi-attach-policy).
     var from = request.headers['x-m2m-origin'];
     var target_ri = request.url ? request.url.split('?')[0] : '';
 
-    if (newAcpi !== undefined && newAcpi !== null && newAcpi.length > 0) {
-        acp_observe.record('acpi_attach', {
-            ri: target_ri, ty: request.ty, origin: from, cr: cr,
-            before: [], after: newAcpi
-        });
+    if (newAcpi === undefined || newAcpi === null || newAcpi.length === 0) {
+        callback('1');
+        return;
     }
+
+    acp_observe.record('acpi_attach', {
+        ri: target_ri, ty: request.ty, origin: from, cr: cr,
+        before: [], after: newAcpi
+    });
 
     if (global.acpi_attach_policy === 'creator') {
         var is_su = (from === usesuperuser || from === ('/' + usesuperuser));
@@ -2008,6 +2013,8 @@ exports.null_on_update = null_on_update;
 exports._create_action = create_action;
 // 시험용 — 갱신 검사(속성 표 · null 지우기 · mms 의 5215)를 DB 없이 돈다
 exports._update_resource = update_resource;
+// 시험용 — acpiAttachPolicy 판정(test/acpi-attach-policy)
+exports._check_acp_update_acpi = check_acp_update_acpi;
 // 시험용 — 생성 검사와 타입 빌더(속성 표 · Release 3 새 속성의 스위치)를 DB 없이 돈다
 exports._build_resource = build_resource;
 // 시험용 — 컨테이너 갱신 · cin 삭제가 숨은 cin 을 먼저 지우는지 실제 DB 로 돈다(test/cin-window)

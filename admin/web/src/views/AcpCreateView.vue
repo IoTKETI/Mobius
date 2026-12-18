@@ -111,7 +111,7 @@ watch([pv, pvs], () => { previewFresh.value = false; void check() }, { deep: tru
     </div>
 
     <div class="cols">
-      <AcpRulesEditor v-model="pv" title="pv — 지켜지는 리소스의 권한" placeholder="Cteam, Cmaint (비우면 누구나)" empty-note="규칙이 없습니다 — 생성자만 통과합니다." />
+      <AcpRulesEditor v-model="pv" title="pv — 지켜지는 리소스의 권한" placeholder="Cteam, Cmaint (비우면 누구나)" empty-note="규칙이 없습니다 — 수퍼유저 말고는 아무도 통과하지 못합니다." />
       <AcpRulesEditor v-model="pvs" title="pvs — 이 ACP 를 고칠 권한" placeholder="Cowner" empty-note="규칙이 없습니다 — 수퍼유저 말고는 못 고칩니다." />
     </div>
 

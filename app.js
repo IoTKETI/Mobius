@@ -1559,7 +1559,7 @@ function check_request_query_rt(request, response, callback) {
  *
  * 흐름은 이렇다.
  *   1. 대상이 그룹이고 멤버가 있는지 본다 (check_grp)
- *   2. 그룹의 macp 로 권한을 본다 — 일반 리소스의 acpi 가 아니다
+ *   2. 그룹의 macp 로 권한을 본다 — macp 가 없으면 그룹의 acpi(fanout.members_acpi)
  *   3. (필요하면) 본문을 읽는다
  *   4. 멤버마다 요청을 흘려보낸다 (fopt.check)
  *
@@ -1584,7 +1584,8 @@ function run_fanout(request, response, settle, access_value, parse_body) {
             var body_Obj = {};
             var target_ty = request.targetObject[Object.keys(request.targetObject)[0]].ty;
 
-            security.check(request, response, target_ty, result_grp.macp, access_value, result_grp.cr, (code) => {
+            // macp 가 없으면 그룹의 acpi 로 본다(TS-0004 7.4.14.2.1~4, fanout.members_acpi).
+            security.check(request, response, target_ty, fanout.members_acpi(result_grp), access_value, result_grp.cr, (code) => {
                 if (code === '0') { settle.error('403-5'); return; }
                 if (code !== '1') { settle.error(code); return; }
 

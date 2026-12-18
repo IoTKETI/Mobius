@@ -163,8 +163,8 @@ update_opt_attr_list.nod = ['acpi', 'et', 'lbl', 'aa', 'at', 'ni', 'mgca', 'hcl'
 update_opt_attr_list.smd = ['acpi', 'et', 'lbl', 'aa', 'at', 'dcrp', 'soe', 'dsp', 'or', 'rels', 'daci', 'vlde'];
 update_opt_attr_list.mms =['acpi', 'et', 'lbl', 'aa', 'at', 'asd', 'osd', 'sst', 'daci'];
 // cr 이 옵션 목록에 있었다. update_body 는 본문 속성을 전부 그대로 옮기므로
-// PUT {"m2m:tr":{"cr":"남"}} 하나로 소유권이 넘어갔다 — creator_bypasses 가
-// 들어온 뒤로는 그것이 곧 권한 탈취다. 다른 타입은 전부 np 목록에 있다.
+// PUT {"m2m:tr":{"cr":"남"}} 하나로 소유권이 넘어갔다 — ACP 없는 리소스의 기본
+// 정책(수정·삭제는 생성자만)이 cr 을 보므로 그것이 곧 권한 탈취다. 다른 타입은 전부 np 목록에 있다.
 
 update_opt_attr_list.fwr = ['acpi', 'et', 'lbl', 'dc', 'vr', 'fwnnam', 'url', 'ud', 'uds'];
 update_opt_attr_list.bat = ['acpi', 'et', 'lbl', 'dc', 'btl', 'bts'];

@@ -573,7 +573,7 @@ test('insert 빌더는 NOT NULL 컬럼을 전부 채운다', function () {
 });
 
 test('cr 은 본문이 아니라 요청 Origin 에서 온다', function () {
-    // cr 은 security.js 의 creator_bypasses 가 접근 허용에 쓰는 값이다.
+    // cr 은 security.js 가 ACP 없는 리소스의 기본 정책(수정·삭제는 생성자만)에 쓰는 값이다.
     // 본문 값을 그대로 쓰면 남의 이름으로 리소스를 만들어 권한을 위조할 수 있다
     // (실측: 201 로 통과하고 cr 이 피해자 ID 로 저장됐다).
     //

@@ -48,6 +48,8 @@ const INVARIANTS = [
       re: /require\(['"](ip|merge)['"]\)/, scope: 'all' },
     { name: '부모-자식 et 엮기 (select_child_et_later · 400-81) — et 는 관리 콘솔 정책 (사용자 결정 2026-12-17, test/release3-common)',
       re: /select_child_et_later|'400-81'/ },
+    { name: '생성자 ACP 통과 (creator_bypasses · decided_by: \'creator\') — ACP 가 걸리면 ACP 만 본다 (사용자 결정 2026-12-18, test/acp-field-policy)',
+      re: /creator_bypasses|decided_by\s*:\s*'creator'/, scope: 'runtime' },
 
     // ── 값이 오면 안 되는 곳 (보안·계약) ─────────────────────────────────
     { name: '생성자(cr)를 요청 본문에서 받음 — test/creator-assignment · body-insert-table',

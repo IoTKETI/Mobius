@@ -146,7 +146,8 @@ exports.install = function (app, ctx) {
             // 화면은 이것을 "설정값 기준" 이라고 밝힌다.
             acp: {
                 observeMode: conf.acpObserveMode || 'off',
-                attachPolicy: conf.acpiAttachPolicy || 'open',
+                // conf_load 와 같은 규칙 — 적힌 'open' 만 open, 나머지는 기본값 creator(2026-12-18)
+                attachPolicy: conf.acpiAttachPolicy === 'open' ? 'open' : 'creator',
                 defaultPolicy: conf.defaultAccessPolicy || 'disable',
                 audit: conf.acpAudit || 'on',
                 denyLog: conf.acpDenyLog || 'sample',
@@ -476,7 +477,7 @@ exports.install = function (app, ctx) {
             if (Array.isArray(b.acpRowsOverride)) { opts.acpRowsOverride = b.acpRowsOverride; }
             // source / acpi / inherited_from / resolved 는 **리소스의 성질이지 원본의
             // 성질이 아니다.** 코어가 acpi 를 실제로 푼 첫 결과에서만 읽으므로 원본
-            // 순서와 무관하다. 전부 수퍼유저·생성자로 단축 판정되면 'none' 이 아니라
+            // 순서와 무관하다. 전부 수퍼유저로 단축 판정되면 'none' 이 아니라
             // null 이 오고 source_unknown 경고가 붙는다 — 'none' 은 "ACP 가 없다" 로
             // 읽히고 그것이 거짓이기 때문이다.
             //

@@ -116,13 +116,7 @@ exports.simulate = function (connection, params, callback) {
             }));
         }
 
-        if (security._creator_bypasses(ty, cr, p.origin)) {
-            return callback(null, Object.assign(base, {
-                source: 'none', inherited_from: null, acpi: [], resolved: [],
-                allowed: true, code: '1', decided_by: 'creator',
-                acp_ri: null, field: null, acr_index: null, trace: null, warnings: warnings
-            }));
-        }
+        // 생성자는 따로 통과시키지 않는다 — security.check 와 같다(2026-12-18). ACP 가 걸리면 생성자도 acor 에 있어야 한다.
 
         // 어떤 필드로, 어떤 옵션으로 볼 것인가 — security 가 정한다.
         var field = security.field_of(ty);
@@ -299,12 +293,11 @@ exports.simulate_many = function (connection, params, callback) {
     var src = null;       // acpi 출처 — acpi 를 실제로 푼 결과에서만 읽는다
     var i = 0;
 
-    // 수퍼유저와 생성자는 acpi 를 풀기 전에 단축 판정된다. 그 결과에는
+    // 수퍼유저는 acpi 를 풀기 전에 단축 판정된다. 그 결과에는
     // source 가 'none', acpi 가 [] 로 들어 있는데 그건 "이 리소스에 ACP 가
     // 없다" 가 아니라 "볼 필요가 없었다" 는 뜻이다.
     function resolved_acpi(r) {
-        return r && r.found !== false &&
-               r.decided_by !== 'superuser' && r.decided_by !== 'creator';
+        return r && r.found !== false && r.decided_by !== 'superuser';
     }
 
     function next() {
@@ -324,20 +317,18 @@ exports.simulate_many = function (connection, params, callback) {
                 out.resolved = src.resolved;
             }
             else {
-                // 모든 조합이 수퍼유저·생성자로 단축 판정됐다. acpi 출처를
+                // 모든 조합이 수퍼유저로 단축 판정됐다. acpi 출처를
                 // **모른다** — 'none' 으로 적으면 "ACP 가 없다" 로 읽히고,
                 // 그러면 상속 경고가 통째로 사라진다. 컨테이너 acpi 가
-                // 조상을 덮어쓴다는 사실을 알리는 것이 그 경고인데,
-                // 관리자가 자기 장치 ID 를 첫 칸에 적었다는 이유만으로
-                // 사라지면 안 된다.
+                // 조상을 덮어쓴다는 사실을 알리는 것이 그 경고다.
                 out.source = null;
                 out.inherited_from = null;
                 out.acpi = null;
                 out.resolved = null;
                 if (head && head.found !== false) {
                     warnings.push({ rule: 'source_unknown', acp_ri: null,
-                        message: '모든 원본이 수퍼유저·생성자로 단축 판정돼 acpi 출처를 확인하지 못했다 — ' +
-                                 '출처를 보려면 그 둘이 아닌 원본을 하나 넣는다' });
+                        message: '모든 원본이 수퍼유저로 단축 판정돼 acpi 출처를 확인하지 못했다 — ' +
+                                 '출처를 보려면 수퍼유저가 아닌 원본을 하나 넣는다' });
                 }
             }
             return callback(null, out);

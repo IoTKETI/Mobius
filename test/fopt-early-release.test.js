@@ -120,7 +120,7 @@ test('run_fanout 은 정산기의 release_now 를 fopt.check 에 넘긴다 — �
     global.nu_resolve = { resolve: function () {} };
     global.responder = { respond: function () {} };
     global.sgn_man = { post: function () {} };
-    global.fanout = { read_path: () => [] };
+    global.fanout = { read_path: () => [], members_acpi: (grp) => grp.macp };   // 권한 목록은 test/fopt-macp-fallback
     global.usecseid = '/Mobius2';
     global.check_grp = (req, res, cb) => cb('1', { ri: '/Mobius/g1', macp: [], cr: 'Cowner', mid: ['m'] });
     global.security = { check: (req, res, ty, macp, acc, cr, cb) => cb('1') };

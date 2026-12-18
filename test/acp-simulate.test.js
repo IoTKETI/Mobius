@@ -25,7 +25,7 @@ global.useaccesscontrolpolicy = 'disable';
 const security = require('../mobius/security');
 
 // 질의 **내용**을 보고 답하는 어댑터. 원본마다 질의 수가 다를 때
-// (생성자·수퍼유저는 acpi 를 풀기 전에 끝난다) 고정 배열로는 줄이 안 맞는다.
+// (수퍼유저는 acpi 를 풀기 전에 끝난다) 고정 배열로는 줄이 안 맞는다.
 function tapBy(answer) {
     for (const m of [DB, path.join(DB, 'mysql.js'), path.join(DB, 'sqlite.js'),
                      path.join(__dirname, '..', 'mobius', 'sql_action.js'),
@@ -105,14 +105,13 @@ test('거부될 때도 사유가 남는다', function (t, done) {
     });
 });
 
-test('생성자는 ACP 가 걸려 있어도 통과한다', function (t, done) {
-    const h = tap(target(cnt('c1', ['/Mobius/acp1'], 'Cowner')));
+test('생성자도 ACP 가 걸리면 ACP 로 판정한다 — acor 에 없으면 거부 (생성자 통과 없음, 2026-12-18)', function (t, done) {
+    const h = tap(target(cnt('c1', ['/Mobius/acp1'], 'Cowner')).concat([[acpRow('/Mobius/acp1', 'Cteam')]]));
     h.sim.simulate(null, { ri: '/Mobius/c1', origin: 'Cowner', op: 'DELETE' }, function (err, r) {
-        assert.ok(!err);
-        assert.strictEqual(r.allowed, true);
-        assert.strictEqual(r.decided_by, 'creator');
-        // acp 쪽 질의가 아예 안 나가야 한다.
-        assert.strictEqual(h.seen.length, 2, '질의가 ' + h.seen.length + '번 나갔다');
+        assert.ok(!err, JSON.stringify(r));
+        assert.strictEqual(r.allowed, false);
+        assert.strictEqual(r.decided_by, 'exhausted');
+        assert.strictEqual(r.source, 'own');
         done();
     });
 });
@@ -292,22 +291,21 @@ test('모르는 연산은 거부한다', function (t, done) {
 });
 
 test('acpi 출처는 원본을 적은 순서에 좌우되지 않는다', function (t, done) {
-    // 수퍼유저·생성자는 acpi 를 풀기 전에 단축 판정된다. 그 결과를 최상위
-    // source/acpi 로 쓰면 **생성자를 첫 칸에 적었다는 이유만으로** 출처가
-    // 'none' 이 되고 상속 경고가 통째로 사라진다. 관리자가 자기 장치 ID 를
-    // 먼저 적는 것은 아주 자연스러운 순서다.
+    // 수퍼유저는 acpi 를 풀기 전에 단축 판정된다. 그 결과를 최상위
+    // source/acpi 로 쓰면 **수퍼유저를 첫 칸에 적었다는 이유만으로** 출처가
+    // 'none' 이 되고 상속 경고가 통째로 사라진다.
     const target_row = cnt('c1', ['/Mobius/acp1'], 'Cdevice');
     function run(origins, cb) {
-        // 원본마다 질의 수가 다르므로(생성자는 acpi 를 안 푼다) SQL 을 보고 답한다.
+        // 원본마다 질의 수가 다르므로(수퍼유저는 acpi 를 안 푼다) SQL 을 보고 답한다.
         const h = tapBy(function (sql) {
             if (/from `acp`/.test(sql)) { return [acpRow('/Mobius/acp1', 'Cteam')]; }
             return [target_row];
         });
         h.sim.simulate_many(null, { ri: '/Mobius/c1', origins: origins, ops: ['RETRIEVE'] }, cb);
     }
-    run(['Cteam', 'Cdevice'], function (e1, a) {
+    run(['Cteam', 'Sponde'], function (e1, a) {
         assert.ok(!e1, JSON.stringify(a));
-        run(['Cdevice', 'Cteam'], function (e2, b) {
+        run(['Sponde', 'Cteam'], function (e2, b) {
             assert.ok(!e2, JSON.stringify(b));
             assert.strictEqual(a.source, b.source, '순서만 바꿨는데 출처가 달라진다');
             assert.deepStrictEqual(a.acpi, b.acpi, '순서만 바꿨는데 acpi 가 달라진다');
@@ -320,7 +318,7 @@ test('acpi 출처는 원본을 적은 순서에 좌우되지 않는다', functio
 test('전부 단축 판정되면 출처를 모른다고 말한다', function (t, done) {
     // 'none'(= ACP 가 없다) 으로 적으면 거짓이 된다.
     const h = tap(target(cnt('c1', ['/Mobius/acp1'], 'Cowner')));
-    h.sim.simulate_many(null, { ri: '/Mobius/c1', origins: ['Cowner'], ops: ['RETRIEVE'] },
+    h.sim.simulate_many(null, { ri: '/Mobius/c1', origins: ['Sponde'], ops: ['RETRIEVE'] },
         function (err, r) {
             assert.ok(!err, JSON.stringify(r));
             assert.strictEqual(r.source, null);

@@ -352,7 +352,7 @@ export interface AcpVerdict {
   op: AcpOp
   allowed: boolean
   code: string
-  /** superuser | creator | acr | no_acr_cr | no_acp_row | exhausted | eval_error | default_policy */
+  /** superuser | acr | no_acr_cr | no_acp_row | exhausted | eval_error | default_policy */
   decided_by: string
   acp_ri: string | null
 }
@@ -374,7 +374,7 @@ export interface AcpSimulation {
    * own | inherited | override | override_inherited | none
    *
    * **리소스의 성질이지 원본의 성질이 아니다.** 원본을 적은 순서와 무관하다.
-   * 전부 수퍼유저·생성자로 단축 판정되면 `null` 이다 — 'none' 으로 적으면
+   * 전부 수퍼유저로 단축 판정되면 `null` 이다 — 'none' 으로 적으면
    * "ACP 가 없다" 로 읽히고 그것이 거짓이기 때문이다. 그때는
    * `source_unknown` 경고가 함께 온다.
    */
@@ -413,7 +413,6 @@ export interface AcpValidation {
 /** decided_by 값을 사람이 읽을 말로. 판정 근거가 곧 "어떻게 고쳐야 하나" 다. */
 export const DECIDED_BY_LABEL: Record<string, string> = {
   superuser: '수퍼유저 — ACP 를 보지 않고 통과',
-  creator: '생성자 — ACP 와 무관하게 통과',
   acr: 'ACP 규칙이 허용',
   no_acr_cr: 'pv 에 acr 이 없어 생성자만 통과',
   no_acp_row: '참조한 ACP 본문이 없음',

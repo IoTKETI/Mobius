@@ -508,41 +508,6 @@ function security_default_check_action(request, response, cr, access_value, call
 }
 
 /**
- * 생성자는 ACP 가 걸려 있어도 통과하는가.
- *
- * 예전에는 cr 을 세 자리에서만 봤다 — acpi 가 비었을 때(기본 정책), 참조한
- * ACP 가 DB 에 없을 때, pv 에 acr 키가 없을 때. **정상 ACP 가 걸리는 순간
- * 생성자는 자기 리소스에서 밀려났다.** 그 결과가 둘이다.
- *
- *   - 장치가 만든 리소스를 그 장치가 못 읽는다. 사람은 장치의 원본 ID 를
- *     모르므로 pv.acr 에 적어 줄 수도 없다.
- *   - 잘못 걸린 ACP 를 생성자가 스스로 못 푼다. 배포의 /Mobius/sch8 이
- *     수퍼유저 말고는 아무도 못 쓰는 상태로 남아 있는 이유다.
- *
- * 운영 대원칙("수정·삭제는 생성자만")대로면 생성자는 자기 것에서 배제되지
- * 않아야 한다. 그래서 ACP 는 **권한을 더하는 것**이지 생성자를 몰아내는
- * 것이 아니다.
- *
- * ty=1(ACP 리소스 자신)은 뺀다. ACP 를 누가 고칠 수 있는지는 pvs 가 정하고,
- * 여기 오는 cr 이 ACP 의 생성자가 아니기 때문이다 — check_acp_update_acpi
- * (resource.js)는 **대상 리소스의** cr 을 넘긴다. 빼지 않으면 대상의
- * 생성자가 아무 ACP 나, 그 ACP 의 pvs 와 무관하게 갖다 붙일 수 있다.
- */
-function creator_bypasses(ty, cr, from) {
-    if (ty == '1') {
-        return false;
-    }
-    // cr 이 빈 문자열·undefined 인 리소스가 있다(acp 와 ae 에는 cr 컬럼이 없다).
-    // 그때 from 이 마침 빈 값이면 아무나 통과해 버린다 — 반드시 막는다.
-    if (!cr || !from) {
-        return false;
-    }
-    return String(from) === String(cr);
-}
-
-exports._creator_bypasses = creator_bypasses;
-
-/**
  * 접근을 판정한다.
  *
  * callback(code, trace) 로 **판정근거**를 함께 준다. 기존 호출부 셋은 두 번째
@@ -550,10 +515,18 @@ exports._creator_bypasses = creator_bypasses;
  * 이유가 없어서, 403 이 나면 관리자가 어느 ACP 를 어떻게 고쳐야 할지 알 수
  * 없었다 — 배포 로그 22개 파일에 거부 흔적이 한 줄도 없는 이유이기도 하다.
  *
- * ty 는 **대상 리소스의** 타입이고 셋을 정한다 — 생성자 우회 제외(ty 1),
- * 필드(field_of: ty 1 만 pvs), 빈 acpi 의 조상 탐색(INHERITS_ACPI). 호출자는
- * app.js 둘(대상 행의 ty)과 resource.js 하나(acpi 갱신 검사, '1')다. 옛 문서가
- * target 객체로 바꾸자고 했지만 판정에 쓰는 것은 이 셋뿐이라 그대로 둔다.
+ * ty 는 **대상 리소스의** 타입이고 둘을 정한다 — 필드(field_of: ty 1 만 pvs)와
+ * 빈 acpi 의 조상 탐색(INHERITS_ACPI). 호출자는 app.js 둘(대상 행의 ty)과
+ * resource.js 하나(acpi 갱신 검사, '1')다.
+ *
+ * **생성자를 따로 통과시키지 않는다**(사용자 결정 2026-12-18). ACP 가 걸리면(자기 것이든
+ * 조상에게서 물려받은 것이든) 생성자도 그 ACP 의 acor 에 적혀야 통과한다 — oneM2M 대로다.
+ * 생성자(cr)를 보는 곳은 ACP 가 없을 때의 기본 정책, 참조한 ACP 가 없을 때(no_acp_row),
+ * pv 에 acr 이 없을 때(no_acr_cr) 셋뿐이다. ATS(IN 프로파일) 37건이 이것을 본다 —
+ * DMR_CRE_004 · DMR_DEL_002 · DMR_RET_003 · DMR_RET_014_AE · DMR_UPD_006 · SEC_ACP_006·010·012 ·
+ * GMG_002·004 · SUB_CRE_002 · DIS_005·009. 그래서 ACP 를 붙이는 쪽이 생성자를 적어야 하고, ACP 가
+ * 없는 리소스에 처음 붙이는 것은 기본으로 생성자·수퍼유저만 한다(acpiAttachPolicy 기본 creator).
+ * 콘솔 시뮬레이터(acp_simulate)와 discovery 필터(acp_filter)도 같은 판정이다.
  */
 exports.check = function(request, response, ty, acpiList, access_value, cr, callback) {
     var from = request.headers['x-m2m-origin'];
@@ -571,9 +544,6 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
     if(from == usesuperuser || from == ('/'+usesuperuser)) {
         // 수퍼유저는 ACP 를 하나도 보지 않는다. 이 통과는 정책 검증이 아니다.
         done('1', { decided_by: 'superuser', from: from, cr: cr });
-    }
-    else if (creator_bypasses(ty, cr, from)) {
-        done('1', { decided_by: 'creator', from: from, cr: cr });
     }
     else {
         if (field === 'pvs') { // ACP 자신 — selfPrivileges

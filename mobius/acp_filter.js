@@ -32,7 +32,7 @@
 // 배포 현황(acpi 가 채워진 리소스 2개)에서는 거의 모든 탐색이 추가 질의 0회다.
 //
 // cr 은 이미 손에 있다 — 이 함수는 select_spec_ri 뒤에 돌므로 타입별 컬럼이
-// 합쳐져 있다. 그래서 생성자 우회도 질의 없이 적용된다.
+// 합쳐져 있다. 평가기의 no_acp_row · no_acr_cr 갈래가 cr 을 본다.
 
 var db_sql = require('./sql_action');
 var security = require('./security');
@@ -158,9 +158,7 @@ exports.filter_found = function (connection, request, root_ri, foundObj, callbac
             var eff = effective_acpi(ri, ancMap);
             if (eff === null) { continue; }
 
-            // 생성자는 ACP 와 무관하게 통과한다 — 직접 조회와 같아야 한다.
-            if (security._creator_bypasses(foundObj[ri].ty, cr_of(foundObj[ri]), from)) { continue; }
-
+            // 생성자도 따로 통과시키지 않는다 — 직접 조회(security.check)와 같아야 한다(2026-12-18, ATS DIS_005·009).
             var key = JSON.stringify(db_sql.fold_acpi_list(eff));
             if (!groups[key]) { groups[key] = { acpi: db_sql.fold_acpi_list(eff), ris: [] }; }
             groups[key].ris.push(ri);

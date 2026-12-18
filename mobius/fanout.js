@@ -157,6 +157,17 @@ exports.member_suffix = function (request_url) {
  */
 var PATH_HEADER = 'x-mobius-fopt-path';
 
+/**
+ * 팬아웃 권한을 볼 ACP 목록 — 그룹의 macp, 없거나 비었으면 그룹의 acpi(TS-0004 7.4.14.2.1~4
+ * "In the case the membersAccessControlPolicyIDs is not provided, the accessControlPolicyIDs of the parent
+ * <group> resource shall be used", ATS GMG_003 · 004). 둘 다 비면 빈 목록이고 기본 정책이 정한다.
+ * test/fopt-macp-fallback.test.js
+ */
+exports.members_acpi = function (grp) {
+    if (Array.isArray(grp.macp) && grp.macp.length > 0) { return grp.macp; }
+    return Array.isArray(grp.acpi) ? grp.acpi : [];
+};
+
 exports.format_path = function (ids) {
     return ids.map(encodeURIComponent).join(',');
 };

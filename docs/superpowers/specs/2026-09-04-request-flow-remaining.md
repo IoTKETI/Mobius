@@ -695,7 +695,8 @@ CNT 1, 둘 다 경로 표기), **sri 형 항목 0**. 치환 로그도 배포 뒤
 `field_of(ty)` · `INHERITS_ACPI`(cnt·cin·sub) 를 내보내고, `check()` 와
 시뮬레이터가 그것만 본다. 래퍼 둘은 없다. `security.check` 의 `ty` 는
 그대로 둔다 — 생성자 우회 제외·필드·상속 탐색 셋을 정하는 실제 입력이고
-호출자 셋이 그 뜻으로 넘긴다(docblock 에 적음).
+호출자 셋이 그 뜻으로 넘긴다(docblock 에 적음). (2026-12-18 에 생성자 우회를
+지워 지금은 필드·상속 탐색 둘이다.)
 
 증명: 옛 `security.js`(git HEAD)와 새 것을 같은 DB 스텁 위에서 돌린 차분
 **18,144 조합(ty 6 × acpi 9 × 원본 7 × 연산 2 × 기본정책 2 × remoteaddress 2 ×

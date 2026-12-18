@@ -132,7 +132,8 @@ test('허용된 원본에게는 그대로 다 보인다', function (t, done) {
     });
 });
 
-test('생성자는 잠긴 곳도 본다 — 직접 조회와 같아야 한다', function (t, done) {
+test('생성자도 잠긴 곳은 ACP 에 없으면 결과에서 빠진다 — 직접 조회와 같아야 한다 (생성자 통과 없음, 2026-12-18)', function (t, done) {
+    // ATS DIS_005 · DIS_009 — 자기가 만든 컨테이너라도 DISCOVERY 권한이 없으면 uril 에 없다
     const found = {
         '/Mobius/ae/secret': row('/Mobius/ae/secret', { acpi: '["/Mobius/ae/acp1"]', cr: 'Cdevice' })
     };
@@ -142,8 +143,9 @@ test('생성자는 잠긴 곳도 본다 — 직접 조회와 같아야 한다', 
     });
     h.f.filter_found(null, req('Cdevice'), '/Mobius/ae', found, function (err, st) {
         assert.ok(!err);
-        assert.strictEqual(st.removed, 0);
-        assert.strictEqual(st.evaluated, 0, '생성자는 평가까지 갈 것도 없다');
+        assert.strictEqual(st.evaluated, 1);
+        assert.strictEqual(st.removed, 1);
+        assert.deepStrictEqual(Object.keys(found), []);
         done();
     });
 });

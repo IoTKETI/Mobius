@@ -43,5 +43,5 @@ withDefaults(
 .verdict .why { font-size: 0.73rem; opacity: 0.85; font-family: var(--mono); }
 .verdict.yes { background: rgba(46, 160, 118, 0.14); color: var(--ok); }
 .verdict.no { background: var(--danger-wash); color: var(--danger); }
-.verdict.creator, .verdict.superuser { background: var(--accent-wash); color: var(--accent-strong); }
+.verdict.superuser { background: var(--accent-wash); color: var(--accent-strong); }
 </style>

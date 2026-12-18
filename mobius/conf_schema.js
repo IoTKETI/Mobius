@@ -54,11 +54,12 @@ var SCHEMA = {
     },
     acpiAttachPolicy: {
         group: '권한',
-        type: 'enum', valid: ['open', 'creator'], dflt: 'open',
+        type: 'enum', valid: ['open', 'creator'], dflt: 'creator',
         apply: 'runtime',
         label: 'acpi 최초 부착 권한',
-        help: 'ACP 가 안 걸린 리소스에 누가 처음 acpi 를 붙일 수 있는가. ' +
-              "creator 로 바꾸면 acpi 를 붙이던 정상 요청이 거부되기 시작한다."
+        help: 'ACP 가 안 걸린 리소스에 누가 처음 acpi 를 붙일 수 있는가. creator = 생성자와 수퍼유저만. ' +
+              'open 이면 아무 Originator 나 남의 리소스에 자기 ACP 를 붙여 생성자를 내보낼 수 있다 — ' +
+              'ACP 가 걸리면 생성자도 그 ACP 에 적혀야 통과하므로, 되돌릴 수 있는 것은 수퍼유저뿐이다.'
     },
     acpAudit: {
         group: '권한',

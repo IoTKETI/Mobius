@@ -140,13 +140,32 @@ test('ACP 검사는 두 질의다 — 재귀(select_acp_cnt)와 IN(select_acp_in
     assert.strictEqual(src.indexOf('lookup_error'), -1, '없어진 단의 실패 사유(lookup_error)가 남아 있다');
 });
 
-test('수퍼유저와 생성자는 ACP 를 보지 않는다', async () => {
+test('수퍼유저는 ACP 를 보지 않는다', async () => {
     const s = await check('3', ['/M/a1'], '8', 'Cowner', req('Ssuper'));
     assert.deepStrictEqual([s.code, s.trace.decided_by], ['1', 'superuser']);
-    const c = await check('3', ['/M/a1'], '8', 'Cowner', req('Cowner'));
-    assert.deepStrictEqual([c.code, c.trace.decided_by], ['1', 'creator']);
-    const a = await check('1', [], '8', 'Cowner', req('Cowner', '/Mobius/acp1'));
-    assert.notStrictEqual(a.trace.decided_by, 'creator', 'ACP 자신(ty 1)에는 생성자 우회가 없다');
+});
+
+// 생성자 통과는 없다(사용자 결정 2026-12-18) — oneM2M 대로 ACP 가 걸리면 ACP 만 본다. 생성자도 acor 에
+// 적혀야 통과한다. ATS(IN 프로파일)의 DMR_CRE_004 · DMR_RET_003 · SEC_ACP_006 · GMG_002 등 37건이 이것을 본다.
+test('생성자도 ACP 가 걸리면 ACP 로만 판정한다 — acor 에 없으면 거부', async () => {
+    const own = await check('3', ['/M/a1'], '8', 'Cowner', req('Cowner'));
+    assert.deepStrictEqual([own.code, own.trace.decided_by, own.trace.source], ['0', 'exhausted', 'own']);
+    // AE 는 생성자가 자기 aei 다 — 자기 ACP 에 자기가 없으면 자기 자신도 못 읽는다(ATS SEC_ACP_006 · DMR_RET_014_AE)
+    const ae = await check('2', ['/M/a1'], '2', 'Cae', req('Cae', '/Mobius/ae1'));
+    assert.deepStrictEqual([ae.code, ae.trace.decided_by], ['0', 'exhausted']);
+    // 조상에게서 물려받은 ACP 도 같다
+    const inh = await check('3', [], '2', 'Cowner', req('Cowner', '/Mobius/inh/c1'));
+    assert.deepStrictEqual([inh.code, inh.trace.decided_by, inh.trace.source], ['0', 'exhausted', 'inherited']);
+});
+
+test('생성자가 acor 에 있으면 그 규칙으로 통과한다', async () => {
+    const r = await check('3', ['/M/a1'], '8', 'Reader', req('Reader'));
+    assert.deepStrictEqual([r.code, r.trace.decided_by, r.trace.acp_ri], ['1', 'acr', '/M/a1']);
+});
+
+test('ACP 가 하나도 없으면 기본 정책이다 — 생성자는 모든 권한', async () => {
+    const r = await check('3', [], '8', 'Cowner', req('Cowner'));
+    assert.deepStrictEqual([r.code, r.trace.decided_by], ['1', 'default_policy']);
 });
 
 test('ty 1 에 acpi 가 없으면 요청 경로의 ACP 자신의 pvs 로 본다', async () => {

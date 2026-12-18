@@ -71,6 +71,28 @@ test('C1 파일 값이 전역과 applied 에 같이 실린다', function (t, don
     });
 });
 
+// 생성자 통과를 지운 뒤(2026-12-18) open 이면 아무 Originator 나 ACP 가 없는 남의 리소스에 자기 ACP 를
+// 붙여 생성자를 완전히 내보낼 수 있다 — 되돌릴 수 있는 것은 수퍼유저뿐이다. 그래서 기본값이 creator 다.
+test('acpiAttachPolicy 기본값은 creator — open 은 적었을 때만', function (t, done) {
+    const schema = require('../mobius/conf_schema');
+    assert.strictEqual(schema.get('acpiAttachPolicy').dflt, 'creator');
+    conf_load({ file: tmpConf('{}') }, function (err, applied) {
+        assert.ifError(err);
+        assert.strictEqual(global.acpi_attach_policy, 'creator');
+        assert.strictEqual(applied.acpiAttachPolicy, 'creator');
+        conf_load({ file: tmpConf(JSON.stringify({ acpiAttachPolicy: 'open' })) }, function (err2, applied2) {
+            assert.ifError(err2);
+            assert.strictEqual(global.acpi_attach_policy, 'open');
+            assert.strictEqual(applied2.acpiAttachPolicy, 'open');
+            conf_load({ file: tmpConf(JSON.stringify({ acpiAttachPolicy: 'anyone' })) }, function (err3) {
+                assert.ifError(err3);
+                assert.strictEqual(global.acpi_attach_policy, 'creator', '모르는 값은 기본값(creator)으로');
+                done();
+            });
+        });
+    });
+});
+
 test('C11 깨진 conf.json 을 덮어쓰지도 종료하지도 않는다', function (t, done) {
     const broken = '{"csebaseport": "7580", "dbpass": "abc"';   // 반쪽 파일
     const file = tmpConf(broken);
