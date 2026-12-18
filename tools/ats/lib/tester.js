@@ -171,6 +171,35 @@ Tester.prototype.subscription_preamble = async function () {
     return this.register_ae({ poa: true, attrs: { api: 'NMyApp2Id', acpi: [acp.ri] } });
 };
 
+/*
+ * ATS f_cse_createAccessControlPolicyAux(이름, acor, acop) — CSEBase 아래 수퍼유저로 만든다. pv 는 { acor, acop } 하나,
+ * pvs 는 all/63(m_contentCreateAcp). opts: acor(기본 ['all']) · acop(기본 63) · rn · attrs · parent · fr
+ */
+Tester.prototype.acp_aux = function (opts) {
+    opts = opts || {};
+    var acr = { acor: opts.acor || ['all'], acop: opts.acop === undefined ? 63 : opts.acop };
+    return this.aux(opts.parent || null, 'acp', {
+        rn: opts.rn, fr: opts.fr !== undefined ? opts.fr : this.cfg.su,
+        attrs: Object.assign({ pv: { acr: [acr] }, pvs: { acr: [{ acor: ['all'], acop: 63 }] } }, opts.attrs || {})
+    });
+};
+
+// ATS f_cse_isResourcePresent — 그 리소스의 요청자로 읽어 2000 이면 true(그 밖은 모두 false)
+Tester.prototype.present = async function (rec, opts) {
+    var r = await this.retrieve(rec, opts);
+    return r.rsc === 2000;
+};
+
+// ATS f_cse_isResourceNotPresent(부모, rn) — 부모의 구조 주소 + '/' + rn 을 부모의 요청자로 읽어 4004 일 때만 true
+Tester.prototype.not_present = async function (parent, rn, opts) {
+    opts = opts || {};
+    var r = await this.send({
+        op: 'retrieve', to: this.addr(parent || null, { method: 'structured', scope: opts.scope }) + '/' + rn,
+        fr: opts.fr !== undefined ? opts.fr : this.origin_for(parent || null)
+    });
+    return r.rsc === 4004;
+};
+
 Tester.prototype.retrieve = function (rec, opts) {
     opts = opts || {};
     return this.send({

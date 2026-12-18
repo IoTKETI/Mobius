@@ -127,6 +127,73 @@ test('수신기: 실제 HTTP 로 받은 알림을 기록하고 2000 으로 답�
     }
 });
 
+test('수신기 handle: 그 이름의 요청에 원격 CSE 처럼 rsc · 상태 · 본문으로 답한다', async () => {
+    const recv = new Receiver({ port: 0, host: '127.0.0.1' });
+    await recv.start();
+    try {
+        const get = (name) => new Promise((resolve, reject) => {
+            const q = http.request(recv.url(name) + '/x?rcn=1', { method: 'GET', headers: { 'X-M2M-RI': 'g1' } }, (s) => {
+                const parts = []; s.on('data', (c) => parts.push(c));
+                s.on('end', () => resolve({ status: s.statusCode, rsc: s.headers['x-m2m-rsc'], ri: s.headers['x-m2m-ri'], ct: s.headers['content-type'], text: Buffer.concat(parts).toString() }));
+            });
+            q.on('error', reject); q.end();
+        });
+        let seen = null;
+        recv.handle('cse1', (rec) => { seen = rec; return { rsc: 2000, body: { 'm2m:cnt': { rn: 'x', ty: 3 } } }; });
+        const res = await get('cse1');
+        assert.strictEqual(seen.method, 'GET');
+        assert.strictEqual(seen.path, '/cse1/x?rcn=1');
+        assert.deepStrictEqual({ status: res.status, rsc: res.rsc, ri: res.ri }, { status: 200, rsc: '2000', ri: 'g1' });
+        assert.match(res.ct, /application\/json/);
+        assert.deepStrictEqual(JSON.parse(res.text), { 'm2m:cnt': { rn: 'x', ty: 3 } });
+        recv.handle('cse2', () => ({ rsc: 4004 }));
+        const nf = await get('cse2');
+        assert.deepStrictEqual({ status: nf.status, rsc: nf.rsc, text: nf.text }, { status: 404, rsc: '4004', text: '' });
+        assert.strictEqual((await recv.quiet((x) => x.name === 'cse1' || x.name === 'cse2', 10)).length, 2);
+    } finally {
+        await recv.stop();
+    }
+});
+
+test('공통 함수: present · not_present 는 ATS 처럼 2000 · 4004 로 가리고, acp_aux 는 CSEBase 아래 수퍼유저로 pv 를 준 대로 만든다', async () => {
+    const { Tester } = require('../tools/ats/lib/tester');
+    const seen = [];
+    const answers = { 'GET /Mobius/ae1/c1': 2000, 'GET /Mobius/ae1/gone': 4004, 'GET /Mobius/ae1/forbid': 4103 };
+    const iut = http.createServer((q, s) => {
+        const parts = []; q.on('data', (c) => parts.push(c));
+        q.on('end', () => {
+            const key = q.method + ' ' + q.url.split('?')[0];
+            seen.push({ key, fr: q.headers['x-m2m-origin'], body: parts.length ? JSON.parse(Buffer.concat(parts).toString()) : null });
+            if (q.method === 'POST') {
+                s.setHeader('X-M2M-RSC', '2001'); s.setHeader('Content-Type', 'application/json'); s.statusCode = 201;
+                return s.end(JSON.stringify({ 'm2m:acp': { rn: 'a1', ri: '1-a1' } }));
+            }
+            s.setHeader('X-M2M-RSC', String(answers[key] || 4004)); s.statusCode = 200; s.end();
+        });
+    });
+    await new Promise((r) => iut.listen(0, '127.0.0.1', r));
+    try {
+        const env = { cfg: Object.assign({}, cfg, { base: 'http://127.0.0.1:' + iut.address().port, su: 'SU', rvi: '3', timeout: 2000 }), receiver: null, run_id: 'x', seq: 0 };
+        const t = new Tester(env, { id: 'TC_X' });
+        const owner = { type: 'ae', rn: 'ae1', ri: 'Cae1', origin: 'Cae1' };
+        const c1 = { type: 'cnt', rn: 'c1', ri: '3-c1', parent: owner };
+        assert.strictEqual(await t.present(c1), true);
+        assert.strictEqual(await t.present({ type: 'cnt', rn: 'forbid', parent: owner }), false);
+        assert.strictEqual(await t.not_present(owner, 'gone'), true);
+        assert.strictEqual(await t.not_present(owner, 'forbid'), false);
+        assert.deepStrictEqual(seen.slice(0, 4).map((x) => x.key + ' ' + x.fr),
+            ['GET /Mobius/ae1/c1 Cae1', 'GET /Mobius/ae1/forbid Cae1', 'GET /Mobius/ae1/gone Cae1', 'GET /Mobius/ae1/forbid Cae1']);
+        const acp = await t.acp_aux({ acor: ['Cae1'], acop: 2 });
+        assert.deepStrictEqual({ ri: acp.ri, origin: acp.origin, parent: acp.parent }, { ri: '1-a1', origin: 'SU', parent: null });
+        const post = seen[4];
+        assert.strictEqual(post.key + ' ' + post.fr, 'POST /Mobius SU');
+        assert.deepStrictEqual(post.body['m2m:acp'].pv, { acr: [{ acor: ['Cae1'], acop: 2 }] });
+        assert.deepStrictEqual(post.body['m2m:acp'].pvs, { acr: [{ acor: ['all'], acop: 63 }] });
+    } finally {
+        await new Promise((r) => iut.close(r));
+    }
+});
+
 test('옮긴 시험: 이름이 겹치지 않고 모두 IN 프로파일에 있다 · 프로파일의 PICS 는 모두 pics.js 에 있다', () => {
     const cases = run.load_cases();
     assert.ok(cases.length > 0);

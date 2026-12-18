@@ -19,6 +19,10 @@
 | `f_cse_preamble_registerAe()` | `await t.register_ae()` — `{ poa: true }` 면 알림 수신기가 poa |
 | `f_cse_preamble_subscriptionVerification` | `await t.subscription_preamble()` — ACP 와 AE2(poa = 수신기). 구독 nu 는 `t.addr(ae2)` |
 | `f_cse_createResource(ty, 템플릿, 부모)` | `await t.aux(부모, 'cnt', { attrs })` — 2001 이 아니면 inconc |
+| `f_cse_createAccessControlPolicyAux(이름, acor, acop)` | `await t.acp_aux({ acor, acop })` — CSEBase 아래, 수퍼유저, pvs 는 all/63 |
+| `f_cse_isResourcePresent(i)` | `await t.present(rec)` — 2000 이면 true |
+| `f_cse_isResourceNotPresent(부모, rn)` | `await t.not_present(부모, rn)` — 4004 일 때만 true |
+| 원격 CSE(CseSimu)가 받는 요청 | `t.recv.handle(이름, rec => ({ rsc, body }))` — `t.recv.url(이름)` 을 원격 CSE 의 poa 로 적는다 |
 | 요청 보내기 | `t.create(부모, 타입, opts)` · `t.retrieve(rec, opts)` · `t.update(rec, 속성, opts)` · `t.del(rec, opts)` · `t.send(프리미티브)` |
 | `f_getResourceAddress(i, 방식, 범위)` | `t.addr(rec, { method: 'structured'\|'unstructured'\|'hybrid', scope: 'cse'\|'sp'\|'abs' })` — CSEBase 는 `null` |
 | `f_getOriginator(i)` | `t.origin_for(rec)` |

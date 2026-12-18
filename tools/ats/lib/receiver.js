@@ -6,6 +6,8 @@
  *   wait(pred, ms)     아직 꺼내지 않은 기록 중 pred 에 맞는 첫 것을 꺼낸다. 없으면 ms 까지 기다리고 null
  *   quiet(pred, ms)    ms 동안 기다린 뒤 pred 에 맞는 기록을 모두 꺼내 돌려준다('오지 않아야 한다' 판정용)
  *   reply(name, rsc)   그 이름으로 오는 요청에 줄 X-M2M-RSC(기본 2000)
+ *   handle(name, fn)   그 이름으로 오는 요청에 fn(기록) 이 돌려준 { rsc, status, headers, body } 로 답한다 — 원격 CSE 대역.
+ *                      status 를 안 주면 rsc 에서 정한다(2001 → 201, 4004 → 404 …). 기록은 그대로 남는다
  *
  * 기록: { at, name, path, method, headers, text, json, sgn(m2m:sgn 이면 그 안), rsp(m2m:rsp 면 그 안) }
  */
@@ -17,6 +19,7 @@ function Receiver(opts) {
     this.public_host = opts.public_host || this.host;
     this.records = [];
     this.replies = {};
+    this.handlers = {};
     this.waiters = [];
     this.server = null;
 }
@@ -35,11 +38,18 @@ Receiver.prototype.start = function () {
                 sgn: json && json['m2m:sgn'], rsp: json && json['m2m:rsp'], taken: false
             };
             self.records.push(rec);
-            var rsc = self.replies[name] || 2000;
+            var out = self.handlers[name] ? (self.handlers[name](rec) || {}) : {};
+            var rsc = out.rsc || self.replies[name] || 2000;
             s.setHeader('X-M2M-RSC', String(rsc));
             if (q.headers['x-m2m-ri']) { s.setHeader('X-M2M-RI', q.headers['x-m2m-ri']); }
-            s.statusCode = rsc >= 4000 ? 400 : 200;
-            s.end();
+            Object.keys(out.headers || {}).forEach(function (k) { s.setHeader(k, out.headers[k]); });
+            s.statusCode = out.status || (self.handlers[name] ? http_status(rsc) : (rsc >= 4000 ? 400 : 200));
+            if (out.body !== undefined) {
+                s.setHeader('Content-Type', 'application/json');
+                s.end(typeof out.body === 'string' ? out.body : JSON.stringify(out.body));
+            } else {
+                s.end();
+            }
             self._wake();
         });
     });
@@ -56,6 +66,16 @@ Receiver.prototype.stop = function () {
 
 Receiver.prototype.url = function (name) { return 'http://' + this.public_host + ':' + this.port + '/' + encodeURIComponent(name); };
 Receiver.prototype.reply = function (name, rsc) { this.replies[name] = rsc; };
+Receiver.prototype.handle = function (name, fn) { this.handlers[name] = fn; };
+
+// TS-0009 의 rsc → HTTP 상태(원격 CSE 대역이 쓰는 것만)
+function http_status(rsc) {
+    if (rsc === 2001) { return 201; }
+    if (rsc < 4000) { return 200; }
+    var map = { 4004: 404, 4005: 405, 4008: 408, 4103: 403, 4105: 409, 5000: 500, 5103: 403 };
+    if (map[rsc]) { return map[rsc]; }
+    return rsc >= 5000 ? 500 : 400;
+}
 
 Receiver.prototype._take = function (pred) {
     for (var i = 0; i < this.records.length; i++) {

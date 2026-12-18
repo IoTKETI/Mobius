@@ -6,5 +6,5 @@
  */
 module.exports = [
     { match: /^TC_CSE_PCH_004$/, reason: 'IUT 가 원격 CSE 의 pollingChannel 을 만들어 폴링하는 시험 — IN 전용 CSE 가 할 수 없다' },
-    { match: /^TC_CSE_PCH_|_PCH(_|$)/, reason: 'pollingChannel(ty 15) 미구현 — 구현 범위는 사용자 결정 대기(2026-12-18 검토: 안 함·리소스만·전달까지)' }
+    { match: /^TC_CSE_PCH_|_PCH(_|$)/, reason: 'pollingChannel(ty 15) 을 구현하지 않는다 — 사용자 결정 2026-12-18. 배포에 poa 없는 rr=false AE 8개뿐, /pcu 요청 32일간 0건' }
 ];
