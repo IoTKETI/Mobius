@@ -109,9 +109,15 @@ function check_body(res, res_body, callback) {
  * 모아 이 CSE 가 알린다(TS-0004 7.4.14.2.5, app.js 의 run_fanout). rt=2 를 실어 보내면 멤버마다
  * 확인 응답(1002)을 내고 결과를 따로 알려, 집계에는 확인 응답만 담긴다. 나머지 쿼리는 글자
  * 그대로 둔다(다시 인코딩하지 않는다).
+ *
+ * '/fopt' 는 조각으로 찾는다(뒤가 '/' · '?' · 끝) — app.js 의 get_target_url 과 같은 규칙이다.
+ * 글자로 찾으면 이름이 fopt 로 시작하는 그룹(/foptg/fopt/la)에서 'g/fopt/la' 를 접미로 냈다.
  */
+var FOPT_SEGMENT = /\/fopt(?=[\/?]|$)/;
 exports.member_suffix = function (request_url) {
-    var suffix = String(request_url).split('/fopt')[1] || '';
+    var s = String(request_url);
+    var m = FOPT_SEGMENT.exec(s);
+    var suffix = m ? s.slice(m.index + m[0].length) : '';
     var q = suffix.indexOf('?');
     if (q < 0) { return suffix; }
     var kept = suffix.slice(q + 1).split('&').filter(function (p) {

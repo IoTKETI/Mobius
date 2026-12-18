@@ -2269,7 +2269,18 @@ function get_target_url(request, response, callback) {
     // 'fopt?rt=2' 도 가상 리소스다. 쿼리째 비교하면 그 경로를 리소스 이름으로 찾아 404 였다(2026-12-16).
     // ri 는 아래 갈래마다 absolute_url 에서 쿼리를 떼고 계산한다. test/virtual-resource-query.test.js
     var last = absolute_url_arr[absolute_url_arr.length - 1].split('?')[0];
-    if (last == 'la') {
+    // fanOutPoint 는 경로 어디에 있어도 먼저 본다 — <group>/fopt/<상대 경로>(TS-0001 10.2.7.6, ATS GMG_RET_001).
+    // 그룹은 'fopt' 조각 앞이고, 뒤(상대 경로와 쿼리)는 fanout.member_suffix 가 멤버마다 붙인다. 그래서
+    // /g/fopt/la 는 그룹의 la 가 아니라 멤버마다의 la 이고, la·ol 의 메서드 검사(405)도 멤버가 한다.
+    // 글자가 아니라 조각으로 찾는다 — 이름이 fopt 로 시작하는 리소스(foptg)를 자르지 않게. 쿼리 값은 보지 않는다.
+    // 마지막 조각만 보던 때는 /g/fopt/la 가 '/g/fopt' 의 la 로 404 였다. test/fopt-relative-path.test.js
+    var path_arr = absolute_url.split('?')[0].split('/');
+    var fopt_at = path_arr.indexOf('fopt', 1);
+    if (fopt_at > 0) {
+        request.ri = path_arr.slice(0, fopt_at).join('/');
+        request.option = '/fopt';
+    }
+    else if (last == 'la') {
         if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
             request.ri = absolute_url.split('?')[0];
             request.ri = request.ri.substr(0, request.ri.length-3);
@@ -2320,10 +2331,6 @@ function get_target_url(request, response, callback) {
             callback('405-14');
             return;
         }
-    }
-    else if (last == 'fopt') {
-        request.ri = absolute_url.split('?')[0].replace('/fopt', '');
-        request.option = '/fopt';
     }
     else {
         request.ri = absolute_url.split('?')[0];
