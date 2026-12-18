@@ -1,0 +1,145 @@
+'use strict';
+// tools/ats 시험기의 순수 부분 — 주소 규칙(ATS f_getResourceAddress), HTTP 바인딩(TS-0009), 응답 대조, 알림 수신기,
+// 그리고 옮긴 시험 이름이 IN 프로파일에 있고 PICS 가 모두 pics.js 에 있는지.
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('http');
+
+const A = require('../tools/ats/lib/address');
+const B = require('../tools/ats/lib/binding');
+const M = require('../tools/ats/lib/match');
+const Receiver = require('../tools/ats/lib/receiver');
+const run = require('../tools/ats/run');
+const PROFILE = require('../tools/ats/profile/in-profile.json').tests;
+
+const cfg = { cseName: 'Mobius', cseRi: 'cb-ri', cseId: '/Mobius2', spId: '//keti.re.kr' };
+const ae = { rn: 'ae1', ri: 'Cae1' };
+const cnt = { rn: 'c1', ri: '3-abc', parent: ae };
+
+test('주소: 구조 · 비구조 · 혼합 × CSE · SP · 절대, CSEBase 는 null', () => {
+    assert.strictEqual(A.address(cnt, cfg), 'Mobius/ae1/c1');
+    assert.strictEqual(A.address(cnt, cfg, { scope: 'sp' }), '/Mobius2/Mobius/ae1/c1');
+    assert.strictEqual(A.address(cnt, cfg, { scope: 'abs' }), '//keti.re.kr/Mobius2/Mobius/ae1/c1');
+    assert.strictEqual(A.address(cnt, cfg, { method: 'unstructured' }), '3-abc');
+    assert.strictEqual(A.address(cnt, cfg, { method: 'unstructured', scope: 'sp' }), '/Mobius2/3-abc');
+    assert.strictEqual(A.address(cnt, cfg, { method: 'unstructured', scope: 'abs' }), '//keti.re.kr/Mobius2/3-abc');
+    assert.strictEqual(A.address(cnt, cfg, { method: 'hybrid' }), 'Cae1/c1');
+    assert.strictEqual(A.address(null, cfg), 'Mobius');
+    assert.strictEqual(A.address(null, cfg, { method: 'unstructured', scope: 'sp' }), '/Mobius2/cb-ri');
+    assert.throws(() => A.address({ rn: 'x' }, cfg, { method: 'unstructured' }), /ri/);
+});
+
+test('주소: CSEBase 이름 자리의 - (f_useShortcutInResourceId)', () => {
+    assert.strictEqual(A.shortcut('Mobius/ae1/c1'), '-/ae1/c1');
+    assert.strictEqual(A.shortcut('/Mobius2/Mobius/ae1/c1'), '/Mobius2/-/ae1/c1');
+    assert.strictEqual(A.shortcut('//keti.re.kr/Mobius2/Mobius/ae1/c1'), '//keti.re.kr/Mobius2/-/ae1/c1');
+});
+
+test('HTTP 경로: CSE 상대 /x · SP 상대 /~/ · 절대 /_/', () => {
+    assert.strictEqual(A.http_path('Mobius/ae1'), '/Mobius/ae1');
+    assert.strictEqual(A.http_path('/Mobius2/Mobius/ae1'), '/~/Mobius2/Mobius/ae1');
+    assert.strictEqual(A.http_path('//keti.re.kr/Mobius2/3-abc'), '/_/keti.re.kr/Mobius2/3-abc');
+});
+
+test('바인딩: 생성 요청의 메서드 · 쿼리 · 헤더', () => {
+    const h = B.to_http({ op: 'create', to: 'Mobius/ae1', fr: 'Cae1', rqi: 'r1', rvi: '3', ty: 3, pc: { 'm2m:cnt': { rn: 'c' } }, rcn: 0, rtu: ['http://a/1', 'http://a/2'], query: { lbl: ['x', 'y'] } });
+    assert.strictEqual(h.method, 'POST');
+    assert.strictEqual(h.path, '/Mobius/ae1?rcn=0&lbl=x+y');
+    assert.strictEqual(h.headers['Content-Type'], 'application/json;ty=3');
+    assert.strictEqual(h.headers['X-M2M-Origin'], 'Cae1');
+    assert.strictEqual(h.headers['X-M2M-RTU'], 'http://a/1&http://a/2');
+    assert.strictEqual(h.headers['Content-Length'], Buffer.byteLength(h.body));
+    assert.deepStrictEqual(JSON.parse(h.body), { 'm2m:cnt': { rn: 'c' } });
+});
+
+test('바인딩: fr null · 헤더 null 은 뺀다, 조회는 본문이 없다, 대소문자가 다른 헤더는 바꾼다', () => {
+    const h = B.to_http({ op: 'retrieve', to: 'Mobius', fr: null, rvi: null, headers: { 'accept': 'application/xml', 'X-Extra': null } });
+    assert.strictEqual(h.method, 'GET');
+    assert.strictEqual(h.body, null);
+    assert.ok(!('X-M2M-Origin' in h.headers));
+    assert.ok(!('X-M2M-RVI' in h.headers));
+    assert.ok(!('Content-Type' in h.headers));
+    assert.strictEqual(h.headers.accept, 'application/xml');
+    assert.ok(!('Accept' in h.headers));
+    assert.throws(() => B.to_http({ op: 'nope', to: 'x' }), /op/);
+});
+
+test('바인딩: 응답 — rsc 숫자, 본문 JSON · 빈 본문 · JSON 아님', () => {
+    const r = B.from_http(201, { 'x-m2m-rsc': '2001', 'x-m2m-ri': 'r1', 'content-location': 'Mobius/ae1/c' }, '{"m2m:cnt":{"ri":"3-x"}}');
+    assert.strictEqual(r.rsc, 2001);
+    assert.strictEqual(r.root, 'm2m:cnt');
+    assert.strictEqual(r.res.ri, '3-x');
+    assert.strictEqual(r.loc, 'Mobius/ae1/c');
+    const e = B.from_http(200, { 'x-m2m-rsc': '2002' }, '');
+    assert.strictEqual(e.pc, undefined);
+    assert.strictEqual(e.bad_json, false);
+    const bad = B.from_http(500, {}, 'oops');
+    assert.strictEqual(bad.rsc, undefined);
+    assert.strictEqual(bad.bad_json, true);
+});
+
+test('대조: ANY · ABSENT · 술어 · 배열 길이 · 적힌 키만', () => {
+    assert.deepStrictEqual(M.check({ a: 1, b: 2 }, { a: M.ANY }), []);
+    assert.strictEqual(M.check({ a: null }, { a: M.ANY }).length, 1);
+    assert.strictEqual(M.check({ a: 1 }, { a: M.ABSENT }).length, 1);
+    assert.deepStrictEqual(M.check({}, { a: M.ABSENT }), []);
+    assert.deepStrictEqual(M.check({ a: [1, 2] }, { a: [1, 2] }), []);
+    assert.strictEqual(M.check({ a: [1] }, { a: [1, 2] }).length, 1);
+    assert.strictEqual(M.check({ a: '1' }, { a: 1 }).length, 1);
+    assert.deepStrictEqual(M.check({ a: 3 }, { a: M.is.oneOf(2, 3) }), []);
+    assert.match(M.check({ x: { y: 5 } }, { x: { y: 6 } })[0], /\.x\.y/);
+});
+
+test('대조: 구조 주소 판정은 ATS f_isNonHierarchical 의 빗금 수 규칙', () => {
+    assert.strictEqual(M.non_hierarchical('3-abc'), true);
+    assert.strictEqual(M.non_hierarchical('Mobius/ae1'), false);
+    assert.strictEqual(M.non_hierarchical('/Mobius2/3-abc'), true);
+    assert.strictEqual(M.non_hierarchical('/Mobius2/Mobius/ae1'), false);
+    assert.strictEqual(M.non_hierarchical('//sp/Mobius2/3-abc'), true);
+    assert.strictEqual(M.non_hierarchical('//sp/Mobius2/Mobius/ae1'), false);
+    assert.deepStrictEqual(M.check('Mobius/ae1/c', M.is.structured), []);
+    assert.strictEqual(M.check('3-abc', M.is.structured).length, 1);
+});
+
+test('수신기: 실제 HTTP 로 받은 알림을 기록하고 2000 으로 답한다 · wait 는 한 번만 꺼낸다 · quiet 는 기다린 뒤 모은다', async () => {
+    const recv = new Receiver({ port: 0, host: '127.0.0.1' });
+    await recv.start();
+    try {
+        const post = (name, body) => new Promise((resolve, reject) => {
+            const data = JSON.stringify(body);
+            const q = http.request(recv.url(name), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-M2M-RI': 'n1', 'Content-Length': Buffer.byteLength(data) } }, (s) => {
+                s.resume(); s.on('end', () => resolve({ status: s.statusCode, rsc: s.headers['x-m2m-rsc'], ri: s.headers['x-m2m-ri'] }));
+            });
+            q.on('error', reject); q.end(data);
+        });
+        const waiting = recv.wait((x) => x.name === 'ae2', 2000);
+        const res = await post('ae2', { 'm2m:sgn': { sur: 'Mobius/ae1/s', nev: { net: 1 } } });
+        assert.deepStrictEqual(res, { status: 200, rsc: '2000', ri: 'n1' });
+        const got = await waiting;
+        assert.strictEqual(got.sgn.sur, 'Mobius/ae1/s');
+        assert.strictEqual(await recv.wait((x) => x.name === 'ae2', 50), null);
+        recv.reply('ae3', 4004);
+        assert.strictEqual((await post('ae3', {})).rsc, '4004');
+        const quiet = await recv.quiet((x) => x.name === 'ae3', 30);
+        assert.strictEqual(quiet.length, 1);
+    } finally {
+        await recv.stop();
+    }
+});
+
+test('옮긴 시험: 이름이 겹치지 않고 모두 IN 프로파일에 있다 · 프로파일의 PICS 는 모두 pics.js 에 있다', () => {
+    const cases = run.load_cases();
+    assert.ok(cases.length > 0);
+    const ids = new Set(PROFILE.map((e) => e.id));
+    const missing = cases.filter((c) => !ids.has(c.id)).map((c) => c.id);
+    assert.deepStrictEqual(missing, []);
+    cases.forEach((c) => assert.strictEqual(typeof c.run, 'function', c.id));
+    PROFILE.forEach((e) => run.pics_off(e));
+    assert.strictEqual(PROFILE.length, 512);
+});
+
+test('결정: pollingChannel 은 skip, PCH_004 는 IN 전용 사유', () => {
+    assert.match(run.decision_of('TC_CSE_PCH_004'), /IN 전용/);
+    assert.match(run.decision_of('TC_CSE_DMR_CRE_015_PCH'), /pollingChannel/);
+    assert.strictEqual(run.decision_of('TC_CSE_DMR_CRE_015_CNT'), null);
+});
