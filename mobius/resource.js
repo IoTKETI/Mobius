@@ -2377,13 +2377,15 @@ exports.update = function (request, response, callback) {
 // 으로 이미 부모를 들고 있어서 같은 행을 두 번 읽고 있었다. 호출부에서 직접
 // update_parent_by_delete 를 부르도록 바꾸고 제거했다.
 
-// 리프 타입(하위 리소스를 가질 수 없는 ty)은 background subtree 삭제가 필요 없다.
-// 자식을 가질 수 없는 타입. 여기에 없으면 삭제 시 자식 탐색을 예약한다.
-var leaf_ty_list = ['1', '4', '9', '23'];
+// 자식을 가질 수 없는 타입은 background subtree 삭제가 필요 없다. 어느 타입이 자식을 가질 수 있는지는
+// 부모·자식 타입 표(child_types.has_children)가 정한다 — 손으로 적은 목록(1·4·9·23)이 표와 달리 ACP · 그룹 · cin 을
+// 자식 없는 타입으로 둬서, 그 아래 구독 · semanticDescriptor 의 lookup 행이 남아 경로로 그대로 읽혔다(2026-12-18,
+// ATS 실행마다 4개, test/delete-subtree-types). 배포의 HTTP DELETE 는 30일 236건이라 cin 삭제에 붙는 정리 한 번은 짐이 아니다.
 
 // R4 방식 비동기 subtree 삭제: 응답은 루트 행 삭제 직후 나가고,
 // 자손은 별도 커넥션으로 백그라운드 삭제한다. 도중에 프로세스가 죽어
-// 고아 행이 남으면 delete_orphan_lookup(기동 시/일 1회)이 정리한다.
+// 고아 행이 남으면 자동으로 치우지 않는다 — 관리 콘솔의 "미연결 리소스"(count_orphan_lookup ·
+// select_orphan_page)로 사람이 본다. delete_orphan_lookup 의 주기 실행은 뺐다(app.js 의 같은 자리 주석).
 function delete_descendants_background(root_ri, attempt) {
     attempt = attempt || 1;
 
@@ -2474,7 +2476,7 @@ function delete_resource_row(request, response, callback) {
 
     db_sql.delete_ri_lookup(request.db_connection, resource_Obj[rootnm].ri, function (err) {
         if(!err) {
-            if (leaf_ty_list.indexOf(String(resource_Obj[rootnm].ty)) < 0) {
+            if (child_types.has_children(resource_Obj[rootnm].ty)) {
                 setImmediate(delete_descendants_background, resource_Obj[rootnm].ri);
             }
 
@@ -2561,8 +2563,9 @@ function delete_resource_row(request, response, callback) {
 // 객체를 그대로 두고(응답과 같은 정리를 거친 뒤 보낸다), 자손은 한 번에 읽어 둔다. 조건(enc 의 crb~szb)·nct 는
 // 보낼 때 sgn.check_deleted 가 본다. 읽다 실패하면 삭제를 막지 않고 알림만 건너뛴다 — 알림은 fire-and-forget 이다.
 function deleted_subs(request, root, callback) {
-    // 잎이면서 구독이 붙을 수 없는 타입(cin · sub)은 묻지 않는다 — 가장 잦은 삭제가 cin 이다
-    if (leaf_ty_list.indexOf(String(root.ty)) >= 0 && !child_types.allowed(23, root.ty)) {
+    // 자손 어디에도 구독이 올 수 없는 타입(sub · lcp · mgmtObj …)은 묻지 않는다. cin 은 묻는다 — 그 아래 smd 아래에
+    // 구독을 만들 수 있다(child_types 의 표)
+    if (!child_types.may_contain(23, root.ty)) {
         callback([]);
         return;
     }

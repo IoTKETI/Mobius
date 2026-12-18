@@ -41,3 +41,43 @@ exports.allowed = function (child_ty, parent_ty) {
     if (c === null || p === null || !Object.prototype.hasOwnProperty.call(PARENTS, c)) { return false; }
     return PARENTS[c].indexOf(p) !== -1;
 };
+
+// 부모 ty → 자식 ty 목록(PARENTS 를 뒤집은 것)
+var CHILDREN = {};
+Object.keys(PARENTS).forEach(function (c) {
+    PARENTS[c].forEach(function (p) {
+        (CHILDREN[p] = CHILDREN[p] || []).push(Number(c));
+    });
+});
+
+/**
+ * 이 타입 아래 무엇이든 만들 수 있는가 — 삭제가 자손 정리를 예약할지 정한다(resource.js 의 delete_resource_row).
+ * 값이 아닌 것은 true 다 — 모르면 자손 정리를 건너뛰지 않는다(정리는 인덱스 질의 한 번이고, 건너뛰면 고아가 남는다).
+ * resource.js 가 손으로 적은 목록(1·4·9·23)을 들고 있었고, 표와 달리 ACP · 그룹 · cin 을 자식 없는 타입으로 둬서
+ * 그 아래 구독 · semanticDescriptor 가 남았다(2026-12-18, test/delete-subtree-types).
+ */
+exports.has_children = function (ty) {
+    var t = as_ty(ty);
+    if (t === null) { return true; }
+    return Object.prototype.hasOwnProperty.call(CHILDREN, t);
+};
+
+/**
+ * desc_ty 가 ty 의 자손(몇 단계 아래든) 자리에 올 수 있는가. 삭제의 net 2 구독 조회가 묻는다 — 구독이 올 수 없는
+ * 서브트리(cin · sub …)는 읽지 않는다. 값이 아닌 것은 true 다.
+ */
+exports.may_contain = function (desc_ty, ty) {
+    var d = as_ty(desc_ty);
+    var t = as_ty(ty);
+    if (d === null || t === null) { return true; }
+    var seen = {};
+    var queue = (CHILDREN[t] || []).slice();
+    while (queue.length) {
+        var c = queue.shift();
+        if (c === d) { return true; }
+        if (seen[c]) { continue; }
+        seen[c] = true;
+        queue = queue.concat(CHILDREN[c] || []);
+    }
+    return false;
+};

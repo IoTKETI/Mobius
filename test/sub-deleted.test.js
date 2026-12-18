@@ -82,18 +82,22 @@ test('deleted_subs — net 2 인 구독만, 구독한 리소스별로 묶고 자
     assert.strictEqual(String(groups[1].res.mni), '10', '자손은 타입 표까지 읽는다');
 });
 
-test('deleted_subs — 구독이 붙을 수 없는 잎(cin · sub)은 묻지 않는다', async function () {
+// 자손 어디에도 구독이 올 수 없는 타입은 묻지 않는다 — 판정은 부모·자식 타입 표(child_types.may_contain)다.
+// cin 은 묻는다 — 그 아래 smd, 그 아래 구독을 만들 수 있다(2026-12-18, test/delete-subtree-types).
+test('deleted_subs — 자손에 구독이 올 수 없는 타입(sub · lcp · mgmtObj)은 묻지 않는다', async function () {
     const orig = db_sql.select_subs_under;
     let asked = 0;
     db_sql.select_subs_under = (c, ri, cb) => { asked++; orig(c, ri, cb); };
     try {
-        for (const ty of [4, 23, '4']) {
+        for (const ty of [23, 10, 13, '23']) {
             const g = await new Promise((res) => resource._deleted_subs({ db_connection: conn }, { ri: '/M/a/c/x', ty: ty }, res));
             assert.deepStrictEqual(g, []);
         }
         assert.strictEqual(asked, 0);
         await new Promise((res) => resource._deleted_subs({ db_connection: conn }, { ri: '/M/a/c', ty: 3 }, res));
         assert.strictEqual(asked, 1);
+        await new Promise((res) => resource._deleted_subs({ db_connection: conn }, { ri: '/M/a/c/x', ty: 4 }, res));
+        assert.strictEqual(asked, 2, 'cin 아래 smd 아래 구독이 올 수 있다');
     }
     finally { db_sql.select_subs_under = orig; }
 });
