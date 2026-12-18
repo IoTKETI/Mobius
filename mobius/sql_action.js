@@ -2302,49 +2302,84 @@ exports.select_acp = function (connection, ri, callback) {
     facade.run(facade.k('acp').select('*').where({ ri: ri }), connection, callback);
 };
 
-exports.select_acp_cnt = function (connection, loop, uri_arr, callback) {
+// loop 단계 위 조상의 구조 경로 — uri_arr 는 요청 경로를 '/' 로 자른 것이다.
+// loop 0 은 부모, 1 은 조부모. 빈 조각은 건너뛰고, 더 올라갈 데가 없으면 ''.
+function acp_ancestor_at(loop, uri_arr) {
     var pi = '';
-
-    for (var idx in uri_arr) {
-        if (uri_arr.hasOwnProperty(idx)) {
-            if (uri_arr[idx] != '') {
-                if (idx < uri_arr.length - (loop + 1)) {
-                    pi += '/' + uri_arr[idx];
-                }
-            }
+    for (var idx = 0; idx < uri_arr.length; idx++) {
+        if (uri_arr[idx] != '' && idx < uri_arr.length - (loop + 1)) {
+            pi += '/' + uri_arr[idx];
         }
     }
+    return pi;
+}
 
-    // 두 분기를 합치면서 SQLite 쪽의 try/catch 를 채택했다. MySQL 분기는
-    // JSON.parse 를 그대로 불러, acpi 가 깨진 행 하나에 요청 전체가 죽었다.
-    facade.run(facade.k('lookup').select('acpi', 'ty').where({ ri: pi }), connection,
+/**
+ * acpi 가 빈 cnt·cin·sub 의 판정에 쓸 조상의 acpi — callback(err, acpi, found_ri).
+ *
+ * 규칙: 부모부터 올라가며 행이 없으면 빈 목록, acpi 가 비고 컨테이너(ty 3)면 한 단계 위,
+ * 그 밖이면 그 행의 acpi 와 그 행의 ri. 루트를 지나도 못 찾으면 빈 목록.
+ *
+ * **질의는 하나다**(A1, 성능 1단계, 2026-12-18). 예전에는 단계마다
+ * `select acpi, ty from lookup where ri = ?` 를 순차로 냈다 — 배포 실측(12-18, 910초 창)
+ * 요청당 1.5번, 3,317번. 조상 경로는 요청 경로에서 문자열로 다 나오므로
+ * where ri in (…) 한 번에 읽고 같은 규칙을 메모리에서 가까운 조상부터 적용한다.
+ * 결과는 옛 재귀와 같다 — test/acp-ancestors.test.js 가 옛 재귀를 그대로 옮긴 기준과 대조한다.
+ * acpi 가 NULL 인 행(SQLite 스키마는 허용한다)은 빈 목록으로 본다 — 옛 재귀는 거기서 던졌다.
+ *
+ * 세 번째 인자로 **어느 조상에서 찾았는지**를 준다. 상속으로 판정한 사실이 지금까지
+ * 어디에도 남지 않아, AE 의 ACP 를 고쳐도 왜 안 먹는지(중간 컨테이너가 덮어썼다)를
+ * 알 수 없었다. 기존 호출부는 두 인자만 받으므로 그대로 둬도 된다.
+ */
+exports.select_acp_cnt = function (connection, loop, uri_arr, callback) {
+    var chain = [];
+    for (var l = loop; ; l++) {
+        var pi = acp_ancestor_at(l, uri_arr);
+        if (pi === '') { break; }
+        chain.push(pi);
+    }
+    if (chain.length === 0) {
+        callback(null, []);
+        return;
+    }
+
+    var wanted = chain.filter(function (p, i) { return chain.indexOf(p) === i; });
+    facade.run(facade.k('lookup').select('ri', 'acpi', 'ty').whereIn('ri', wanted), connection,
         function (err, results) {
             if (err) {
                 callback(err, results && results.message);
                 return;
             }
 
-            if (results.length === 0) {
-                callback(err, results);
+            var by_ri = {};
+            results.forEach(function (r) { by_ri[r.ri] = r; });
+
+            for (var i = 0; i < chain.length; i++) {
+                var row = by_ri[chain[i]];
+                if (!row) {
+                    callback(null, []);
+                    return;
+                }
+
+                // 두 분기를 합치면서 SQLite 쪽의 try/catch 를 채택했다. MySQL 분기는
+                // JSON.parse 를 그대로 불러, acpi 가 깨진 행 하나에 요청 전체가 죽었다.
+                var acpi;
+                try {
+                    acpi = JSON.parse(row.acpi);
+                } catch (e) {
+                    acpi = [];
+                }
+                if (acpi === null) {
+                    acpi = [];
+                }
+
+                if (acpi.length === 0 && row.ty == '3') {
+                    continue;
+                }
+                callback(null, acpi, chain[i]);
                 return;
             }
-
-            try {
-                results[0].acpi = JSON.parse(results[0].acpi);
-            } catch (e) {
-                results[0].acpi = [];
-            }
-
-            if (results[0].acpi.length === 0 && results[0].ty == '3') {
-                _this.select_acp_cnt(connection, ++loop, uri_arr, callback);
-                return;
-            }
-
-            // 세 번째 인자로 **어느 조상에서 찾았는지**를 준다. 상속으로 판정한
-            // 사실이 지금까지 어디에도 남지 않아, AE 의 ACP 를 고쳐도 왜 안
-            // 먹는지(중간 컨테이너가 덮어썼다) 를 알 수 없었다.
-            // 기존 호출부는 두 인자만 받으므로 그대로 둬도 된다.
-            callback(err, results[0].acpi, pi);
+            callback(null, []);
         });
 };
 

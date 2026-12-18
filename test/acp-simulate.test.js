@@ -228,8 +228,10 @@ test('acpiOverride:[] 는 "떼면 어떻게 되나" 다 — 저장값이 빈 것
 test('acpiOverride:[] 여도 조상 상속은 그대로 걸린다', function (t, done) {
     // select_acp_cnt 가 조상의 acpi 를 돌려주는 경우. 자기 것만 뗀 것이지
     // 조상 것까지 뗀 것이 아니다.
+    // 조상 행에는 ri 가 있어야 한다 — select_acp_cnt 는 조상 전부를 한 질의(whereIn ri)로 받아
+    // 행의 ri 로 짝을 맞춘다(A1, 2026-12-18). 실제 DB 는 select ri, acpi, ty 라 언제나 ri 를 준다.
     const h = tap(target(cnt('c1', ['/Mobius/acp1'], 'Cowner'))
-        .concat([[{ acpi: JSON.stringify(['/Mobius/acpP']), ty: 2 }],
+        .concat([[{ ri: '/Mobius', acpi: JSON.stringify(['/Mobius/acpP']), ty: 2 }],
                  [acpRow('/Mobius/acpP', 'Cteam')]]));
     h.sim.simulate(null, { ri: '/Mobius/c1', origin: 'Cteam', op: 'RETRIEVE',
                            acpiOverride: [] }, function (err, r) {

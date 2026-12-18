@@ -191,9 +191,16 @@ test('cin 조회·삭제 앞의 disr — cnt PK 한 건', async () => {
 
 test('ACP 조회 둘 — 부모 재귀(select_acp_cnt)와 IN(select_acp_in)', async () => {
     // 실제 호출 모양: 요청 URL 을 '/' 로 쪼갠 배열, loop 0 부터 부모 → 조부모 … AE 까지
+    // 조상 전부를 where ri in (…) 한 질의로 읽는다(A1, 2026-12-18) — 단계마다 내던 PK 질의가 아니다
+    tap.seen.length = 0;
     const list = await p((cb) => sql.select_acp_cnt(f.conn, 0, '/Mobius/ae1/c1/d1/e1/j0'.split('/'), (err, acpi, from) => cb(err, { acpi, from })));
     assert.deepStrictEqual(list.acpi, ['/Mobius/acp1'], 'c1 의 acpi 를 자손이 물려받아야 한다');
     assert.strictEqual(list.from, '/Mobius/ae1/c1');
+    assert.strictEqual(tap.seen.filter(notExplain).length, 1, '조상 탐색이 질의 ' + tap.seen.length + '개다');
+    const anc = await explainLast(/from `lookup` where `ri` in/);
+    noFullScan(anc.plan, ['lookup']);
+    const none = await p((cb) => sql.select_acp_cnt(f.conn, 0, '/Mobius/ae1/c2/i0'.split('/'), (err, acpi, from) => cb(err, { acpi, from })));
+    assert.deepStrictEqual(none, { acpi: [], from: '/Mobius/ae1' }, 'acpi 없는 AE 에서 멈춰 빈 목록이어야 한다');
     tap.seen.length = 0;
     const rows = await p((cb) => sql.select_acp_in(f.conn, ['/Mobius/acp1'], cb));
     assert.strictEqual(rows.length, 1); assert.match(String(rows[0].pv), /Reader/);
