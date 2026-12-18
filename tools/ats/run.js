@@ -18,6 +18,7 @@
  *   --recv-port N     알림 수신기 포트(기본 3041 — ATS PX_TS_AE1 mcaPortIn)
  *   --recv-host H     수신기가 IUT 에 알리는 주소(기본 127.0.0.1). 원격 IUT 면 IUT 에서 닿는 이 PC 의 주소
  *   --notify-ms N     알림을 기다리는 시간(기본 3000)
+ *   --file a.js,b.js  cases/ 의 그 파일만 읽는다(작성 중인 다른 파일과 섞이지 않게)
  *   --keep            뒷정리(만든 리소스 삭제)를 하지 않는다
  *   -v                시험마다 요청 단계(메서드 · 경로 · rsc)를 찍는다
  *
@@ -58,11 +59,17 @@ function read_conf() {
     try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'conf.json'), 'utf8')); } catch (e) { return {}; }
 }
 
-function load_cases() {
+// files 를 주면 그 파일만(cases/ 안의 이름) — 다른 파일이 작성 중이라 깨져 있어도 돈다
+function load_cases(files) {
     var dir = path.join(__dirname, 'cases');
     var all = [];
     var seen = {};
-    fs.readdirSync(dir).filter(function (f) { return /\.js$/.test(f) && f[0] !== '_'; }).sort().forEach(function (f) {
+    var names = fs.readdirSync(dir).filter(function (f) { return /\.js$/.test(f) && f[0] !== '_'; }).sort();
+    if (files) {
+        files.forEach(function (f) { if (names.indexOf(f) < 0) { throw new Error('cases/ 에 없는 파일: ' + f); } });
+        names = names.filter(function (f) { return files.indexOf(f) >= 0; });
+    }
+    names.forEach(function (f) {
         require(path.join(dir, f)).forEach(function (tc) {
             if (seen[tc.id]) { throw new Error('시험 이름이 겹친다: ' + tc.id + ' (' + seen[tc.id] + ', ' + f + ')'); }
             seen[tc.id] = f;
@@ -152,8 +159,8 @@ function git_head() {
 async function main() {
     var o = parse_args(process.argv.slice(2));
     if (o.diff) { return diff(o.diff[0], o.diff[1]); }
-    var cases = load_cases();
-    if (o.coverage) { return coverage(cases); }
+    var cases = load_cases(o.file ? o.file.split(',') : undefined);
+    if (o.coverage) { return coverage(o.file ? load_cases() : cases); }
     if (o.names.length) {
         var res = o.names.map(function (n) { return new RegExp(n); });
         cases = cases.filter(function (c) { return res.some(function (re) { return re.test(c.id); }); });

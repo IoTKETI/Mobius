@@ -205,6 +205,14 @@ test('옮긴 시험: 이름이 겹치지 않고 모두 IN 프로파일에 있다
     assert.strictEqual(PROFILE.length, 512);
 });
 
+test('load_cases(파일 목록) 은 그 파일의 시험만 읽는다 — 작성 중인 다른 파일이 깨져 있어도 돈다', () => {
+    const only = run.load_cases(['gen.js']);
+    assert.ok(only.length > 0);
+    assert.ok(only.every((c) => c.file === 'gen.js'));
+    assert.ok(run.load_cases().length > only.length);
+    assert.throws(() => run.load_cases(['no-such.js']), /no-such\.js/);
+});
+
 test('결정: pollingChannel 은 skip, PCH_004 는 IN 전용 사유', () => {
     assert.match(run.decision_of('TC_CSE_PCH_004'), /IN 전용/);
     assert.match(run.decision_of('TC_CSE_DMR_CRE_015_PCH'), /pollingChannel/);
