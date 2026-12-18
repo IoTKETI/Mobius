@@ -122,3 +122,11 @@ test('updated_attrs — 갱신 요청에 있던 속성과 갱신 전과 값이 �
     assert.deepStrictEqual(sub_enc.updated_attrs(final, requested, before).sort(), ['acpi', 'et', 'lbl', 'lt', 'st']);
     assert.deepStrictEqual(sub_enc.updated_attrs(final, null, before).sort(), ['acpi', 'et', 'lt', 'st']);
 });
+
+// 갱신은 언제나 lt 를 고친다 — 초 단위라 같은 초의 갱신은 값이 같아도 lt 를 담는다(ATS SUB_UPD_002, nct=2 알림의 lbl · lt).
+// rcn=9 의 modified_attrs.keys 와 같은 규칙이다.
+test('updated_attrs — lt 는 값이 같아도(같은 초) 고른다', function () {
+    const before = { ri: '/M/ae', lbl: ['a'], lt: '20261218T071748' };
+    const final = { ri: '/M/ae', lbl: ['VALUE_1'], lt: '20261218T071748' };
+    assert.deepStrictEqual(sub_enc.updated_attrs(final, { lbl: ['VALUE_1'] }, before).sort(), ['lbl', 'lt']);
+});

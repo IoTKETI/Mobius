@@ -284,6 +284,16 @@ test('갱신 — mid 를 안 바꾸거나 mt 가 0 이면 검사하지 않는다
     assert.strictEqual(b.grp.cnm, '1');
 });
 
+// TS-0004 7.4.13.2.3 — 갱신 뒤 멤버 수가 mnm 을 넘으면 MAX_NUMBER_OF_MEMBER_EXCEEDED(6010). 생성은 grp.build_grp 가 본다.
+test('갱신 — mid 가 mnm 을 넘거나 mnm 을 멤버 수보다 줄이면 400-33(6010) (GMG_UPD_007 · 008)', async function () {
+    assert.strictEqual((await update({ mt: '0', mnm: '2', mid: [C1, '3-c2short'], cnm: '2' },
+        { mid: [C1, '3-c2short', 'Mobius/ae/c3'] })).code, '400-33', 'mid 셋, mnm 2');
+    assert.strictEqual((await update({ mt: '0', mnm: '2', mid: [C1, '3-c2short'], cnm: '2' }, { mnm: 1 })).code,
+        '400-33', '멤버 둘, mnm 1');
+    const ok = await update({ mt: '0', mnm: '2', mid: [C1, '3-c2short'], cnm: '2' }, { mnm: 2 });
+    assert.strictEqual(ok.code, '200', '같으면 된다');
+});
+
 test('update_grp 는 mt · cnm · mtv 를 쓴다 — 갱신이 바꾼 값이 저장된다', async function () {
     await raw('insert into lookup (ri, pi, ty, ct, st, rn, lt, et, sri, acpi) values (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)',
         ['/Mobius/ae/gu', '/Mobius/ae', 9, '20261218T000000', 'gu', '20261218T000000', '20991231T235959', '9-gu', '[]']);

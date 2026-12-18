@@ -93,6 +93,9 @@ var disable_retrieval = require('./mobius/disable_retrieval');
 // 컨테이너 한도(mni · mbs) 밖의 cin 을 숨긴다 — 대상 조회 · la · ol 이 묻는다
 var cin_window = require('./mobius/cin_window');
 
+// filterCriteria 의 숫자 조건(sts · szb · lvl · stb · sza · lim · ofst) — check_xm2m_headers 가 400-87 로 거절한다
+var filter_criteria = require('./mobius/filter_criteria');
+
 // DB 파사드. 예전에는 db_action.js 라는 껍데기를 한 겹 거쳤는데, 그것이
 // 파사드 위에 아무것도 더하지 않게 되어 지웠다(임대 장부는 파사드로 옮겼다).
 var db = require('./mobius/db');
@@ -2188,6 +2191,13 @@ function check_xm2m_headers(request, callback) {
         request.query.fu = 2;
     }
 
+    // filterCriteria 의 숫자 조건 — 잘못된 값은 버리지 않고 거절한다(TS-0004 6.3.5.8, ATS DIS_007)
+    var fc_code = filter_criteria.check(request.query);
+    if (fc_code) {
+        callback(fc_code);
+        return;
+    }
+
     // rcn 을 주지 않으면 생성·조회·갱신은 1(attributes), 삭제는 0(nothing)이다(TS-0004 7.3.3.12,
     // Release 3 맞추기 3단계 2026-12-16). 삭제 응답에 지운 리소스를 받으려면 rcn=1 을 준다.
     if (!request.query.hasOwnProperty('rcn')) {
@@ -2262,6 +2272,9 @@ function get_target_url(request, response, callback) {
     var absolute_url = request.url.replace('\/_\/', '\/\/').split('#')[0];
     absolute_url = absolute_url.replace(usespid, '/~');
     absolute_url = absolute_url.replace(/\/~\/[^\/]+\/?/, '/');
+    // 구조 주소의 CSEBase 이름 자리 '-'(TS-0001 7.2 표 7.2-1, ATS GEN_*_003) — 첫 조각이 정확히 '-' 일 때만 이름으로 바꾼다.
+    // 바꾸지 않으면 '-' 를 sri 로 보고 404-3 이었다. test/address-shortcut.test.js
+    absolute_url = absolute_url.replace(/^\/-(?=\/|\?|$)/, '/' + usecsebase);
     var absolute_url_arr = absolute_url.split('/');
 
     // console.log('\n' + method + ' : ' + url) 이 여기 있었다. **지웠다.**

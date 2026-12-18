@@ -79,7 +79,7 @@ test('첫 멤버가 가장 늦게 답해도 agr 의 키 순서는 mid 순서다 
         const agr = await run(fakeRequest(), targets(s, ['a', 'b', 'c', 'd']));
         assert.deepStrictEqual(Object.keys(agr), ['Remote/a', 'Remote/b', 'Remote/c', 'Remote/d']);
         // 결과 객체의 모양은 옛 check_body 그대로 — fr · rsc · rqi · pc
-        assert.deepStrictEqual(agr['Remote/c'], { fr: 'Remote/c', rsc: '2000', rqi: 'rqi-/Remote/c', pc: { 'm2m:cin': { con: '/Remote/c' } } });
+        assert.deepStrictEqual(agr['Remote/c'], { fr: 'Remote/c', rsc: 2000, rqi: 'rqi-/Remote/c', pc: { 'm2m:cin': { con: '/Remote/c' } } });
     } finally { await s.close(); }
 });
 
@@ -124,7 +124,7 @@ test('본문 없이 답한 멤버(삭제 rcn 0)는 pc 없이 집계된다', asyn
     try {
         const agr = await run(fakeRequest(), targets(s, ['gone', 'kept']));
         assert.deepStrictEqual(Object.keys(agr), ['Remote/gone', 'Remote/kept']);
-        assert.deepStrictEqual(agr['Remote/gone'], { fr: 'Remote/gone', rsc: '2002', rqi: 'rqi-/Remote/gone' });
+        assert.deepStrictEqual(agr['Remote/gone'], { fr: 'Remote/gone', rsc: 2002, rqi: 'rqi-/Remote/gone' });
         assert.ok(agr['Remote/kept'].pc, '본문이 있는 멤버는 그대로 pc 가 있다');
     } finally { await s.close(); }
 });
@@ -174,7 +174,7 @@ test('/fopt 뒤의 경로와 메서드·본문이 멤버 요청에 그대로 실
                           headers: { 'X-M2M-RI': 'r', 'X-M2M-Origin': 'S', Accept: 'application/xml', 'Content-Type': 'application/json;ty=4' } };
         const agr = await run(request, targets(s, ['m']));
         assert.deepStrictEqual(seen, [{ method: 'POST', url: '/Remote/m/sub/la', accept: 'application/json', body: '{"m2m:cin":{"con":"1"}}' }]);
-        assert.strictEqual(agr['Remote/m/sub/la'].rsc, '2001');
+        assert.strictEqual(agr['Remote/m/sub/la'].rsc, 2001);
     } finally { await s.close(); }
 });
 

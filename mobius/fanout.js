@@ -91,7 +91,9 @@ function check_body(res, res_body, callback) {
     }
 
     if(res.headers.hasOwnProperty('x-m2m-rsc')) {
-        retrieve_Obj.rsc = res.headers['x-m2m-rsc'];
+        // m2m:rsp 의 rsc 는 정수다(m2m:responseStatusCode) — 헤더 문자열을 그대로 두면 "2000" 으로 나갔다(ATS GMG_001·003)
+        var rsc_num = parseInt(res.headers['x-m2m-rsc'], 10);
+        retrieve_Obj.rsc = isNaN(rsc_num) ? res.headers['x-m2m-rsc'] : rsc_num;
     }
 
     if(res.headers.hasOwnProperty('x-m2m-ri')) {

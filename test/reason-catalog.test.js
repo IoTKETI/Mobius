@@ -16,7 +16,7 @@ const reason = require('../mobius/reason');
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
 
-test('사유 116개가 있다', function () {
+test('사유 117개가 있다', function () {
     // 501-1 과 400-4 를 걷어내고, 301-5 / 404-8 을 더했다.
     // 400-4("not parse your body")는 check_resource_supported 가 파싱 실패를
     // 전부 이 하나로 뭉개던 코드였다. 파싱이 한 곳으로 모이면서
@@ -63,7 +63,8 @@ test('사유 116개가 있다', function () {
     // net 이 없는 enc 를 받게 되어 400-11 이 빠져 116.
     // et 는 부모와 자식을 엮지 않기로 해(사용자 결정 2026-12-17) 400-81 이 빠져 115.
     // 팬아웃 순환(409-7, 4104 — 지나온 그룹 경로에 자기가 있다, 2026-12-18)을 더해 116.
-    assert.strictEqual(Object.keys(reason.REASON).length, 116);
+    // ATS 맞추기(2026-12-18): 예약어 rn 400-66 을 405-16(4005)으로 옮기고(개수 그대로), filterCriteria 숫자 조건(400-87)을 더해 117.
+    assert.strictEqual(Object.keys(reason.REASON).length, 117);
 });
 
 test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', function () {
@@ -79,7 +80,7 @@ test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', functi
 
 test('toLegacyTable 이 app.js 가 쓰던 형태를 만든다', function () {
     const t = reason.toLegacyTable();
-    assert.strictEqual(Object.keys(t).length, 116);
+    assert.strictEqual(Object.keys(t).length, 117);
 
     Object.keys(t).forEach(function (k) {
         const row = t[k];
@@ -127,7 +128,7 @@ test('사유 키의 접두는 곧 HTTP 상태다', function () {
     assert.deepStrictEqual(bad, [], '키 접두와 HTTP 가 다른 사유: ' + bad.join(', '));
 });
 
-test('교정된 여덟 사유 — la/ol 에 POST·PUT 은 405, 예약어 rn 은 400, 포워딩 불가는 501/404, 탐색 상한은 400 키로', function () {
+test('교정된 여덟 사유 — la/ol 에 POST·PUT 과 예약어 rn 은 405, 포워딩 불가는 501/404, 탐색 상한은 400 키로', function () {
     const t = reason.toLegacyTable();
     ['301-3', '301-4', '301-5', '409-1', '409-2', '409-3', '409-4', '500-6'].forEach(function (old) {
         assert.strictEqual(t[old], undefined, old + ' 이 아직 있다');
@@ -135,7 +136,10 @@ test('교정된 여덟 사유 — la/ol 에 POST·PUT 은 405, 예약어 rn 은 
     assert.deepStrictEqual(t['405-13'], ['405', '4005', 'can not use post, put method at latest resource']);
     assert.deepStrictEqual(t['405-14'], ['405', '4005', 'can not use post, put method at oldest resource']);
     assert.deepStrictEqual(t['405-15'], ['405', '4005', 'requested resource is not supported']);
-    assert.deepStrictEqual(t['400-66'], ['400', '4000', 'resource name can not use that is keyword']);
+    // 예약어 rn(la·ol·latest·oldest)은 4005/405 다 — ATS DMR_CRE_010·011(2026-12-18). 2026-09-06 에 400-66(4000)으로
+    // 보냈던 것을 되돌렸다. 키 번호는 405 가족의 다음 번호다.
+    assert.strictEqual(t['400-66'], undefined, '예약어 rn 은 400 이 아니다');
+    assert.deepStrictEqual(t['405-16'], ['405', '4005', 'resource name can not use that is keyword']);
     assert.deepStrictEqual(t['501-3'], ['501', '5001', 'forwarding with mqtt is not supported']);
     assert.deepStrictEqual(t['501-4'], ['501', '5001', 'protocol in poa of csr is not supported']);
     assert.deepStrictEqual(t['404-9'], ['404', '5103', 'remoteCSE has no point of access']);
@@ -402,7 +406,7 @@ test('detail 을 가진 사유는 드물게 나는 것들뿐이다', function ()
         '400-56',  // pv/pvs 가 객체가 아님
         '400-57',  // acop 이 없거나 0~63 밖
         '400-58',  // acor 원소가 문자열이 아님
-        '400-59',  // actw 가 6자리가 아님
+        '400-59',  // actw 가 scheduleEntry 가 아님
         '400-60',  // acip 에 ipv4 와 ipv6 가 동시에
         '400-61',  // acpi 원소가 문자열이 아님
         '400-62',  // acpi 가 varchar(200) 을 넘김

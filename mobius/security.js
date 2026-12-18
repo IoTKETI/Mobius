@@ -18,6 +18,7 @@ var url = require('url');
 var db_sql = require('./sql_action');
 var local_ip = require('./local_ip');
 var acp_observe = require('./acp_observe');
+var schedule_entry = require('./schedule_entry');
 
 var moment = require('moment');
 
@@ -53,40 +54,22 @@ function parse_acp_rule(raw, attr, ri) {
 /**
  * 지금이 accessControlWindow 안인가.
  *
- * actw 는 crontab 형식(초 분 시 일 월 요일)의 허용 시간창 목록이다.
- * 창 하나가 성립하려면 여섯 자리가 *전부* 맞아야 하고, '*' 는
- * "이 자리는 제한 없음" 이라 언제나 맞는 것으로 친다.
+ * actw 는 m2m:scheduleEntry(TS-0004 표 7.4.9.1-4 — 초 분 시 일 월 요일 연, UTC)의 허용
+ * 시간창 목록이다. 자리마다 '*' · 숫자 · 범위(a-b) · 주기(/n) · 쉼표 목록을 받고, 창 하나가
+ * 성립하려면 일곱 자리가 *전부* 맞아야 한다. 여섯 자리 창(옛 판이 받던 값)은 연을 '*' 로 본다.
+ * 규칙은 mobius/schedule_entry.js 한 곳이다.
  *
- * 예전 코드는 두 가지가 반대였다.
- *   - 한 자리라도 맞으면 곧바로 허용했다(AND 가 아니라 OR).
- *     '0 0 3 * * *'(매일 새벽 3시)가 12:00:00 에도 통과했다 — 초가 0 이라는
- *     이유만으로. 권한을 과하게 내주는 쪽이라 이쪽이 더 위험했다.
- *   - `actw_arr[d] != '*'` 조건 때문에 '*' 자리는 맞는 것으로 칠 수 없었다.
- *     그래서 '* * * * * *'(항상 허용)가 한 자리도 못 맞춰 *항상 거부* 됐다.
- *
- * 자리 값의 목록·범위·주기 표기(1,3 또는 1-5 등)는 예전에도 지원하지 않았다.
- * 여기서도 정확히 일치만 본다.
- *
- * @param {string} window  창 하나 (예: '0 0 3 * * *')
- * @param {Array}  now     [초, 분, 시, 일, 월, 요일] 현재 값
- * @returns {boolean} 이 창에 들어오면 true. 형식이 6자리가 아니면 false
+ * @param {string} window  창 하나 (예: '0 0 3 * * * *')
+ * @param {Array}  now     [초, 분, 시, 일, 월, 요일, 연] 현재 값(UTC)
+ * @returns {boolean} 이 창에 들어오면 true. 형식이 맞지 않으면 false(로그를 남긴다)
  */
 function actw_matches(window, now) {
-    var parts = String(window).trim().split(/\s+/);
-    if (parts.length !== 6) {
+    if (!schedule_entry.parse(window)) {
         // 판단할 수 없는 창은 허용하지 않는다.
-        console.error('[security] actw 형식이 6자리가 아니다: ' + window);
+        console.error('[security] actw 형식이 m2m:scheduleEntry 가 아니다: ' + window);
         return false;
     }
-    for (var d = 0; d < 6; d++) {
-        if (parts[d] === '*') {
-            continue;                       // 이 자리는 제한 없음
-        }
-        if (parts[d] !== String(now[d])) {
-            return false;
-        }
-    }
-    return true;
+    return schedule_entry.matches(window, now);
 }
 
 exports._parse_acp_rule = parse_acp_rule;
@@ -217,13 +200,8 @@ function actw_allows(actw) {
     if (keys.length === 0) {
         return true;
     }
-    var now = [];
-    now[5] = moment().utc().day();
-    now[4] = moment().utc().month() + 1;
-    now[3] = moment().utc().date();
-    now[2] = moment().utc().hour();
-    now[1] = moment().utc().minute();
-    now[0] = moment().utc().second();
+    var t = moment().utc();
+    var now = [t.second(), t.minute(), t.hour(), t.date(), t.month() + 1, t.day(), t.year()];
 
     for (var i = 0; i < keys.length; i++) {
         if (actw_matches(actw[keys[i]], now)) { return true; }

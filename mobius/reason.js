@@ -31,7 +31,7 @@ var NUMERIC = require('./numeric_attrs'); // 숫자 속성 목록과 상한 — 
 // ── 키 규칙 (2026-09-06) ─────────────────────────────────────────────────
 // 키의 접두는 곧 HTTP 상태다. 301-3·301-4·301-5(실제 405) 와 500-6(실제 400) 가
 // 규칙을 어기고 있었고, 409-1~409-4 는 4005 를 409 로 내고 있었다(한 rsc 한 HTTP 위반).
-// 여덟을 교정했다 — 501-3 · 501-4 · 404-9 · 400-67 · 405-13~15 · 400-66.
+// 여덟을 교정했다 — 501-3 · 501-4 · 404-9 · 400-67 · 405-13~15 · 400-66(2026-12-18 에 405-16 으로).
 // test/reason-catalog.test.js 가 접두 = HTTP 를 잠근다. 남은 일 §5.6.
 
 var REASON = {
@@ -92,7 +92,7 @@ var REASON = {
     '400-56': { code: RSC.BAD_REQUEST, msg: "privileges must be a JSON object", detail: 'acp: privileges shape' },
     '400-57': { code: RSC.BAD_REQUEST, msg: "acop must be an integer from 0 to 63", detail: 'acp: acop' },
     '400-58': { code: RSC.BAD_REQUEST, msg: "acor entries must be strings", detail: 'acp: acor' },
-    '400-59': { code: RSC.BAD_REQUEST, msg: "actw must have six cron fields (sec min hour day month weekday)", detail: 'acp: actw' },
+    '400-59': { code: RSC.BAD_REQUEST, msg: "actw must be a scheduleEntry (sec min hour day month weekday year)", detail: 'acp: actw' },
     '400-60': { code: RSC.BAD_REQUEST, msg: "acip cannot carry both ipv4 and ipv6", detail: 'acp: acip' },
     '400-61': { code: RSC.BAD_REQUEST, msg: "acpi entries must be strings", detail: 'acpi: element type' },
     '400-62': { code: RSC.BAD_REQUEST, msg: "acpi is too long to store (200 characters when serialized)", detail: 'acpi: length' },
@@ -142,9 +142,6 @@ var REASON = {
     '400-65': { code: RSC.BAD_REQUEST,
                 msg: "the cty filter is not supported by this CSE",
                 detail: 'cty: unsupported filter' },
-    // rn 이 예약어(la · ol · latest · oldest)다. 옛 409-3 은 4005/409 로 냈는데 잘못된 속성값이라
-    // BAD_REQUEST 가 맞다(2026-09-06).
-    '400-66': { code: RSC.BAD_REQUEST, msg: "resource name can not use that is keyword" },
     // 본문을 다 받기 전에 끊는다. 실제 상한값은 로그(detail)에만 남긴다 —
     // 응답에 적으면 "얼마까지 되는지" 를 물어보지 않고 알아낼 수 있게 된다.
     '413-1':  { code: RSC.CONTENT_TOO_LARGE, msg: "request body is too large", detail: 'body_limit' },
@@ -197,12 +194,15 @@ var REASON = {
     '405-13': { code: RSC.OPERATION_NOT_ALLOWED, msg: "can not use post, put method at latest resource" },
     '405-14': { code: RSC.OPERATION_NOT_ALLOWED, msg: "can not use post, put method at oldest resource" },
     '405-15': { code: RSC.OPERATION_NOT_ALLOWED, msg: "requested resource is not supported" },
+    // rn 이 예약어(la · ol · latest · oldest)다 — ATS DMR_CRE_010·011 이 4005 를 기대한다(2026-12-18).
+    // 2026-09-06 에 잘못된 값이라 400-66(4000)으로 보냈었다.
+    '405-16': { code: RSC.OPERATION_NOT_ALLOWED, msg: "resource name can not use that is keyword" },
 
     '406-1': { code: RSC.NOT_ACCEPTABLE, msg: "can not create cin because mni value is zero" },
     '406-2': { code: RSC.NOT_ACCEPTABLE, msg: "can not create cin because mbs value is zero" },
     '406-3': { code: RSC.NOT_ACCEPTABLE, msg: "cs is exceed mbs" },
 
-    // 409-1 ~ 409-4(CONFLICT_OPERATION, 4005/409)가 여기 있었다 — 405-13~15 와 400-66 으로.
+    // 409-1 ~ 409-4(CONFLICT_OPERATION, 4005/409)가 여기 있었다 — 405-13~16 으로.
     '409-5': { code: RSC.ALREADY_EXISTS, msg: "resource already exists" },
     // 409-6(aei 중복, 4106/409)은 403-7(4117)로 옮겼다(2026-12-15).
     // 팬아웃 순환 — 지나온 그룹 경로(x-mobius-fopt-path)에 이 그룹이 이미 있다(app.js 의 run_fanout).
@@ -318,6 +318,9 @@ var REASON = {
     // nct 는 1~4, 4(Trigger Payload)는 net 6 이 있을 때만(TS-0001 9.6.8).
     '400-86': { code: RSC.BAD_REQUEST,
                 msg: "(nct) must be 1, 2, 3, or 4 — 4 (Trigger Payload) only with notificationEventType 6" },
+    // filterCriteria 의 숫자 조건(TS-0004 6.3.5.8, mobius/filter_criteria.js) — ATS DIS_007. ofst 0 은 받는다(배포 클라이언트).
+    '400-87': { code: RSC.BAD_REQUEST,
+                msg: "filter criteria has an invalid value — sts/szb/lvl integers >= 1, stb/sza/lim/ofst integers >= 0" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면

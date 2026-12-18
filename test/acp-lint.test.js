@@ -65,7 +65,7 @@ test('acop 이 없으면 acop_invalid — 요청이 HTTP 500 이 된다', functi
     assert.deepStrictEqual(rules(JSON.stringify({ acr: [{ acor: ['C'] }] })), ['acop_invalid']);
 });
 
-test('actw 가 6자리가 아니면 actw_bad_arity 다', function () {
+test('actw 가 scheduleEntry 가 아니면(5자리) actw_bad_arity 다', function () {
     const v = JSON.stringify({ acr: [{ acor: ['C'], acop: 63, acco: [{ actw: ['* * * * *'] }] }] });
     assert.deepStrictEqual(rules(v), ['actw_bad_arity']);
 });

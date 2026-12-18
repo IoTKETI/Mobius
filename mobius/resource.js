@@ -669,7 +669,7 @@ function build_resource(request, response, callback) {
     resource_Obj[rootnm] = {};
 
     if (body_Obj[rootnm]['rn'] == 'latest' || body_Obj[rootnm]['rn'] == 'oldest' || body_Obj[rootnm]['rn'] == 'ol' || body_Obj[rootnm]['rn'] == 'la') {
-        callback('400-66');   // 예약어 rn — 잘못된 값이라 BAD_REQUEST (옛 409-3 은 4005/409 였다)
+        callback('405-16');   // 예약어 rn — OPERATION_NOT_ALLOWED(4005), ATS DMR_CRE_010·011
         return;
     }
 
@@ -2206,9 +2206,18 @@ function update_resource(request, response, callback) {
                 // 그룹의 mid 를 바꾸면 cnm 을 다시 세고, mt 가 mixed 가 아니면 새 멤버의 타입을 검사한다
                 // (TS-0001 10.2.7.4, Release 3 맞추기 6단계 2026-12-18 — mobius/grp.js 의 validate_members).
                 // mt · csy 는 갱신할 수 없으니 저장된 값이다. ABANDON_GROUP 이면 400-34(4110)로 거절하고 그룹은 그대로 둔다.
-                if (rootnm === 'grp' && body_Obj[rootnm].hasOwnProperty('mid')) {
+                // 갱신 뒤 멤버 수가 mnm 을 넘으면 400-33(6010 MAX_NUMBER_OF_MEMBER_EXCEEDED, TS-0004 7.4.13.2.3, ATS GMG_UPD_007 · 008).
+                if (rootnm === 'grp' && (body_Obj[rootnm].hasOwnProperty('mid') || body_Obj[rootnm].hasOwnProperty('mnm'))) {
                     var group = resource_Obj[rootnm];
-                    group.cnm = group.mid.length.toString();
+                    if (body_Obj[rootnm].hasOwnProperty('mid')) {
+                        group.cnm = group.mid.length.toString();
+                    }
+                    if (parseInt(group.mnm, 10) < parseInt(group.cnm, 10)) {
+                        callback('400-33');
+                        return;
+                    }
+                }
+                if (rootnm === 'grp' && body_Obj[rootnm].hasOwnProperty('mid')) {
                     if (String(group.mt) !== '0') {
                         grp.validate_members(request.db_connection, request.headers['x-m2m-origin'], group, function (gcode) {
                             if (gcode !== '200') {

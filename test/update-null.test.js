@@ -89,7 +89,9 @@ test('실측에서 깨졌던 자리 — 필수는 400-72, NOT NULL 컬럼은 기
     assert.deepStrictEqual(v('sub', 'enc'), { net: ['1'] }, 'enc 를 비워 두면 알림이 끊긴다');
     // nct 를 주지 않으면 all attributes(1) — TS-0004 7.4.8.2.1 Recv-6.5 3). 2 였다(2026-12-16 사용자 결정, migrations/025)
     assert.strictEqual(v('sub', 'nct'), '1');
-    assert.strictEqual(v('sub', 'exc'), '100');
+    // exc(expirationCounter)는 선택 속성이고 기본값이 없다 — 주지 않으면 응답에 없다(ATS DMR_UPD_004_SUB_ET_LBL_EXC
+    // 가 exc:null 갱신 뒤 없기를 본다). '100' 이었다(2026-12-18)
+    assert.strictEqual(v('sub', 'exc'), '');
     assert.deepStrictEqual(v('ae', 'poa'), []);
     assert.deepStrictEqual(v('cnt', 'acpi'), []);
     assert.deepStrictEqual(v('cnt', 'lbl'), []);

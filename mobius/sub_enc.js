@@ -250,7 +250,8 @@ exports.updated_attrs = function (final, requested, before) {
     var req = requested || {};
     var old = before || {};
     return Object.keys(final || {}).filter(function (k) {
-        return has.call(req, k) || !has.call(old, k) || !modified_attrs.same(final[k], old[k]);
+        // 갱신은 언제나 lt 를 고친다 — 초 단위라 같은 초면 값이 같다(ATS SUB_UPD_002, modified_attrs.keys 와 같은 규칙)
+        return k === 'lt' || has.call(req, k) || !has.call(old, k) || !modified_attrs.same(final[k], old[k]);
     });
 };
 

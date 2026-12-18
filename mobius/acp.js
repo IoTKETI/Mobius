@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var schedule_entry = require('./schedule_entry');
 
 
 // acop 은 6비트다: 1 CREATE / 2 RETRIEVE / 4 UPDATE / 8 DELETE / 16 NOTIFY / 32 DISCOVERY
@@ -56,7 +57,9 @@ exports.validate_privileges = function (obj, attr) {
     if (!Array.isArray(obj.acr)) {
         return deny('400-12', attr + '.acr');
     }
-    if (obj.acr.length === 0) {
+    // TS-0004 6.3.5.26: accessControlRule 은 0..n — pv 의 빈 acr 은 받는다(ATS SEC_ACP_CRE_003, 평가에서 규칙 0개라
+    // 다음 ACP 로 넘어간다). pvs 의 빈 acr 은 아무도 그 ACP 를 고칠 수 없게 하므로 거절한다(ATS SEC_ACP_CRE_004).
+    if (obj.acr.length === 0 && attr !== 'pv') {
         return deny('400-23', attr + '.acr');
     }
 
@@ -128,14 +131,14 @@ exports.validate_privileges = function (obj, attr) {
                         return deny('400-59', ck + '.actw');
                     }
                     for (var w = 0; w < one.actw.length; w++) {
-                        var fields = String(one.actw[w]).trim().split(/\s+/);
-                        if (fields.length !== 6) {
-                            // 6자리가 아니면 평가할 때마다 로그를 찍고 언제나 거부한다.
+                        if (!schedule_entry.parse(one.actw[w])) {
+                            // m2m:scheduleEntry 가 아니면 평가할 때마다 로그를 찍고 언제나 거부한다.
                             return deny('400-59', ck + '.actw[' + w + ']');
                         }
-                        if (fields[0] !== '*' || fields[1] !== '*') {
+                        var fields = String(one.actw[w]).trim().split(/\s+/);
+                        if (/^\d+$/.test(fields[0]) || /^\d+$/.test(fields[1])) {
                             warnings.push({ rule: 'actw_second_pinned', path: ck + '.actw[' + w + ']',
-                                message: "초 또는 분이 '*' 가 아니다 — 하루에 그 순간만 열린다" });
+                                message: '초 또는 분이 한 값이다 — 그 순간에만 열린다' });
                         }
                     }
                 }

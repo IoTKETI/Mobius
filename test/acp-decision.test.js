@@ -26,15 +26,16 @@ function quiet(fn) {
 
 // ── actw (accessControlWindow) ───────────────────────────────────────
 //
-// crontab 형식(초 분 시 일 월 요일)의 허용 시간창이다.
-// 창 하나가 성립하려면 여섯 자리가 *전부* 맞아야 하고, '*' 는 제한 없음이다.
+// m2m:scheduleEntry(초 분 시 일 월 요일 연, UTC — TS-0004 표 7.4.9.1-4)의 허용 시간창이다.
+// 창 하나가 성립하려면 자리가 *전부* 맞아야 하고, '*' 는 제한 없음이다. 여섯 자리 창(3.x 가
+// 받던 값)은 연을 '*' 로 읽는다. 자리 문법(범위·주기·목록)은 test/schedule-entry.test.js 가 본다.
 //
 // 예전 코드는 두 가지가 반대였다.
 //   - 한 자리라도 맞으면 허용했다 (AND 가 아니라 OR)
 //   - '*' 자리는 맞는 것으로 칠 수 없었다
 
-// 12:15:30, 6월 5일, 수요일(3)
-const NOW = [30, 15, 12, 5, 6, 3];
+// 2026년 6월 5일 수요일(3) 12:15:30
+const NOW = [30, 15, 12, 5, 6, 3, 2026];
 
 test("'* * * * * *' 는 항상 허용이다 — 예전에는 항상 거부였다", function () {
     // actw_arr[d] != '*' 조건 때문에 한 자리도 못 맞춰 거부됐다.
@@ -64,21 +65,30 @@ test("'*' 자리는 언제나 맞는 것으로 친다", function () {
 });
 
 test('요일과 월도 자리대로 본다', function () {
-    // 배열은 [초, 분, 시, 일, 월, 요일] 순이다.
+    // 배열은 [초, 분, 시, 일, 월, 요일, 연] 순이다.
     assert.strictEqual(security._actw_matches('* * * * 6 *', NOW), true, '6월');
     assert.strictEqual(security._actw_matches('* * * * 7 *', NOW), false, '7월');
     assert.strictEqual(security._actw_matches('* * * * * 3', NOW), true, '수요일');
     assert.strictEqual(security._actw_matches('* * * * * 4', NOW), false, '목요일');
 });
 
-test('여섯 자리가 아니면 허용하지 않고 이유를 남긴다', function () {
+test('일곱 자리(연 포함)를 읽는다 — ATS SEC_ACP_005·006 의 월 창', function () {
+    assert.strictEqual(security._actw_matches('* * * * 6 * *', NOW), true, '이번 달');
+    assert.strictEqual(security._actw_matches('* * * * 7 * *', NOW), false, '다음 달');
+    assert.strictEqual(security._actw_matches('* * * * * * 2026', NOW), true, '올해');
+    assert.strictEqual(security._actw_matches('* * * * * * 2027', NOW), false, '내년');
+    assert.strictEqual(security._actw_matches('* * 8-20 * * * *', NOW), true, '규격 예 — 8시~20시');
+});
+
+test('scheduleEntry 가 아니면 허용하지 않고 이유를 남긴다', function () {
     // 판단할 수 없는 창을 통과시키면 안 된다.
     const lines = quiet(function () {
         assert.strictEqual(security._actw_matches('0 0 3 * *', NOW), false, '5자리');
         assert.strictEqual(security._actw_matches('', NOW), false, '빈 문자열');
-        assert.strictEqual(security._actw_matches('0 0 0 0 0 0 0', NOW), false, '7자리');
+        assert.strictEqual(security._actw_matches('0 0 0 0 0 0 0', NOW), false, '일 0 은 범위 밖');
+        assert.strictEqual(security._actw_matches('* * * * 13 * *', NOW), false, '월 13 은 범위 밖');
     });
-    assert.strictEqual(lines.length, 3, '세 건 모두 로그가 남아야 한다');
+    assert.strictEqual(lines.length, 4, '네 건 모두 로그가 남아야 한다');
 });
 
 test('자리 사이 공백이 여러 개여도 읽는다', function () {

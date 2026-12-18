@@ -27,7 +27,6 @@ const DENY = [
     ['null 이다',                null,                               '400-56', 'pv'],
     ['acr 키가 없다 (pv:{})',    {},                                 '400-23', 'pv.acr'],
     ['acr 이 배열이 아니다',      { acr: 'x' },                       '400-12', 'pv.acr'],
-    ['acr 이 비었다',            ok([]),                             '400-23', 'pv.acr'],
     ['규칙이 객체가 아니다',      ok(['x']),                          '400-56', 'pv.acr[0]'],
     ['acop 이 없다',             ok([{ acor: ['C'] }]),              '400-57', 'pv.acr[0].acop'],
     ['acop 이 64 다',            ok([rule({ acop: 64 })]),           '400-57', 'pv.acr[0].acop'],
@@ -46,6 +45,12 @@ const DENY = [
     ['acco 가 배열이 아니다',     ok([rule({ acco: {} })]),           '400-14', 'pv.acr[0].acco'],
     ['actw 가 5자리다',          ok([rule({ acco: [{ actw: ['* * * * *'] }] })]),
                                                                      '400-59', 'pv.acr[0].acco[0].actw[0]'],
+    ['actw 가 8자리다',          ok([rule({ acco: [{ actw: ['* * * * * * * *'] }] })]),
+                                                                     '400-59', 'pv.acr[0].acco[0].actw[0]'],
+    ['actw 의 월이 13 이다',      ok([rule({ acco: [{ actw: ['* * * * 13 * *'] }] })]),
+                                                                     '400-59', 'pv.acr[0].acco[0].actw[0]'],
+    ['actw 의 범위가 거꾸로다',   ok([rule({ acco: [{ actw: ['* * 20-8 * * * *'] }] })]),
+                                                                     '400-59', 'pv.acr[0].acco[0].actw[0]'],
     ['actw 가 배열이 아니다',     ok([rule({ acco: [{ actw: '* * * * * *' }] })]),
                                                                      '400-59', 'pv.acr[0].acco[0].actw'],
     ['acip 에 두 계열이 동시에',  ok([rule({ acco: [{ acip: { ipv4: ['1.2.3.4'], ipv6: ['::1'] } }] })]),
@@ -61,6 +66,17 @@ DENY.forEach(function ([label, value, code, at]) {
 });
 
 // ── 통과 ──────────────────────────────────────────────────────────────
+
+// TS-0004 6.3.5.26 m2m:setOfAcrs 의 accessControlRule 은 0..n 이다. ATS SEC_ACP_CRE_003 은 pv 의 빈 acr 을 2001 로,
+// SEC_ACP_CRE_004 는 pvs 의 빈 acr 을 4000 으로 본다 — 빈 pvs 면 아무도 그 ACP 를 고칠 수 없게 된다.
+// 빈 pv 는 평가에서 규칙 0개라 다음 ACP 로 넘어간다(security.evaluate_acp_rows).
+test('pv 의 빈 acr 은 받고, pvs 의 빈 acr 은 400-23 이다', function () {
+    const r = acp.validate_privileges(ok([]), 'pv');
+    assert.strictEqual(r.code, null);
+    const s = acp.validate_privileges(ok([]), 'pvs');
+    assert.strictEqual(s.code, '400-23');
+    assert.strictEqual(s.path, 'pvs.acr');
+});
 
 test('정상 pv 는 경고 없이 통과한다', function () {
     const r = acp.validate_privileges(ok([rule()]), 'pv');
@@ -82,8 +98,18 @@ test('acco 가 없거나 비어도 통과한다', function () {
     assert.strictEqual(acp.validate_privileges(ok([rule({ acco: [] })]), 'pv').code, null);
 });
 
-test("actw 6자리는 통과한다", function () {
+test("actw 6자리(3.x 가 받던 값)는 통과한다", function () {
     const r = acp.validate_privileges(ok([rule({ acco: [{ actw: ['* * * * * *'] }] })]), 'pv');
+    assert.strictEqual(r.code, null);
+    assert.deepStrictEqual(r.warnings, []);
+});
+
+// m2m:scheduleEntry 는 7자리(연 포함)이고 자리마다 범위·주기·목록을 쓴다(TS-0004 표 7.4.9.1-4).
+// ATS SEC_ACP_005·006 이 '* * * * <월> * *' 를 보낸다.
+test('actw 7자리 · 범위 · 주기 · 목록은 경고 없이 통과한다', function () {
+    const r = acp.validate_privileges(ok([rule({ acco: [{ actw: [
+        '* * * * 12 * *', '* 0-5 2,6,10 * * * *', '*/10 * * * * * *', '0-59 0-59 8-20 * * 1-5 2026'
+    ] }] })]), 'pv');
     assert.strictEqual(r.code, null);
     assert.deepStrictEqual(r.warnings, []);
 });
@@ -108,8 +134,9 @@ test("'/' 로 시작하는 acor 은 경고만 한다", function () {
     assert.ok(warnRules(ok([rule({ acor: ['/Cteam'] })])).includes('acor_not_normalized'));
 });
 
-test('초·분이 고정된 actw 는 경고만 한다 — 하루 한 순간만 열린다', function () {
+test('초·분이 한 값으로 고정된 actw 는 경고만 한다 — 그 순간에만 열린다', function () {
     assert.ok(warnRules(ok([rule({ acco: [{ actw: ['0 0 * * * *'] }] })])).includes('actw_second_pinned'));
+    assert.ok(warnRules(ok([rule({ acco: [{ actw: ['* 0 * * * * *'] }] })])).includes('actw_second_pinned'));
     assert.ok(!warnRules(ok([rule({ acco: [{ actw: ['* * 9 * * *'] }] })])).includes('actw_second_pinned'));
 });
 

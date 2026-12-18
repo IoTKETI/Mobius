@@ -41,7 +41,9 @@ require.cache[smPath] = { id: smPath, filename: smPath, loaded: true, exports: {
 const responder = require(M('responder.js'));
 require(M('resource.js'));   // global.ty_list
 
-// app.js 에서 함수 하나를 떼어 낸다 — 다음 최상위 function 앞까지.
+// app.js 에서 함수 하나를 떼어 낸다 — 다음 최상위 function 앞까지. app.js 맨 위의 모듈 변수 중 떼어 낸 함수가
+// 부르는 것은 앞에 붙인다(check_xm2m_headers 의 filter_criteria).
+const APP_DEPS = 'var filter_criteria = require(' + JSON.stringify(M('filter_criteria.js')) + ');\n';
 function app_fn(name) {
     const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
     const s = src.indexOf('\nfunction ' + name + '(');
@@ -49,7 +51,7 @@ function app_fn(name) {
     const e = src.indexOf('\nfunction ', s + 10);
     assert.ok(e > s, name + ' 의 끝을 못 찾았다');
     const tmp = path.join(os.tmpdir(), 'mobius-r3c-' + name + '-' + process.pid + '.js');
-    fs.writeFileSync(tmp, src.slice(s, e) + '\nmodule.exports = ' + name + ';\n', 'utf8');
+    fs.writeFileSync(tmp, APP_DEPS + src.slice(s, e) + '\nmodule.exports = ' + name + ';\n', 'utf8');
     try { return require(tmp); } finally { fs.unlinkSync(tmp); }
 }
 
@@ -149,6 +151,13 @@ test('rcn 을 주지 않은 삭제는 0(본문 없음), 나머지는 1 이다', 
         assert.strictEqual(headers_check(m, { 'x-m2m-origin': 'Cae' }).request.query.rcn, 1, m);
     });
     assert.strictEqual(headers_check('DELETE', { 'x-m2m-origin': 'Cae' }, { rcn: '1' }).request.query.rcn, '1', '준 값은 그대로');
+});
+
+// filterCriteria 의 숫자 조건은 fu 와 상관없이 헤더 검사에서 거절한다(ATS DIS_007 — fu 없이 szb=-1). 규칙은 test/filter-criteria.test.js
+test('헤더 검사 — filterCriteria 숫자 조건이 잘못되면 400-87, 맞으면 통과', function () {
+    assert.strictEqual(headers_check('GET', { 'x-m2m-origin': 'Cae' }, { szb: '-1' }).code, '400-87');
+    assert.strictEqual(headers_check('GET', { 'x-m2m-origin': 'Cae' }, { fu: '1', lim: 'x' }).code, '400-87');
+    assert.strictEqual(headers_check('GET', { 'x-m2m-origin': 'Cae' }, { fu: '1', lim: '10', ofst: '0' }).code, '200');
 });
 
 test('삭제 응답은 rcn 0 이면 본문이 없다', function () {
@@ -341,6 +350,15 @@ test('갱신 — 요청에 없던 속성은 바뀐 것만, 요청한 속성은 �
     // 숫자 10 과 저장된 "10" 은 같은 값이다
     const final3 = Object.assign({}, before, { lt: 'T2', st: '1' });
     assert.deepStrictEqual(mod.keys(final3, { mni: 10 }, before).sort(), ['lt', 'st']);
+});
+
+// 갱신은 언제나 lt 를 고친다 — 값이 초 단위라 생성과 같은 초의 갱신은 lt 가 같은 값으로 다시 쓰인다.
+// 값으로만 견주면 빠져서 ATS DMR_UPD_022(생성 직후 rcn 9 갱신, lt 가 있어야 한다)가 실패했다(2026-12-18).
+test('갱신 — lt 는 값이 같아도(같은 초) 고른다', function () {
+    const mod = require(M('modified_attrs.js'));
+    const before = { ri: '/Mobius/a/g', lt: 'T1', lbl: ['a'] };
+    const final = Object.assign({}, before, { lbl: ['b'] });
+    assert.deepStrictEqual(mod.keys(final, { lbl: ['b'] }, before), ['lt']);
 });
 
 test('응답 본문 — 접두는 전체로 정하고, 정규화한 뒤 고른 속성만 남긴다', function () {

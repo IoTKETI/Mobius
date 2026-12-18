@@ -372,16 +372,19 @@ function typeCheckAction(index1, body_Obj) {
                     if(body_Obj[index2].length > 0) {
                         for(var idx in body_Obj[index2]) {
                             if(body_Obj[index2].hasOwnProperty(idx)) {
-                                body_Obj[index2][idx] = body_Obj[index2][idx].replace(usespid + usecseid + '/', '/'); // absolute
-                                body_Obj[index2][idx] = body_Obj[index2][idx].replace(usecseid + '/', '/'); // SP
-
-                                // if(body_Obj[index2][idx].charAt(0) != '/') {
-                                //     body_Obj[index2][idx] = '/' + body_Obj[index2][idx];
-                                // }
-
-                                if(body_Obj[index2][idx].charAt(0) == '/') {
-                                    body_Obj[index2][idx] = body_Obj[index2][idx].replace('/', '');
+                                // 이 CSE 의 주소(절대 · SP 상대 · 내부 ri '/<CSEBase>/…')만 CSE 상대로 접는다. 다른 CSE 의 SP
+                                // 상대 주소('/csr1/grp/fopt')는 앞 '/' 를 떼면 이 CSE 아래 경로가 되므로 그대로 둔다(ATS GMG_UPD_009).
+                                var mid_v = String(body_Obj[index2][idx]);
+                                if (mid_v.indexOf(usespid + usecseid + '/') === 0) {
+                                    mid_v = mid_v.slice((usespid + usecseid).length + 1);
                                 }
+                                else if (mid_v.indexOf(usecseid + '/') === 0) {
+                                    mid_v = mid_v.slice(usecseid.length + 1);
+                                }
+                                else if (mid_v.indexOf('/' + usecsebase + '/') === 0 || mid_v === '/' + usecsebase) {
+                                    mid_v = mid_v.slice(1);
+                                }
+                                body_Obj[index2][idx] = mid_v;
                             }
                         }
                     }

@@ -133,8 +133,9 @@ withDefaults(defineProps<{ variant?: 'full' | 'compact' }>(), { variant: 'full' 
           </li>
           <li>
             <strong><code>actw</code>(시간창)는 UTC 기준입니다.</strong> KST 09:00 은
-            <code>0 0 0 * * *</code> 입니다. <code>초 분 시 일 월 요일</code> 6자리 정확히
-            일치만 지원합니다.
+            <code>* * 0 * * * *</code> 입니다. <code>초 분 시 일 월 요일 연</code> 7자리이고
+            자리마다 범위(<code>8-20</code>)·주기(<code>*/10</code>)·목록(<code>1,3</code>)을 씁니다.
+            6자리는 연 제한이 없는 것으로 읽습니다.
           </li>
         </ol>
       </details>

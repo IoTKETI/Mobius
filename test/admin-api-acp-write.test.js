@@ -89,7 +89,7 @@ test('CSE 가 거절하면 그 rsc 를 그대로 전한다', async function () {
     });
     try {
         await h.login();
-        // acr:[] 는 validate_privileges 자체가 400-23 으로 막는다(빈 acr — mobius/acp.js:59-61) —
+        // pvs 의 acr:[] 는 validate_privileges 자체가 400-23 으로 막는다(빈 acr — mobius/acp.js) —
         // 이 시험이 보려는 것은 그 검사가 아니라 CSE 가 거절했을 때의 전달이므로, 검사를
         // 통과하는 최소 pv/pvs 를 쓴다.
         const pv = { acr: [{ acor: ['Cdev'], acop: 2 }] };

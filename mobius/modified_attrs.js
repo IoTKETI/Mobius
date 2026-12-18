@@ -42,6 +42,10 @@ exports.keys = function (final, requested, before) {
         if (!before) {
             return true;
         }
+        // 갱신은 언제나 lt 를 고친다 — 초 단위라 같은 초의 갱신은 같은 값이 된다(ATS DMR_UPD_022)
+        if (k === 'lt') {
+            return true;
+        }
         return !has.call(before, k) || !same(final[k], before[k]);
     });
 };
