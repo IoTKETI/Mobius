@@ -76,6 +76,8 @@ const INVARIANTS = [
       re: /global\.(usedb|usespid)\s*=/, allow: ['mobius/conf_load.js'] },
     { name: 'shortid 는 요청 id(rqi · lease id) 용으로만 — 리소스 id 는 short_ri (test/short-ri)',
       re: /shortid'\)\.generate\(\)/, allow: ['mobius/grp.js', 'mobius/sgn.js', 'mobius/sql_action.js'] },
+    { name: 'MQTT 연결(mqtt.connect)은 sgn_man.js 의 start_mqtt 에만 — 마스터가 브로커에 붙지 않게 (test/sgn-mqtt-worker-only)',
+      re: /mqtt\.connect\(/, allow: ['mobius/sgn_man.js'] },
     { name: 'process.exit 는 진입점(app.js · mobius.js)에만 — 모듈이 exit 하면 시험 러너가 죽는다 (test/conf-load)',
       re: /process\.exit\(/, allow: ['app.js', 'mobius.js'] },
     { name: 'ACP 평가기를 따로 뺀 파일 (acp_eval) 없음 — test/acp-field-policy',

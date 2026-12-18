@@ -914,6 +914,10 @@ if (use_clustering) {
         // 가 다시 띄운다 — 오늘과 같은 회복에 진단만 더한다.
         backstop.install('worker');
 
+        // 알림 MQTT 연결은 워커만 연다. 마스터는 요청을 처리하지 않아 알림을 보내지
+        // 않는다 — sgn_man.js 의 start_mqtt 설명 참고.
+        sgn_man.start_mqtt();
+
         db.connect((rsc) => {
             if (rsc === '1') {
                 // 데이터 상태 스위치를 읽는다. **워커도 읽어야 한다.**
@@ -984,6 +988,9 @@ if (use_clustering) {
     }
 }
 else {
+    // 클러스터를 끄면 이 프로세스가 요청을 처리한다 — 알림 연결도 여기서 연다.
+    sgn_man.start_mqtt();
+
     db.connect((rsc) => {
         if (rsc == '1') {
             db.getConnection((code, connection) => {

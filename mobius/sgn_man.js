@@ -74,45 +74,69 @@ if (use_secure !== 'disable') {
     MQTT_OPTIONS.rejectUnauthorized = false;
 }
 
-var sgn_mqtt_client = mqtt.connect(MQTT_OPTIONS);
-
-sgn_mqtt_client.on('connect', function () {
-    console.log('sgn_mqtt_client is connected');
-});
-
-sgn_mqtt_client.on('error', function (err) {
-    console.log('[sgn_mqtt_client] error: ' + (err ? err.message : ''));
-    // reconnectPeriod 옵션에 의해 자동 재연결되므로 null로 만들지 않음
-});
-
-/* ── 단절을 보이게 한다 ───────────────────────────────────────────────────
+/* ── 연결은 워커만 연다 (start_mqtt) ─────────────────────────────────────
  *
- * 리스너가 connect 와 error 둘뿐이었다. 그런데 브로커가 끊길 때 나오는 것은
- * 'offline' / 'close' 이고 'error' 가 아니다. 배포 로그가 그것을 보여 준다 —
+ * 예전에는 이 파일을 require 하는 순간 connect 했다. app.js 가 맨 위에서
+ * require 하므로 **마스터도 브로커에 붙었다** — 배포 브로커의 Mobius 연결
+ * 25개가 워커 24 + 마스터 1 이었다. 마스터는 요청을 처리하지 않아 알림을
+ * 한 건도 보내지 않는다. 쓰지 않는 연결이 keepalive 10초마다 PINGREQ 를 보내고,
+ * 브로커가 죽으면 2초마다 재연결하며 offline·reconnect 로그를 같이 쌓았다.
  *
- *   [sgn_mqtt_client] error        0건
- *   sgn_mqtt_client is connected   400건   (워커 25개 x 16회 재연결)
- *
- * 재연결이 워커당 16번 있었는데 error 는 한 줄도 없었다. 즉 **끊겨서 알림을
- * 못 보내는 동안 로그에 아무 흔적이 없었다.**
- *
- * queue.length 를 같이 찍는다. queueQoSZero: false 라 0 이어야 정상이고,
- * 0 이 아니면 publish 가 아닌 패킷(subscribe 등)이 밀린 것이다.
+ * 그래서 연결은 이 함수가 열고, app.js 가 **요청을 처리하는 프로세스**
+ * (워커, 그리고 클러스터를 끈 단일 프로세스)에서만 부른다. 두 번 불러도
+ * 연결은 하나다. 부르지 않은 프로세스에서 MQTT 알림이 나가면
+ * request_noti_mqtt 가 'client not ready' 로 판정한다.
  */
-sgn_mqtt_client.on('offline', function () {
-    console.error('[sgn_mqtt_client] offline — 브로커와 끊겼다. ' +
-                  '재연결까지 오는 알림은 버려진다 (queue=' +
-                  (sgn_mqtt_client.queue ? sgn_mqtt_client.queue.length : '?') + ')');
-});
+var sgn_mqtt_client = null;
 
-sgn_mqtt_client.on('close', function () {
-    console.error('[sgn_mqtt_client] close — 연결이 닫혔다');
-});
+exports.start_mqtt = function () {
+    if (sgn_mqtt_client) {
+        return sgn_mqtt_client;
+    }
+    sgn_mqtt_client = mqtt.connect(MQTT_OPTIONS);
+    listen_mqtt();
+    return sgn_mqtt_client;
+};
 
-sgn_mqtt_client.on('reconnect', function () {
-    console.error('[sgn_mqtt_client] reconnect — 재연결 시도 (queue=' +
-                  (sgn_mqtt_client.queue ? sgn_mqtt_client.queue.length : '?') + ')');
-});
+function listen_mqtt() {
+    sgn_mqtt_client.on('connect', function () {
+        console.log('sgn_mqtt_client is connected');
+    });
+
+    sgn_mqtt_client.on('error', function (err) {
+        console.log('[sgn_mqtt_client] error: ' + (err ? err.message : ''));
+        // reconnectPeriod 옵션에 의해 자동 재연결되므로 null로 만들지 않음
+    });
+
+    /* ── 단절을 보이게 한다 ───────────────────────────────────────────────────
+     *
+     * 리스너가 connect 와 error 둘뿐이었다. 그런데 브로커가 끊길 때 나오는 것은
+     * 'offline' / 'close' 이고 'error' 가 아니다. 배포 로그가 그것을 보여 준다 —
+     *
+     *   [sgn_mqtt_client] error        0건
+     *   sgn_mqtt_client is connected   400건   (워커 25개 x 16회 재연결)
+     *
+     * 재연결이 워커당 16번 있었는데 error 는 한 줄도 없었다. 즉 **끊겨서 알림을
+     * 못 보내는 동안 로그에 아무 흔적이 없었다.**
+     *
+     * queue.length 를 같이 찍는다. queueQoSZero: false 라 0 이어야 정상이고,
+     * 0 이 아니면 publish 가 아닌 패킷(subscribe 등)이 밀린 것이다.
+     */
+    sgn_mqtt_client.on('offline', function () {
+        console.error('[sgn_mqtt_client] offline — 브로커와 끊겼다. ' +
+                      '재연결까지 오는 알림은 버려진다 (queue=' +
+                      (sgn_mqtt_client.queue ? sgn_mqtt_client.queue.length : '?') + ')');
+    });
+
+    sgn_mqtt_client.on('close', function () {
+        console.error('[sgn_mqtt_client] close — 연결이 닫혔다');
+    });
+
+    sgn_mqtt_client.on('reconnect', function () {
+        console.error('[sgn_mqtt_client] reconnect — 재연결 시도 (queue=' +
+                      (sgn_mqtt_client.queue ? sgn_mqtt_client.queue.length : '?') + ')');
+    });
+}
 
 /* ─── 알림 결과 판정 ─────────────────────────────────────────────────────
  *
