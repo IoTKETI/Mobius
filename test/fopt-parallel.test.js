@@ -35,7 +35,7 @@ function memberServer(rule) {
             if (r.silent) { s.pending.push(res); return; }      // 영원히 답하지 않는다
             setTimeout(() => {
                 s.inflight--;
-                res.setHeader('X-M2M-RSC', '2000');
+                res.setHeader('X-M2M-RSC', r.rsc || '2000');
                 res.setHeader('X-M2M-RI', 'rqi-' + req.url);
                 res.setHeader('Content-Type', 'application/json');
                 res.end(r.body !== undefined ? r.body : JSON.stringify({ 'm2m:cin': { con: req.url } }));
@@ -114,6 +114,19 @@ test('JSON 이 아닌 응답을 준 멤버는 빠지고 나머지는 집계된�
         assert.deepStrictEqual(Object.keys(agr), ['Remote/p', 'Remote/q']);
         assert.ok(errors.some((e) => /check_body.*JSON 이 아니다.*\/Remote\/html/.test(e)), errors.join('\n'));
     } finally { console.error = origError; await s.close(); }
+});
+
+// 삭제의 rcn 기본값은 0(본문 없음, TS-0004 7.3.3.12)이라 멤버는 2002 를 본문 없이 답한다. 그것을 JSON 이
+// 아니라고 빼면 집계가 비어 그룹 전체가 404-5 였다 — 멤버는 지워졌는데(ATS GMG_001_DEL · 003_DEL · 005_DEL 은
+// 2002 둘을 본다). 빈 본문은 "내용 없음" 이지 실패가 아니다 — pc 없이 넣는다.
+test('본문 없이 답한 멤버(삭제 rcn 0)는 pc 없이 집계된다', async () => {
+    const s = await memberServer((u) => (u === '/Remote/gone' ? { body: '', rsc: '2002' } : {})).start();
+    try {
+        const agr = await run(fakeRequest(), targets(s, ['gone', 'kept']));
+        assert.deepStrictEqual(Object.keys(agr), ['Remote/gone', 'Remote/kept']);
+        assert.deepStrictEqual(agr['Remote/gone'], { fr: 'Remote/gone', rsc: '2002', rqi: 'rqi-/Remote/gone' });
+        assert.ok(agr['Remote/kept'].pc, '본문이 있는 멤버는 그대로 pc 가 있다');
+    } finally { await s.close(); }
 });
 
 test('route — 자기 CSE 는 localhost, 아는 원격은 csr poa, 모르는 원격은 hostname null', () => {

@@ -66,11 +66,16 @@ function check_body(res, res_body, callback) {
     var retrieve_Obj = {};
 
     // 멤버가 준 응답 본문이다. JSON 이 아닐 수 있다 — 앞단 프록시의 HTML
-    // 오류 페이지, 빈 본문, 잘린 응답 등. 여기는 res.on('end') 안이라
+    // 오류 페이지, 잘린 응답 등. 여기는 res.on('end') 안이라
     // 던지면 잡을 곳이 없어 uncaught exception 이 되고 워커가 죽는다.
+    //
+    // 빈 본문은 "내용 없음" 이다 — 실패가 아니다. 삭제의 rcn 기본값이 0(본문 없음, TS-0004 7.3.3.12)이라
+    // 멤버는 2002 를 본문 없이 답한다. 그것을 빼면 집계가 비어 그룹 전체가 404-5 였다(멤버는 지워졌는데).
+    // pc 없이 넣는다(ATS GMG_001_DEL · 005_DEL 이 pc 없는 2002 둘을 본다). test/fopt-parallel.test.js
     var result;
+    var empty = (String(res_body).trim() === '');
     try {
-        result = JSON.parse(res_body);
+        result = empty ? undefined : JSON.parse(res_body);
     }
     catch (e) {
         console.error('[fopt check_body] 멤버 응답이 JSON 이 아니다 (' + res.req.path + '): ' + e.message);
@@ -97,7 +102,9 @@ function check_body(res, res_body, callback) {
         retrieve_Obj.rvi = res.headers['x-m2m-rvi'];
     }
 
-    retrieve_Obj.pc = result;
+    if (!empty) {
+        retrieve_Obj.pc = result;
+    }
     callback('1', retrieve_Obj);
     return '1';
 }
