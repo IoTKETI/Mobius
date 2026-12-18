@@ -72,6 +72,8 @@ var route_gate = require('./mobius/route_gate');
 var nonblocking = require('./mobius/nonblocking');
 var nu_resolve = require('./mobius/nu_resolve');
 var sgn_man = require('./mobius/sgn_man');
+// hit 집계 — 워커 메모리에 모았다가 주기마다 쓴다
+var hit_counter = require('./mobius/hit_counter');
 
 // DB 의 poa 컬럼을 안전하게 배열로 읽는다
 var poa_util = require('./mobius/poa');
@@ -918,6 +920,9 @@ if (use_clustering) {
         // 않는다 — sgn_man.js 의 start_mqtt 설명 참고.
         sgn_man.start_mqtt();
 
+        // hit 집계를 주기마다 쓴다. 세는 것은 요청이라 워커만 — mobius/hit_counter.js.
+        hit_counter.start(hit_deps());
+
         db.connect((rsc) => {
             if (rsc === '1') {
                 // 데이터 상태 스위치를 읽는다. **워커도 읽어야 한다.**
@@ -988,8 +993,9 @@ if (use_clustering) {
     }
 }
 else {
-    // 클러스터를 끄면 이 프로세스가 요청을 처리한다 — 알림 연결도 여기서 연다.
+    // 클러스터를 끄면 이 프로세스가 요청을 처리한다 — 알림 연결과 hit 쓰기도 여기서.
     sgn_man.start_mqtt();
+    hit_counter.start(hit_deps());
 
     db.connect((rsc) => {
         if (rsc == '1') {
@@ -1692,13 +1698,9 @@ function accept_nonblocking(request, response, settle, run) {
 }
 
 /**
- * 요청 하나를 hit 표에 센다 — 자기 커넥션을 빌려 세고 자기가 반납한다.
- * 응답을 기다리지 않는다(집계라 요청을 막지 않는다).
- *
- * 3단계 14번(2026-09-05) 전에는 모양이 셋이었다. POST 만 이렇게 했고 GET·PUT·
- * DELETE 는 **요청 커넥션** 위에서 set_hit 를 던지고 콜백을 안 기다렸다 — 헤더
- * 검증이 400-1 로 즉시 정산하면 그 커넥션이 질의가 아직 날아가는 채로 풀에
- * 돌아갔다. 결함 수정이지 리팩터가 아니라 따로 커밋했다.
+ * 요청 하나를 hit 집계에 센다 — 워커 메모리에만 더하고, 표에는 hit_counter 의
+ * 타이머가 주기마다 한 번 쓴다(성능 1단계, 2026-12-18). 커넥션을 빌리지 않는다.
+ * 요청마다 쓰지 않는 이유와 그 대가(재기동 때 잃는 몫)는 mobius/hit_counter.js 머리말.
  *
  * 세는 **위치**는 남은 일 §5.1 에서 옮겼다 — 네 라우트 다 check_xm2m_headers 를
  * 통과한 뒤다. 예전에는 검증 앞에서 세어 X-M2M-RI·Origin 이 없어 400 으로
@@ -1706,13 +1708,18 @@ function accept_nonblocking(request, response, settle, run) {
  * test/hit-after-validation.test.js 가 순서를 잠근다.
  */
 function count_hit(binding) {
-    db.getConnection((code, connection) => {
-        if (code !== '200') { return; }
-        db_sql.set_hit(connection, binding, (err, results) => {
-            results = null;
-            db.release(connection);
-        });
-    });
+    hit_counter.add(binding);
+}
+
+// hit_counter.flush 가 쓰는 DB 접점 — 시험은 대역을 넘긴다.
+// **함수 선언이어야 한다.** 클러스터 갈래(파일 위쪽)가 모듈을 읽는 도중에 부르므로
+// var 로 두면 그 시점에 아직 undefined 다.
+function hit_deps() {
+    return {
+        getConnection: function (cb) { db.getConnection(cb); },
+        release: function (connection) { db.release(connection); },
+        write: db_sql.set_hit_n
+    };
 }
 
 // 그 47곳을 전부 봐야 했다.
@@ -2465,8 +2472,7 @@ var onem2mParser = body.collect;
  * ── 왜 여기인가 ─────────────────────────────────────────────────────
  * 네 라우트(POST/GET/PUT/DELETE)는 전부 request.on('end') 안에서
  * db.getConnection 을 먼저 부르고 그 콜백에서 check_xm2m_headers 를 부른다.
- * POST 는 커넥션을 두 번 빌린다(set_hit 용 + 본 처리용). 미들웨어에서 끊으면
- * **커넥션을 한 번도 빌리지 않고** 끝난다.
+ * 미들웨어에서 끊으면 **커넥션을 한 번도 빌리지 않고** 끝난다.
  *
  * ── Accept 는 보지 않는다 ───────────────────────────────────────────
  * 응답 형식은 거절할 일이 아니다. 무엇을 요구받든 json 으로 답한다

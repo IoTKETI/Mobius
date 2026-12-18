@@ -43,7 +43,13 @@ test('네 라우트 다 count_hit 이 check_xm2m_headers 성공 갈래 안에 �
     });
 });
 
-test('set_hit 는 count_hit 안에서만 부른다', () => {
-    assert.strictEqual((src.match(/db_sql\.set_hit\(/g) || []).length, 1);
-    assert.ok(/function count_hit\(binding\)[\s\S]{0,400}db_sql\.set_hit\(connection, binding/.test(src));
+// 2026-12-18 부터 count_hit 은 워커 메모리에만 센다 — 표에는 hit_counter 가 주기마다 쓴다.
+// 동작은 test/hit-counter.test.js 가 본다.
+test('count_hit 은 메모리에만 센다 — 요청마다 커넥션을 빌리지 않는다', () => {
+    const at = src.indexOf('function count_hit(binding)');
+    assert.ok(at > 0, 'count_hit 을 못 찾았다');
+    const body = src.slice(at, src.indexOf('\n}', at));
+    assert.ok(/hit_counter\.add\(binding\)/.test(body), 'count_hit 이 hit_counter.add 를 부르지 않는다');
+    assert.doesNotMatch(body, /getConnection|set_hit/, 'count_hit 이 요청마다 DB 에 쓴다');
+    assert.strictEqual((src.match(/db_sql\.set_hit\(/g) || []).length, 0, 'app.js 가 set_hit 를 다시 부른다');
 });
