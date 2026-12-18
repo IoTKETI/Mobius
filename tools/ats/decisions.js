@@ -10,5 +10,6 @@ module.exports = [
     { match: /^TC_CSE_SUB_CRE_003$/, reason: '구독 검증 요청(vrq)을 보내지 않는다(pics.js PICS_SUBSCRIPTION_VERIFICATION=false) — ATS 함수에 PICS 조건이 없어 5204 를 기대한다' },
     { match: /^TC_CSE_REG_(CRE_00[567]|DEL_00[67])$/, reason: 'MN-CSE 로서 IN-CSE 에 등록하는 시험 — 이 CSE 는 IN 전용이다(ASN·MN 모드를 지웠다). IN 프로파일이 조건 없이 부른다' },
     { match: /^TC_CSE_GMG_UPD_010$/, reason: 'ATS 함수 미완성 — 원격 CSE 색인이 -1 로 남아 대상이 CSEBase 가 되고 본문이 빈 그룹 갱신이다(TODO 주석). 옮기지 않았다' },
-    { match: /^TC_CSE_DMR_UPD_015_(AE|CNT|GRP|SUB)_ACPI$|^TC_CSE_DMR_UPD_015_GRP_MACP$/, reason: 'acpi · macp 를 받은 모양 그대로 돌려주지 않는다 — 사용자 결정 2026-12-18. 내부 ri 로 저장하고(ACP 판정이 그 모양으로 찾는다) 응답은 CSE 상대 구조 주소로 낸다. 이 시험은 비구조 주소(ACP 의 ri)를 보내고 같은 글자를 기대한다. 맞추려면 받은 글자를 한 벌 더 저장해야 하는데 응답에만 쓰인다. 같은 ATS 의 SEC_ACP_UPD_001 은 모양과 상관없이 맞는 주소면 통과시킨다' }
+    { match: /^TC_CSE_DMR_UPD_015_(AE|CNT|GRP|SUB)_ACPI$|^TC_CSE_DMR_UPD_015_GRP_MACP$/, reason: 'acpi · macp 를 받은 모양 그대로 돌려주지 않는다 — 사용자 결정 2026-12-18. 내부 ri 로 저장하고(ACP 판정이 그 모양으로 찾는다) 응답은 CSE 상대 구조 주소로 낸다. 이 시험은 비구조 주소(ACP 의 ri)를 보내고 같은 글자를 기대한다. 맞추려면 받은 글자를 한 벌 더 저장해야 하는데 응답에만 쓰인다. 같은 ATS 의 SEC_ACP_UPD_001 은 모양과 상관없이 맞는 주소면 통과시킨다' },
+    { match: /^TC_CSE_DMR_CRE_002_FLXC$/, reason: 'flexContainer 는 m2m:fcnt(cnd 가 org.onem2m.home.device.) 와 홈 기기 moduleclass 8종(hd:*)만 받는다 — 사용자 결정 2026-12-18. 이 시험은 genericInterworkingService(m2m:gis)를 만든다. 받으려면 ty 28 의 모르는 최상위 이름과 고유 속성을 저장할 자리(fcnt 표는 hd 속성 컬럼으로 고정)가 필요하고, 그 갱신 시험은 IN 프로파일에 없다. 최상위 이름 m2m:gis 와 약칭 srvN 은 규격에서 확인하지 못했다. 배포 fcnt·hd 0개' }
 ];
