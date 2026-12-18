@@ -155,6 +155,22 @@ test('구독 조회 — idx_sub_pi', async () => {
     assert.strictEqual(e.plan[0].key, 'idx_sub_pi', JSON.stringify(e));
 });
 
+test('쓰기의 대상 조회 — 구독 유무(exists)가 idx_sub_pi 를 타고 lookup 은 그대로 const (A2)', async () => {
+    const t = (ri, col) => p((cb) => sql.select_target(f.conn, ri, null, col, (err, rows, has) => cb(err, { rows, has })));
+    assert.strictEqual((await t('/Mobius/ae1/c1', 'ri')).has, true, 'c1 에는 s1 이 걸려 있다');
+    assert.strictEqual((await t('/Mobius/ae1/c2', 'ri')).has, false);
+    assert.strictEqual((await t('/Mobius/ae1/c1/d1', 'pi')).has, true, 'd1 의 부모 c1 에 s1 이 걸려 있다');
+    assert.strictEqual((await t('/Mobius/ae1/c2/i0', 'pi')).has, false);
+    tap.seen.length = 0;
+    const got = await t('/Mobius/ae1/c1', 'ri');
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(got.rows[0], 'has_sub'), false, 'has_sub 이 응답 행에 남았다');
+    const e = await explainLast(/exists \(select 1 from `sub`/);
+    const lk = e.plan.find((r) => r.table === 'lookup');
+    const sb = e.plan.find((r) => r.table === 'sub');
+    assert.deepStrictEqual([lk.type, lk.key], ['const', 'ri_UNIQUE'], JSON.stringify(e));
+    assert.ok(sb && sb.key === 'idx_sub_pi' && sb.type !== 'ALL', 'sub 를 idx_sub_pi 로 찾지 않는다: ' + JSON.stringify(e));
+});
+
 test('감사 이력 — 긴 originator 는 varchar(45) 에서 빠지고, 021 이 text 로 바꾸면 남는다', async () => {
     const long = 'C' + 'x'.repeat(299);
     const audit = () => p((cb) => sql.insert_acp_audit(f.conn, { op: 'acp_update', ri: '/Mobius/acp1', ty: 1, origin: long, before: {}, after: {} }, cb));

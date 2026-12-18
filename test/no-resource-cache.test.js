@@ -57,7 +57,8 @@ test('check_resource_from_url 은 언제나 DB 를 본다', function () {
 
     // 함수 본문만 잘라 본다
     var body = src.slice(at, src.indexOf('\nfunction ', at + 1));
-    assert.ok(body.indexOf('db_sql.select_resource_from_url') > 0,
+    // 2026-12-18 부터 select_target(select_resource_from_url 에 구독 유무를 더한 것, A2)이다
+    assert.ok(body.indexOf('db_sql.select_target(') > 0,
         'check_resource_from_url 이 DB 를 안 부른다');
     assert.ok(!/hasOwnProperty\s*\(\s*ri\s*\)/.test(body),
         'check_resource_from_url 에 캐시 조회 같은 분기가 생겼다');

@@ -323,6 +323,18 @@ function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, 
  * updated      갱신(1)에서 갱신된 속성 이름 — enc 의 atr 와 nct 2 가 쓴다(sub_enc.updated_attrs). 그 밖은 없다
  */
 exports.check = function(request, notiObj, check_value, callback, updated) {
+    // 대상 조회가 이미 "알림을 받을 행에 구독이 없다" 고 보았다(A2, 성능 1단계, 2026-12-18) —
+    // sub 조회도 커넥션 대여도 하지 않는다. app.js 의 get_target_url 이 생성·갱신은 대상 자신,
+    // 삭제는 대상의 부모를 보고 request.target_has_sub 에 둔다. 묻지 않은 요청(undefined)은
+    // 지금까지처럼 sub 표를 읽는다. 128(구독 삭제)은 sub 표를 읽지 않으니 해당하지 않는다.
+    //
+    // 대상 조회와 이 자리 사이(같은 요청 안, 수 ms)에 같은 리소스에 구독이 새로 생기면 그 구독은
+    // 이 사건을 받지 않는다. 구독 생성의 201 을 받은 뒤에 보낸 쓰기는 언제나 받는다.
+    if (check_value != 128 && request.target_has_sub === false) {
+        callback('200');
+        return;
+    }
+
     var rootnm = request.headers.rootnm;
 
     if((request.method.toLowerCase() == "put" && check_value == 1)) {

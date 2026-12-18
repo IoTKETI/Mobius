@@ -699,11 +699,33 @@ exports.insert_sub = function (connection, obj, callback) {
 };
 
 exports.select_resource_from_url = function (connection, ri, sri, callback) {
+    exports.select_target(connection, ri, sri, null, callback);
+};
+
+// 대상 조회. select_resource_from_url 과 같고, sub_col 을 주면 구독 유무를 같은 질의로 본다
+// (A2, 성능 1단계, 2026-12-18).
+//
+// sub_col  'ri' — 이 행에 걸린 구독이 있는가(생성·갱신: 알림은 대상 자신의 구독으로 간다)
+//          'pi' — 이 행의 부모에 걸린 구독이 있는가(삭제: 알림은 부모의 구독으로 간다)
+//          없으면 묻지 않는다(조회 · /la · /ol · /fopt — 대상 행과 알림을 받는 행이 다를 수 있다)
+// callback(err, rows, has_sub) — has_sub 은 true · false, 묻지 않았으면 undefined. 컬럼은 행에서
+// 지운다(행이 그대로 응답 본문이 된다). 구독이 없다고 본 쓰기는 sgn.check 가 커넥션을 빌리지 않는다.
+//
+// 배포 실측(12-18, 910초 창): 쓰기 464건이 빠짐없이 sub where pi = ? 를 커넥션을 새로 빌려 냈다.
+// sub.pi 에는 idx_sub_pi 가 있고, 대상 행 하나에 붙는 상관 서브쿼리라 인덱스를 한 번 더 찌른다.
+var SUB_COLS = { ri: 'ri', pi: 'pi' };
+
+exports.select_target = function (connection, ri, sri, sub_col, callback) {
     // 구조 주소는 ri(PK) 하나로 찾는다 — 호출부(app.js get_target_url)가 sri 를 비워 보낸다.
     // 비구조 주소(/~/<cseid>/<id> · /<id>)만 둘 다 본다. 예전엔 언제나 OR 였고 배포 EXPLAIN 이
     // index_merge union — 구조 주소만 오는데 요청마다 idx_lookup_sri(15.8GB)를 헛찔렀다
     // (ri/sri 설계 메모 §3 A2, test/address-resolve.test.js).
     var qb = facade.k('lookup').select('*');
+    var col = sub_col ? SUB_COLS[sub_col] : null;
+    if (col) {
+        qb.select(facade.raw('exists (select 1 from ?? where ?? = ??) as ??',
+            ['sub', 'sub.pi', 'lookup.' + col, 'has_sub']));
+    }
     if (ri && sri) { qb.where({ ri: ri }).orWhere({ sri: sri }); }
     else if (ri) { qb.where({ ri: ri }); }
     else { qb.where({ sri: sri }); }
@@ -717,6 +739,12 @@ exports.select_resource_from_url = function (connection, ri, sri, callback) {
         if (comm_Obj.length === 0) {
             callback(err, comm_Obj);
             return;
+        }
+
+        var has_sub;
+        if (col) {
+            has_sub = Number(comm_Obj[0].has_sub) === 1;
+            delete comm_Obj[0].has_sub;
         }
 
         var table = responder.typeRsrc[comm_Obj[0].ty];
@@ -747,7 +775,7 @@ exports.select_resource_from_url = function (connection, ri, sri, callback) {
                 resource_Obj.push(spec_Obj.length > 0
                     ? Object.assign(comm_Obj[0], spec_Obj[0])
                     : comm_Obj[0]);
-                callback(null, resource_Obj);
+                callback(null, resource_Obj, has_sub);
             });
     });
 };

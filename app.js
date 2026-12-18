@@ -1926,8 +1926,8 @@ function lookup_delete(request, response, callback) {
     });
 }
 
-function check_resource_from_url(connection, ri, sri, callback) {
-    db_sql.select_resource_from_url(connection, ri, sri, (err, results) => {
+function check_resource_from_url(connection, ri, sri, sub_col, callback) {
+    db_sql.select_target(connection, ri, sri, sub_col, (err, results, has_sub) => {
         if (err) {
             callback(null, 500);
         }
@@ -1950,15 +1950,15 @@ function check_resource_from_url(connection, ri, sri, callback) {
         else {
             // 캐시하지 않는다. 여기서 돌려주는 객체는 이 요청만의 것이고,
             // 호출부가 makeObject 로 제자리에서 고쳐도 남의 요청에 안 남는다.
-            callback(results[0], 200);
+            callback(results[0], 200, has_sub);
         }
     });
 }
 
-function get_resource_from_url(connection, ri, sri, option, callback) {
+function get_resource_from_url(connection, ri, sri, option, sub_col, callback) {
     var targetObject = {};
 
-    check_resource_from_url(connection, ri, sri, (result, code) => {
+    check_resource_from_url(connection, ri, sri, sub_col, (result, code, has_sub) => {
         if(code === 200) {
             var ty = result.ty;
             targetObject[responder.typeRsrc[ty]] = result;
@@ -2035,7 +2035,7 @@ function get_resource_from_url(connection, ri, sri, option, callback) {
                 callback(targetObject, 200);
             }
             else {
-                callback(targetObject, 200);
+                callback(targetObject, 200, has_sub);
             }
         }
         else {
@@ -2347,7 +2347,18 @@ function get_target_url(request, response, callback) {
     //
     // 즉 stdout 의 3분의 1을 쓰면서 "절대 안 느려지는 구간" 을 재고 있었다.
     // 요청 전체 시간은 이제 액세스 로그의 마지막 필드에 남는다(위 참고).
-    get_resource_from_url(request.db_connection, request.ri, request.sri, request.option, (targetObject, status) => {
+    // 쓰기 요청이면 알림을 받을 행에 구독이 있는지를 대상 조회와 같은 질의로 본다(A2, 성능 1단계,
+    // 2026-12-18). 생성·갱신은 대상 자신(ri), 삭제는 대상의 부모(pi) — sgn.check 가 묻는 행이 그것이다.
+    // /la · /ol · /fopt 는 대상 행이 바뀌므로 묻지 않는다. 결과는 request.target_has_sub 에 두고
+    // sgn.check 가 false 일 때만 sub 조회와 커넥션 대여를 건너뛴다.
+    var sub_col = null;
+    if (request.option === '') {
+        var write_method = request.method.toLowerCase();
+        sub_col = (write_method === 'post' || write_method === 'put') ? 'ri' : (write_method === 'delete') ? 'pi' : null;
+    }
+
+    get_resource_from_url(request.db_connection, request.ri, request.sri, request.option, sub_col, (targetObject, status, has_sub) => {
+        request.target_has_sub = has_sub;
         if (status == 404) {
             if (url.parse(request.absolute_url).pathname.split('/')[1] == usecsebase) {
                 callback('404-1');
