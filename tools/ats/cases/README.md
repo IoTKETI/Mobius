@@ -33,6 +33,14 @@
 
 요청 opts 는 `to`(주소를 직접) · `how`(주소 형식) · `fr`(요청자, null 이면 헤더 없음) · `rcn` · `rt` · `rtu` · `query` · `headers` · `raw`(본문 문자열) 이다.
 
+## ATS 와 다르게 보내는 것
+
+ATS 템플릿이 규격과 어긋나 요청이 IUT 의 결함과 상관없이 실패하는 자리만 고쳐 보낸다. 고친 곳마다 그 파일 주석에 이 절을 적는다.
+
+| 자리 | ATS | 시험기 | 근거 |
+|---|---|---|---|
+| remoteCSE 등록(`m_createRemoteCSEBase` · `m_contentCreateRemoteCSE`) | `cSE_ID := omit` (주석은 `//M`) | `csi` = From | TS-0004 V3.11.2 표 7.4.4.1-3 — CSE-ID 는 생성에서 M. `reg.js` 는 `ATS_REG_CSI=0` 이면 ATS 그대로 |
+
 ## 판정
 
 - 기대와 다르면 `t.fail(문장)` 이나 `expect_*` 가 던진다 → `fail`. 앞준비가 안 되면 `inconc`.

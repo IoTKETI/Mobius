@@ -6,5 +6,8 @@
  */
 module.exports = [
     { match: /^TC_CSE_PCH_004$/, reason: 'IUT 가 원격 CSE 의 pollingChannel 을 만들어 폴링하는 시험 — IN 전용 CSE 가 할 수 없다' },
-    { match: /^TC_CSE_PCH_|_PCH(_|$)/, reason: 'pollingChannel(ty 15) 을 구현하지 않는다 — 사용자 결정 2026-12-18. 배포에 poa 없는 rr=false AE 8개뿐, /pcu 요청 32일간 0건' }
+    { match: /^TC_CSE_PCH_|_PCH(_|$)/, reason: 'pollingChannel(ty 15) 을 구현하지 않는다 — 사용자 결정 2026-12-18. 배포에 poa 없는 rr=false AE 8개뿐, /pcu 요청 32일간 0건' },
+    { match: /^TC_CSE_SUB_CRE_003$/, reason: '구독 검증 요청(vrq)을 보내지 않는다(pics.js PICS_SUBSCRIPTION_VERIFICATION=false) — ATS 함수에 PICS 조건이 없어 5204 를 기대한다' },
+    { match: /^TC_CSE_REG_(CRE_00[567]|DEL_00[67])$/, reason: 'MN-CSE 로서 IN-CSE 에 등록하는 시험 — 이 CSE 는 IN 전용이다(ASN·MN 모드를 지웠다). IN 프로파일이 조건 없이 부른다' },
+    { match: /^TC_CSE_GMG_UPD_010$/, reason: 'ATS 함수 미완성 — 원격 CSE 색인이 -1 로 남아 대상이 CSEBase 가 되고 본문이 빈 그룹 갱신이다(TODO 주석). 옮기지 않았다' }
 ];

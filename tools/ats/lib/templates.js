@@ -42,7 +42,8 @@ var TYPES = {
         base: function () { return { cnf: 'application/text:1', con: 'AnyValue' }; },
         must: must(COMMON.concat(['st', 'cs', 'con']))
     },
-    cb: { ty: 5, root: 'm2m:cb', base: null, must: must(['ty', 'ri', 'ct', 'lt', 'csi', 'srt', 'srv']) },
+    // ATS mw_contentCSEBaseBase 의 M: rn ty ri ct lt csi srt poa srv
+    cb: { ty: 5, root: 'm2m:cb', base: null, must: must(['rn', 'ty', 'ri', 'ct', 'lt', 'csi', 'srt', 'poa', 'srv']) },
     grp: {
         ty: 9, root: 'm2m:grp',
         // ATS f_getCreateRequestPrimitive: mid 가 기본값이면 부모의 resourceID 하나(부모가 CSEBase 면 빈 목록)
@@ -52,7 +53,8 @@ var TYPES = {
         must: must(COMMON.concat(['mt', 'cnm', 'mnm', 'mid']))
     },
     pch: { ty: 15, root: 'm2m:pch', base: function () { return {}; }, must: must(COMMON) },
-    csr: { ty: 16, root: 'm2m:csr', base: null, must: must(COMMON.concat(['cst', 'csi', 'cb', 'rr'])) },
+    // ATS mw_contentRemoteCSEBase 의 M: 공통 + cb csi rr srv (cst 는 O)
+    csr: { ty: 16, root: 'm2m:csr', base: null, must: must(COMMON.concat(['cb', 'csi', 'rr', 'srv'])) },
     sub: {
         ty: 23, root: 'm2m:sub',
         // ATS: nu 가 기본값이면 요청자(AE) 의 주소. 구독 시험은 앞준비가 AE2 의 주소로 바꾼다(t.subscription_preamble)
