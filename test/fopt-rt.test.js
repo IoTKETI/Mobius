@@ -86,10 +86,12 @@ global.accept_nonblocking = app_fn('accept_nonblocking');   // 진짜 — rtu �
 global.nu_resolve = { resolve: function () {} };
 global.responder = { respond: function () {} };
 global.sgn_man = { post: function () {} };
+global.fanout = fanout;          // 순환 판정(read_path) — test/fopt-cycle.test.js
+global.usecseid = '/Mobius2';
 
 function fan(rt, grp_code, headers) {
     const log = [];
-    global.check_grp = (req, res, cb) => cb(grp_code || '1', { macp: [], cr: 'Cowner', mid: ['m'] });
+    global.check_grp = (req, res, cb) => cb(grp_code || '1', { ri: '/Mobius/g1', macp: [], cr: 'Cowner', mid: ['m'] });
     global.security = { check: (req, res, ty, macp, acc, cr, cb) => cb('1') };
     global.parse_body_format = (req, res, cb) => cb('200');
     global.fopt = { check: (req, res, grp, body, cb) => {

@@ -205,6 +205,8 @@ var REASON = {
     // 409-1 ~ 409-4(CONFLICT_OPERATION, 4005/409)가 여기 있었다 — 405-13~15 와 400-66 으로.
     '409-5': { code: RSC.ALREADY_EXISTS, msg: "resource already exists" },
     // 409-6(aei 중복, 4106/409)은 403-7(4117)로 옮겼다(2026-12-15).
+    // 팬아웃 순환 — 지나온 그룹 경로(x-mobius-fopt-path)에 이 그룹이 이미 있다(app.js 의 run_fanout).
+    '409-7': { code: RSC.GROUP_REQUEST_IDENTIFIER_EXISTS, msg: "group is already on the fanOutPoint path (loop)" },
 
 
     '500-1': { code: RSC.INTERNAL_SERVER_ERROR, msg: "database error" },

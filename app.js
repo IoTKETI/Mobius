@@ -38,6 +38,7 @@ var responder = require('./mobius/responder');
 var resource = require('./mobius/resource');
 var security = require('./mobius/security');
 var fopt = require('./mobius/fopt');
+var fanout = require('./mobius/fanout');
 var sgn = require('./mobius/sgn');
 
 // 결과 코드와 사유는 카탈로그가 들고 있다.
@@ -1549,6 +1550,14 @@ function run_fanout(request, response, settle, access_value, parse_body) {
             security.check(request, response, target_ty, result_grp.macp, access_value, result_grp.cr, (code) => {
                 if (code === '0') { settle.error('403-5'); return; }
                 if (code !== '1') { settle.error(code); return; }
+
+                // 팬아웃 순환 — 지나온 그룹 경로에 이 그룹이 이미 있으면 끊는다(fanout.js 의 PATH_HEADER).
+                // 항목은 CSE-ID + 구조 경로다. 권한 검사 뒤라 권한 없는 요청은 경로와 상관없이 403-5 이고,
+                // rt=2 의 확인 응답보다 앞이다. test/fopt-cycle.test.js
+                var self_id = usecseid + result_grp.ri;
+                var seen = fanout.read_path(request.headers);
+                if (seen.indexOf(self_id) >= 0) { settle.error('409-7'); return; }
+                request.fopt_path = seen.concat([self_id]);
 
                 function fan_out() {
                     if (request.query.rt == 2) {

@@ -133,6 +133,45 @@ exports.member_suffix = function (request_url) {
     return suffix.slice(0, q) + (kept.length ? '?' + kept.join('&') : '');
 };
 
+/**
+ * 지나온 그룹 경로 — 순환을 끊는다(2026-12-18, test/fopt-cycle.test.js).
+ *
+ * 그룹의 mid 에 다른 그룹의 fanOutPoint 를 넣을 수 있고(TS-0001 10.2.7.2), A 가 B/fopt 를, B 가 A/fopt 를
+ * 멤버로 가져도 생성·갱신은 막지 않는다. 그 상태의 팬아웃은 끝나지 않았다 — 로컬 실측 20초에 8,328건,
+ * 클라이언트가 끊은 뒤에도 계속 늘었다.
+ *
+ * 팬아웃을 보내는 그룹이 자기까지의 경로를 멤버 요청에 싣고, 받는 그룹은 자기가 이미 있으면 409-7 로
+ * 끊는다(app.js 의 run_fanout). 항목은 CSE-ID + 그룹의 구조 경로다 — 워커가 몇 개든, 원격 CSE 를 거쳐
+ * 돌아오든 같은 그룹은 같은 값이라 상태를 저장하지 않아도 된다. 다이아몬드(두 길로 같은 그룹에 닿기)는
+ * 길마다 경로가 달라 막지 않는다.
+ *
+ * oneM2M 헤더가 아니다. TS-0009 는 모르는 HTTP 헤더를 무시하라고 하므로 원격 CSE 에 실어도 해가 없다 —
+ * 원격 CSE 가 이것을 모르면 그 CSE 를 거쳐 도는 순환은 막지 못한다(이 CSE 로 돌아왔을 때 끊는다).
+ *
+ * 항목은 encodeURIComponent 로 싣는다. 이름에 한글이 있으면 Node 가 헤더 값을 거부해 http.request 가
+ * 던지고(ERR_INVALID_CHAR), 쉼표가 있으면 항목이 갈라진다.
+ */
+var PATH_HEADER = 'x-mobius-fopt-path';
+
+exports.format_path = function (ids) {
+    return ids.map(encodeURIComponent).join(',');
+};
+
+// 깨진 항목(잘못된 % 인코딩)과 빈 항목은 건너뛴다 — 경로를 읽지 못해 순환을 못 보는 것은 그 항목 하나다.
+exports.read_path = function (headers) {
+    var v = headers[PATH_HEADER];
+    if (Array.isArray(v)) { v = v.join(','); }
+    if (typeof v !== 'string' || v === '') { return []; }
+    var out = [];
+    v.split(',').forEach(function (p) {
+        p = p.trim();
+        if (p === '') { return; }
+        try { out.push(decodeURIComponent(p)); }
+        catch (e) { /* 깨진 항목 */ }
+    });
+    return out;
+};
+
 // 멤버 하나에 요청을 보낸다. 콜백은 결과 객체({fr, rsc, rqi, rvi, pc}) 또는 제외면 null.
 function request_to_member(request, target, callback) {
     // 이 콜백은 응답 경로(body.read)와 에러 경로(req.on('error')) 양쪽에서
@@ -152,9 +191,14 @@ function request_to_member(request, target, callback) {
         headers: outbound_headers(request.headers)
     };
     // X-M2M-RTU 는 원 요청의 결과를 받을 곳이다 — 멤버 요청은 블로킹이라 싣지 않는다(member_suffix).
+    // 경로 헤더는 들어온 것을 넘기지 않고 run_fanout 이 정한 값(request.fopt_path)으로 바꾼다.
     Object.keys(options.headers).forEach(function (k) {
-        if (k.toLowerCase() === 'x-m2m-rtu') { delete options.headers[k]; }
+        var lk = k.toLowerCase();
+        if (lk === 'x-m2m-rtu' || lk === PATH_HEADER) { delete options.headers[k]; }
     });
+    if (Array.isArray(request.fopt_path) && request.fopt_path.length > 0) {
+        options.headers[PATH_HEADER] = exports.format_path(request.fopt_path);
+    }
 
     var req = http.request(options, function (res) {
         // 예전에는 여기서 `responseBody += chunk` 로 모았고, 바로 위의
@@ -260,3 +304,4 @@ exports.run = function (request, targets, callback) {
 };
 
 exports.MAX_INFLIGHT = MAX_INFLIGHT;
+exports.PATH_HEADER = PATH_HEADER;
