@@ -63,6 +63,27 @@ test('다른 CSE 의 SP 상대 주소는 앞 / 를 그대로 둔다', function (
     assert.deepStrictEqual(out('m2m:cnt', { rn: 'c', ty: 3, acpi: ['/csr2/acp1'] }).acpi, ['/csr2/acp1']);
 });
 
+// CSE-ID 가 '/' + CSEBase 이름이면(cseId '/Mobius' · cseBase 'Mobius') 내부 ri '/Mobius/acp1' 과 SP 상대 비구조
+// '/Mobius/acp1' 이 같은 글자다. acpi · macp 는 언제나 내부 ri 로 저장되므로(validate_acpi) 내부 ri 로 읽어야 한다 —
+// SP 상대로 먼저 읽으면 'acp1'(비구조 id)이 나가 없는 리소스를 가리킨다.
+function with_cse_id(id, fn) {
+    const old = global.usecseid;
+    global.usecseid = id;
+    try { fn(); } finally { global.usecseid = old; }
+}
+
+test('CSE-ID 가 / + CSEBase 이름이어도 acpi · macp 를 내부 ri 로 읽는다', function () {
+    with_cse_id('/Mobius', function () {
+        assert.deepStrictEqual(out('m2m:cnt', { rn: 'c', ty: 3, acpi: ['/Mobius/acp1', '/Mobius/ae/acp2'] }).acpi,
+            ['Mobius/acp1', 'Mobius/ae/acp2']);
+        assert.deepStrictEqual(out('m2m:grp', { rn: 'g', ty: 9, mnm: 3, cnm: 0, mid: [], macp: ['/Mobius/acp9'] }).macp,
+            ['Mobius/acp9']);
+        // 절대 주소는 내부 ri 와 겹치지 않는다
+        assert.deepStrictEqual(out('m2m:cnt', { rn: 'c', ty: 3, acpi: ['//sp.test/Mobius/Mobius/acp3'] }).acpi,
+            ['Mobius/acp3']);
+    });
+});
+
 test('알림 본문의 리소스도 같은 모양이다', function () {
     const rep = { 'm2m:cnt': { rn: 'c', ty: 3, acpi: ['/Mobius/acp1'] } };
     responder.typeCheckforJson(rep);

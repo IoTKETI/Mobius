@@ -121,10 +121,23 @@ function fold_cse_relative(v) {
     if (v.indexOf(usecseid + '/') === 0) {
         return v.slice(usecseid.length + 1);
     }
+    return fold_internal_ri(v);
+}
+
+function fold_internal_ri(v) {
     if (v.indexOf('/' + usecsebase + '/') === 0 || v === '/' + usecsebase) {
         return v.slice(1);
     }
     return v;
+}
+
+// acpi · macp 는 validate_acpi 가 언제나 내부 ri 로 저장하므로 내부 ri 로 먼저 읽는다. CSE-ID 가 '/' + CSEBase 이름이면
+// (cseId '/Mobius' · cseBase 'Mobius') 내부 ri '/Mobius/acp1' 과 SP 상대 비구조 '/Mobius/acp1' 이 같은 글자라, SP 상대로
+// 먼저 읽으면 'acp1' 이 나가 없는 리소스를 가리킨다. mid 는 받은 글자 그대로 저장되므로 fold_cse_relative 의 순서대로 읽는다.
+// test/acpi-output · test/grp-mid-output
+function fold_stored_acpi(v) {
+    var folded = fold_internal_ri(v);
+    return (folded !== v) ? folded : fold_cse_relative(v);
 }
 
 /**
@@ -388,8 +401,9 @@ function typeCheckAction(index1, body_Obj) {
                 // (ATS DMR_UPD_014_CNT_ACPI · SEC_ACP_UPD_001). 받은 모양을 기억해 돌려주지는 않는다 — 비구조(ri)로 보낸
                 // acpi 도 구조 주소로 나간다(ATS DMR_UPD_015 5건, tools/ats/decisions.js). test/acpi-output · test/grp-mid-output
                 else if (index2 == 'mid' || index2 == 'acpi' || index2 == 'macp') {
+                    var fold = (index2 == 'mid') ? fold_cse_relative : fold_stored_acpi;
                     for (var idx = 0; idx < body_Obj[index2].length; idx++) {
-                        body_Obj[index2][idx] = fold_cse_relative(String(body_Obj[index2][idx]));
+                        body_Obj[index2][idx] = fold(String(body_Obj[index2][idx]));
                     }
                 }
             }

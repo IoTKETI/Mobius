@@ -42,6 +42,17 @@ test('이 CSE 의 주소는 CSE 상대로 접는다', function () {
     ]), ['Mobius/ae/c1', 'Mobius/ae/c2', 'Mobius/ae/c3', 'Mobius/ae/c4', '3-20261218', '3-20261218']);
 });
 
+// mid 는 acpi 와 달리 받은 글자 그대로 저장된다(grp.build_grp). 그래서 CSE-ID 가 '/' + CSEBase 이름일 때도
+// '/Mobius/…' 를 SP 상대로 읽는다 — acpi · macp 만 내부 ri 로 먼저 읽는다(test/acpi-output).
+test('CSE-ID 가 / + CSEBase 이름이면 mid 의 /<CSE-ID>/… 는 SP 상대로 읽는다', function () {
+    const old = global.usecseid;
+    global.usecseid = '/Mobius';
+    try {
+        assert.deepStrictEqual(mid_out(['/Mobius/Mobius/ae/c1', '/Mobius/3-20261218']),
+            ['Mobius/ae/c1', '3-20261218']);
+    } finally { global.usecseid = old; }
+});
+
 test('다른 CSE 의 SP 상대 주소는 앞 / 를 그대로 둔다 — ATS GMG_UPD_009', function () {
     assert.deepStrictEqual(mid_out(['Mobius/ae/c', '/atscse1/atsgrp1/fopt', '/csr2/4-xyz']),
         ['Mobius/ae/c', '/atscse1/atsgrp1/fopt', '/csr2/4-xyz']);
