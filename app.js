@@ -469,6 +469,37 @@ function release_quietly(connection, who) {
     catch (e) { console.error('[' + who + '] 커넥션 반납 실패: ' + e.message); }
 }
 
+/**
+ * 마스터 기동 사슬 — 마이그레이션(bootstrap) → 커넥션 → 워커 포크(fork) → CSEBase(create_cb) → 반납.
+ *
+ * **커넥션을 쥔 채 마이그레이션을 부르지 않는다.** db_bootstrap.run 은 자기 커넥션을 빌린다. 마스터가 먼저
+ * 빌려 쥐고 있으면 풀이 1개(dbConnectionLimit 1, conf_schema 가 허용한다)일 때 그 두 번째 대여가 영원히
+ * 기다려 워커를 하나도 포크하지 못했다 — 포트는 안 열리는데 마스터가 살아 있어 pm2 는 online 이고, 로그는
+ * 90초 뒤 [lease] 한 줄뿐이었다(2026-12-18 로컬 MySQL 실측: 풀 1 은 100초 동안 안 뜸, 풀 2 는 3.6초).
+ *
+ * 마이그레이션이 세우는 데이터 스위치(024 의 r3_attr_columns 등)는 cb.create 가 읽으므로 마이그레이션이
+ * 먼저다. 마이그레이션은 커넥션을 못 빌리면 건너뛰고 지나가고, 그 뒤 마스터가 못 빌리면 fail 이다.
+ *
+ * 의존성을 받는 것은 시험 때문이다 — test/master-boot.test.js 가 크기 1인 가짜 풀로,
+ * test/mysql/master-boot.test.js 가 진짜 mysql2 풀(1개)과 진짜 db_bootstrap.run 으로 돌린다.
+ *
+ * @param d { db, bootstrap(cb), fork(), create_cb(connection, release), fail() }
+ */
+function boot_master(d) {
+    d.bootstrap(function () {
+        d.db.getConnection(function (code, connection) {
+            if (code !== '200') {
+                d.fail();
+                return;
+            }
+            d.fork();
+            d.create_cb(connection, function () {
+                d.db.release(connection);
+            });
+        });
+    });
+}
+
 function purge_sweep_tick() {
     if (purge_running) { return; }   // 한 바퀴가 도는 중이면 넘어간다
     purge_running = true;
@@ -727,7 +758,7 @@ if (use_clustering) {
         // ── 감시를 **가장 먼저** 건다 ────────────────────────────────────
         //
         // 아래 주기 작업 배선은 콜백 네 겹 안에 있다:
-        //   db.connect -> db.getConnection -> db_bootstrap.run -> cb.create
+        //   db.connect -> db_bootstrap.run -> db.getConnection -> cb.create   (boot_master)
         // 그중 하나가 콜백을 안 주면 주기 작업 둘이 **아예 등록되지 않는다.**
         // 그때 워커는 이미 떠서 트래픽을 정상 처리하므로 완벽하게 조용하다.
         //
@@ -779,118 +810,121 @@ if (use_clustering) {
 
         db.connect((rsc) => {
             if (rsc == '1') {
-                db.getConnection((code, connection) => {
-                    if (code === '200') {
-                        // set_tuning 이 여기 있었다. 기동할 때마다 MySQL 인스턴스의
-                        // **전역** 설정 네 개를 바꿨다:
-                        //
-                        //   max_connections = 2000
-                        //   innodb_flush_log_at_trx_commit = 0   커밋 유실 1초 허용
-                        //   sync_binlog = 0                      binlog fsync 안 함
-                        //   transaction_isolation = READ-UNCOMMITTED
-                        //
-                        // 애플리케이션이 할 일이 아니다. 배포 서버의 my.cnf 는
-                        // innodb_flush_log_at_trx_commit = 1 / max_connections = 300
-                        // 이라고 적어 두었는데 이 코드가 부팅마다 뒤집고 있었다 —
-                        // DBA 가 보는 설정과 도는 설정이 달랐다.
-                        //
-                        // 값은 그대로 두고 자리만 옮겼다. 2026-09-01 배포 서버에서
-                        // SET PERSIST 로 MySQL 자신의 설정에 기록했다
-                        // (/var/lib/mysql/mysqld-auto.cnf, 재시작 후에도 유지).
-                        // 확인: select * from performance_schema.persisted_variables
-                        //
-                        // **새 서버는 이제 알아서 같은 값이 된다.**
-                        // 값마다 주인이 다르다:
-                        //
-                        //   flush_log / transaction_isolation
-                        //       migrations/010 이 SET PERSIST 로 **한 번** 넣는다.
-                        //       set_tuning 과 갈리는 지점이 "한 번" 이다 —
-                        //       schema_migrations 에 기록돼 다시 돌지 않으므로,
-                        //       그 뒤 운영자가 값을 바꾸면 덮어쓰지 않는다.
-                        //       유실돼도 MySQL 기본값이 곧 원하는 값이라 안전하다.
-                        //
-                        //   max_connections
-                        //       db_bootstrap 이 **기동마다** 바닥을 확인해
-                        //       모자랄 때만 올린다. 이것만 기본값(151)이 위험해서
-                        //       유실되면 앱이 즉시 고갈되는데, 마이그레이션은
-                        //       한 번 돌고 기록돼 그 유실을 못 고친다.
-                        //       바닥은 dbConnectionLimit x 프로세스 수에서
-                        //       계산한다(mobius/pool_sizing.js). 올리기만 한다.
-                        //
-                        // 즉시 끝나는 것만 자동으로 돈다(autoApply). 001 은 배포에서
-                        // 20.6분 걸렸다 — 그런 것이 기동 경로에 있으면 안 된다.
-                        db_bootstrap.run(() => {
-                            console.log('CPU Count:', cpuCount);
-                            for (var i = 0; i < cpuCount; i++) {
-                                worker[i] = cluster.fork();
-                            }
+                // set_tuning 이 여기 있었다. 기동할 때마다 MySQL 인스턴스의
+                // **전역** 설정 네 개를 바꿨다:
+                //
+                //   max_connections = 2000
+                //   innodb_flush_log_at_trx_commit = 0   커밋 유실 1초 허용
+                //   sync_binlog = 0                      binlog fsync 안 함
+                //   transaction_isolation = READ-UNCOMMITTED
+                //
+                // 애플리케이션이 할 일이 아니다. 배포 서버의 my.cnf 는
+                // innodb_flush_log_at_trx_commit = 1 / max_connections = 300
+                // 이라고 적어 두었는데 이 코드가 부팅마다 뒤집고 있었다 —
+                // DBA 가 보는 설정과 도는 설정이 달랐다.
+                //
+                // 값은 그대로 두고 자리만 옮겼다. 2026-09-01 배포 서버에서
+                // SET PERSIST 로 MySQL 자신의 설정에 기록했다
+                // (/var/lib/mysql/mysqld-auto.cnf, 재시작 후에도 유지).
+                // 확인: select * from performance_schema.persisted_variables
+                //
+                // **새 서버는 이제 알아서 같은 값이 된다.**
+                // 값마다 주인이 다르다:
+                //
+                //   flush_log / transaction_isolation
+                //       migrations/010 이 SET PERSIST 로 **한 번** 넣는다.
+                //       set_tuning 과 갈리는 지점이 "한 번" 이다 —
+                //       schema_migrations 에 기록돼 다시 돌지 않으므로,
+                //       그 뒤 운영자가 값을 바꾸면 덮어쓰지 않는다.
+                //       유실돼도 MySQL 기본값이 곧 원하는 값이라 안전하다.
+                //
+                //   max_connections
+                //       db_bootstrap 이 **기동마다** 바닥을 확인해
+                //       모자랄 때만 올린다. 이것만 기본값(151)이 위험해서
+                //       유실되면 앱이 즉시 고갈되는데, 마이그레이션은
+                //       한 번 돌고 기록돼 그 유실을 못 고친다.
+                //       바닥은 dbConnectionLimit x 프로세스 수에서
+                //       계산한다(mobius/pool_sizing.js). 올리기만 한다.
+                //
+                // 즉시 끝나는 것만 자동으로 돈다(autoApply). 001 은 배포에서
+                // 20.6분 걸렸다 — 그런 것이 기동 경로에 있으면 안 된다.
+                //
+                // **순서: 마이그레이션 → 커넥션 → 포크 → cb.create** — boot_master 주석 참고.
+                boot_master({
+                    db: db,
+                    bootstrap: db_bootstrap.run,
+                    fork: function () {
+                        console.log('CPU Count:', cpuCount);
+                        for (var i = 0; i < cpuCount; i++) {
+                            worker[i] = cluster.fork();
+                        }
 
-                            // 관리 콘솔을 한몸으로 — adminAutoStart 가 on 이면 마스터가 admin/server.js 를
-                            // **자식 프로세스**로 띄운다(같은 프로세스가 아니다 — 마스터는 accept 루프라
-                            // 콘솔의 느린 요청이 새 연결 수락을 막는다). 죽으면 다시 띄우고, 마스터가
-                            // 사라지면 IPC 채널이 닫혀 콘솔이 따라 죽는다(admin/server.js 의 disconnect).
-                            // 기동 직후 죽으면(adminPassword 없음 · 포트 사용 중) 다시 띄우지 않고
-                            // Mobius 는 계속 돈다. 정책과 근거는 mobius/admin_child.js.
-                            if (global.admin_auto_start === 'on') {
-                                // 백엔드는 넘기지 않는다 — 콘솔도 같은 conf.json 의 db 로 고른다
-                                // (실행 인자로 고르는 길은 없다, test/admin-autostart).
-                                admin_child.start({
-                                    script: require('path').join(__dirname, 'admin', 'server.js')
-                                });
-                            }
-
-                            cb.create(connection, (rsp) => {
-                                console.log(JSON.stringify(rsp));
-
-                                // 만료 스윕(del_expired_resource)과 고아 정리
-                                // (delete_orphan_lookup)의 주기 실행은 뺐다.
-                                // 이유는 위 주석 참고 — 관리자 UI 가 확인 후 호출한다.
-
-                                // **등록을 즉시 호출보다 먼저 한다.**
-                                //
-                                // 아래 reconcile_counters() 는 한 번 도는 호출이고,
-                                // 그것이 던지면 뒤따르는 setInterval 이 하나도
-                                // 등록되지 않아 **주기 작업 둘이 프로세스 수명 내내
-                                // 영영 안 돈다.** 등록은 부작용이 없으므로 앞에 둔다.
-                                //
-                                // 감시(latch.sweep)는 이 사슬 밖, 마스터 블록
-                                // 최상단에 이미 걸려 있다.
-
-                                // 보존 정책 스윕. 주기가 곧 "한도를 얼마나 넘겨도
-                                // 되는가" 의 손잡이다. 예전 debounce 도 최대 10초를
-                                // 허용했으므로 같은 수준에서 시작한다.
-                                setInterval(purge_sweep_tick, global.purge_sweep_ms);
-                                setInterval(reconcile_counters, (24) * (60) * (60) * (1000));
-
-                                reconcile_counters();
-
-                                // 프로토콜 프록시 3종(pxy_mqtt · pxy_coap · pxy_ws)을 여기서 require 했다.
-                                // **2026-09-04 에 지웠다. 다시 넣지 말 것 — 아래를 먼저 읽을 것.**
-                                //
-                                // 3년치 실측이 근거다. hit 테이블 1,092일 누적으로
-                                //     http 124,988,941 / mqtt 32 / coap 0 / ws 0
-                                // http 외가 기록된 날은 3일뿐이고(20240320 mqtt=30, 20240322 mqtt=1,
-                                // 20241123 mqtt=1) CoAP·WebSocket 은 단 한 건도 없다.
-                                //
-                                // 그리고 이 셋이 알려진 결함의 근원이었다 — 크기 상한 없는 원시
-                                // += chunk 10곳이 전부 여기였고, pxy_mqtt 의 메시지 캐시는 ttl 필드가
-                                // 없어 영구히 샜다. 마스터에서 돌아 자동 복구가 없는 자리다.
-                                //
-                                // **알림은 이것과 별개다.** mobius/sgn_man.js 가 자기 mqtt/coap
-                                // 클라이언트를 따로 연다. 구독 3,463개의 99.85% 가 mqtt:// 로 받는데
-                                // 그 경로는 그대로 산다. npm 의존성 mqtt·coap 도 그래서 남겼다
-                                // (websocket 은 2026-09-06 에 WS 알림과 함께 지웠다 — ws nu 0건).
-                                //
-                                // 재도입 조건: 위 수치가 유의미하게 바뀌거나, 규격 인증·상호운용
-                                // 시험이 이 바인딩을 요구할 때. 그때는 **되살리지 말고 새로 만든다** —
-                                // 왜 revert 로 안 되는지와 필요한 접점 목록은
-                                // docs/superpowers/reports/2026-09-04-protocol-proxy-removal.md 에 있다.
-
-                                db.release(connection);
+                        // 관리 콘솔을 한몸으로 — adminAutoStart 가 on 이면 마스터가 admin/server.js 를
+                        // **자식 프로세스**로 띄운다(같은 프로세스가 아니다 — 마스터는 accept 루프라
+                        // 콘솔의 느린 요청이 새 연결 수락을 막는다). 죽으면 다시 띄우고, 마스터가
+                        // 사라지면 IPC 채널이 닫혀 콘솔이 따라 죽는다(admin/server.js 의 disconnect).
+                        // 기동 직후 죽으면(adminPassword 없음 · 포트 사용 중) 다시 띄우지 않고
+                        // Mobius 는 계속 돈다. 정책과 근거는 mobius/admin_child.js.
+                        if (global.admin_auto_start === 'on') {
+                            // 백엔드는 넘기지 않는다 — 콘솔도 같은 conf.json 의 db 로 고른다
+                            // (실행 인자로 고르는 길은 없다, test/admin-autostart).
+                            admin_child.start({
+                                script: require('path').join(__dirname, 'admin', 'server.js')
                             });
+                        }
+                    },
+                    create_cb: function (connection, release) {
+                        cb.create(connection, (rsp) => {
+                            console.log(JSON.stringify(rsp));
+
+                            // 만료 스윕(del_expired_resource)과 고아 정리
+                            // (delete_orphan_lookup)의 주기 실행은 뺐다.
+                            // 이유는 위 주석 참고 — 관리자 UI 가 확인 후 호출한다.
+
+                            // **등록을 즉시 호출보다 먼저 한다.**
+                            //
+                            // 아래 reconcile_counters() 는 한 번 도는 호출이고,
+                            // 그것이 던지면 뒤따르는 setInterval 이 하나도
+                            // 등록되지 않아 **주기 작업 둘이 프로세스 수명 내내
+                            // 영영 안 돈다.** 등록은 부작용이 없으므로 앞에 둔다.
+                            //
+                            // 감시(latch.sweep)는 이 사슬 밖, 마스터 블록
+                            // 최상단에 이미 걸려 있다.
+
+                            // 보존 정책 스윕. 주기가 곧 "한도를 얼마나 넘겨도
+                            // 되는가" 의 손잡이다. 예전 debounce 도 최대 10초를
+                            // 허용했으므로 같은 수준에서 시작한다.
+                            setInterval(purge_sweep_tick, global.purge_sweep_ms);
+                            setInterval(reconcile_counters, (24) * (60) * (60) * (1000));
+
+                            reconcile_counters();
+
+                            // 프로토콜 프록시 3종(pxy_mqtt · pxy_coap · pxy_ws)을 여기서 require 했다.
+                            // **2026-09-04 에 지웠다. 다시 넣지 말 것 — 아래를 먼저 읽을 것.**
+                            //
+                            // 3년치 실측이 근거다. hit 테이블 1,092일 누적으로
+                            //     http 124,988,941 / mqtt 32 / coap 0 / ws 0
+                            // http 외가 기록된 날은 3일뿐이고(20240320 mqtt=30, 20240322 mqtt=1,
+                            // 20241123 mqtt=1) CoAP·WebSocket 은 단 한 건도 없다.
+                            //
+                            // 그리고 이 셋이 알려진 결함의 근원이었다 — 크기 상한 없는 원시
+                            // += chunk 10곳이 전부 여기였고, pxy_mqtt 의 메시지 캐시는 ttl 필드가
+                            // 없어 영구히 샜다. 마스터에서 돌아 자동 복구가 없는 자리다.
+                            //
+                            // **알림은 이것과 별개다.** mobius/sgn_man.js 가 자기 mqtt/coap
+                            // 클라이언트를 따로 연다. 구독 3,463개의 99.85% 가 mqtt:// 로 받는데
+                            // 그 경로는 그대로 산다. npm 의존성 mqtt·coap 도 그래서 남겼다
+                            // (websocket 은 2026-09-06 에 WS 알림과 함께 지웠다 — ws nu 0건).
+                            //
+                            // 재도입 조건: 위 수치가 유의미하게 바뀌거나, 규격 인증·상호운용
+                            // 시험이 이 바인딩을 요구할 때. 그때는 **되살리지 말고 새로 만든다** —
+                            // 왜 revert 로 안 되는지와 필요한 접점 목록은
+                            // docs/superpowers/reports/2026-09-04-protocol-proxy-removal.md 에 있다.
+
+                            release();
                         });
-                    }
-                    else {
+                    },
+                    fail: function () {
                         console.log('[db.connect] No Connection');
                         fail_start('마스터', '커넥션을 못 얻어 워커를 하나도 못 띄운다');
                     }

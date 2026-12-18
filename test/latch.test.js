@@ -270,7 +270,7 @@ test('app.js 가 감시를 걸고, 두 작업을 장부에 올린다', function 
         'purge 의 onProgress 배선이 끊겼다 — 정상 스윕이 오탐된다');
 
     // 감시는 주기 작업 배선 사슬 **밖**, 마스터 블록 최상단에 있어야 한다.
-    // 그 사슬은 db.connect -> getConnection -> db_bootstrap.run -> cb.create
+    // 그 사슬은 db.connect -> db_bootstrap.run -> getConnection -> cb.create (boot_master)
     // 네 겹이고, 하나라도 콜백을 안 주면 주기 작업이 아예 등록되지 않는다.
     // 감시까지 같이 잃으면 그 사고가 영영 안 보인다.
     const watch_at = src.indexOf('latch.sweep()');
