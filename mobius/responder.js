@@ -112,6 +112,21 @@ function apply_headers(request, response, rsc) {
     response.header('X-M2M-RSC', rsc);
 }
 
+// 이 CSE 의 주소(절대 · SP 상대 · 내부 ri '/<CSEBase>/…')를 CSE 상대로 접는다. 다른 CSE 의 SP 상대 주소('/csr1/grp/fopt')는
+// 앞 '/' 를 떼면 이 CSE 아래 경로가 되므로 그대로 둔다(ATS GMG_UPD_009). CSE 상대 · 비구조 주소는 그대로다.
+function fold_cse_relative(v) {
+    if (v.indexOf(usespid + usecseid + '/') === 0) {
+        return v.slice((usespid + usecseid).length + 1);
+    }
+    if (v.indexOf(usecseid + '/') === 0) {
+        return v.slice(usecseid.length + 1);
+    }
+    if (v.indexOf('/' + usecsebase + '/') === 0 || v === '/' + usecsebase) {
+        return v.slice(1);
+    }
+    return v;
+}
+
 /**
  * 배열이어야 하는 컬럼 값을 배열로 읽는다. 절대 던지지 않는다.
  *
@@ -368,25 +383,13 @@ function typeCheckAction(index1, body_Obj) {
                         }
                     }
                 }
-                else if (index2 == 'mid') {
-                    if(body_Obj[index2].length > 0) {
-                        for(var idx in body_Obj[index2]) {
-                            if(body_Obj[index2].hasOwnProperty(idx)) {
-                                // 이 CSE 의 주소(절대 · SP 상대 · 내부 ri '/<CSEBase>/…')만 CSE 상대로 접는다. 다른 CSE 의 SP
-                                // 상대 주소('/csr1/grp/fopt')는 앞 '/' 를 떼면 이 CSE 아래 경로가 되므로 그대로 둔다(ATS GMG_UPD_009).
-                                var mid_v = String(body_Obj[index2][idx]);
-                                if (mid_v.indexOf(usespid + usecseid + '/') === 0) {
-                                    mid_v = mid_v.slice((usespid + usecseid).length + 1);
-                                }
-                                else if (mid_v.indexOf(usecseid + '/') === 0) {
-                                    mid_v = mid_v.slice(usecseid.length + 1);
-                                }
-                                else if (mid_v.indexOf('/' + usecsebase + '/') === 0 || mid_v === '/' + usecsebase) {
-                                    mid_v = mid_v.slice(1);
-                                }
-                                body_Obj[index2][idx] = mid_v;
-                            }
-                        }
+                // mid · acpi · macp 는 이 CSE 의 주소를 CSE 상대로 접는다(fold_cse_relative). acpi · macp 는 validate_acpi 가
+                // 내부 ri('/Mobius/acp1')로 저장하는데, 그대로 내면 SP 상대로 읽혀 "CSE-ID 가 /Mobius 인 CSE" 가 된다
+                // (ATS DMR_UPD_014_CNT_ACPI · SEC_ACP_UPD_001). 받은 모양을 기억해 돌려주지는 않는다 — 비구조(ri)로 보낸
+                // acpi 도 구조 주소로 나간다(ATS DMR_UPD_015 5건, tools/ats/decisions.js). test/acpi-output · test/grp-mid-output
+                else if (index2 == 'mid' || index2 == 'acpi' || index2 == 'macp') {
+                    for (var idx = 0; idx < body_Obj[index2].length; idx++) {
+                        body_Obj[index2][idx] = fold_cse_relative(String(body_Obj[index2][idx]));
                     }
                 }
             }
