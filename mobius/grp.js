@@ -27,212 +27,234 @@ var db_sql = require('./sql_action');
 var outbound = require('./outbound');
 var once = require('./once');
 
-function check_mt(request, res_body, callback) {
-    var mt = request.mt;
+var poa_util = require('./poa');
 
-    // 원격 CSE 가 준 응답 본문이라 JSON 이 아닐 수 있다 — 앞단 프록시의 HTML
-    // 오류 페이지, 잘린 응답, Accept 를 무시한 XML 등. 게다가 이 분기는
-    // cbor 요청도 함께 삼키는데, check_member 는 Accept: application/cbor 로
-    // GET 하므로 그때는 확정적으로 던진다.
-    //
-    // 여기는 res.on('end') 안이라 던지면 잡을 곳이 없어 워커가 죽는다.
-    // 멤버 타입을 확인하지 못한 것이므로 '0'(불일치)으로 다룬다.
-    var result;
-    try {
-        result = JSON.parse(res_body);
+// ── 멤버 타입 검사 (Release 3 맞추기 6단계, 2026-12-18) ─────────────────────
+//
+// TS-0001 10.2.7.2(생성)·10.2.7.4(갱신): mt 가 mixed 가 아니면 멤버마다 리소스 타입이 mt 와 같은지
+// 본다. '/fopt' 로 끝나는 멤버는 하위 그룹이고 그 그룹의 mt 를 본다(속성 표 — "sub-groups 안의
+// 멤버까지 같은 타입이면 그 타입"). '/fopt' 가 없는 그룹 멤버는 그룹 자신(타입 9)이다.
+// 어긋난 멤버가 있으면 csy 대로 — 1 ABANDON_MEMBER(기본) 그 멤버를 뺀다 · 2 ABANDON_GROUP
+// 4110(400-34)으로 거절 · 3 SET_MIXED mt 를 mixed(0)로. 검증을 마치면 mtv 는 true 다
+// (ATS GMG_CRE_004~007 · GMG_UPD_003~006, SET_MIXED 도 true).
+//
+// 멤버를 가진 CSE 에 닿지 못하면(응답 없음 · 404 가 아닌 실패 · csr 에 없는 CSE) 그 멤버는
+// 판정하지 않고 남기며 mtv 를 false 로 둔다 — 원문의 "temporarily unreachable Hosting CSE".
+// 원문은 닿게 되면 다시 검증하라고 하지만 그 재검증은 하지 않는다.
+//
+// 예전 check_mtv 는 이 CSE 안의 멤버를 아예 보지 않았고(원격만 GET), csy 분기가 "모두 맞을 때"
+// 에 걸려 있어 뒤집혀 있었다 — 모두 맞으면 ABANDON_GROUP 이 400-34 를 냈다. 갱신은 검사하지 않았다.
+
+var MIXED = '0';
+
+function split_fopt(id) {
+    var s = String(id);
+    return /\/fopt$/.test(s) ? { base: s.slice(0, -5), fopt: true } : { base: s, fopt: false };
+}
+
+// row: 멤버 리소스의 { ty, mt } — 없으면 null
+function member_verdict(mt, fopt, row) {
+    if (!row) {
+        return 'bad';
     }
-    catch (e) {
-        console.error('[grp check_mt] 멤버 응답이 JSON 이 아니다: ' + e.message);
-        callback('0');
+    if (fopt) {
+        return (String(row.ty) === '9' && String(row.mt) === String(mt)) ? 'ok' : 'bad';
+    }
+    return String(row.ty) === String(mt) ? 'ok' : 'bad';
+}
+
+// 푼 주소가 이 CSE 의 것인가. 구조 경로가 아닌 값(풀리지 않은 sri)도 이 CSE 에서 찾았는데 없는 것이다.
+function is_local(ri) {
+    return ri.charAt(0) !== '/' || ri.split('/')[1] === usecsebase;
+}
+
+// verdicts 는 group.mid 와 같은 순서의 'ok' · 'bad' · 'unknown'. group 을 제자리에서 고친다.
+function apply_consistency(group, verdicts) {
+    if (verdicts.indexOf('bad') >= 0) {
+        var csy = String(group.csy);
+        if (csy === '2') { // ABANDON_GROUP
+            return '400-34';
+        }
+        if (csy === '3') { // SET_MIXED
+            group.mt = MIXED;
+            group.mtv = 'true';
+            return '200';
+        }
+        // ABANDON_MEMBER
+        group.mid = group.mid.filter(function (m, i) { return verdicts[i] !== 'bad'; });
+        group.cnm = group.mid.length.toString();
+    }
+    group.mtv = (verdicts.indexOf('unknown') >= 0) ? 'false' : 'true';
+    return '200';
+}
+
+// 원격 멤버 하나의 { ty, mt } 를 묻는다 — callback(verdict)
+function fetch_member_type(origin, ri, poa, mt, fopt, callback) {
+    // 응답 경로와 에러 경로가 둘 다 부를 수 있다 — outbound.arm 이 요청을 끊으면
+    // 응답 직후 error 가 뜬다. 두 번 부르면 다음 멤버로 두 번 가고 그룹 응답이 두 번 나간다.
+    callback = once(callback, 'grp member check ' + ri);
+    var target = url.parse(poa);
+    var options = {
+        hostname: target.hostname,
+        port: target.port,
+        path: ri,
+        method: 'get',
+        headers: {
+            'X-M2M-RI': require('shortid').generate(),
+            // 이 CSE 는 json 만 읽는다
+            'Accept': 'application/json',
+            'X-M2M-Origin': origin,
+            'X-M2M-RVI': uservi
+        }
+    };
+
+    var req = http.request(options, function (res) {
+        body.read(res, function (err, responseBody) {
+            if (err) {
+                console.error('[grp member check] 멤버 응답을 받지 못했다: ' + ri + ' — ' + err.message);
+                callback('unknown');
+                return;
+            }
+            if (res.statusCode == 404) {
+                callback('bad');
+                return;
+            }
+            if (res.statusCode != 200) {
+                callback('unknown');
+                return;
+            }
+            // 원격 CSE 가 준 본문이라 JSON 이 아닐 수 있다. 여기는 res 콜백 안이라 던지면 워커가 죽는다.
+            var result;
+            try {
+                result = JSON.parse(responseBody);
+            }
+            catch (e) {
+                console.error('[grp member check] 멤버 응답이 JSON 이 아니다: ' + ri + ' — ' + e.message);
+                callback('unknown');
+                return;
+            }
+            var root = (result && typeof result === 'object') ? result[Object.keys(result)[0]] : null;
+            callback((root && typeof root === 'object') ? member_verdict(mt, fopt, root) : 'unknown');
+        });
+    });
+
+    // 응답이 오지 않으면 요청을 끊는다. 파기하면 아래 error 핸들러가 뒷정리를 한다.
+    outbound.arm(req, 'grp member check');
+    req.on('error', function (e) {
+        if (e.message != 'read ECONNRESET') {
+            console.log('[grp member check] problem with request: ' + e.message);
+        }
+        callback('unknown');
+    });
+
+    req.end();
+}
+
+// 원격 CSE 의 poa — csr 행에서. 키는 csr 의 rn(구조 경로의 셋째 조각)이다(app.js update_route 와 같다).
+function remote_poas(connection, callback) {
+    db_sql.select_csr_like(connection, usecsebase, function (err, rows) {
+        if (err) {
+            callback('500-1');
+            return;
+        }
+        var poa = {};
+        for (var i = 0; i < rows.length; i++) {
+            var poa_arr = poa_util.parse(rows[i].poa, '[grp member check] ' + rows[i].ri);
+            if (poa_arr === null) {
+                continue;
+            }
+            for (var j = 0; j < poa_arr.length; j++) {
+                var protocol = url.parse(poa_arr[j]).protocol;
+                if (protocol == 'http:' || protocol == 'https:') {
+                    poa[rows[i].ri.split('/')[2]] = poa_arr[j];
+                }
+            }
+        }
+        callback(null, poa);
+    });
+}
+
+/**
+ * 그룹(group = { mt, csy, mid })의 멤버 타입을 검사하고 csy 대로 group 을 고친다 — mid · cnm · mt · mtv.
+ * callback('200') 이면 group 을 그대로 쓰면 되고, 그 밖은 사유 코드다(400-34 · 500-1).
+ * mt 가 mixed 면 부르지 않는다(호출부가 mtv 를 false 로 둔다).
+ *
+ * 멤버 주소는 fanOutPoint 와 같은 방법으로 푼다(mobius/fopt.js) — 원값이 sri 면 그 ri, 아니면 접은 값
+ * (make_internal_ri)이 sri 면 그 ri, 아니면 접은 값. 이 CSE 의 멤버는 질의 하나로 타입을 읽고,
+ * 원격 멤버는 하나씩 GET 한다. 그룹 생성·갱신은 드물다(배포 그룹 5개, 모두 mt 0 — 2026-12-18).
+ */
+exports.validate_members = function (connection, origin, group, callback) {
+    callback = once(callback, 'grp validate_members');
+    var parts = group.mid.map(split_fopt);
+    if (parts.length === 0) {
+        callback(apply_consistency(group, []));
         return;
     }
 
-    for (var prop in result) {
-        if(result.hasOwnProperty(prop)) {
-            if (result[prop].ty == mt) {
-                result = null;
-                callback('1');
+    var raw = parts.map(function (x) { return x.base; });
+    var folded = raw.slice();
+    make_internal_ri(folded);
+    db_sql.get_ri_sri_in(connection, raw.concat(folded), function (err, rows) {
+        if (err) {
+            callback('500-1');
+            return;
+        }
+        var by_sri = Object.create(null);
+        rows.forEach(function (r) { if (!(r.sri in by_sri)) { by_sri[r.sri] = r.ri; } });
+        var ris = raw.map(function (r, i) {
+            return (r in by_sri) ? by_sri[r] : ((folded[i] in by_sri) ? by_sri[folded[i]] : folded[i]);
+        });
+
+        var local = ris.filter(is_local);
+        db_sql.select_member_types(connection, local, function (err2, typed) {
+            if (err2) {
+                callback('500-1');
                 return;
             }
-        }
-    }
-    result = null;
-    callback('0');
-}
+            var by_ri = Object.create(null);
+            typed.forEach(function (r) { by_ri[r.ri] = r; });
 
-function check_member(request, response, req_count, cse_poa, callback) {
-    // 이 콜백은 응답 경로(res.on('end'))와 에러 경로(req.on('error')) 양쪽에서
-    // 불릴 수 있다. 둘 다 ++req_count 로 **재귀를 진행시킨다.**
-    //
-    // 둘 다 발화하면 재귀가 두 갈래로 갈라져 각자 끝까지 돌고 각자 콜백을
-    // 부른다. 그러면 그룹 생성 응답이 두 번 나가고, 두 번째가 이미 반납된
-    // 커넥션과 null 이 된 request 를 만져 워커가 죽는다.
-    // outbound.arm 이 요청을 끊으면 응답 직후 error 가 뜰 수 있어
-    // 이 조합은 실제로 가능하다. fopt.js 의 request_to_member 가
-    // 같은 이유로 같은 처방을 쓴다.
-    callback = once(callback, 'grp check_member ' + req_count);
-
-    if(req_count >= request.mid.length) {
-        callback('200');
-    }
-    else {
-        var ri = request.mid[req_count];
-        if (ri.charAt(0) != '/') {
-            var absolute_ri = '/' + ri;
-        }
-        else {
-            absolute_ri = ri.replace(/\/\/[^\/]+\/?/, '\/');
-            absolute_ri = absolute_ri.replace(/\/[^\/]+\/?/, '/');
-        }
-        db_sql.get_ri_sri(request.db_connection, absolute_ri, function (err, results) {
-            // err 를 보지 않았다. db 계층은 실패할 때 callback(true, err) 로 부르므로
-            // results 가 에러 객체다 — results.length 가 undefined 라 `undefined == 0`
-            // 이 false 가 되고, 곧바로 results[0].ri 에서 워커가 죽었다.
-            // 같은 호출을 하는 fopt.js 는 if(!err) 로 감싸고 있다.
-            //
-            // 조회에 실패하면 원래 값을 그대로 쓴다 — results.length == 0 일 때와 같다.
-            if (err) {
-                console.error('[grp check_member] get_ri_sri 실패, 입력한 ri 를 그대로 쓴다: ' + absolute_ri);
-            }
-            ri = ((err || results.length == 0) ? ri : results[0].ri);
-            var target_cb = ri.split('/')[1];
-            if (target_cb != usecsebase) {
-                if (cse_poa[target_cb]) {
-                    var options = {
-                        hostname: url.parse(cse_poa[target_cb]).hostname,
-                        port: url.parse(cse_poa[target_cb]).port,
-                        path: ri,
-                        method: 'get',
-                        headers: {
-                            'X-M2M-RI': require('shortid').generate(),
-                            // 이 CSE 는 json 만 만들고 json 만 읽는다. 예전에는 여기에
-                            // request.usebodytype 을 이어 붙였는데 그 값도 언제나 'json' 이었다.
-                            'Accept': 'application/json',
-                            'X-M2M-Origin': request.headers['x-m2m-origin'],
-                            'X-M2M-RVI': uservi
-                        }
-                    };
-
-                    var req = http.request(options, function (res) {
-                        // 여기도 `//res.setEncoding('utf8');` 가 주석 처리된 채
-                        // `responseBody += chunk` 로 모으고 있었다. fopt.js 와
-                        // 같은 결함이다 — 조각마다 따로 디코드되어 멤버 응답의
-                        // 멀티바이트가 U+FFFD 로 깨진다.
-                        //
-                        // 이쪽은 check_mt 가 멤버 **타입**만 보므로 지금까지
-                        // 실해가 드러나지 않았을 것이다. 타입은 숫자다.
-                        // 그래도 고친다 — 한 줄 주석으로 조용히 깨지는 구조를
-                        // 남겨 두면 다음에 본문을 쓸 때 같은 일이 난다.
-                        body.read(res, function (err, responseBody) {
-                            if (err) {
-                                // 멤버 응답을 못 읽었다. 유효 멤버로 세지 않고
-                                // 다음 멤버로 간다 — statusCode 가 200 이 아닐 때와
-                                // 같은 처리다.
-                                console.error('[grp check_member] 멤버 응답을 받지 못했다: ' +
-                                              ri + ' — ' + err.message);
-                                check_member(request, response, ++req_count, cse_poa, function (code) {
-                                    callback(code);
-                                });
-                                return;
-                            }
-                            if (res.statusCode == 200) {
-                                check_mt(request, responseBody, function (rsc) {
-                                    if (rsc == '1') {
-                                        request.valid_mid.push(ri);
-                                    }
-
-                                    check_member(request, response, ++req_count, cse_poa, function (code) {
-                                        callback(code);
-                                    });
-                                });
-                            }
-                            else {
-                                check_member(request, response, ++req_count, cse_poa, function (code) {
-                                    callback(code);
-                                });
-                            }
-                        });
-                    });
-
-                    // 응답이 오지 않으면 요청을 끊는다. 파기하면 아래 error 핸들러가 뒷정리를 한다.
-                    outbound.arm(req, 'grp member check');
-                    req.on('error', function (e) {
-                        if (e.message != 'read ECONNRESET') {
-                            console.log('[check_member] problem with request: ' + e.message);
-                        }
-
-                        check_member(request, response, ++req_count, cse_poa, function (code) {
-                            callback(code);
-                        });
-                    });
-
-                    req.write('');
-                    req.end();
+            var verdicts = [];
+            var remote = [];
+            ris.forEach(function (ri, i) {
+                if (is_local(ri)) {
+                    verdicts[i] = member_verdict(group.mt, parts[i].fopt, by_ri[ri] || null);
                 }
                 else {
-                    check_member(request, response, ++req_count, cse_poa, function (code) {
-                        callback(code);
-                    });
-                }
-            }
-            else {
-                check_member(request, response, ++req_count, cse_poa, function (code) {
-                    callback(code);
-                });
-            }
-        });
-    }
-}
-
-
-function check_mtv(request, response, resource_Obj, callback) {
-    var cse_poa = {};
-    update_route(request.db_connection, cse_poa, function (code) {
-        if(code === '200') {
-            var req_count = 0;
-            var rootnm = Object.keys(resource_Obj)[0];
-            var mid = resource_Obj[rootnm].mid;
-            make_internal_ri(mid);
-            request.mid = mid;
-            request.mt = resource_Obj[Object.keys(resource_Obj)[0]].mt;
-            request.valid_mid = [];
-            check_member(request, response, req_count, cse_poa, function (code) {
-                if (code === '200') {
-                    if (request.valid_mid.length == mid.length) {
-                        if (resource_Obj[rootnm].csy == '1') { // ABANDON_MEMBER
-                            resource_Obj[rootnm].mid = JSON.parse(JSON.stringify(request.valid_mid));
-                            resource_Obj[rootnm].cnm = request.valid_mid.length.toString();
-                            resource_Obj[rootnm].mtv = 'true';
-                            callback('200');
-                        }
-                        else if (resource_Obj[rootnm].csy == '2') { // ABANDON_GROUP
-                            callback('400-34');
-                        }
-                        else { // SET_MIXED
-                            resource_Obj[rootnm].mt = '0';
-                            resource_Obj[rootnm].mtv = 'false';
-                            callback('200');
-                        }
-                    }
-                    else {
-                        resource_Obj[rootnm].mtv = 'true';
-                        callback('200');
-                    }
-                }
-                else {
-                    // 예전에는 이 else 가 없어, check_member 가 '200' 이 아닌
-                    // 코드를 주면 콜백이 그대로 사라졌다. 그러면 그룹 생성
-                    // 요청이 응답 없이 매달리고 커넥션도 반납되지 않는다 —
-                    // 크래시가 아니라 워커 재시작도 안 걸리는 조용한 고갈이다.
-                    callback(code);
+                    remote.push(i);
                 }
             });
-        }
-        else {
-            callback(code);
-        }
+            if (remote.length === 0) {
+                callback(apply_consistency(group, verdicts));
+                return;
+            }
+
+            remote_poas(connection, function (code, poa) {
+                if (code) {
+                    callback(code);
+                    return;
+                }
+                (function next(k) {
+                    if (k >= remote.length) {
+                        callback(apply_consistency(group, verdicts));
+                        return;
+                    }
+                    var i = remote[k];
+                    var cb_name = ris[i].split('/')[1];
+                    if (!poa[cb_name]) {
+                        verdicts[i] = 'unknown';
+                        next(k + 1);
+                        return;
+                    }
+                    fetch_member_type(origin, ris[i], poa[cb_name], group.mt, parts[i].fopt, function (v) {
+                        verdicts[i] = v;
+                        next(k + 1);
+                    });
+                })(0);
+            });
+        });
     });
-}
+};
 
 global.remove_duplicated_mid = function(mid) {
     var temp_mid = {};
@@ -292,8 +314,8 @@ exports.build_grp = function(request, response, resource_Obj, body_Obj, callback
         return;
     }
 
-    if(resource_Obj[rootnm].mt != '0') {
-        check_mtv(request, response, resource_Obj, function(code) {
+    if(resource_Obj[rootnm].mt != MIXED) {
+        exports.validate_members(request.db_connection, request.headers['x-m2m-origin'], resource_Obj[rootnm], function (code) {
             if(code === '200') {
                 request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
                 resource_Obj = null;

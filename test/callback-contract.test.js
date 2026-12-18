@@ -187,31 +187,30 @@ const fsR = require('node:fs');
 const pathR = require('node:path');
 const ROOT_R = pathR.join(__dirname, '..');
 
+// 2026-12-18 멤버 타입 검사를 다시 쓰면서(Release 3 맞추기 6단계) check_member 의 재귀는
+// validate_members 의 next(k) 순회와 fetch_member_type(원격 멤버 하나) 로 바뀌었다. 지키는 성질은 같다 —
+// 원격 GET 의 응답 경로와 에러 경로가 둘 다 콜백을 부르므로 once 로 감싸고, 실패는 흘려보낸다.
+// 실패 전달은 test/grp-member-type.test.js 가 DB 실패를 심어 실제로 본다.
 test('grp 의 멤버 확인이 once 로 감싸여 있다', function () {
     const src = fsR.readFileSync(pathR.join(ROOT_R, 'mobius', 'grp.js'), 'utf8');
 
     assert.ok(/require\('\.\/once'\)/.test(src), 'grp.js 가 once 를 쓰지 않는다');
-    assert.ok(/callback = once\(callback, 'grp check_member/.test(src),
-        'check_member 의 콜백이 once 로 감싸이지 않았다 — 재귀가 두 갈래로 갈라진다');
-
-    // 응답 경로와 에러 경로가 둘 다 재귀한다는 사실 자체는 그대로다.
-    // once 가 없으면 그것이 곧 결함이므로, 이 구조가 유지되는지도 본다.
-    const at = src.indexOf('function check_member');
+    const at = src.indexOf('function fetch_member_type');
+    assert.ok(at > 0, 'fetch_member_type 이 없다 — 원격 멤버 확인이 옮겨졌으면 이 시험을 같이 옮길 것');
     const body = src.slice(at, src.indexOf('\nfunction ', at + 10));
-    const recur = (body.match(/check_member\(request, response, \+\+req_count/g) || []).length;
-    assert.ok(recur >= 3,
-        '재귀 지점이 ' + recur + '곳이다 — 구조가 바뀌었으면 once 의 필요성을 다시 판단할 것');
-});
+    assert.ok(/callback = once\(callback, 'grp member check/.test(body),
+        'fetch_member_type 의 콜백이 once 로 감싸이지 않았다 — 다음 멤버로 두 번 가고 그룹 응답이 두 번 나간다');
 
-test('check_mtv 가 멤버 확인 실패를 흘려보낸다', function () {
-    const src = fsR.readFileSync(pathR.join(ROOT_R, 'mobius', 'grp.js'), 'utf8');
-    const at = src.indexOf('function check_mtv');
-    const body = src.slice(at, src.indexOf('\nfunction ', at + 10) > 0
-        ? src.indexOf('\nfunction ', at + 10) : src.length);
+    // 응답 경로와 에러 경로가 둘 다 콜백을 부른다는 사실 자체는 그대로다.
+    // once 가 없으면 그것이 곧 결함이므로, 이 구조가 유지되는지도 본다.
+    assert.ok(/req\.on\('error'[\s\S]*?callback\('unknown'\)/.test(body), '에러 경로가 콜백을 부르지 않는다');
+    const calls = (body.match(/callback\(/g) || []).length;
+    assert.ok(calls >= 3,
+        '콜백 지점이 ' + calls + '곳이다 — 구조가 바뀌었으면 once 의 필요성을 다시 판단할 것');
 
-    // check_member 결과가 '200' 이 아닐 때 콜백을 부르는 else 가 있어야 한다.
-    assert.ok(/\}\s*\r?\n\s*else \{[\s\S]{0,400}?callback\(code\);/.test(body),
-        'check_member 결과 분기에 else 가 없다 — 실패 시 요청이 매달린다');
+    const v = src.indexOf('exports.validate_members');
+    assert.ok(/callback = once\(callback, 'grp validate_members'\)/.test(src.slice(v, v + 300)),
+        'validate_members 의 콜백이 once 로 감싸이지 않았다');
 });
 
 test('sgn_action 이 nu 해석 뒤 언제나 다음 구독으로 간다', function () {

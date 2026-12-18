@@ -67,7 +67,7 @@ var REASON = {
     '400-31': { code: RSC.BAD_REQUEST, msg: "mia is a negative value" },
     '400-32': { code: RSC.BAD_REQUEST, msg: "contentInfo(cnf) format does not match" },
     '400-33': { code: RSC.MAX_NUMBER_OF_MEMBER_EXCEEDED, msg: "MAX_NUMBER_OF_MEMBER_EXCEEDED" },
-    '400-34': { code: RSC.GROUP_MEMBER_TYPE_INCONSISTENT, msg: "can not create group because csy is ABANDON_GROUP when MEMBER_TYPE_INCONSISTENT" },
+    '400-34': { code: RSC.GROUP_MEMBER_TYPE_INCONSISTENT, msg: "member type is inconsistent with mt and csy is ABANDON_GROUP" },
     '400-35': { code: RSC.BAD_REQUEST, msg: "mgmtDefinition does not match the mgmtObj resource" },
     '400-36': { code: RSC.BAD_REQUEST, msg: "resource type is not supported for create" },
     '400-40': { code: RSC.BAD_REQUEST, msg: "body is empty" },

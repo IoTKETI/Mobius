@@ -165,6 +165,17 @@ exports.get_ri_sri_in = function (connection, sri_list, callback) {
     facade.run(facade.k('lookup').select('ri', 'sri').whereIn('sri', sri_list || []), connection, callback);
 };
 
+// 그룹 멤버의 타입 — (ri, ty, mt). mt 는 멤버가 그룹일 때만 있다(하위 그룹 검사, mobius/grp.js 의
+// validate_members). 빈 목록이면 질의하지 않는다.
+exports.select_member_types = function (connection, ri_list, callback) {
+    if (!ri_list || ri_list.length === 0) {
+        callback(null, []);
+        return;
+    }
+    facade.run(facade.k('lookup').select('lookup.ri', 'lookup.ty', 'grp.mt')
+        .leftJoin('grp', 'grp.ri', 'lookup.ri').whereIn('lookup.ri', ri_list), connection, callback);
+};
+
 exports.get_ri_sri = function (connection, sri, callback) {
     facade.run(facade.k('lookup').select('ri').where({ sri: sri }), connection, function (err, results) {
         callback(err, results);
@@ -2856,7 +2867,13 @@ exports.update_cnt = function (connection, obj, callback) {
 exports.update_grp = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
         if (!err) {
+            // mt · cnm · mtv 는 클라이언트가 못 바꾸지만 CSE 가 갱신에서 바꾼다 — mid 를 바꾸면 cnm 을 다시 세고,
+            // 멤버 타입 검사가 SET_MIXED 면 mt 를 0 으로, 검사 결과를 mtv 로(mobius/grp.js 의 validate_members).
+            // 읽은 행은 응답 정규화를 거치며 숫자·불리언이 될 수 있어 문자열로 쓴다(true 를 그대로 묶으면 MySQL 은 '1').
             facade.run(facade.k('grp').update(put_r3({
+                mt: String(obj.mt),
+                cnm: String(obj.cnm),
+                mtv: String(obj.mtv),
                 mnm: obj.mnm,
                 mid: JSON.stringify(obj.mid),
                 macp: JSON.stringify(obj.macp),

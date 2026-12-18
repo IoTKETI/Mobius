@@ -2165,6 +2165,25 @@ function update_resource(request, response, callback) {
                 resource_Obj[rootnm].st = (parseInt(resource_Obj[rootnm].st, 10) + 1).toString();
                 resource_Obj[rootnm].lt = moment().utc().format('YYYYMMDDTHHmmss');
 
+                // 그룹의 mid 를 바꾸면 cnm 을 다시 세고, mt 가 mixed 가 아니면 새 멤버의 타입을 검사한다
+                // (TS-0001 10.2.7.4, Release 3 맞추기 6단계 2026-12-18 — mobius/grp.js 의 validate_members).
+                // mt · csy 는 갱신할 수 없으니 저장된 값이다. ABANDON_GROUP 이면 400-34(4110)로 거절하고 그룹은 그대로 둔다.
+                if (rootnm === 'grp' && body_Obj[rootnm].hasOwnProperty('mid')) {
+                    var group = resource_Obj[rootnm];
+                    group.cnm = group.mid.length.toString();
+                    if (String(group.mt) !== '0') {
+                        grp.validate_members(request.db_connection, request.headers['x-m2m-origin'], group, function (gcode) {
+                            if (gcode !== '200') {
+                                callback(gcode);
+                                return;
+                            }
+                            request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
+                            callback('200');
+                        });
+                        return;
+                    }
+                }
+
                 request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
 
                 callback('200');
