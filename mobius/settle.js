@@ -81,8 +81,14 @@ exports.make = function (request, response, connection, on_error, release) {
         return true;
     }
 
+    // 반납은 한 번이다 — 일찍 반납한(release_now) 요청이 응답 뒤에 또 반납하면 그 사이 남이 빌린
+    // 커넥션을 풀에 돌려 빼앗는다(mobius/db/mysql.js 의 once 주석과 같은 부류).
+    var released = false;
     function finish() {
-        if (connection) { release(connection); }
+        if (connection && !released) {
+            released = true;
+            release(connection);
+        }
     }
 
     var api = {
@@ -133,6 +139,20 @@ exports.make = function (request, response, connection, on_error, release) {
             if (!claim('raw ' + what)) { return; }
             fn();
             finish();
+        },
+
+        /**
+         * 응답 전에 커넥션만 먼저 반납한다 — DB 일을 마친 뒤 오래 기다리는 요청(fanOutPoint 가 멤버
+         * 응답을 기다린다, fopt.check)이 그동안 풀을 묶지 않게. 응답과 정산은 그대로 done/error 가 한다.
+         *
+         * request.db_connection 도 뗀다. 반납한 커넥션은 풀이 곧 남에게 주므로, 그 뒤에 실수로 쓰면 남의
+         * 요청 커넥션에 질의한다 — null 이면 그 자리에서 오류로 드러난다. this 를 쓰지 않는다(함수째 넘긴다).
+         * test/fopt-early-release.test.js
+         */
+        release_now: function () {
+            if (!connection || released) { return; }
+            finish();
+            request.db_connection = null;
         },
 
         /** 이미 정산됐는가. 테스트와 진단용. */

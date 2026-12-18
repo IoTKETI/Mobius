@@ -1568,10 +1568,11 @@ function run_fanout(request, response, settle, access_value, parse_body) {
                 }
 
                 // 블로킹이면 진짜 응답, rt=2 면 nonblocking 의 대역이다. 정산은 이 한 자리다.
+                // 멤버 요청 전에 커넥션을 반납한다 — fopt.check 가 질의 둘을 마치고 settle.release_now 를 부른다.
                 function run(response) {
                     fopt.check(request, response, result_grp, body_Obj, (code, out) => {
                         settle.done(code, out);
-                    });
+                    }, settle.release_now);
                 }
 
                 if (!parse_body) { fan_out(); return; }

@@ -22,7 +22,11 @@ var resource = require('./resource');   // make_internal_ri 전역을 세운다
 var fanout = require('./fanout');
 var once = require('./once');
 
-exports.check = function(request, response, grp, body_Obj, callback) {
+// release_db — DB 일(아래 질의 둘)을 마치면 부른다. 정산기의 release_now 다(app.js 의 run_fanout).
+// 멤버 응답을 기다리는 동안(멤버 하나가 늦으면 outboundTimeoutMs, 기본 10초) 커넥션을 쥐지 않게 한다 —
+// 그룹 안의 그룹이면 단계마다 하나씩 더 쥐었다. 팬아웃 뒤의 일(집계 · 응답 · rt=2 결과 알림)은 DB 를 쓰지
+// 않는다. 질의가 실패하면 부르지 않는다 — 그때는 정산기가 응답 뒤에 반납한다. test/fopt-early-release.test.js
+exports.check = function(request, response, grp, body_Obj, callback, release_db) {
     // 팬아웃의 최상위 콜백이다. 응답 전송과 커넥션 반납으로 이어진다.
     callback = once(callback, 'fopt.check');
 
@@ -58,6 +62,7 @@ exports.check = function(request, response, grp, body_Obj, callback) {
             });
 
             var targets = fanout.route(ri_list, cse_poa, { cb: usecsebase, port: usecsebaseport });
+            if (typeof release_db === 'function') { release_db(); }
             fanout.run(request, targets, function (agr) {
                 if (Object.keys(agr).length == 0) {
                     callback('404-5');
