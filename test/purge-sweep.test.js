@@ -43,7 +43,13 @@ test('스윕: 준비 — 빈 SQLite 에 실제 스키마를 올린다', function
                 assert.strictEqual(c, '200');
                 conn = handle;
                 sql_action = require('../mobius/sql_action');
-                done();
+                // 이 파일은 앱이 세는 모드(카운터 트리거 026 이 없는 DB)를 본다. 새 SQLite 스키마는 트리거를 만들므로
+                // 걷어 낸다 — 스위치(global.cnt_counter_trigger)는 꺼진 채 트리거가 있으면 둘이 같이 세어 두 번 센다.
+                // 트리거가 있는 모드의 스윕은 test/cin-window · test/cnt-counter-trigger 가 본다.
+                global.cnt_counter_trigger = false;
+                db.execRaw('drop trigger if exists lookup_cin_counter_ins', conn, function () {
+                    db.execRaw('drop trigger if exists lookup_cin_counter_del', conn, function () { done(); });
+                });
             });
         } catch (e) { done(e); }
     });
@@ -64,10 +70,13 @@ function seed(rows, cb) {
     })();
 }
 
-function lookupRow(ri, pi, ty, ct) {
-    return "insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, at, aa, sri, spi) " +
+// cs 는 cin 행이면 cin 과 같은 값을 lookup 에도 둔다 — insert_lookup 이 그렇게 쓰고(011 · 012 가 옛 행을 채웠다)
+// 한도 밖 cin 의 경계(mobius/cin_window.js)가 lookup.cs 로 바이트를 센다.
+function lookupRow(ri, pi, ty, ct, cs) {
+    return "insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, at, aa, sri, spi, cs) " +
            "values ('" + pi + "', '" + ri + "', " + ty + ", '" + ct + "', 0, '" +
-           ri.split('/').pop() + "', '" + ct + "', '99991231T235959', '', '', '', '', '" + ri + "', '')";   // sri 는 UNIQUE — ri 로 채운다
+           ri.split('/').pop() + "', '" + ct + "', '99991231T235959', '', '', '', '', '" + ri + "', '', " +   // sri 는 UNIQUE — ri 로 채운다
+           (cs === undefined ? 'null' : "'" + cs + "'") + ")";
 }
 
 function cinRow(ri, pi, cs) {
@@ -92,7 +101,7 @@ test('스윕: 한도를 넘긴 컨테이너를 실제 스키마에서 찾아낸�
     ];
     for (let i = 0; i < 12; i++) {
         const ri = '/M/over/c' + i;
-        rows.push(lookupRow(ri, '/M/over', '4', '20260101T0000' + (10 + i)));
+        rows.push(lookupRow(ri, '/M/over', '4', '20260101T0000' + (10 + i), 10));
         rows.push(cinRow(ri, '/M/over', 10));
     }
 
@@ -217,7 +226,7 @@ test('관문: 저장 cni 가 부풀어 있어도 한도 안이면 한 건도 안
     ];
     for (let i = 0; i < 5; i++) {
         const ri = '/M/drift/c' + i;
-        rows.push(lookupRow(ri, '/M/drift', '4', '20260101T0001' + (10 + i)));
+        rows.push(lookupRow(ri, '/M/drift', '4', '20260101T0001' + (10 + i), 10));
         rows.push(cinRow(ri, '/M/drift', 10));
     }
 
@@ -265,7 +274,7 @@ test('관문: 실측이 진짜 초과면 초과분만 지운다', function (t, d
     ];
     for (let i = 0; i < 8; i++) {
         const ri = '/M/over2/c' + i;
-        rows.push(lookupRow(ri, '/M/over2', '4', '20260101T0002' + (10 + i)));
+        rows.push(lookupRow(ri, '/M/over2', '4', '20260101T0002' + (10 + i), 10));
         rows.push(cinRow(ri, '/M/over2', 10));
     }
 
@@ -310,7 +319,7 @@ test('관문: 한도를 모르면 한 건도 안 지운다', function (t, done) 
     ];
     for (let i = 0; i < 4; i++) {
         const ri = '/M/nolimit/c' + i;
-        rows.push(lookupRow(ri, '/M/nolimit', '4', '20260101T0004' + (10 + i)));
+        rows.push(lookupRow(ri, '/M/nolimit', '4', '20260101T0004' + (10 + i), 10));
         rows.push(cinRow(ri, '/M/nolimit', 10));
     }
 
@@ -332,13 +341,9 @@ test('관문: 용량 초과는 실제 cs 를 누적해 필요한 만큼만 자�
     // cs 를 일부러 고르지 않게 둔다 — 오래된 둘이 크고 나머지는 작다.
     //   [200, 200, 50, 50, 50, 50] = 600,  mbs = 350  ->  250 바이트를 비워야 한다.
     //
-    // purge_plan 은 실제 cs 를 볼 수 없어 평균으로 추정한다:
-    //   avg_cs = ceil(600/6) = 100,  by_size = ceil(250/100) = 3  ->  est_count 3
-    // 그런데 오래된 둘만 지워도 400 바이트가 비어 충분하다. 후보의 cs 를
-    // 누적해 자르지 않고 est_count 만큼 지우면 **한 건을 더 지운다.**
-    //
-    // 그 자르기 루프가 이 변경에서 한 번 사라졌었다. cs 를 SELECT 해 놓고
-    // 한 번도 읽지 않는 코드가 그 흔적이었다.
+    // 평균으로 추정하면 avg_cs = ceil(600/6) = 100, ceil(250/100) = 3 건이다. 그런데 오래된 둘만 지워도
+    // 400 바이트가 비어 충분하다. 실제 cs 를 누적해 경계를 정하지 않고 추정치만큼 지우면 **한 건을 더 지운다.**
+    // 경계는 mobius/cin_window.js 가 lookup.cs 를 누적해 정한다.
     const cs_list = [200, 200, 50, 50, 50, 50];
     const rows = [
         lookupRow('/M/bytes', '/M', '3', '20260101T000300'),
@@ -346,7 +351,7 @@ test('관문: 용량 초과는 실제 cs 를 누적해 필요한 만큼만 자�
     ];
     cs_list.forEach(function (cs, i) {
         const ri = '/M/bytes/c' + i;
-        rows.push(lookupRow(ri, '/M/bytes', '4', '20260101T0003' + (10 + i)));
+        rows.push(lookupRow(ri, '/M/bytes', '4', '20260101T0003' + (10 + i), cs));
         rows.push(cinRow(ri, '/M/bytes', cs));
     });
 
@@ -374,57 +379,6 @@ test('관문: 용량 초과는 실제 cs 를 누적해 필요한 만큼만 자�
     });
 });
 
-// --- 앞 바퀴 확인 (2026-12-17, cin 생성 요청도 지우면서) ------------------------------
-//
-// cin 생성 요청이 자기 몫을 지우므로(mobius/cin_limit.js), 한도에 닿은 컨테이너는 요청이 진행 중인 몇 ms 동안
-// 저장값이 한도를 넘어 보인다. 스윕이 그 순간을 잡아 실측하면 진행 중인 요청 몫까지 지우고, 그 요청들도 자기 몫을
-// 지워 한도 아래로 내려간다(로컬 동시 24 측정에서 mni 100 → 95). 그래서 previous 를 주면 앞 바퀴에도 넘어 있던
-// 컨테이너만 지운다 — 요청이 남긴 초과분은 다음 바퀴까지 남아 있고, 진행 중이던 것은 그 사이 사라진다.
-test('앞 바퀴: 마스터(app.js)가 앞 바퀴의 over 를 넘기고 바퀴마다 갈아 끼운다', function () {
-    // app.js 는 require 하면 서버가 뜬다 — 원문으로 본다
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    const at = src.indexOf('function purge_sweep_tick()');
-    assert.ok(at > 0);
-    const body = src.slice(at, src.indexOf('\n}\n', at));
-    assert.match(body, /db_sql\.purge_sweep\(connection,\s*\{[\s\S]*?previous:\s*purge_prev_over/, 'previous 를 넘기지 않는다 — 진행 중인 요청과 겹쳐 지운다');
-    assert.match(body, /purge_prev_over\s*=\s*new Set\(report\.over\)/, '앞 바퀴 목록을 갈아 끼우지 않는다 — 한 번도 안 지우거나 처음 본 것을 지운다');
-});
-
-test('앞 바퀴: previous 를 주면 처음 넘어 보인 컨테이너는 지우지 않고 다음 바퀴로 미룬다', function (t, done) {
-    const rows = [
-        lookupRow('/M/twice', '/M', '3', '20260101T000500'),
-        cntRow('/M/twice', 4, 40, 2, 1000000)
-    ];
-    for (let i = 0; i < 4; i++) {
-        const ri = '/M/twice/c' + i;
-        rows.push(lookupRow(ri, '/M/twice', '4', '20260101T0005' + (10 + i)));
-        rows.push(cinRow(ri, '/M/twice', 10));
-    }
-    const db = require('../mobius/db');
-    const left = (cb) => db.execRaw("select count(*) as n from lookup where pi = '/M/twice' and ty = 4", conn,
-        function (e, r) { cb(parseInt(r[0].n, 10)); });
-
-    seed(rows, function (err) {
-        if (err) { return done(err); }
-        sql_action.purge_sweep(conn, { limit: 100, previous: new Set() }, function (e, first) {
-            if (e) { return done(new Error('스윕 실패: ' + JSON.stringify(first))); }
-            try {
-                assert.strictEqual(first.deleted, 0, '앞 바퀴에 없던 컨테이너를 지웠다');
-                assert.strictEqual(first.scanned, 0, '미룬 것을 정리 대상으로 셌다 — 할 일 없는 바퀴가 로그를 찍는다');
-                assert.ok(Array.isArray(first.over) && first.over.indexOf('/M/twice') >= 0,
-                    '다음 바퀴에 넘길 목록(over)이 없다: ' + JSON.stringify(first));
-            } catch (x) { return done(x); }
-            left(function (n) {
-                try { assert.strictEqual(n, 4); } catch (x) { return done(x); }
-                sql_action.purge_sweep(conn, { limit: 100, previous: new Set(first.over) }, function (e2, second) {
-                    if (e2) { return done(new Error('스윕 실패: ' + JSON.stringify(second))); }
-                    try { assert.strictEqual(second.deleted, 2, '두 바퀴 연속 넘었는데 지우지 않았다'); }
-                    catch (x) { return done(x); }
-                    left(function (n2) {
-                        try { assert.strictEqual(n2, 2); done(); } catch (x) { done(x); }
-                    });
-                });
-            });
-        });
-    });
-});
+// 앞 바퀴 확인(previous · report.over)은 여기 있었다(2026-12-17). cin 생성 요청이 자기 몫을 지우던 동안 스윕이 진행 중인
+// 요청과 같은 초과분을 지우지 않게 하던 장치다. 생성이 지우지 않게 되면서(mobius/cin_window.js, 2026-12-18) 겹칠 일이
+// 없어져 걷어냈다 — 스윕은 처음 넘어 보인 컨테이너도 지운다(test/cin-window).

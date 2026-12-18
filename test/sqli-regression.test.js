@@ -245,8 +245,10 @@ test('delete_oldest 가 빌더로 나가고 분기가 없다', function () {
     assert.ok(!/util\.format/.test(body), 'delete_oldest 에 문자열 조립이 남아 있다');
     assert.ok(!/beginTransaction|FOR UPDATE/i.test(body),
         '정리 주체가 하나인데 트랜잭션·행잠금이 남아 있다');
-    assert.ok(/whereIn\('ri', del_ri\)/.test(body),
-        '센 집합을 그대로 지우지 않는다 — 고른 것과 지운 것이 갈리면 카운터가 틀어진다');
+    // 지우는 것은 cin_window.purge 다(2026-12-18) — 경계 이하만 지우고, 트리거가 없으면 실제로 지운 건수(affectedRows)만
+    // 상대로 내린다. 고른 것과 지운 것이 갈려도 카운터가 틀어지지 않는다(test/cin-window).
+    assert.ok(/require\('\.\/cin_window'\)\.purge\(/.test(body),
+        '숨은 것만 지우는 정리(cin_window.purge)를 거치지 않는다');
 });
 
 test('sql_action 에 WHERE 없는 update 가 없다', function () {

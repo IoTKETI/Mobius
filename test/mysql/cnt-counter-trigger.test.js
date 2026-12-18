@@ -4,8 +4,9 @@
 // 스텁과 SQLite 가 못 보는 것:
 //   - mobiusdb.sql 을 넣으면 트리거가 서고 이력이 스위치를 켜는가 — mysql 클라이언트처럼 문장을 나눠 넣어도
 //   - cnt.cni · cbs 가 bigint unsigned 라 0 밑으로 가는 순간 **트리거의 오류가 곧 그 DELETE 의 오류**가 된다
-//   - DELETE ... ORDER BY ct, ri LIMIT k 가 (pi, ty, ct) 인덱스를 정렬 없이 타는가(배포에 593만 건짜리 컨테이너)
-//   - 두 커넥션이 같은 후보를 지우려 하면 뒤 커넥션이 기다렸다가 **다음 행**을 지우는가
+//   - 경계 이하를 지우는 DELETE ... ORDER BY ct, ri LIMIT k 가 (pi, ty, ct) 인덱스를 정렬 없이 타는가(배포에 593만 건짜리
+//     컨테이너) — 한도 밖 cin 을 지우는 문장이다(mobius/cin_window.js 의 purge)
+//   - 두 커넥션이 같은 경계 이하를 지우려 하면 뒤 커넥션이 기다렸다가 **다음 행**을 지우는가
 //   - 트리거는 만들 때의 sql_mode 로 돈다 — 파일이 만든 것과 마이그레이션이 만든 것이 같은 모드인가
 
 const test = require('node:test');
@@ -18,7 +19,7 @@ global.NOPRINT = 'true';
 global.usecsebase = 'Mobius'; global.usecseid = '/Mobius2'; global.usespid = '//lane.test'; global.uservi = '3';
 
 const short_ri = require(path.join(lane.ROOT, 'mobius', 'short_ri'));
-let f = null, sql = null, limit = null, tap = null, mig = null;
+let f = null, sql = null, win = null, tap = null, mig = null;
 const p = (fn) => new Promise((res, rej) => fn((e, r) => (e ? rej(r instanceof Error ? r : new Error(JSON.stringify(r))) : res(r))));
 const raw = (s, a, conn) => p((cb) => f.db.run(f.db.raw(s, a || []), conn || f.conn, cb));
 const quietly = async (fn) => { const q = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = q; } };
@@ -49,7 +50,7 @@ test.before(async () => {
     f = await lane.facade();
     tap = lane.recordingTap();
     sql = require(path.join(lane.ROOT, 'mobius', 'sql_action'));
-    limit = require(path.join(lane.ROOT, 'mobius', 'cin_limit'));
+    win = require(path.join(lane.ROOT, 'mobius', 'cin_window'));
     mig = require(path.join(lane.ROOT, 'migrations', '026-cnt-counter-triggers.js'));
     global.cnt_counter_trigger = undefined;
     await quietly(() => new Promise((r) => require(path.join(lane.ROOT, 'mobius', 'db_bootstrap.js')).readDataSwitches(r)));
@@ -101,7 +102,8 @@ test('지우는 경로마다 내려간다 — 단건 · 만료 · 배경 subtree
     assert.deepStrictEqual(await counters('/Mobius/paths'), [6, 30]);
     await quietly(() => p((cb) => sql.delete_lookup_et(f.conn, '20210101T000000', 100, cb)));
     assert.deepStrictEqual(await counters('/Mobius/paths'), [5, 20]);
-    assert.strictEqual(await p((cb) => sql.delete_oldest_cin(f.conn, '/Mobius/paths', '/Mobius/paths/p5', 2, cb)), 2);
+    // 경계 p2 이하만 — 열 건을 달라고 해도 둘(p1 · p2)에서 멈춘다
+    assert.strictEqual(await p((cb) => sql.delete_cin_upto(f.conn, '/Mobius/paths', { ct: '20261217T120002', ri: '/Mobius/paths/p2' }, 10, cb)), 2);
     assert.deepStrictEqual(await children('/Mobius/paths'), ['p3', 'p4', 'p5']);
     assert.deepStrictEqual(await counters('/Mobius/paths'), [3, 15]);
     await quietly(() => new Promise((resolve) => sql.delete_lookup(f.conn, ['/Mobius/paths'], 0, {}, 0, resolve)));
@@ -117,8 +119,11 @@ test('unsigned — 저장값이 지울 몫보다 작아도 DELETE 가 실패하�
     assert.deepStrictEqual(await counters('/Mobius/floor'), [0, 0]);
 });
 
+// 큰 컨테이너의 경계 — i0009 이하(열 건)
+const BIG_W = { ct: '20170101T000009', ri: '/Mobius/big/i0009' };
+
 test('한 문장 삭제는 (pi, ty, ct) 인덱스를 정렬 없이 타고, 3,000 건을 훑지 않는다', async () => {
-    const stmt = f.db.deleteOldestCin('/Mobius/big', '/Mobius/big/none', 1).toSQL();
+    const stmt = f.db.deleteCinUpTo('/Mobius/big', BIG_W.ct, BIG_W.ri, 1).toSQL();
     const native = stmt.toNative ? stmt.toNative() : stmt;
     const plan = await raw('explain ' + native.sql, native.bindings);
     const l = plan.find((r) => r.table === 'lookup');
@@ -127,7 +132,7 @@ test('한 문장 삭제는 (pi, ty, ct) 인덱스를 정렬 없이 타고, 3,000
     assert.doesNotMatch(String(l.Extra), /filesort/i, '정렬이 filesort 다 — 자식 전부를 읽는다: ' + JSON.stringify(plan));
 
     await raw('flush status');
-    assert.strictEqual(await p((cb) => sql.delete_oldest_cin(f.conn, '/Mobius/big', '/Mobius/big/none', 1, cb)), 1);
+    assert.strictEqual(await p((cb) => sql.delete_cin_upto(f.conn, '/Mobius/big', BIG_W, 1, cb)), 1);
     const st = await raw("show session status where variable_name like 'Handler_read%' or variable_name = 'Sort_rows'");
     const total = st.reduce((s, r) => s + Number(r.Value), 0);
     assert.ok(total < 50, '핸들러 읽기 · 정렬 ' + total + '건 — ' + JSON.stringify(st));
@@ -141,28 +146,29 @@ test('작은 컨테이너(자식 30건)에서도 한 문장 삭제는 레코드 
     await p((cb) => sql.insert_cnt(f.conn, base(pri, 3, CNT), cb));
     for (let i = 0; i < 30; i++) { await put_cin(pri, 's' + String(i).padStart(2, '0'), 1, { ct: '20261217T1200' + String(i).padStart(2, '0') }); }
     await raw('analyze table lookup');
-    const stmt = f.db.deleteOldestCin(pri, pri + '/none', 1).toSQL();
+    const w = { ct: '20261217T120001', ri: pri + '/s01' };
+    const stmt = f.db.deleteCinUpTo(pri, w.ct, w.ri, 1).toSQL();
     const native = stmt.toNative ? stmt.toNative() : stmt;
     const l = (await raw('explain ' + native.sql, native.bindings)).find((r) => r.table === 'lookup');
     assert.match(String(l.key), /idx_lookup_pi_ty_ct/, JSON.stringify(l));
     assert.doesNotMatch(String(l.Extra), /filesort/i, JSON.stringify(l));
     await raw('start transaction');
     try {
-        assert.strictEqual(await p((cb) => sql.delete_oldest_cin(f.conn, pri, pri + '/none', 1, cb)), 1);
+        assert.strictEqual(await p((cb) => sql.delete_cin_upto(f.conn, pri, w, 1, cb)), 1);
         const locks = (await raw("select count(*) n from performance_schema.data_locks where object_schema = database() and object_name = 'lookup' and lock_type = 'RECORD'"))[0].n;
         assert.ok(Number(locks) <= 4, 'lookup 레코드 잠금 ' + locks + '개 — 자식을 훑으며 잠갔다');
     } finally { await raw('rollback'); }
     assert.deepStrictEqual(await counters(pri), [30, 30], '되돌린 삭제가 카운터에 남았다');
 });
 
-test('두 커넥션이 같은 후보를 지우려 하면 뒤 커넥션은 기다렸다가 다음 행을 지운다', async () => {
+test('두 커넥션이 같은 경계 이하를 지우려 하면 뒤 커넥션은 기다렸다가 다음 행을 지운다', async () => {
     const other = await new Promise((res, rej) => f.db.getConnection((code, c) => (code === '200' ? res(c) : rej(new Error(code)))));
     try {
         const before = (await raw("select rn from lookup where pi = '/Mobius/big' and ty = 4 order by ct, ri limit 2")).map((r) => r.rn);
         await raw('start transaction', [], other);
-        assert.strictEqual(await p((cb) => sql.delete_oldest_cin(other, '/Mobius/big', '/Mobius/big/none', 1, cb)), 1);
+        assert.strictEqual(await p((cb) => sql.delete_cin_upto(other, '/Mobius/big', BIG_W, 1, cb)), 1);
         // 앞 커넥션이 잠금을 쥔 채로 — 뒤 커넥션의 같은 문장은 기다린다
-        const second = p((cb) => sql.delete_oldest_cin(f.conn, '/Mobius/big', '/Mobius/big/none', 1, cb));
+        const second = p((cb) => sql.delete_cin_upto(f.conn, '/Mobius/big', BIG_W, 1, cb));
         await new Promise((r) => setTimeout(r, 200));
         await raw('commit', [], other);
         assert.strictEqual(await second, 1, '뒤 커넥션이 0건 — 다시 읽어야 하는 꼴이다');
@@ -173,14 +179,14 @@ test('두 커넥션이 같은 후보를 지우려 하면 뒤 커넥션은 기다
     } finally { f.db.release(other); }
 });
 
-test('cin_limit 은 스위치가 켜지면 한 문장으로 지우고 카운터를 따로 내리지 않는다', async () => {
+test('cin_window.purge 는 스위치가 켜지면 숨은 것만 한 문장으로 지우고 카운터를 따로 내리지 않는다', async () => {
     await p((cb) => sql.insert_cnt(f.conn, base('/Mobius/lim', 3, Object.assign({}, CNT, { mni: 2 })), cb));
     for (const [rn, ct] of [['a', '20261217T120001'], ['b', '20261217T120002'], ['c', '20261217T120003']]) {
         await put_cin('/Mobius/lim', rn, 4, { ct });
     }
     tap.seen.length = 0;
-    const r = await new Promise((resolve) => limit.enforce(f.conn, '/Mobius/lim', '/Mobius/lim/c', 4, (e, x) => resolve(x)));
-    assert.strictEqual(r.deleted, 1);
+    const r = await p((cb) => win.purge(f.conn, '/Mobius/lim', {}, cb));
+    assert.deepStrictEqual([r.deleted, r.done], [1, true]);
     assert.deepStrictEqual(await children('/Mobius/lim'), ['b', 'c']);
     assert.deepStrictEqual(await counters('/Mobius/lim'), [2, 8]);
     assert.ok(!tap.seen.some((s) => /update `cnt`/.test(s.sql)), '카운터를 따로 내렸다: ' + tap.seen.map((s) => s.sql).join(' | '));

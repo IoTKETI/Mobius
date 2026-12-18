@@ -52,7 +52,7 @@ var db_sql = require('./sql_action');
 var db_errors = require('./db/errors');
 var shape = require('./shape');
 var con_value = require('./con_value');   // cin con 을 저장한 타입으로 되돌린다 (makeObject)
-var cin_limit = require('./cin_limit');   // 한도를 넘은 cin 을 생성 요청 안에서 지운다 (E4 (가))
+var cin_window = require('./cin_window');   // 한도(mni · mbs) 밖 cin 을 숨기고, 경계를 내리기 전에 지운다
 
 // moduleclass 약칭 -> sql_action 의 insert/update 함수 **이름**. cnd -> 약칭은
 // shape.MODULE_CLASS 가 단일 진실원이고, 여기는 약칭 -> DB 함수만 안다.
@@ -356,20 +356,14 @@ function create_action(request, response, callback) {
                 // 초당 3.6건이고 컨테이너가 30,284개라 묶을 것이 없었다. 대신
                 // 델타가 인메모리라 재시작하면 최대 11초분이 사라졌다.
                 //
-                // 한도(mni · mbs)를 넘었으면 응답 전에 가장 오래된 cin 을 지운다 — mobius/cin_limit.js
-                // (TS-0004 7.4.7.2.1, ATS DMR_CRE_007 · 008, 결정 E4 (가)). 한 요청은 자기가 더한 몫(1건 ·
-                // 자기 cs 바이트)만 지우고, 그보다 많이 넘은 것과 놓친 것은 마스터 purge 스윕이 실측한 뒤
-                // 치운다(app.js). 요청 시작 때 읽은 부모로 거르므로 한도와 먼 컨테이너에서는 질의가 늘지 않는다.
+                // 한도(mni · mbs)를 넘어도 지우지 않는다 — 한도 밖 cin 은 읽을 때 숨고(mobius/cin_window.js,
+                // TS-0004 7.4.7.2.1, ATS DMR_CRE_007 · 008) 마스터 purge 스윕이 지운다(app.js). 생성 요청 안에서
+                // 지우던 판(옛 cin_limit.js)은 같은 컨테이너에 몰린 요청들이 같은 행의 잠금을 줄지어 기다려 꼬리 지연이
+                // 길었다(2026-12-18 사용자 결정).
                 db_sql.update_parent_counters(request.db_connection, parent_ri, cs,
                     function () {
                         results = null;
-                        if (!cin_limit.may_exceed(request.targetObject[parent_rootnm], cs)) {
-                            callback('200');
-                            return;
-                        }
-                        cin_limit.enforce(request.db_connection, parent_ri, resource_Obj[rootnm].ri, cs, function () {
-                            callback('200');
-                        });
+                        callback('200');
                     });
             }
             else {
@@ -1312,13 +1306,25 @@ exports.retrieve = function (request, response, callback) {
     var resource_Obj = request.resourceObj;
 
     if (request.query.fu == 2 && request.query.rcn == 1) {
-        _this.set_rootnm(request, ty);
-        _this.remove_no_value(request, request.resourceObj);
+        // 컨테이너의 cni · cbs 는 보이는 cin 만 센다 — 한도 밖 cin 은 숨는다(mobius/cin_window.js). 넘지 않았으면 질의가 없다.
+        var shown = function (cb) {
+            if (ty == '3') { return cin_window.present(request.db_connection, request.resourceObj[rootnm], cb); }
+            cb(null);
+        };
+        shown(function (perr, pres) {
+            if (perr) {
+                console.error('[retrieve] 컨테이너의 보이는 cin 을 세지 못했다 ri=' + request.resourceObj[rootnm].ri +
+                              ' : ' + db_errors.text(pres));
+                return callback('500-1');
+            }
+            _this.set_rootnm(request, ty);
+            _this.remove_no_value(request, request.resourceObj);
 
-        // 결과가 인자로 올라간다 — 코드 '200' 이 아니라 결과 객체다. 본문은
-        // 이 시점의 request.resourceObj 그대로(심는 곳은 안 건드렸다). 모양은
-        // 옛 라우트가 '200' 을 보고 고르던 response_result 와 같다. 2단계 8번.
-        callback(null, { rsc: 'OK', shape: 'single', rootnm: request.headers.rootnm, body: request.resourceObj });
+            // 결과가 인자로 올라간다 — 코드 '200' 이 아니라 결과 객체다. 본문은
+            // 이 시점의 request.resourceObj 그대로(심는 곳은 안 건드렸다). 모양은
+            // 옛 라우트가 '200' 을 보고 고르던 response_result 와 같다. 2단계 8번.
+            callback(null, { rsc: 'OK', shape: 'single', rootnm: request.headers.rootnm, body: request.resourceObj });
+        });
     }
     // 여기 있던 smf(시맨틱 필터) 분기를 걷어냈다 (2026-08-31).
     //
@@ -1360,6 +1366,16 @@ exports.retrieve = function (request, response, callback) {
                     if (code === '200') {
                         db_sql.select_spec_ri(request.db_connection, foundObj, 0, function (code) {
                             if(code !== '200') { return callback(code); }
+                            // 한도 밖 cin 을 뺀다(mobius/cin_window.js) — ACP 필터와 같이 SQL 뒤에서 거른다. 그래서 한 쪽이
+                            // lim 보다 짧을 수 있고 CTO 는 SQL 이 읽은 행 수 그대로다(ACP 필터와 같다). rcn=4·5·6 은 결과의
+                            // 컨테이너 행도 cni · cbs 를 보이는 것으로 고친다. 넘은 컨테이너가 없으면 질의가 없다.
+                            cin_window.filter_found(request.db_connection, foundObj, request.query.fu != 1,
+                                function (werr, wstat) {
+                            if (werr) {
+                                console.error('[discovery] 숨은 cin 거르기 실패 — 결과를 내보내지 않는다: ' +
+                                    db_errors.text(wstat));
+                                return callback('500-1');
+                            }
                             // 탐색은 요청 대상 하나만 검사하고 결과를 그대로 냈다.
                             // 그래서 AE 아래 컨테이너 하나만 잠가도 그 경로가
                             // 상위 탐색 결과에 나왔다 — 내용은 안 새고 이름·구조·
@@ -1452,6 +1468,7 @@ exports.retrieve = function (request, response, callback) {
                                 }
                             }
                             });
+                            });
                         });
                     }
                     else {
@@ -1534,19 +1551,37 @@ function update_action(request, response, callback) {
         });
     }
     else if (ty == '3') {
-        db_sql.get_cni_count(request.db_connection, resource_Obj[rootnm], function (cni, cbs, st) {
-            resource_Obj[rootnm].cni = cni;
-            resource_Obj[rootnm].cbs = cbs;
-            resource_Obj[rootnm].st = st + 1;
-            db_sql.update_cnt(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    console.log('[update_action] ty=' + ty + ' error: ' +
-                                (results.driverCode || results.code) + ' / ' + results.message);
-                    callback('500-1');
-                }
+        // 한도를 **높이면** 숨어 있던 cin(옛 한도 밖)이 다시 보이게 된다 — 새 한도를 쓰기 전에 지운다(mobius/cin_window.js).
+        // 정리는 DB 의 지금 한도(옛 한도)로 경계를 구하므로 그 사이 들어온 cin 까지 맞다. 낮추는 PUT 은 지우지 않는다 —
+        // 숨고, 마스터 스윕이 지운다. 정리에 예산이 없다: 끝까지 지우지 않고 한도를 올리면 남은 것이 다시 보인다.
+        var before = request.targetObject && request.targetObject[rootnm];
+        var raises = !!before && (parseInt(resource_Obj[rootnm].mni, 10) > parseInt(before.mni, 10) ||
+                                  parseInt(resource_Obj[rootnm].mbs, 10) > parseInt(before.mbs, 10));
+        var purge_first = raises ? function (cb) { cin_window.purge(request.db_connection, resource_Obj[rootnm].ri, {}, cb); }
+                                 : function (cb) { cb(null); };
+        purge_first(function (perr, pres) {
+            if (perr) {
+                console.log('[update_action] ty=' + ty + ' 숨은 cin 정리 실패: ' + db_errors.text(pres));
+                return callback('500-1');
+            }
+            db_sql.get_cni_count(request.db_connection, resource_Obj[rootnm], function (cni, cbs, st) {
+                resource_Obj[rootnm].cni = cni;
+                resource_Obj[rootnm].cbs = cbs;
+                resource_Obj[rootnm].st = st + 1;
+                db_sql.update_cnt(request.db_connection, resource_Obj[rootnm], function (err, results) {
+                    if (err) {
+                        console.log('[update_action] ty=' + ty + ' error: ' +
+                                    (results.driverCode || results.code) + ' / ' + results.message);
+                        return callback('500-1');
+                    }
+                    // 응답의 cni · cbs 는 보이는 cin 만 — update_cnt 는 둘을 쓰지 않으므로 저장값과 상관없다.
+                    cin_window.present(request.db_connection, resource_Obj[rootnm], function (verr, vres) {
+                        if (verr) {
+                            console.log('[update_action] ty=' + ty + ' 보이는 cin 을 세지 못했다: ' + db_errors.text(vres));
+                        }
+                        callback('200');
+                    });
+                });
             });
         });
     }
@@ -1975,6 +2010,9 @@ exports._create_action = create_action;
 exports._update_resource = update_resource;
 // 시험용 — 생성 검사와 타입 빌더(속성 표 · Release 3 새 속성의 스위치)를 DB 없이 돈다
 exports._build_resource = build_resource;
+// 시험용 — 컨테이너 갱신 · cin 삭제가 숨은 cin 을 먼저 지우는지 실제 DB 로 돈다(test/cin-window)
+exports._update_action = update_action;
+exports._delete_action = delete_action;
 
 function update_resource(request, response, callback) {
     var rootnm = request.headers.rootnm;
@@ -2396,6 +2434,25 @@ function delete_descendants_background(root_ri, attempt) {
 }
 
 function delete_action(request, response, callback) {
+    var resource_Obj = request.resourceObj;
+    var rootnm = Object.keys(request.resourceObj)[0];
+
+    // 한도를 넘은 컨테이너에서 보이는 cin 을 지우면 보이는 칸이 하나 비어 숨어 있던 cin 하나가 다시 보인다 — 숨은 cin 을
+    // 먼저 지운다(mobius/cin_window.js). 넘지 않았으면 cnt PK 한 행을 읽고 끝난다. 숨은 cin 자신은 대상 조회가 404 로 막는다.
+    if (String(resource_Obj[rootnm].ty) === '4' && resource_Obj[rootnm].pi) {
+        cin_window.purge(request.db_connection, resource_Obj[rootnm].pi, {}, function (perr, pres) {
+            if (perr) {
+                console.log('[delete_action] 숨은 cin 정리 실패: ' + db_errors.text(pres));
+                return callback('500-1');
+            }
+            delete_resource_row(request, response, callback);
+        });
+        return;
+    }
+    delete_resource_row(request, response, callback);
+}
+
+function delete_resource_row(request, response, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(request.resourceObj)[0];
 

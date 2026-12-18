@@ -90,31 +90,56 @@ async function explainMatching(re, label, tables, goodKeys) {
         const latest = []; await p((cb) => sql.select_latest_resource(conn, parent, 0, latest, (code) => cb(code === '200' ? null : new Error(code))));
         await explainMatching(/from `lookup`.*order by/i, 'la (최신 CIN)', ['lookup']);
 
-        // cin 생성 요청 안의 한도 정리(mobius/cin_limit.js)가 고르는 가장 오래된 cin — 읽기만 한다(k=1).
-        // (pi, ty, ct) 인덱스를 정렬 없이 타야 한다. filesort 면 그 컨테이너의 cin 을 전부 읽는다 —
-        // 예전에 생성 안에서 지우던 판이 느렸던 원인(생성마다 O(n))과 같은 꼴이라 BAD 로 본다.
+        // 한도 밖 cin 의 경계(mobius/cin_window.js) — 양쪽 끝에서 n 건씩, 열쇠(after)로 쪽을 넘긴다. 읽기만 한다.
+        // (pi, ty, ct) 인덱스를 정렬 없이 타야 한다. filesort 면 그 컨테이너의 cin 을 전부 읽는다 — 넘은 컨테이너의
+        // 조회마다 O(n) 이라 BAD 로 본다.
+        // 표본은 저장된 cni 가 가장 큰 컨테이너다(cnt 표만 읽는다). PK 가 (pi, ri, ty) 라 idx_lookup_ty 는 속으로
+        // (ty, pi, ri) 이고, cin 이 한두 건인 컨테이너에서는 옵티마이저가 그것(ref ty·pi + filesort)을 골라도 비용이
+        // 같다 — 개발 DB 의 cin 1건짜리 표본에서 그렇게 나왔고, 같은 DB 의 166 · 860건 컨테이너는 (pi, ty, ct) 를 탔다.
+        // 비용이 갈리는 것은 큰 컨테이너다.
+        const bigc = (await raw('select ri, cni from cnt order by cni desc limit 1'))[0];
+        const epi = bigc ? bigc.ri : cnt.pi;
+        console.log('    경계 표본 컨테이너 ' + epi + ' (저장 cni ' + (bigc ? bigc.cni : '-') + ')');
+        const edge_plan = async (label, re) => {
+            const h = seen.filter((s) => re.test(s.sql)).pop();
+            const plan = h ? await raw('explain ' + h.sql, h.bindings) : [];
+            const lk = plan.find((r) => r.table === 'lookup');
+            const bad = !lk || lk.type === 'ALL' || String(lk.key) !== 'idx_lookup_pi_ty_ct' || /filesort/i.test(String(lk.Extra));
+            console.log((bad ? 'BAD ' : 'ok  ') + '  ' + label.padEnd(34) +
+                plan.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
+            if (bad) { problems.push(label); }
+        };
+        const newest = (await raw("select ri, ct from lookup where pi = ? and ty = 4 order by ct desc, ri desc limit 1", [epi]))[0];
         seen.length = 0;
-        await p((cb) => sql.select_oldest_cin(conn, cnt.pi, cnt.pi + '/-', 1, cb));
-        const oh = seen.filter((s) => /from `lookup` as `l`/.test(s.sql)).pop();
-        const op = oh ? await raw('explain ' + oh.sql, oh.bindings) : [];
-        const ol = op.find((r) => r.table === 'l');
-        const obad = !ol || ol.type === 'ALL' || String(ol.key) !== 'idx_lookup_pi_ty_ct' || /filesort/i.test(String(ol.Extra)) ||
-            op.some((r) => r.table === 'c' && r.type === 'ALL');
-        console.log((obad ? 'BAD ' : 'ok  ') + '  ' + '한도 정리 후보 (가장 오래된 cin)'.padEnd(34) +
-            op.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
-        if (obad) { problems.push('한도 정리 후보 (가장 오래된 cin)'); }
+        await p((cb) => sql.select_cin_side(conn, epi, 'asc', null, 2, cb));
+        await edge_plan('숨김 경계 (오래된 쪽)', /from `lookup` where/);
+        seen.length = 0;
+        await p((cb) => sql.select_cin_side(conn, epi, 'desc', newest ? { ct: newest.ct, ri: newest.ri } : null, 2, cb));
+        await edge_plan('숨김 경계 (새 쪽, 열쇠 다음 쪽)', /from `lookup` where/);
 
-        // 카운터 트리거(026)가 있을 때 한도 정리가 쓰는 한 문장 삭제 — EXPLAIN 만 한다(DELETE 는 실행되지 않는다).
+        // 정리가 지우기 전에 경계를 한 문장으로 다시 보는 질의 — 경계 이하를 센다. 실제 경계로 돌리면 그만큼 읽으므로
+        // 맞는 행이 없는 경계로 문장 모양만 얻어 EXPLAIN 한다.
+        seen.length = 0;
+        const W0 = { ct: '00000000T000000', ri: '' };
+        await p((cb) => sql.select_cin_upto_stats(conn, epi, W0, cb));
+        const sh = seen.filter((s) => /from `cnt`/.test(s.sql)).pop();
+        if (sh) {
+            const sp = await raw('explain ' + sh.sql, sh.bindings);
+            check('숨김 경계 확인 (한 문장)', sp.map((r) => ({ table: r.table, type: r.type, key: r.key })), ['cnt', 'lookup'],
+                ['PRIMARY', 'idx_lookup_pi_ty_ct']);
+        } else { console.log('??  숨김 경계 확인 — 기록된 문장이 없다'); problems.push('숨김 경계 확인 (문장 없음)'); }
+
+        // 카운터 트리거(026)가 있을 때 정리가 쓰는 한 문장 삭제 — EXPLAIN 만 한다(DELETE 는 실행되지 않는다).
         // 단일 표 DELETE 의 옵티마이저는 ORDER BY 를 인덱스 고르기에 넣지 않아 힌트 없이는 PRIMARY + filesort 로
-        // 그 컨테이너의 자식을 전부 읽는다(mobius/db/mysql.js 의 deleteOldestCinSql). 힌트가 먹지 않으면 BAD.
-        const dq = db.deleteOldestCin(cnt.pi, cnt.pi + '/-', 1).toSQL();
+        // 그 컨테이너의 자식을 전부 읽는다(mobius/db/mysql.js 의 deleteCinUpToSql). 힌트가 먹지 않으면 BAD.
+        const dq = db.deleteCinUpTo(epi, W0.ct, W0.ri, 10).toSQL();
         const dn = dq.toNative ? dq.toNative() : dq;
         const dp = await raw('explain ' + dn.sql, dn.bindings);
         const dl = dp.find((r) => r.table === 'lookup');
         const dbad = !dl || String(dl.key) !== 'idx_lookup_pi_ty_ct' || /filesort/i.test(String(dl.Extra));
-        console.log((dbad ? 'BAD ' : 'ok  ') + '  ' + '한도 정리 삭제 (한 문장, 026)'.padEnd(34) +
+        console.log((dbad ? 'BAD ' : 'ok  ') + '  ' + '숨긴 cin 정리 삭제 (한 문장, 026)'.padEnd(34) +
             dp.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
-        if (dbad) { problems.push('한도 정리 삭제 (한 문장, 026)'); }
+        if (dbad) { problems.push('숨긴 cin 정리 삭제 (한 문장, 026)'); }
 
         // 정합·스윕의 스냅숏 측정 — 실제 컨테이너로 돌리면 자식 전부를 센다(운영에서 무거울 수 있다). 없는 ri 로
         // 한 번 돌려 문장 모양만 얻고, 바인딩을 표본 컨테이너로 바꿔 EXPLAIN 한다.

@@ -89,6 +89,9 @@ var child_types = require('./mobius/child_types');
 // 컨테이너의 disr 이 켜져 있으면 그 아래 cin 의 조회·삭제를 405-6 으로 — lookup_retrieve · lookup_delete
 var disable_retrieval = require('./mobius/disable_retrieval');
 
+// 컨테이너 한도(mni · mbs) 밖의 cin 을 숨긴다 — 대상 조회 · la · ol 이 묻는다
+var cin_window = require('./mobius/cin_window');
+
 // DB 파사드. 예전에는 db_action.js 라는 껍데기를 한 겹 거쳤는데, 그것이
 // 파사드 위에 아무것도 더하지 않게 되어 지웠다(임대 장부는 파사드로 옮겼다).
 var db = require('./mobius/db');
@@ -392,14 +395,13 @@ var RECONCILE_GAP_MS = 60 * 1000;
 // 정리 주체를 하나로 만들자 그 사슬이 뿌리에서 끊겼다 — 경쟁이 없으니 잠금이
 // 필요 없고, 잠금이 없으니 백엔드를 가를 이유가 없다.
 //
-// 2026-12-17 부터 cin 생성 요청도 그 안에서 자기가 더한 몫(1건 · 자기 cs 바이트)을 지운다 — ATS 는
-// 생성 직후 오래된 cin 이 없어야 한다(mobius/cin_limit.js, 결정 E4 (가)). delete_oldest 를 부르지 않고
-// 잠그지도 않는다. 이 스윕은 그 요청이 남긴 것(mni 를 낮춘 PUT 의 초과분, 놓친 것)을 실측한 뒤 치운다.
+// 2026-12-18 부터 한도 밖 cin 은 생성이 지우지 않고 읽을 때 숨긴다(mobius/cin_window.js) — ATS 는 생성 직후
+// 오래된 cin 이 보이지 않기만 하면 된다. 실제로 지우는 것은 이 스윕이고, 한도를 높이는 PUT · 보이는 cin 의 DELETE 가
+// 그 앞에서 같은 정리를 부른다. 지우는 것이 경계 이하(이미 숨은 것)뿐이라 겹쳐도 보이는 cin 을 지우지 않는다.
 //
 // 비용은 실측했다: 찾는 질의가 배포 서버에서 13ms(cnt 30,284행 전수), 한 번에
 // 걸리는 컨테이너가 14개였다.
 var purge_running = false;
-var purge_prev_over = new Set();   // 앞 바퀴에서 한도를 넘어 있던 컨테이너(ri) — 첫 바퀴는 지우지 않는다
 
 // ── 래치 감시 ────────────────────────────────────────────────────────────
 //
@@ -492,16 +494,11 @@ function purge_sweep_tick() {
         try {
             db_sql.purge_sweep(connection, {
                 limit: 100,
-                // 앞 바퀴에도 넘어 있던 컨테이너만 지운다 — cin 생성 요청이 진행 중이라 잠깐 넘어 보이는
-                // 컨테이너를 같이 지우지 않으려는 것이다(sql_action.purge_sweep 의 '앞 바퀴 확인').
-                previous: purge_prev_over,
-                // 컨테이너 하나를 끝낼 때마다 진전으로 센다. purge 는 예산이
-                // 없어 한 바퀴 길이에 상한이 없으므로, 한 바퀴로 재면 정상
-                // 백로그 스윕이 그대로 오탐이 된다.
+                // 컨테이너 하나를 끝낼 때마다 진전으로 센다. 컨테이너마다 시간 예산은 있지만
+                // 한 바퀴의 컨테이너 수에 따라 길이가 달라, 한 바퀴로 재면 정상 백로그 스윕이 오탐이 된다.
                 onProgress: function () { latch.progress('purge_sweep'); }
             }, once(function (err, report) {
                 try {
-                    if (report && Array.isArray(report.over)) { purge_prev_over = new Set(report.over); }
                     if (err) {
                         console.error('[purge_sweep] 실패: ' + ((report && report.message) || report));
                         return;
@@ -1948,9 +1945,21 @@ function check_resource_from_url(connection, ri, sri, sub_col, callback) {
             callback(null, 501);
         }
         else {
-            // 캐시하지 않는다. 여기서 돌려주는 객체는 이 요청만의 것이고,
-            // 호출부가 makeObject 로 제자리에서 고쳐도 남의 요청에 안 남는다.
-            callback(results[0], 200, has_sub);
+            // 한도(mni · mbs) 밖의 cin 은 없는 것과 같다 — 생성이 지우지 않고 숨긴다(mobius/cin_window.js,
+            // ATS DMR_CRE_007 · 008). cin 이 아니면 묻지 않고, cin 이면 부모 cnt PK 한 행을 읽는다.
+            cin_window.target_hidden(connection, results[0], (herr, is_hidden) => {
+                if (herr) {
+                    callback(null, 500);
+                }
+                else if (is_hidden) {
+                    callback(null, 404);
+                }
+                else {
+                    // 캐시하지 않는다. 여기서 돌려주는 객체는 이 요청만의 것이고,
+                    // 호출부가 makeObject 로 제자리에서 고쳐도 남의 요청에 안 남는다.
+                    callback(results[0], 200, has_sub);
+                }
+            });
         }
     });
 }
@@ -1970,7 +1979,8 @@ function get_resource_from_url(connection, ri, sri, option, sub_col, callback) {
                 // get_resource_from_url 과 같은 이유이고, 배포 실측도 같다.
                 // 표본 1,912건: p50 1.8ms, p99 4.6ms, 최대 6.5ms, 200ms 초과 0건.
                 var latestObj = [];
-                db_sql.select_latest_resource(connection, targetObject[rootnm], 0, latestObj, (code) => {
+                // 한도 밖 cin 은 숨는다(mobius/cin_window.js) — 가장 새 cin 이 숨으면(mni 0 등) 없다
+                cin_window.select_latest(connection, targetObject[rootnm], latestObj, (code) => {
                     if (code === '200') {
                         if (latestObj.length == 1) {
 
@@ -2012,7 +2022,8 @@ function get_resource_from_url(connection, ri, sri, option, sub_col, callback) {
             }
             else if (option == '/oldest') {
                 var oldestObj = [];
-                db_sql.select_oldest_resource(connection, parseInt(ty, 10) + 1, ri, oldestObj, (code) => {
+                // 한도를 넘은 컨테이너면 숨은 cin 다음의 가장 오래된 것(mobius/cin_window.js)
+                cin_window.select_oldest(connection, targetObject[rootnm], oldestObj, (code) => {
                     if (code === '200') {
                         if (oldestObj.length == 1) {
                             targetObject = {};

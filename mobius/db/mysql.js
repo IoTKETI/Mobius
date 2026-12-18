@@ -236,17 +236,18 @@ exports.numericExpr = function (expr) {
     return expr;
 };
 
-// 한 컨테이너의 가장 오래된 cin k 건을 지우는 한 문장(파사드의 deleteOldestCin, 바인딩 [pi, exclude_ri, k]).
+// 한 컨테이너에서 (ct, ri) 경계 이하인 cin 을 오래된 것부터 k 건 지우는 한 문장(파사드의 deleteCinUpTo,
+// 바인딩 [pi, ct, ct, ri, k]). 숨은 cin 의 정리다(mobius/cin_window.js).
 // MySQL 은 DELETE 에 ORDER BY ... LIMIT 을 받는다. (pi, ty, ct) 인덱스가 ri(PK)까지 담고 있어 정렬이 인덱스 순서
-// 그대로다 — 자식 수와 상관없이 앞의 몇 행만 읽는다(test/mysql/cnt-counter-trigger 가 EXPLAIN 과 핸들러 읽기로 본다).
+// 그대로다 — 자식 수와 상관없이 앞의 몇 행만 읽는다(test/mysql/cin-window 가 EXPLAIN 과 핸들러 읽기로 본다).
 // **INDEX 힌트가 필요하다.** 단일 표 DELETE 의 옵티마이저는 ORDER BY 를 인덱스 고르기에 넣지 않고 PRIMARY(pi, ri, ty)를
 // 골라 그 컨테이너의 자식 전부를 읽고 정렬한다 — 같은 조건의 SELECT 는 (pi, ty, ct) 를 고르는데도 그렇다(8.0.45 로컬
-// 실측: 자식 3,000 건에서 힌트 없이 Handler_read_next 2,998 · Sort_rows 2,998, 힌트로 Handler_read_key 2). ri 조건을
-// 빼도 같다. 단일 표 DELETE 문법에는 FORCE INDEX 자리가 없어 옵티마이저 힌트(8.0.20+)로 준다.
-// 두 요청이 같은 행을 고르면 뒤 요청은 앞 요청의 행 잠금을 기다렸다가 다음 행을 지운다.
-exports.deleteOldestCinSql = function () {
+// 실측: 자식 3,000 건에서 힌트 없이 Handler_read_next 2,998 · Sort_rows 2,998, 힌트로 Handler_read_key 2).
+// 단일 표 DELETE 문법에는 FORCE INDEX 자리가 없어 옵티마이저 힌트(8.0.20+)로 준다.
+exports.deleteCinUpToSql = function () {
     return 'delete /*+ INDEX(`lookup` `idx_lookup_pi_ty_ct`) */ from `lookup`' +
-           ' where `pi` = ? and `ty` = 4 and `ri` <> ? order by `ct` asc, `ri` asc limit ?';
+           ' where `pi` = ? and `ty` = 4 and (`ct` < ? or (`ct` = ? and `ri` <= ?))' +
+           ' order by `ct` asc, `ri` asc limit ?';
 };
 
 // 서버가 동시 접속을 최소 floor 개까지 받게 한다. **올리기만 한다.**

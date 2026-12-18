@@ -37,7 +37,9 @@ const MASTER_ONLY = ['delete_oldest', 'update_cnt_cni', 'reconcile_cnt_counters'
 
 test('cni/cbs 절대값 덮어쓰기는 마스터 전용 함수 안에만 있다', () => {
     const abs = linesMatching(/\.update\(\s*\{\s*cni\s*:/).map((n) => ({ line: n, fn: owner(n) }));
-    assert.ok(abs.length >= 3, '절대값 갱신을 ' + abs.length + '곳만 찾았다 — 정규식이 낡았다');
+    // 둘이다 — delete_oldest 의 드리프트 보정(트리거 없을 때)과 정합의 update_cnt_cni. 정리 뒤의 절대값 대입은
+    // 2026-12-18 에 없어졌다(mobius/cin_window.js 의 purge 가 지운 만큼 상대로 내린다 — 워커도 부르므로).
+    assert.ok(abs.length >= 2, '절대값 갱신을 ' + abs.length + '곳만 찾았다 — 정규식이 낡았다');
     const outside = abs.filter((a) => MASTER_ONLY.indexOf(a.fn) < 0);
     assert.deepStrictEqual(outside, [], '워커가 부를 수 있는 함수에서 카운터를 덮어쓴다 — 동시 증분이 사라진다');
 });

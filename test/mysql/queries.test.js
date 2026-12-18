@@ -245,9 +245,13 @@ test('카운터 정합(마스터 작업) — 실측으로 cni/cbs 를 맞춘다'
 
 test('보존 정책 스윕(마스터 작업) — mni 를 넘긴 만큼 오래된 것부터 지운다', async () => {
     await raw('update cnt set mni = 350 where ri = ?', ['/Mobius/ae1/c3']);
+    // 이 DB 에는 mobiusdb.sql 이 만든 카운터 트리거(026)가 있다 — 운영처럼 스위치를 그에 맞춘다. 스위치가 꺼진 채로
+    // 지우면 트리거와 앱이 같은 행을 두 번 뺀다(운영은 기동 때 이력으로 스위치를 읽어 둘이 어긋나지 않는다).
+    const sw = global.cnt_counter_trigger;
+    global.cnt_counter_trigger = true;
     const quiet = console.log; console.log = () => {};
     try { await p((cb) => sql.purge_sweep(f.conn, { limit: 10 }, cb)); }
-    finally { console.log = quiet; }
+    finally { console.log = quiet; global.cnt_counter_trigger = sw; }
     const left = await raw('select count(*) n, min(rn) oldest from lookup where pi = ? and ty = 4', ['/Mobius/ae1/c3']);
     assert.strictEqual(left[0].n, 350);
     assert.strictEqual((await raw('select count(*) n from lookup where pi = ? and rn = ?', ['/Mobius/ae1/c3', 'i0']))[0].n, 0, '가장 오래된 i0 가 남아 있다');

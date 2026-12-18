@@ -553,12 +553,12 @@ exports.numericExpr = function (expr) {
     return adapter.numericExpr ? adapter.numericExpr(expr) : expr;
 };
 
-// 한 컨테이너(pi)의 가장 오래된 cin k 건을 지우는 **한 문장**(새 cin exclude_ri 는 뺀다). run 에 넘긴다.
-// 문장 모양은 어댑터가 정한다 — MySQL 은 DELETE ... ORDER BY ... LIMIT 이고(knex 는 MySQL delete 의 orderBy 를
-// 버린다), SQLite 는 그 문법이 없어 하위 질의다. 바인딩 순서는 둘 다 [pi, exclude_ri, k].
-exports.deleteOldestCin = function (pi, exclude_ri, k) {
+// 한 컨테이너(pi)에서 (ct, ri) 가 (ct, ri) 경계 이하인 cin 을 오래된 것부터 k 건 지우는 **한 문장**. run 에 넘긴다.
+// 숨은 cin 의 정리다(mobius/cin_window.js). 문장 모양은 어댑터가 정한다 — MySQL 은 DELETE ... ORDER BY ... LIMIT 이고
+// (knex 는 MySQL delete 의 orderBy 를 버린다), SQLite 는 그 문법이 없어 하위 질의다. 바인딩 순서는 둘 다 [pi, ct, ct, ri, k].
+exports.deleteCinUpTo = function (pi, ct, ri, k) {
     var kx = builder();
-    return kx.raw(adapter.deleteOldestCinSql(), [pi, exclude_ri, k]);
+    return kx.raw(adapter.deleteCinUpToSql(), [pi, ct, ct, ri, k]);
 };
 
 // 지금 고른 백엔드의 이름.
