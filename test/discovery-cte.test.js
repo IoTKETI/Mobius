@@ -78,6 +78,8 @@ function tap(backend, opts) {
         // 단일 문장은 skel 을 조인하되 `r.*` 를 뽑는다. 골격만이 sk_ri / sk_lvl 을
         // 뽑는다 — 그 차이가 필터가 붙어도 흔들리지 않는 기준이다.
         if (/\bsk_ri,\s*sk_lvl\s+from\s+skel\b/i.test(sql)) { return cb(null, skeleton.slice()); }
+        // cra 뒤의 cin 이 있는 컨테이너를 찾는 질의 — 행이 (sk_ri, sk_pi) 다
+        if (/ as sk_pi from lookup l\b/i.test(sql)) { return cb(null, skeleton.slice()); }
         // limit / offset 을 DB 가 하듯 적용한다. offset 을 무시하면 2페이지가
         // 1페이지와 같아져서 페이징 결함을 못 잡는다.
         const lim = /limit (\d+)/i.exec(sql);
@@ -221,7 +223,7 @@ test('lvl 이 있으면 골격을 만든다 — 깊이를 알 방법이 그것�
     }));
 });
 
-test('cra / crb 가 있으면 루트에서도 골격을 만든다 — ct 인덱스를 살린다', function (t, done) {
+test('cra 가 있으면 루트에서도 부모를 정해 준다 — ct 인덱스를 살린다', function (t, done) {
     // **실제로 낸 회귀다.** 단축이 부모 제한을 버리면서 (pi, ty, ct) 인덱스도
     // 같이 버려졌다. ct 는 그 인덱스의 세 번째 컬럼이라 pi 가 있어야 닿는다.
     //
@@ -231,10 +233,19 @@ test('cra / crb 가 있으면 루트에서도 골격을 만든다 — ct 인덱�
     //
     // 루트의 ty=4&cra 가 30초 상한에 걸렸다. ct 를 그 인덱스에 넣은 것 자체가
     // la 를 빠르게 하려던 일이라, 단축이 그 성과를 되돌리면 안 된다.
-    const h = tap('mysql');
+    //
+    // 부모는 재귀 골격이 아니라 "cra 뒤의 cin 이 있는 컨테이너" 다(2026-12-19, test/discovery-since).
+    // 두 힌트와 안쪽 정렬은 빠지면 조용히 느려진다 — 실행 계획은 test/mysql/discovery-since 가 본다.
+    const h = tap('mysql', { skeleton: [] });
     atRoot(h, { ty: '4', cra: '20260902T154550', lim: 20 }, guard(done, function (code, ris, seen) {
-        assert.ok(/with recursive skel/i.test(seen[0].sql),
-            'cra 가 있는데 골격을 안 만들었다 — ct 가 인덱스 밖으로 밀린다');
+        assert.ok(!/with recursive/i.test(seen[0].sql), '골격을 재귀로 만들었다');
+        assert.match(seen[0].sql, /from lookup l force index \(idx_lookup_ty\)/i);
+        assert.match(seen[0].sql, /from lookup c force index \(idx_lookup_pi_ty_ct\)/i);
+        assert.match(seen[0].sql, /order by c\.pi desc, c\.ty desc, c\.ct desc limit 1/i);
+        assert.match(seen[0].sql, /max_execution_time\(\d+\)/i, '문장 시간 상한이 없다');
+        const child = childStmt(seen);
+        assert.match(child.sql, /r\.pi in \(/i, '자식 질의에 부모 제한이 없다');
+        assert.match(child.sql, /force index \(idx_lookup_pi_ty_ct\)/i);
         done();
     }));
 });

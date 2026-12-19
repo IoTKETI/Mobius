@@ -1531,6 +1531,71 @@ function build_skeleton_sql(ri, query, budget_ms) {
 }
 exports.build_skeleton_sql = build_skeleton_sql;
 
+// ── "이 시각 뒤에 생긴 cin" 은 골격을 재귀로 만들지 않는다 (2026-12-19) ────────
+//
+// 배포 discovery 시간의 88.7% 가 ty=4&cra 하나다(접근 로그 하루, 2026-12-18) — AE 26개에 1분마다
+// 묻고 거의 늘 0건이다. 재귀는 대상 아래 노드를 다 모으고(KETI_MUV 2,851개) 자식 질의는 그 노드마다
+// 범위를 하나씩 찾는다. cin 의 부모는 컨테이너뿐이고(child_types), 가장 새 cin 이 cra 보다 오래된
+// 컨테이너에는 답이 없다. 그래서 대상 아래 컨테이너를 인덱스로 훑으며 가장 새 cin 한 건씩만 본다.
+//
+// 배포 DB 실측(2026-12-19, 이 함수를 실제 요청처럼 26개 동시에 · 10바퀴, 재귀 → 이쪽): 26건을 다 받을 때까지
+// 83 → 21ms, 한 건 p90 57.5 → 16.3 · 최대 119.5 → 26.0ms. 답은 26곳 × 세 기간(2분 · 하루 · 30일) 624,570행이
+// 모두 같았다. 처음 읽는 구간은 차이가 더 크다(/Mobius/KETI_MUV 2,171 → 82ms, CSEBase 는 재귀가 12초 안에
+// 못 끝났고 이쪽은 6.8초).
+//
+// 깊이 제한(lvl)은 재귀가 센 깊이로 걸리므로 재귀로 간다. la 는 부모가 언제나 하나라 볼 것이 없다.
+function only_new_cin(query) {
+    if (typeof query.cra !== 'string' || query.la != null || descendant_max_lvl(query) !== null) { return false; }
+    if (has_size_filter(query)) { return true; }      // 크기는 cin 에만 있다 — 다른 타입만 찾는 요청은 앞에서 끝났다
+    var tys = requested_ty_list(query);
+    return tys !== null && tys.length === 1 && tys[0] === '4';
+}
+
+// 대상 아래 컨테이너 가운데 cra 뒤의 cin 이 있는 것. {sql, bindings}, 행은 (sk_ri, sk_pi).
+//
+//   바깥   idx_lookup_ty (ty) + PK (pi, ri, ty) = (ty, pi, ri). 'root/' 이상 'root0' 미만이 곧 root 아래다 —
+//          '0' 은 '/' 바로 다음 글자다. 강제하지 않으면 pi 로 시작하는 인덱스를 골라 cin 까지 훑을 수 있다
+//   안쪽   idx_lookup_pi_ty_ct 를 거꾸로 한 칸. **정렬에 pi · ty 를 같이 적어야 한다** — 등치라 뜻은 같은데
+//          ct 만 적으면 MySQL 이 filesort 를 골라 컨테이너의 cin 을 다 읽는다(배포 EXPLAIN · 10초 상한 초과)
+//
+// 경로로 고른 것이라 고아(중간 행이 지워진 컨테이너)와 남의 자손(이름에 빗금이 든 형제 — 'ae' 와 'ae/x')이
+// 섞인다. 재귀라면 닿지 못할 행이다 — 호출부가 pi 를 따라 확인해 뺀다(unread_ancestors · attached).
+function build_new_cin_parents_sql(ri, query, budget_ms) {
+    var lead = 'select ' + facade.optimizerHints([facade.statementTimeoutHint(budget_ms || DISCOVERY_TIMEOUT_MS)]);
+    return {
+        sql: lead + 'l.ri as sk_ri, l.pi as sk_pi from lookup l' + facade.indexHint('idx_lookup_ty') + '\n' +
+            ' where l.ty = 3 and (l.pi = :root_ri or (l.pi >= :below and l.pi < :beyond))\n' +
+            ' and (select c.ct from lookup c' + facade.indexHint('idx_lookup_pi_ty_ct') +
+            ' where c.pi = l.ri and c.ty = 4 order by c.pi desc, c.ty desc, c.ct desc limit 1) >= :cra',
+        bindings: { root_ri: ri, below: ri + '/', beyond: ri + '0', cra: query.cra }
+    };
+}
+exports.build_new_cin_parents_sql = build_new_cin_parents_sql;
+
+// 대상까지 이어지는지 알려면 더 읽어야 하는 조상의 ri — pi_of(ri → pi)에 아직 없는 것.
+// 조상은 언제나 경로의 앞부분이라(ri = pi + '/' + rn) 빗금마다 자른 것 안에 있다. 이름에 빗금이 들면
+// 없는 경로도 섞이지만 읽어서 안 나올 뿐이다.
+function unread_ancestors(pi_of, root) {
+    var want = new Set();
+    pi_of.forEach(function (pi) {
+        for (var p = pi; p.length > root.length; p = p.slice(0, p.lastIndexOf('/'))) {
+            if (want.has(p)) { break; }              // 그 앞은 이미 담았다
+            if (!pi_of.has(p)) { want.add(p); }
+        }
+    });
+    return Array.from(want);
+}
+
+// ri 에서 pi 를 따라 올라가 root 에 닿는가
+function attached(pi_of, ri, root) {
+    for (var cur = ri; ;) {
+        var pi = pi_of.get(cur);
+        if (pi === root) { return true; }
+        if (pi === undefined || pi.length >= cur.length) { return false; }
+        cur = pi;
+    }
+}
+
 /**
  * 골격의 한 배치를 부모로 삼아 자식을 뽑는 SQL. {sql, bindings} 를 준다.
  *
@@ -1907,7 +1972,7 @@ exports.build_descendant_sql = build_descendant_sql;
 // 왜 하나여야 하는지 적어 두었고, build_descendant_sql 은 호출부가 없다.
 //
 // 배치 경로의 왕복은 골격 1회 + ceil(부모수 / 배치크기) 회다. 보통 요청은
-// 2회. **부모마다 던지던 시절(배포 실측 4,080회)로 돌아가면 안 된다.**
+// 2회(ty=4 & cra 에서 새 cin 이 있으면 조상 확인이 더해져 3회). **부모마다 던지던 시절(배포 실측 4,080회)로 돌아가면 안 된다.**
 //
 // ── 행 순서 ──────────────────────────────────────────────────────────────
 // 한 문장이던 시절의 순서는 (골격 순서 × 부모별 인덱스 순서)였다. 배치로
@@ -2096,7 +2161,8 @@ exports.search_lookup = function (connection, ri, query, cur_lim, pi_list, pi_in
     // ct 를 이 인덱스에 넣은 것 자체가 la 를 빠르게 하려고 한 일이다.
     // 단축이 그 성과를 되돌리면 안 된다 — 시간 범위가 걸린 요청은 골격을
     // 만드는 값을 한다. 골격 34,415개가 384ms 이고, 그 뒤 배치는 부모마다
-    // 범위 접근이라 거의 공짜다.
+    // 범위 접근이라 거의 공짜다. (ty=4 & cra 는 골격 대신 새 cin 이 있는
+    // 컨테이너만 부모로 삼는다 — build_new_cin_parents_sql)
     // ── 왜 ty 없는 lbl 요청이 있으면 안 되는가 ───────────────────────────
     // **이것이 같은 뿌리의 세 번째다.** cra/crb 와 이유가 글자까지 같다 —
     // 부모 제한을 버리면 그 인덱스도 같이 버려진다.
@@ -2128,6 +2194,8 @@ exports.search_lookup = function (connection, ri, query, cur_lim, pi_list, pi_in
         return fetch_batch(0, ALL_PARENTS);
     }
 
+    if (only_new_cin(query)) { return find_new_cin_parents(); }
+
     var skel = build_skeleton_sql(ri, query, budget_left());
     facade.run(facade.raw(skel.sql, skel.bindings), connection, function (err, res) {
         if (err) { return bail(res); }
@@ -2146,6 +2214,35 @@ exports.search_lookup = function (connection, ri, query, cur_lim, pi_list, pi_in
 
         next_batch(0);
     });
+
+    // cra 뒤의 cin 이 있는 컨테이너만 부모로 삼는다(build_new_cin_parents_sql). 대상 자신은 늘 넣는다 —
+    // 컨테이너일 수 있고, 아니면 자식 질의가 범위 하나를 헛찾을 뿐이다.
+    function find_new_cin_parents() {
+        var pi_of = new Map();
+        var q = build_new_cin_parents_sql(ri, query, budget_left());
+        facade.run(facade.raw(q.sql, q.bindings), connection, function (err, res) {
+            if (err) { return bail(res); }
+            var hits = (res || []).map(function (r) { pi_of.set(r.sk_ri, r.sk_pi); return r.sk_ri; });
+            read_ancestors(unread_ancestors(pi_of, ri), 0, function () {
+                parents = [ri].concat(hits.filter(function (h) { return attached(pi_of, h, ri); }));
+                next_batch(0);
+            });
+        });
+
+        function read_ancestors(list, start, then) {
+            if (start >= list.length) { return then(); }
+            var left = budget_left();
+            if (left < MIN_BATCH_BUDGET_MS) { return out_of_budget(); }
+            var b = {};
+            var slots = list.slice(start, start + DISCOVERY_PARENT_BATCH).map(function (p, i) { b['a' + i] = p; return ':a' + i; });
+            facade.run(facade.raw('select ' + facade.optimizerHints([facade.statementTimeoutHint(left)]) +
+                'ri, pi from lookup where ri in (' + slots.join(', ') + ')', b), connection, function (err, res) {
+                if (err) { return bail(res); }
+                (res || []).forEach(function (r) { pi_of.set(r.ri, r.pi); });
+                read_ancestors(list, start + DISCOVERY_PARENT_BATCH, then);
+            });
+        }
+    }
 
     function next_batch(start) {
         if (settled) { return; }

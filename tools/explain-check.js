@@ -164,6 +164,20 @@ async function explainMatching(re, label, tables, goodKeys) {
     await explainMatching(/with recursive skel/i, 'discovery 골격 (AE 아래, 재귀 CTE)', ['lookup', 'l', 'r']);
     console.log('  골격 검색 결과 ' + Object.keys(found2).length + '건');
 
+    // "이 시각 뒤에 생긴 cin"(ty=4 & cra) — 재귀 대신 컨테이너마다 가장 새 cin 한 건만 본다(build_new_cin_parents_sql).
+    // 맞는 것이 없는 시각으로 돌려 부모만 찾는다. 안쪽에 filesort 가 붙으면 컨테이너마다 cin 을 전부 읽으므로 BAD.
+    seen.length = 0;
+    await p((cb) => sql.search_lookup(conn, ae.ri, { fu: '1', ty: '4', cra: '20991231T000000', lim: 20 }, 20, [ae.ri], 0, {}, 0, '0', '', 0, (code) => cb(code === '200' ? null : new Error(code))));
+    const nh = seen.filter((s) => / as sk_pi from lookup l\b/i.test(s.sql)).pop();
+    const np = nh ? await raw('explain ' + nh.sql, nh.bindings) : [];
+    const nl = np.find((r) => r.table === 'l'), nc = np.find((r) => r.table === 'c');
+    // 맞는 컨테이너가 없는 AE 면 표 이름 없이 no matching row 로 나온다 — 판정할 계획이 없다
+    const nbad = !nh || (np.some((r) => r.table) && (!nl || nl.key !== 'idx_lookup_ty' || nl.type !== 'range' ||
+        !nc || nc.key !== 'idx_lookup_pi_ty_ct' || /filesort/i.test(String(nc.Extra))));
+    console.log((nbad ? 'BAD ' : 'ok  ') + '  ' + 'discovery 새 cin 의 부모 (ty=4, cra)'.padEnd(34) +
+        np.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
+    if (nbad) { problems.push('discovery 새 cin 의 부모 (ty=4, cra)'); }
+
     if (sub) {
         seen.length = 0;
         await p((cb) => sql.select_subs_by_pi(conn, sub.pi, cb));
