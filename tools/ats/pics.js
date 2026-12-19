@@ -26,7 +26,9 @@ module.exports = {
 
     PICS_SUBSCRIPTION_VERIFICATION: false,      // 구독 생성 때 검증 요청(vrq)을 보내지 않는다(2026-09-06 지움)
 
-    PICS_CB_CST: true, PICS_CB_NL: true,
+    PICS_CB_CST: true,
+    PICS_CB_NL: false,                           // CSEBase 의 nl(nodeLink)을 채우지 않는다(사용자 결정 2026-12-19). 선택 속성이고,
+                                                 // 가리킬 <node> 아래에 장비 정보(mgmtObj)를 HTTP 로 만들 수 없다. AE · csr 의 nl 은 받은 값을 저장한다
     PICS_AE_LBL: true, PICS_AE_APN: true, PICS_AE_POA: true, PICS_AE_ACPI: true,
     PICS_CSR_LBL: true, PICS_CSR_CST: true, PICS_CSR_POA: true, PICS_CSR_NL: true,
     PICS_CNT_LBL: true, PICS_CNT_MNI: true, PICS_CNT_CR: true, PICS_CNT_MBS: true, PICS_CNT_MIA: true, PICS_CNT_ACPI: true,
