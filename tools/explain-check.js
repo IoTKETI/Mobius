@@ -174,6 +174,17 @@ async function explainMatching(re, label, tables, goodKeys) {
     await p((cb) => sql.select_acp_in(conn, ['/Mobius/none'], cb));
     await explainMatching(/from `acp` where `ri` in/, 'ACP IN 조회', ['acp']);
 
+    // 보존 스윕이 한도를 넘긴 컨테이너를 찾는 질의 — 10초마다 돈다. 함수 인덱스(027)로 넘은 것만 읽어야 한다.
+    // 027 은 손으로 적용하므로 아직 없으면 판정하지 않고 알리기만 한다(그때는 cnt 를 전수로 읽는다 — 답은 같다).
+    const has027 = Number((await raw("select count(*) as n from information_schema.statistics where table_schema = database() and table_name = 'cnt' and index_name = 'idx_cnt_over_limit'"))[0].n) > 0;
+    seen.length = 0;
+    await p((cb) => sql.select_over_limit(conn, 100, cb));
+    if (has027) {
+        await explainMatching(/from `cnt` inner join `lookup`/, '스윕 — 한도를 넘긴 컨테이너', ['cnt'], ['idx_cnt_over_limit']);
+    } else {
+        console.log('--  ' + '스윕 — 한도를 넘긴 컨테이너'.padEnd(34) + '027 이 아직 없다 — cnt 를 전수로 읽는다. node tools/migrate.js --apply mysql --only 027-cnt-over-limit-index');
+    }
+
     // 관리 콘솔 고아 탐지의 둘째 단계 — lookup 에만 남은 CIN 을 ri 키셋으로 훑는다
     // (ri > ? · order by ri · limit 1000, ty 는 JS 에서 거른다). ty 를 SQL 에 두었을 때는
     // 로컬에서도 idx_lookup_ty 를 골랐다(2026-09-07) — 배포에서는 ty=4 가 표의 99% 라 조각

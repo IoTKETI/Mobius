@@ -376,6 +376,12 @@ CREATE INDEX IF NOT EXISTS idx_cin_pi ON cin (pi, ri, cs);
 -- (MySQL 은 migrations/013-sub-pi-index.js).
 CREATE INDEX IF NOT EXISTS idx_sub_pi ON sub (pi);
 
+-- 보존 스윕이 한도를 넘긴 컨테이너만 읽는다 (MySQL 은 migrations/027-cnt-over-limit-index.js).
+-- 컬럼이 TEXT 라 CAST 해서 수로 견준다. 질의(sql_action.select_over_limit)의 식과 같아야 탄다 — test/sweep-index.
+CREATE INDEX IF NOT EXISTS idx_cnt_over_limit ON cnt (
+  (case when CAST(cni AS INTEGER) > CAST(mni AS INTEGER) or CAST(cbs AS INTEGER) > CAST(mbs AS INTEGER) then 1 else 0 end)
+);
+
 -- ============================================================================
 -- 컨테이너 카운터 트리거 (migrations/026-cnt-counter-triggers.js)
 --

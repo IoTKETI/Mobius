@@ -3455,9 +3455,7 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
 // 정리하는 주체를 하나로 만들면 그 사슬이 뿌리에서 끊긴다. 워커 경쟁이
 // 없으니 행 잠금이 필요 없고, 잠금이 없으니 백엔드를 가를 이유가 없다.
 //
-// 비용은 실측했다 — 배포 서버에서 이 질의가 **13ms**, cnt 30,284행 전수.
-// 한 번에 걸리는 컨테이너는 14개였다. 컬럼끼리 비교라 인덱스를 못 타지만
-// 그 규모에서는 문제가 되지 않는다.
+// 넘은 컨테이너를 찾는 질의는 함수 인덱스(027)로 넘은 것만 읽는다 — 아래 select_over_limit.
 // 보존 정책 스윕 한 바퀴. 한도를 넘긴 컨테이너를 찾아 숨은 자식(한도 밖)을 지운다.
 //
 // **마스터에서만 돈다** (app.js). 한도 밖 cin 은 생성이 지우지 않고 읽을 때 숨긴다(mobius/cin_window.js) — 실제로
@@ -3591,7 +3589,17 @@ exports.purge_sweep = function (connection, opts, callback) {
     });
 };
 
-// 한도를 넘긴 컨테이너 목록. cnt 는 배포 실측 30,284행이라 전수 스캔해도 싸다.
+// 한도를 넘겼으면 1, 아니면 0 — idx_cnt_over_limit 의 식이다(migrations/027 · 스키마 파일 두 곳).
+// **식이 인덱스와 같아야 탄다.** 다르게 쓰면 결과는 같지만 cnt 를 전수로 읽는다 — 배포 실측 10초마다 40,506행 ·
+// 36ms 로 전체 DB 시간의 20.4% 였다(2026-12-18). test/sweep-index · test/mysql/sweep-index 가 지킨다.
+function over_limit_expr() {
+    var num = function (col) { return facade.numericExpr(col); };
+    return '(case when ' + num('cnt.cni') + ' > ' + num('cnt.mni') +
+           ' or ' + num('cnt.cbs') + ' > ' + num('cnt.mbs') + ' then 1 else 0 end)';
+}
+
+// 한도를 넘긴 컨테이너 목록. 인덱스(idx_cnt_over_limit)로 넘은 것만 읽는다. 027 을 아직 적용하지 않은 DB 는 같은
+// 질의가 cnt 를 전수로 읽는다.
 //
 // ty 는 cnt 에 없다 — lookup 에만 있다. delete_oldest 가 자식 타입을 ty+1 로
 // 구하므로 조인해서 가져온다. (cnt.ri 는 lookup.ri 를 참조하는 PK 라 1:1 이다.)
@@ -3603,17 +3611,12 @@ exports.select_over_limit = function (connection, limit, callback) {
     var n = parseInt(limit, 10);
     if (!(n > 0)) { n = 100; }
 
-    var num = function (col) { return facade.numericExpr(col); };
-
     facade.run(facade.k('cnt')
         .join('lookup', 'lookup.ri', 'cnt.ri')
         .select('cnt.ri as ri', 'lookup.ty as ty',
                 'cnt.cni as cni', 'cnt.cbs as cbs',
                 'cnt.mni as mni', 'cnt.mbs as mbs')
-        .where(function () {
-            this.whereRaw(num('cnt.cni') + ' > ' + num('cnt.mni'))
-                .orWhereRaw(num('cnt.cbs') + ' > ' + num('cnt.mbs'));
-        })
+        .whereRaw(over_limit_expr() + ' = 1')
         .limit(n), connection, callback);
 };
 

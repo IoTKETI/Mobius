@@ -168,6 +168,7 @@ CREATE TABLE `cnt` (
   `disr` varchar(45) DEFAULT NULL,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `resourceid_UNIQUE` (`ri`),
+  KEY `idx_cnt_over_limit` (((case when ((`cni` > `mni`) or (`cbs` > `mbs`)) then 1 else 0 end))),
   CONSTRAINT `cnt_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -578,7 +579,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('023-mms-release3', '20261215T000000', NULL),
 ('024-release3-attrs', '20261215T000000', NULL),
 ('025-sub-nct-all-attributes', '20261216T000000', NULL),
-('026-cnt-counter-triggers', '20261217T000000', NULL);
+('026-cnt-counter-triggers', '20261217T000000', NULL),
+('027-cnt-over-limit-index', '20261219T000000', NULL);
 
 --
 -- Table structure for table `smd`
