@@ -42,6 +42,9 @@ var poa_util = require('./poa');
 // 판정하지 않고 남기며 mtv 를 false 로 둔다 — 원문의 "temporarily unreachable Hosting CSE".
 // 원문은 닿게 되면 다시 검증하라고 하지만 그 재검증은 하지 않는다.
 //
+// 멤버를 가진 CSE 가 권한이 없다고 답하면 csy 와 상관없이 5105(403-10)로 거절한다(TS-0004 7.4.13.2.1 의 1항 ·
+// 7.4.13.2.3, ATS GMG_CRE_002 · GMG_UPD_001, 2026-12-19). 이 CSE 의 멤버는 DB 에서 바로 읽어 권한을 묻지 않는다.
+//
 // 예전 check_mtv 는 이 CSE 안의 멤버를 아예 보지 않았고(원격만 GET), csy 분기가 "모두 맞을 때"
 // 에 걸려 있어 뒤집혀 있었다 — 모두 맞으면 ABANDON_GROUP 이 400-34 를 냈다. 갱신은 검사하지 않았다.
 
@@ -88,7 +91,14 @@ function apply_consistency(group, verdicts) {
     return '200';
 }
 
-// 원격 멤버 하나의 { ty, mt } 를 묻는다 — callback(verdict)
+// 원격 CSE 의 답이 "권한이 없다" 인가 — X-M2M-RSC 4103(ORIGINATOR_HAS_NO_PRIVILEGE). 그 헤더가 없으면 HTTP 403 으로
+// 본다. 403 의 다른 rsc(4107 보안 연결 필요 등)는 권한이 아니라 판정하지 못한 것이다.
+function is_denied(res) {
+    var rsc = res.headers['x-m2m-rsc'];
+    return rsc ? String(rsc) === '4103' : res.statusCode == 403;
+}
+
+// 원격 멤버 하나의 { ty, mt } 를 묻는다 — callback(verdict). verdict 는 'ok' · 'bad' · 'unknown' · 'denied'
 function fetch_member_type(origin, ri, poa, mt, fopt, callback) {
     // 응답 경로와 에러 경로가 둘 다 부를 수 있다 — outbound.arm 이 요청을 끊으면
     // 응답 직후 error 가 뜬다. 두 번 부르면 다음 멤버로 두 번 가고 그룹 응답이 두 번 나간다.
@@ -117,6 +127,10 @@ function fetch_member_type(origin, ri, poa, mt, fopt, callback) {
             }
             if (res.statusCode == 404) {
                 callback('bad');
+                return;
+            }
+            if (is_denied(res)) {
+                callback('denied');
                 return;
             }
             if (res.statusCode != 200) {
@@ -176,7 +190,7 @@ function remote_poas(connection, callback) {
 
 /**
  * 그룹(group = { mt, csy, mid })의 멤버 타입을 검사하고 csy 대로 group 을 고친다 — mid · cnm · mt · mtv.
- * callback('200') 이면 group 을 그대로 쓰면 되고, 그 밖은 사유 코드다(400-34 · 500-1).
+ * callback('200') 이면 group 을 그대로 쓰면 되고, 그 밖은 사유 코드다(400-34 · 403-10 · 500-1).
  * mt 가 mixed 면 부르지 않는다(호출부가 mtv 를 false 로 둔다).
  *
  * 멤버 주소는 fanOutPoint 와 같은 방법으로 푼다(mobius/fopt.js) — 원값이 sri 면 그 ri, 아니면 접은 값
@@ -247,6 +261,10 @@ exports.validate_members = function (connection, origin, group, callback) {
                         return;
                     }
                     fetch_member_type(origin, ris[i], poa[cb_name], group.mt, parts[i].fopt, function (v) {
+                        if (v === 'denied') {
+                            callback('403-10');
+                            return;
+                        }
                         verdicts[i] = v;
                         next(k + 1);
                     });

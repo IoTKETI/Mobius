@@ -6,7 +6,8 @@
 // 같은 타입이면 그 타입"). 어긋난 멤버가 있으면 csy 대로:
 //   1 ABANDON_MEMBER(기본) 그 멤버를 뺀다 · 2 ABANDON_GROUP 4110 으로 거절 · 3 SET_MIXED mt 를 0 으로.
 // 검증을 마치면 mtv 는 true. 멤버를 가진 CSE 에 닿지 못하면(응답 없음·알 수 없는 CSE) 그 멤버는
-// 남기고 mtv 를 false 로 둔다.
+// 남기고 mtv 를 false 로 둔다. 멤버를 가진 CSE 가 권한이 없다고(4103) 답하면 csy 와 상관없이 5105 로
+// 거절한다(TS-0004 7.4.13.2.1 의 1항 · 7.4.13.2.3, ATS GMG_CRE_002 · GMG_UPD_001).
 //
 // ATS(IN 프로파일) — GMG_CRE_004·005·006·007, GMG_UPD_003·004·005·006 의 기대값을 그대로 옮겼다.
 //   CRE_005·UPD_004(SET_MIXED): mt 0, mtv true · CRE_006·UPD_005(ABANDON_MEMBER): 컨테이너만 남고 mtv true
@@ -40,13 +41,17 @@ let db = null, conn = null, db_sql = null, grp = null, resource = null, reason =
 const p = (fn) => new Promise((res, rej) => fn((e, r) => (e ? rej(r instanceof Error ? r : new Error(JSON.stringify(r))) : res(r))));
 const raw = (s, a) => p((cb) => db.run(db.raw(s, a || []), conn, cb));
 
-// 원격 CSE 대역 — 경로마다 답을 정해 둔다
+// 원격 CSE 대역 — 경로마다 [HTTP 상태, 본문, X-M2M-RSC]. 받은 경로를 asked 에 쌓는다
+const asked = [];
 const REMOTE = {
     '/rcse/c9': [200, { 'm2m:cnt': { ty: 3, rn: 'c9' } }],
     '/rcse/a9': [200, { 'm2m:ae': { ty: 2, rn: 'a9' } }],
     '/rcse/g9': [200, { 'm2m:grp': { ty: 9, rn: 'g9', mt: 3 } }],
     '/rcse/gone': [404, { 'm2m:dbg': 'resource does not exist' }],
-    '/rcse/boom': [500, { 'm2m:dbg': 'internal' }]
+    '/rcse/boom': [500, { 'm2m:dbg': 'internal' }],
+    '/rcse/deny': [403, { 'm2m:dbg': 'ACCESS DENIED' }, '4103'],
+    '/rcse/deny-norsc': [403, { 'm2m:dbg': 'forbidden' }],
+    '/rcse/sec': [403, { 'm2m:dbg': 'security association required' }, '4107']
 };
 
 test.before(async () => {
@@ -67,8 +72,9 @@ test.before(async () => {
     } finally { console.log = quiet; }
 
     remote = http.createServer((req, res) => {
+        asked.push(req.url.split('?')[0]);
         const a = REMOTE[req.url.split('?')[0]] || [404, {}];
-        res.writeHead(a[0], { 'Content-Type': 'application/json' });
+        res.writeHead(a[0], Object.assign({ 'Content-Type': 'application/json' }, a[2] ? { 'X-M2M-RSC': a[2] } : {}));
         res.end(JSON.stringify(a[1]));
     });
     await new Promise((r) => remote.listen(0, '127.0.0.1', r));
@@ -202,6 +208,40 @@ test('원격 멤버 — 받은 타입으로 판정하고, 404 는 어긋남, 닿
     assert.strictEqual(String(n.grp.mtv), 'false');
 });
 
+test('5105 RECEIVER_HAS_NO_PRIVILEGE 는 HTTP 403 이다 — 사유 403-10', function () {
+    const c = reason.get('403-10').code;
+    assert.strictEqual(c.name, 'RECEIVER_HAS_NO_PRIVILEGE');
+    assert.strictEqual(c.rsc, '5105');
+    assert.strictEqual(c.http, 403);
+});
+
+test('원격 멤버를 읽을 권한이 없으면(4103) csy 와 상관없이 5105 로 거절한다 (GMG_CRE_002)', async function () {
+    for (const csy of [1, 2, 3]) {
+        assert.strictEqual((await create({ mt: 3, csy: csy, mid: ['/rcse/deny', C1] })).code, '403-10', 'csy ' + csy);
+    }
+    assert.strictEqual((await create({ mt: 3, mid: ['/rcse/deny/fopt'] })).code, '403-10', '원격 하위 그룹(2항)');
+    assert.strictEqual((await create({ mt: 3, mid: ['/rcse/deny-norsc'] })).code, '403-10', 'X-M2M-RSC 가 없으면 HTTP 403 으로 본다');
+});
+
+test('권한 없는 멤버가 있으면 타입이 어긋난 멤버가 같이 있어도 5105 다 — 나머지 원격 멤버는 묻지 않는다', async function () {
+    asked.length = 0;
+    assert.strictEqual((await create({ mt: 3, csy: 2, mid: ['Mobius/ae', '/rcse/deny', '/rcse/c9'] })).code, '403-10');
+    assert.deepStrictEqual(asked, ['/rcse/deny']);
+});
+
+test('권한 말고 다른 403(4107)은 판정하지 못한 것이다 — 멤버를 남기고 mtv false', async function () {
+    const r = await create({ mt: 3, csy: 2, mid: ['/rcse/sec', C1] });
+    assert.strictEqual(r.code, '200');
+    assert.deepStrictEqual(r.grp.mid, ['/rcse/sec', C1]);
+    assert.strictEqual(String(r.grp.mtv), 'false');
+});
+
+test('mt 가 0(mixed)이면 원격 멤버를 묻지 않아 5105 도 없다', async function () {
+    asked.length = 0;
+    assert.strictEqual((await create({ mt: 0, mid: ['/rcse/deny'] })).code, '200');
+    assert.deepStrictEqual(asked, []);
+});
+
 test('DB 실패는 500-1 로 흘려보낸다 — 매달리지 않는다 (sri 풀기 · 타입 조회 · csr 조회)', async function () {
     const keep = { a: db_sql.get_ri_sri_in, b: db_sql.select_member_types, c: db_sql.select_csr_like };
     const fail = function () { const cb = arguments[arguments.length - 1]; cb(true, { message: '심은 실패' }); };
@@ -250,6 +290,12 @@ function update(stored, body) {
 
 test('갱신 ABANDON_GROUP(2) — 어긋난 멤버를 넣으면 4110 (GMG_UPD_006)', async function () {
     assert.strictEqual((await update({ csy: '2' }, { mid: [GM, C1] })).code, '400-34');
+});
+
+test('갱신 — 원격 멤버를 읽을 권한이 없으면 5105, 그룹은 바뀌지 않는다 (GMG_UPD_001)', async function () {
+    const r = await update({ csy: '1' }, { mid: ['/rcse/deny'] });
+    assert.strictEqual(r.code, '403-10');
+    assert.strictEqual(r.grp, undefined, '저장할 리소스를 세우지 않는다');
 });
 
 test('갱신 ABANDON_MEMBER(1) — 어긋난 멤버만 빼고 mtv true, cnm 을 다시 센다 (GMG_UPD_005)', async function () {

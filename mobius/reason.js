@@ -159,6 +159,8 @@ var REASON = {
     '403-8': { code: RSC.SESSION_IS_ONLINE, msg: "session is online — set sst to 1 (OFFLINE) to change osd or asd" },
     // mms 를 만들 부모 AE 에 sessionCapabilities(scp)가 없다(TS-0004 7.4.56.2.1) — mms.build_mms.
     '403-9': { code: RSC.TARGET_HAS_NO_SESSION_CAPABILITY, msg: "parent AE has no sessionCapabilities (scp)" },
+    // 원격 CSE 가 그룹 멤버 조회에 권한이 없다고(4103) 답했다 — grp.validate_members.
+    '403-10': { code: RSC.RECEIVER_HAS_NO_PRIVILEGE, msg: "no privilege to retrieve the resource type of a remote member" },
 
     // detail 을 일부러 두지 않는다. 이 사유는 정상 운영에서 가장 흔한 404 이고,
     // responder.respond 가 detail 이 있으면 console.error 를 찍기 때문에

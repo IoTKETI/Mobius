@@ -16,7 +16,7 @@ const reason = require('../mobius/reason');
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
 
-test('사유 117개가 있다', function () {
+test('사유 118개가 있다', function () {
     // 501-1 과 400-4 를 걷어내고, 301-5 / 404-8 을 더했다.
     // 400-4("not parse your body")는 check_resource_supported 가 파싱 실패를
     // 전부 이 하나로 뭉개던 코드였다. 파싱이 한 곳으로 모이면서
@@ -64,7 +64,8 @@ test('사유 117개가 있다', function () {
     // et 는 부모와 자식을 엮지 않기로 해(사용자 결정 2026-12-17) 400-81 이 빠져 115.
     // 팬아웃 순환(409-7, 4104 — 지나온 그룹 경로에 자기가 있다, 2026-12-18)을 더해 116.
     // ATS 맞추기(2026-12-18): 예약어 rn 400-66 을 405-16(4005)으로 옮기고(개수 그대로), filterCriteria 숫자 조건(400-87)을 더해 117.
-    assert.strictEqual(Object.keys(reason.REASON).length, 117);
+    // 그룹의 원격 멤버를 읽을 권한이 없을 때(403-10, 5105 — ATS GMG_CRE_002 · UPD_001, 2026-12-19)를 더해 118.
+    assert.strictEqual(Object.keys(reason.REASON).length, 118);
 });
 
 test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', function () {
@@ -80,7 +81,7 @@ test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', functi
 
 test('toLegacyTable 이 app.js 가 쓰던 형태를 만든다', function () {
     const t = reason.toLegacyTable();
-    assert.strictEqual(Object.keys(t).length, 117);
+    assert.strictEqual(Object.keys(t).length, 118);
 
     Object.keys(t).forEach(function (k) {
         const row = t[k];
