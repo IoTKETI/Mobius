@@ -61,6 +61,7 @@ async function boot(opts) {
     global.usedb = 'mysql';
     global.usecsebase = 'Mobius'; global.usecseid = '/Mobius2'; global.usespid = '//keti.re.kr';
     global.usesuperuser = 'Sponde';
+    global.useaccesscontrolpolicy = (opts.conf && opts.conf.defaultAccessPolicy) || 'disable';
 
     ['mobius/db/index.js', 'mobius/db/mysql.js', 'mobius/db/sqlite.js', 'mobius/sql_action.js',
      'mobius/acp_lint.js', 'mobius/acp_simulate.js', 'admin/jobs.js', 'admin/api.js']

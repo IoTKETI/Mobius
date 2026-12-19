@@ -627,6 +627,29 @@ exports.select_subs_under = function (connection, ri, callback) {
                      .orderBy('pi', 'asc').orderBy('ri', 'asc'), connection, callback);
 };
 
+// 어떤 리소스(AE) 아래를 누가 만들었는가 — ACP 를 붙이기 전 점검(acp_simulate.attach_check)이 막힐 원본을 찾는다.
+// 생성자(cr)는 lookup 이 아니라 타입 표에 있다. 이 목록은 AE 아래 올 수 있는 타입 중 cr 이 있는 표 전부이고, cin 은
+// 뺀다(수천만 행). 표마다 ri 범위 하나라 PRIMARY 를 탄다 — 배포에서 가장 큰 AE(컨테이너 9,063개)가 21.5ms(2026-12-19).
+// 범위는 select_subs_under 와 같은 까닭으로 LIKE 가 아니다.
+// @return [{cr, n}] — n 이 많은 순, 같으면 cr 순. cr 이 빈 행은 뺀다.
+var CREATOR_TABLES = ['cnt', 'sub', 'grp', 'fcnt', 'smd', 'mms'];
+exports.CREATOR_TABLES = CREATOR_TABLES;
+exports.select_creators_under = function (connection, ri, callback) {
+    var n = Object.create(null);
+    (function next(i) {
+        if (i >= CREATOR_TABLES.length) {
+            return callback(null, Object.keys(n).map(function (cr) { return { cr: cr, n: n[cr] }; })
+                .sort(function (a, b) { return b.n - a.n || (a.cr < b.cr ? -1 : 1); }));
+        }
+        facade.run(facade.k(CREATOR_TABLES[i]).select('cr').count('* as n')
+                         .where('ri', '>', ri + '/').andWhere('ri', '<', ri + '0').groupBy('cr'), connection, function (err, rows) {
+            if (err) { return callback(err, rows); }
+            rows.forEach(function (r) { if (r.cr) { n[r.cr] = (n[r.cr] || 0) + Number(r.n); } });
+            next(i + 1);
+        });
+    }(0));
+};
+
 // cin 조회·삭제 앞에서 부모 컨테이너의 disableRetrieval 을 본다(mobius/disable_retrieval.js).
 // cnt 의 PK 하나 — 대상이 cin 일 때만 부른다.
 exports.select_cnt_disr = function (connection, ri, callback) {

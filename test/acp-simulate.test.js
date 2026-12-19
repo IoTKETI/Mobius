@@ -195,6 +195,45 @@ test("기본 정책에서 UPDATE 는 생성자만이다", function (t, done) {
     });
 });
 
+// 생성자 통과를 지운 뒤(2026-12-18) 이 갈래만 생성자를 보지 않아, ACP 가 없는 리소스에서 생성자의 갱신·삭제를
+// "거부" 로 답했다. 실제 서버는 통과시킨다. 실제 판정(security._default_check)과 전수로 대조한다.
+test('기본 정책 — 생성자 · 남 × 모든 연산이 실제 판정과 같다(disable · enable)', async function () {
+    for (const policy of ['disable', 'enable']) {
+        global.useaccesscontrolpolicy = policy;
+        try {
+            for (const origin of ['Cowner', 'Cother']) {
+                for (const op of ['CREATE', 'CREATE_SUB', 'RETRIEVE', 'UPDATE', 'DELETE', 'NOTIFY', 'DISCOVERY']) {
+                    const h = tap(target(cnt('c1', [], 'Cowner')).concat([[]]));
+                    const r = await new Promise((res, rej) => h.sim.simulate(null, { ri: '/Mobius/c1', origin: origin, op: op },
+                        (err, out) => (err ? rej(new Error(JSON.stringify(out))) : res(out))));
+                    const real = await new Promise((res) => security._default_check(
+                        { headers: { 'x-m2m-origin': origin } }, null, 'Cowner', h.sim._OPS[op], (code) => res(code)));
+                    assert.strictEqual(r.decided_by, 'default_policy');
+                    assert.strictEqual(r.code, real, [policy, origin, op].join(' '));
+                    assert.strictEqual(r.allowed, real === '1');
+                    if (origin === 'Cowner') { assert.strictEqual(r.allowed, true, policy + ' — 생성자는 ' + op + ' 을 통과한다'); }
+                    assert.strictEqual(r.trace.cr_match, origin === 'Cowner');
+                }
+            }
+        }
+        finally { global.useaccesscontrolpolicy = 'disable'; }
+    }
+});
+
+// 편집 화면은 고치는 ACP 하나만 보낸다. 대상에 ACP 가 둘 이상이면 나머지는 저장된 것으로 봐야 한다 —
+// 통째로 갈아 끼우면 다른 ACP 가 허용하는 원본을 "거부" 로 보여 준다.
+test('acpRowsOverride 는 보낸 ACP 만 바꾼다 — 함께 붙은 다른 ACP 는 저장된 것을 본다', async function () {
+    const ask = (origin) => {
+        const h = tap(target(cnt('c1', ['/Mobius/acpA', '/Mobius/acpB'], 'Cowner'))
+            .concat([[acpRow('/Mobius/acpA', 'Cold'), acpRow('/Mobius/acpB', 'Cteam')]]));
+        return new Promise((res, rej) => h.sim.simulate(null, { ri: '/Mobius/c1', origin: origin, op: 'RETRIEVE',
+            acpRowsOverride: [acpRow('/Mobius/acpA', 'Cnew')] }, (err, r) => (err ? rej(new Error(JSON.stringify(r))) : res(r))));
+    };
+    assert.deepStrictEqual([(await ask('Cnew')).allowed, (await ask('Cnew')).acp_ri], [true, '/Mobius/acpA']);
+    assert.strictEqual((await ask('Cold')).allowed, false, '고친 본문이 저장된 본문을 대신한다');
+    assert.deepStrictEqual([(await ask('Cteam')).allowed, (await ask('Cteam')).acp_ri], [true, '/Mobius/acpB']);
+});
+
 test('acpiOverride 는 저장값을 무시한다 — 잠그기 전에 미리 본다', function (t, done) {
     const h = tap(target(cnt('c1', [], 'Cowner')).concat([[acpRow('/Mobius/acpX', 'Cteam')]]));
     h.sim.simulate(null, { ri: '/Mobius/c1', origin: 'Cteam', op: 'RETRIEVE',

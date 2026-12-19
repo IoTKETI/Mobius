@@ -386,6 +386,27 @@ export interface AcpSimulation {
   warnings: { rule: string; message: string }[]
 }
 
+/** AE 에 ACP 를 붙이면 막히는 원본 하나. */
+export interface AcpBlockedOrigin {
+  origin: string
+  /** AE 자신(aei)인가 */
+  self: boolean
+  /** 그 원본이 이 AE 아래에 만든 리소스 수 (컨테이너·구독 …, cin 은 세지 않는다) */
+  n: number
+  ops: AcpOp[]
+}
+
+/** 붙이기 전 자동 점검. 서버가 막힐 원본을 찾으면 저장 대신 이것을 준다(409 WILL_BLOCK). */
+export interface AcpAttachCheck {
+  ri: string
+  aei: string
+  ops: AcpOp[]
+  checked: number
+  /** 너무 많아 판정하지 못한 원본 수 */
+  unchecked: number
+  blocked: AcpBlockedOrigin[]
+}
+
 export interface AcpAuditRow {
   id: number
   ts: string

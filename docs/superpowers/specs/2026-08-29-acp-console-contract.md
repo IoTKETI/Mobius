@@ -179,6 +179,20 @@ acp_simulate.simulate_many(conn, { ri, origins, ops, ip, acpiOverride, acpRowsOv
 `acpiOverride` / `acpRowsOverride` 가 **"잠그기 전에 미리 본다"** 를 성립시킨다.
 아직 저장하지 않은 ACP 본문으로도 물어볼 수 있다.
 
+`acpRowsOverride` 는 **보낸 ACP 만** 바꾼다 — 함께 붙은 다른 ACP 는 저장된 본문을 본다(2026-12-19). 아직 붙지 않은
+ACP 를 보려면 `acpiOverride` 도 **함께** 준다. 본문만 보내면 대상의 저장된 `acpi`(없으면 기본 정책)로 판정해
+그 본문을 보지 않는다 — 새 ACP 화면의 미리보기가 그렇게 기본 정책을 보여 주고 있었다.
+
+`acpi` 가 어디에도 없을 때의 기본 정책도 `security.js` 의 함수(`_default_check`)를 그대로 부른다.
+
+```js
+acp_simulate.attach_check(conn, { ri, acpi }, cb)   // ri 는 AE
+// -> { ri, aei, ops, checked, unchecked, blocked:[{origin, self, n, ops}] }
+```
+
+AE 에 이 `acpi` 를 붙이면 그 AE 를 쓰던 원본 중 누가 막히는가(2026-12-19). `aei` 와 그 아래 리소스를 만든 원본을
+모두 본다. `unchecked` 는 상한(300)을 넘어 판정하지 못한 수다 — 0 이 아니면 "막히는 원본 없음" 이 아니다.
+
 `simulate_many` 는 상한(origins 20, ops 7, 곱 120)을 **조용히 자르지 않고
 거부한다**(`{code:'TOO_MANY'}`). 화면이 물어본 것보다 적은 결과를 보여 주면서
 그 사실을 말하지 않는 것이 권한 판정에서 가장 나쁜 실패다.

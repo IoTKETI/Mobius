@@ -272,3 +272,19 @@ test('id 묶음 조회 — get_ri_sri_in · select_resources_in 이 실제로 �
     const res = await p((cb) => sql.select_resources_in(f.conn, [rows[0].ri], [rows[1].sri], cb));
     assert.ok(res.length >= 2, JSON.stringify(res).slice(0, 200));
 });
+
+// 콘솔이 AE 에 ACP 를 붙이기 전에 막힐 원본을 찾는 질의(acp_simulate.attach_check, 2026-12-19). cr 은 타입 표에 있고
+// 표마다 ri 범위 하나다 — 배포 cnt 는 4만 행이라 풀스캔이면 안 된다.
+test('AE 아래 생성자 — 표마다 ri 범위를 타고, 판정까지 실제 MySQL 에서 돈다', async () => {
+    tap.seen.length = 0;
+    const rows = await p((cb) => sql.select_creators_under(f.conn, '/Mobius/ae1', cb));
+    assert.deepStrictEqual(rows, [{ cr: 'Cowner', n: 7 }], '컨테이너 여섯 + 구독 하나');
+    for (const t of sql.CREATOR_TABLES) {
+        const e = await explainLast(new RegExp('from `' + t + '`'));
+        noFullScan(e.plan, [t]);
+    }
+    const sim = require(path.join(lane.ROOT, 'mobius', 'acp_simulate'));
+    global.usesuperuser = 'Sponde'; global.useaccesscontrolpolicy = 'disable';
+    const r = await p((cb) => sim.attach_check(f.conn, { ri: '/Mobius/ae1', acpi: ['/Mobius/acp1'] }, cb));
+    assert.deepStrictEqual(r.blocked.map((b) => [b.origin, b.self, b.n, b.ops.length]), [['Slane1', true, 0, 5], ['Cowner', false, 7, 5]]);
+});

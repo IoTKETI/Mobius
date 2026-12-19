@@ -1,4 +1,5 @@
 import type {
+  AcpAttachCheck,
   AcpAuditPage,
   AcpDetailResponse,
   AcpLintPage,
@@ -31,6 +32,16 @@ export class BusyError extends Error {
   }
 }
 
+/** 이 ACP 를 붙이면 막히는 원본이 있다. 화면이 보여 주고 확인을 받은 뒤 confirm 으로 다시 보낸다. */
+export class WillBlockError extends Error {
+  constructor(
+    message: string,
+    readonly check: AcpAttachCheck,
+  ) {
+    super(message)
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path, { credentials: 'same-origin' })
   if (res.status === 401) throw new AuthError('not authenticated')
@@ -50,7 +61,8 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
   })
   if (res.status === 401) throw new AuthError('not authenticated')
   if (!res.ok) {
-    const b = (await res.json().catch(() => ({}))) as { error?: string; active?: Job }
+    const b = (await res.json().catch(() => ({}))) as { error?: string; active?: Job; check?: AcpAttachCheck }
+    if (res.status === 409 && b.check) throw new WillBlockError(b.error ?? '막히는 원본이 있다', b.check)
     if (res.status === 409 && b.active) throw new BusyError(b.error ?? '이미 도는 작업이 있다', b.active)
     throw new Error(b.error ?? `HTTP ${res.status}`)
   }
@@ -196,6 +208,16 @@ export function acpSimulate(body: {
   return post<AcpSimulation>('/api/acp/simulate', body)
 }
 
+/**
+ * AE 하나의 aei(원본)와 지금 붙은 acpi. AE 가 아니거나 없으면 던진다.
+ * 시뮬레이터가 실제로 푼 값이라 따로 조회 경로를 두지 않는다.
+ */
+export async function readAe(ri: string): Promise<{ aei: string; acpi: string[] }> {
+  const s = await acpSimulate({ ri, origins: ['__probe__'], ops: ['RETRIEVE'] })
+  if (s.ty !== 2) throw new Error('대상은 AE 여야 합니다 (잠금 단위는 AE 하나입니다)')
+  return { aei: s.cr, acpi: s.acpi ?? [] }
+}
+
 export function acpValidate(field: 'pv' | 'pvs', value: unknown) {
   return post<AcpValidation>('/api/acp/validate', { field, value })
 }
@@ -210,19 +232,23 @@ export function acpSave(ri: string, body: { pv?: AcpPrivileges; pvs?: AcpPrivile
 
 /**
  * 저장하지 않은 본문으로 판정을 미리 본다.
- * acpRowsOverride 는 {ri, pv, pvs} 행 배열이다.
+ * acpRowsOverride 는 {ri, pv, pvs} 행 배열이다 — 저장된 같은 ACP 를 대신하고 나머지는 그대로다.
+ * acpi 를 주면 대상에 그것이 붙었다고 본다. 아직 붙지 않은 ACP 를 볼 때는 **반드시** 준다 —
+ * 안 주면 대상의 저장된 acpi(없으면 기본 정책)로 판정해 그 본문을 보지 않는다.
  */
 export function acpSimulateWithRows(body: {
   ri: string
   origins: string[]
   ops: AcpOp[]
   rows: { ri: string; pv?: AcpPrivileges; pvs?: AcpPrivileges }[]
+  acpi?: string[]
 }) {
   return post<AcpSimulation>('/api/acp/simulate', {
     ri: body.ri,
     origins: body.origins,
     ops: body.ops,
     acpRowsOverride: body.rows,
+    acpiOverride: body.acpi,
   })
 }
 
@@ -230,8 +256,11 @@ export function acpCreate(body: { parentRi: string; rn: string; pv: AcpPrivilege
   return post<{ ok: boolean; ri: string; status: number; rsc: string | null }>('/api/acp/create', body)
 }
 
-/** 잠금 단위는 AE 하나다 — 백엔드가 그 외 타입을 거절한다. */
-export function acpAttach(body: { targetRi: string; acpi: string[] }) {
+/**
+ * 잠금 단위는 AE 하나다 — 백엔드가 그 외 타입을 거절한다.
+ * 막히는 원본이 있으면 저장하지 않고 WillBlockError 를 던진다. 확인을 받았으면 confirm 을 준다.
+ */
+export function acpAttach(body: { targetRi: string; acpi: string[]; confirm?: boolean }) {
   return post<{ ok: boolean; status: number; rsc: string | null }>('/api/acp/attach', body)
 }
 

@@ -47,13 +47,20 @@ test('create: AE 아래에 ty=1 POST 한 번, 검사에 걸리면 CSE 를 부르
 });
 
 test('attach: AE 에 acpi 배열을 PUT 한 번 — 대상·ACP 존재를 먼저 본다', async function () {
+    const lookup = lookup_rows({
+        '/M/ae': { ri: '/M/ae', ty: '2', acpi: '[]' },
+        '/M/ae/c': { ri: '/M/ae/c', ty: '3' },
+        '/M/ae/acp1': { ri: '/M/ae/acp1', ty: '1' },
+        '/M/other/acp9': { ri: '/M/other/acp9', ty: '1' }
+    });
+    // 붙이기 전 점검이 AE 본문(aei)과 ACP 본문을 읽는다 — AE 자신이 적힌 ACP 라 점검에 걸리지 않는다
+    const pv = JSON.stringify({ acr: [{ acor: ['Cae'], acop: 63 }] });
     const h = await boot({
-        execute: lookup_rows({
-            '/M/ae': { ri: '/M/ae', ty: '2' },
-            '/M/ae/c': { ri: '/M/ae/c', ty: '3' },
-            '/M/ae/acp1': { ri: '/M/ae/acp1', ty: '1' },
-            '/M/other/acp9': { ri: '/M/other/acp9', ty: '1' }
-        }),
+        execute: function (sql, bindings) {
+            if (/from `ae`/.test(sql)) { return bindings[0] === '/M/ae' ? [{ ri: '/M/ae', aei: 'Cae' }] : []; }
+            if (/from `acp`/.test(sql)) { return [{ ri: '/M/ae/acp1', pv: pv, pvs: '{}' }, { ri: '/M/other/acp9', pv: pv, pvs: '{}' }]; }
+            return lookup(sql, bindings);
+        },
         cse: { status: 200, rsc: '2004', body: {} }
     });
     try {
@@ -80,6 +87,70 @@ test('attach: AE 에 acpi 배열을 PUT 한 번 — 대상·ACP 존재를 먼저
         assert.strictEqual(clear.status, 200);
         assert.deepStrictEqual(h.cse.calls[h.cse.calls.length - 1].body, { 'm2m:ae': { acpi: [] } });
     } finally { await h.close(); }
+});
+
+// 붙이기 전 자동 점검(2026-12-19) — 콘솔은 수퍼유저로 붙어 자기가 만든 잠금을 느끼지 못한다. 화면만 막으면
+// 표시일 뿐이라 서버가 막는다. 판정은 acp_simulate.attach_check 의 것이다(test/acp-attach-check).
+function attach_db(acor) {
+    const ae = { ri: '/M/ae', ty: '2', rn: 'ae', aei: 'Cae', acpi: '[]' };
+    const acp = { ri: '/M/ae/acp1', ty: '1', pv: JSON.stringify({ acr: [{ acor: acor, acop: 63 }] }), pvs: '{}' };
+    return function (sql, bindings) {
+        if (/from `ae`/.test(sql)) { return [ae]; }
+        if (/from `cnt`/.test(sql)) { return [{ cr: 'Cdev', n: 3 }]; }
+        if (/from `acp`/.test(sql)) { return [acp]; }
+        if (/from `lookup`/.test(sql)) { return [{ '/M/ae': ae, '/M/ae/acp1': acp }[bindings[0]]].filter(Boolean); }
+        return [];
+    };
+}
+
+test('attach: 막히는 원본이 있으면 409 로 알리고 저장하지 않는다 — confirm 을 보내면 저장한다', async function () {
+    const h = await boot({ execute: attach_db(['Cae']), cse: { status: 200, rsc: '2004', body: {} } });
+    try {
+        await h.login();
+        const r = await h.request('POST', '/api/acp/attach', { targetRi: '/M/ae', acpi: ['/M/ae/acp1'] });
+        assert.strictEqual(r.status, 409, JSON.stringify(r.body));
+        assert.strictEqual(r.body.code, 'WILL_BLOCK');
+        assert.deepStrictEqual(r.body.check.blocked.map((b) => [b.origin, b.self, b.n]), [['Cdev', false, 3]]);
+        assert.strictEqual(h.cse.calls.length, 0, '확인을 받기 전에는 CSE 로 가지 않는다');
+
+        // confirm 은 정확히 true 만이다
+        const loose = await h.request('POST', '/api/acp/attach', { targetRi: '/M/ae', acpi: ['/M/ae/acp1'], confirm: 'false' });
+        assert.strictEqual(loose.status, 409);
+
+        const ok = await h.request('POST', '/api/acp/attach', { targetRi: '/M/ae', acpi: ['/M/ae/acp1'], confirm: true });
+        assert.strictEqual(ok.status, 200, JSON.stringify(ok.body));
+        assert.deepStrictEqual(h.cse.calls.map((c) => c.method + ' ' + c.path), ['PUT /M/ae']);
+    } finally { await h.close(); }
+});
+
+test('attach: 막히는 원본이 없으면 바로 저장하고, 전부 떼는 것은 묻지 않는다', async function () {
+    const h = await boot({ execute: attach_db(['Cae', 'Cdev']), cse: { status: 200, rsc: '2004', body: {} } });
+    try {
+        await h.login();
+        assert.strictEqual((await h.request('POST', '/api/acp/attach', { targetRi: '/M/ae', acpi: ['/M/ae/acp1'] })).status, 200);
+        assert.strictEqual((await h.request('POST', '/api/acp/attach', { targetRi: '/M/ae', acpi: [] })).status, 200);
+        assert.strictEqual(h.cse.calls.length, 2);
+    } finally { await h.close(); }
+});
+
+test('attach: 점검이 실패하면 저장하지 않는다 — 확인하지 못한 것을 "막히는 원본 없음" 으로 보지 않는다', async function () {
+    const db = attach_db(['Cae']);
+    const h = await boot({ execute: (sql, b) => { if (/from `cnt`/.test(sql)) { throw new Error('boom'); } return db(sql, b); },
+        cse: { status: 200, rsc: '2004', body: {} } });
+    try {
+        await h.login();
+        const r = await h.request('POST', '/api/acp/attach', { targetRi: '/M/ae', acpi: ['/M/ae/acp1'] });
+        assert.strictEqual(r.status, 500, JSON.stringify(r.body));
+        assert.strictEqual(h.cse.calls.length, 0);
+    } finally { await h.close(); }
+});
+
+// 콘솔은 코어의 conf_load 를 지나지 않는다 — 기본 정책 전역을 스스로 세우지 않으면 시뮬레이터가
+// defaultAccessPolicy 'enable' 인 설치에서도 'disable' 로 답한다.
+test('콘솔 기동이 기본 정책 전역을 conf 에서 세운다', function () {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'admin', 'server.js'), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+    assert.match(src, /global\.useaccesscontrolpolicy\s*=\s*conf_or_dflt\('defaultAccessPolicy'\)/);
 });
 
 test('CSE 가 거절하면 그 rsc 를 그대로 전한다', async function () {

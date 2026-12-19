@@ -168,18 +168,17 @@ exports.simulate = function (connection, params, callback) {
         finish_default(src_none, null);
 
         function finish_default(source, from) {
-            // acpi 가 아무 데도 없다. security_default_check_action 과 같은 식.
-            var policy = global.useaccesscontrolpolicy;
-            var allowed;
-            if (policy === 'enable') { allowed = false; }
-            else { allowed = !!(access_value & 1 || access_value & 2 || access_value & 32); }
-            callback(null, Object.assign(base, {
-                source: source, inherited_from: from, acpi: [], resolved: [],
-                allowed: allowed, code: allowed ? '1' : '0', decided_by: 'default_policy',
-                acp_ri: null, field: null, acr_index: null,
-                trace: { decided_by: 'default_policy', policy: policy, cr_match: false },
-                warnings: warnings
-            }));
+            // acpi 가 아무 데도 없다. 판정은 security 것을 그대로 부른다 — 여기 식을 따로 두었더니
+            // 생성자 통과를 지울 때(2026-12-18) 이 갈래만 생성자를 보지 않게 되어, 생성자의 갱신·삭제를
+            // 실제와 달리 "거부" 로 답했다.
+            security._default_check(fake_request(connection, p, target.ri), null, cr, access_value, function (code, trace) {
+                callback(null, Object.assign(base, {
+                    source: source, inherited_from: from, acpi: [], resolved: [],
+                    allowed: code === '1', code: code, decided_by: 'default_policy',
+                    acp_ri: null, field: null, acr_index: null,
+                    trace: trace, warnings: warnings
+                }));
+            });
         }
 
         function finish(source, from, acpi_list) {
@@ -211,9 +210,13 @@ exports.simulate = function (connection, params, callback) {
 
                 var use_rows = rows2 || [];
                 if (Array.isArray(p.acpRowsOverride)) {
-                    // 아직 저장하지 않은 본문으로 본다. 순서는 select_acp_in 과
+                    // 아직 저장하지 않은 본문으로 본다. **보낸 ACP 만** 바꾼다 — 함께 붙은 다른 ACP 까지
+                    // 빼면 그것이 허용하는 원본을 "거부" 로 보여 준다. 순서는 select_acp_in 과
                     // 같게 ri 오름차순으로 맞춘다.
-                    use_rows = p.acpRowsOverride.slice().sort(function (a, b) {
+                    var sent = {};
+                    p.acpRowsOverride.forEach(function (r) { sent[r.ri] = true; });
+                    use_rows = use_rows.filter(function (r) { return !sent[r.ri]; })
+                                       .concat(p.acpRowsOverride).sort(function (a, b) {
                         return String(a.ri) < String(b.ri) ? -1 : (String(a.ri) > String(b.ri) ? 1 : 0);
                     });
                 }
@@ -358,6 +361,70 @@ exports.simulate_many = function (connection, params, callback) {
     }
 
     next();
+};
+
+// 붙이기 전 점검이 보는 연산. NOTIFY 는 뺀다 — 이 CSE 는 m2m:sgn 을 받지 않아 그 권한으로 막힐 요청이 없다.
+var ATTACH_OPS = ['CREATE', 'RETRIEVE', 'UPDATE', 'DELETE', 'DISCOVERY'];
+// 한 번에 판정할 원본 수. 배포에서 가장 많은 AE 가 148 이다(2026-12-19). 넘으면 자르되 unchecked 로 알린다.
+var ATTACH_ORIGINS = 300;
+
+/**
+ * AE 에 이 acpi 를 붙이면 그 AE 를 쓰던 원본 중 누가 막히는가 — 콘솔이 붙이기 전에 부른다.
+ *
+ * AE 에 붙인 ACP 는 그 아래 트리 전체에 걸리고 생성자도 acor 에 있어야 통과한다(2026-12-18). 그래서 AE 자신(aei)과
+ * 그 아래 리소스를 만든 원본(select_creators_under)을 모두 본다. 판정은 simulate_many 다.
+ *
+ * 보지 못하는 것: 남이 만든 컨테이너에 cin 만 올리는 원본(cin 은 수천만 행이라 읽지 않는다). acip · actw 가 걸린 ACP 는
+ * 127.0.0.1 과 지금 시각으로 본 결과다.
+ *
+ * 전부 떼는 것(빈 acpi)은 판정하지 않는다 — 기본 정책이 되고 생성자는 거기서 언제나 통과한다.
+ *
+ * @param params {ri, acpi, maxOrigins}
+ * @param callback(err, {ri, aei, ops, checked, unchecked, blocked: [{origin, self, n, ops}]})
+ *   n 은 그 원본이 만든 리소스 수, self 는 AE 자신인가, ops 는 막히는 연산. self 가 맨 앞이고 나머지는 n 이 많은 순이다.
+ */
+exports.attach_check = function (connection, params, callback) {
+    var p = params || {};
+    db_sql.select_ae(connection, p.ri, function (err, rows) {
+        if (err) { return callback(err, rows); }
+        if (!rows || rows.length === 0) { return callback(true, { code: 'NOT_AE', message: 'AE 가 아니거나 없다: ' + p.ri }); }
+        var aei = rows[0].aei;
+        var out = { ri: p.ri, aei: aei, ops: ATTACH_OPS.slice(), checked: 0, unchecked: 0, blocked: [] };
+        if (!Array.isArray(p.acpi) || p.acpi.length === 0) { return callback(null, out); }
+
+        db_sql.select_creators_under(connection, p.ri, function (err2, creators) {
+            if (err2) { return callback(err2, creators); }
+            var self_n = 0;
+            var all = [];
+            creators.forEach(function (c) {
+                if (c.cr === aei) { self_n = c.n; }
+                else { all.push({ origin: c.cr, self: false, n: c.n }); }
+            });
+            all.unshift({ origin: aei, self: true, n: self_n });
+            var who = all.slice(0, p.maxOrigins || ATTACH_ORIGINS);
+            out.unchecked = all.length - who.length;
+
+            var step = Math.min(MATRIX_ORIGINS, Math.floor(MATRIX_MAX / ATTACH_OPS.length));
+            (function next() {
+                if (out.checked >= who.length) { return callback(null, out); }
+                var part = who.slice(out.checked, out.checked + step);
+                exports.simulate_many(connection, {
+                    ri: p.ri, acpiOverride: p.acpi, ops: ATTACH_OPS,
+                    origins: part.map(function (w) { return w.origin; })
+                }, function (err3, r) {
+                    if (err3) { return callback(err3, r); }
+                    if (!r.found) { return callback(true, { code: 'NOT_AE', message: 'AE 가 아니거나 없다: ' + p.ri }); }
+                    part.forEach(function (w) {
+                        var denied = r.matrix.filter(function (m) { return m.origin === w.origin && !m.allowed; })
+                                             .map(function (m) { return m.op; });
+                        if (denied.length) { out.blocked.push({ origin: w.origin, self: w.self, n: w.n, ops: denied }); }
+                    });
+                    out.checked += part.length;
+                    next();
+                });
+            }());
+        });
+    });
 };
 
 exports._OPS = OPS;

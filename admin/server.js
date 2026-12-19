@@ -99,6 +99,8 @@ global.usecsebase = conf_or_dflt('cseBase');
 global.usecseid = conf_or_dflt('cseId');
 global.usespid = conf_or_dflt('spId');
 global.usesuperuser = SUPER_USER;
+// 시뮬레이터가 ACP 없는 리소스를 판정할 때 읽는다(security._default_check). 안 세우면 ReferenceError 다.
+global.useaccesscontrolpolicy = conf_or_dflt('defaultAccessPolicy');
 
 var db = require(path.join(ROOT, 'mobius', 'db'));
 var db_sql = require(path.join(ROOT, 'mobius', 'sql_action'));

@@ -109,6 +109,8 @@ async function runPreview() {
       origins: previewOriginList.value,
       ops: previewOps.value,
       rows: [{ ri: props.ri, pv: pvObj.value, pvs: pvsObj.value }],
+      // 이 ACP 를 쓰는 리소스가 없어 대상을 직접 적었으면, 거기에 붙였다고 보고 판정한다.
+      acpi: detail.value?.refs?.refs?.length ? undefined : [props.ri],
     })
     previewFresh.value = true
   } catch (e) {

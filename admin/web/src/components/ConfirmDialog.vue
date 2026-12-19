@@ -9,12 +9,13 @@ const props = defineProps<{
   /** 되돌릴 수 없는 작업인가. 그렇다면 버튼을 위험 색으로 칠한다. */
   destructive?: boolean
   busy?: boolean
+  /** 목록에 몇 줄까지 보일지. 나머지는 "그 외 N건" 이다. */
+  shown?: number
 }>()
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
 
-const SHOWN = 12
-const shown = computed(() => props.paths.slice(0, SHOWN))
-const rest = computed(() => props.paths.length - shown.value.length)
+const visible = computed(() => props.paths.slice(0, props.shown ?? 12))
+const rest = computed(() => props.paths.length - visible.value.length)
 </script>
 
 <template>
@@ -25,7 +26,7 @@ const rest = computed(() => props.paths.length - shown.value.length)
       <slot />
 
       <div class="paths">
-        <div v-for="p in shown" :key="p" class="p">{{ p }}</div>
+        <div v-for="p in visible" :key="p" class="p">{{ p }}</div>
         <div v-if="rest > 0" class="more">그 외 {{ rest.toLocaleString() }}건</div>
       </div>
 

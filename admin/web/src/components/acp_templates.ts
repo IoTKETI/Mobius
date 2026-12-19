@@ -11,6 +11,22 @@ export const TEMPLATES: { key: string; name: string; hint: string; pv: EditRule[
   { key: 'C', name: 'C · 보는 건 열고, 만드는 것만 막기', hint: '읽기는 지금처럼 열되 아무나 데이터를 넣지는 못하게 합니다.', pv: [{ acor: '', acop: 63 }, { acor: 'all', acop: 34 }] },
 ]
 
+function origins(acor: string) {
+  return acor.split(/[\s,]+/).filter(Boolean)
+}
+
+/**
+ * 첫 규칙의 acor 맨 앞에 AE 자신(aei)을 넣은 새 규칙 목록. ACP 가 걸리면 생성자도 적혀 있어야 통과한다.
+ * prev 는 앞서 자동으로 넣은 다른 AE 의 aei 다 — 부모를 바꾸면 그것만 빼고 사람이 적은 것은 둔다.
+ */
+export function withAei(rules: EditRule[], aei: string, prev = ''): EditRule[] {
+  return rules.map((r, i) => {
+    if (i !== 0) return { ...r }
+    const rest = origins(r.acor).filter((o) => o !== prev && o !== aei)
+    return { ...r, acor: [aei, ...rest].filter(Boolean).join(', ') }
+  })
+}
+
 export function toPrivileges(rules: EditRule[]) {
-  return { acr: rules.map((r) => ({ acor: r.acor.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean), acop: r.acop })) }
+  return { acr: rules.map((r) => ({ acor: origins(r.acor), acop: r.acop })) }
 }

@@ -506,6 +506,8 @@ function security_default_check_action(request, response, cr, access_value, call
         }
     }
 }
+// 시뮬레이터가 그대로 부른다 — 사본을 두었다가 생성자를 보지 않는 쪽으로 갈라졌다(2026-12-19).
+exports._default_check = security_default_check_action;
 
 /**
  * 접근을 판정한다.

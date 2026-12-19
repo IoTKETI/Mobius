@@ -611,6 +611,10 @@ exports.install = function (app, ctx) {
      * acpi 연결/해제. AE 의 acpi 를 통째로 바꾼다(oneM2M UPDATE 는 보낸 속성만 바꾸므로
      * acpi 만 보낸다). 최대 7개 — lookup.acpi 가 varchar(200) 이다. 손입력은 없다:
      * 화면이 목록에서 고르고, 여기서는 각 ri 가 정말 ACP 인지 본다.
+     *
+     * 저장하기 전에 막힐 원본을 찾는다(acp_simulate.attach_check). 있거나 다 보지 못했으면 409 WILL_BLOCK 으로
+     * 알리고 저장하지 않는다 — confirm: true 로 다시 보내면 저장한다. 화면이 아니라 여기서 막는 이유는 콘솔이
+     * 수퍼유저로 붙어 자기가 만든 잠금을 느끼지 못해서다.
      */
     app.post('/api/acp/attach', function (req, res) {
         if (!require_write(res)) { return; }
@@ -633,10 +637,12 @@ exports.install = function (app, ctx) {
                 var idx = 0;
                 (function check() {
                     if (idx >= b.acpi.length) {
-                        done();
-                        return cse.update(b.targetRi, 'm2m:ae', { acpi: b.acpi }, function (r) {
-                            if (!r.ok) { return cse_failure(res, r); }
-                            res.json({ ok: true, status: r.status, rsc: r.rsc });
+                        if (b.confirm === true) { return put(); }
+                        return acp_simulate.attach_check(conn, { ri: b.targetRi, acpi: b.acpi }, function (e3, r) {
+                            if (e3) { done(); return res.status(500).json({ error: '붙이기 전 점검 실패: ' + String((r && r.message) || e3) }); }
+                            if (!r.blocked.length && !r.unchecked) { return put(); }
+                            done();
+                            res.status(409).json({ error: '이 ACP 를 붙이면 막히는 원본이 있다', code: 'WILL_BLOCK', check: r });
                         });
                     }
                     var ri = b.acpi[idx++];
@@ -646,6 +652,14 @@ exports.install = function (app, ctx) {
                         check();
                     });
                 }());
+
+                function put() {
+                    done();
+                    cse.update(b.targetRi, 'm2m:ae', { acpi: b.acpi }, function (r) {
+                        if (!r.ok) { return cse_failure(res, r); }
+                        res.json({ ok: true, status: r.status, rsc: r.rsc });
+                    });
+                }
             });
         });
     });

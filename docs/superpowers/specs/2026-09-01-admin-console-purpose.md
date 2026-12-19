@@ -250,16 +250,14 @@ AE·CSE 삭제 시 '깨지는 구독' 미리보기(코어 함수는 왔음, 배�
 ACP 를 우회했다), 저장 전 simulate 필수(콘솔 origin 이
 `usesuperuser` 라 자기가 만든 잠금을 자기 화면으로 못 느낀다).
 
-**해야 할 일 둘(2026-12-18, 사용자 지시 — 생성자 통과를 지우면서 미뤘다)**
+**생성자를 빠뜨리지 않게 하는 장치 둘(끝냄, 2026-12-19 — 생성자 통과를 지우면서 미뤘던 것)**
 
-1. **ACP 만들기 화면에 AE 의 aei 미리 채우기** — `AcpCreateView.vue`(`/judge/acp/create`).
-   대상 AE 를 고르면 pv 첫 규칙의 acor 에 그 AE 의 `aei` 를 넣어 둔다(템플릿 A · B · C 모두).
-   지금은 빈 칸이고 안내 문구만 있다 — 빠뜨리면 AE 가 자기 리소스에서 403 이고 수퍼유저만 푼다.
-2. **붙일 때 시뮬레이션** — `AcpAttachView.vue` · `POST /api/acp/attach`. 지금은 미리보기가 있지만
-   원본을 사람이 적어 넣어야 돌고, 저장은 미리보기 없이도 된다. 원본 칸에 AE 의 `aei` 를 기본으로 넣고,
-   저장 전에 `acp_simulate.simulate_many`(acpiOverride = 새 acpi)를 자동으로 돌려 그 원본이 막히면 경고하고
-   확인을 받는다. AE 아래 리소스의 생성자(서로 다른 `cr`)까지 원본으로 넣으려면 그 목록을 읽는 코어 함수가
-   있어야 한다(지금 없다 — 만든다면 `lookup` 이 아니라 타입 표의 `cr` 이고 AE 아래 pi 인덱스로).
+1. **ACP 만들기 화면에 AE 의 aei 미리 채우기** — `AcpCreateView.vue`(`/judge/acp/create`). 부모 AE 를 적으면
+   그 `aei` 를 pv 첫 규칙의 acor 와 미리보기 원본에 넣는다(템플릿 A · B · C 모두). 읽기 전에는 만들기가 눌리지 않는다.
+2. **붙일 때 자동 점검** — `POST /api/acp/attach` 가 저장 전에 `acp_simulate.attach_check` 를 돌려, 막히는 원본이
+   있으면 `409 WILL_BLOCK` 으로 알리고 저장하지 않는다. 화면이 확인을 받아 `confirm: true` 로 다시 보낸다.
+   AE 자신(`aei`)과 그 아래 리소스를 만든 원본(`sql_action.select_creators_under` — 타입 표의 `cr`, 표마다 ri 범위)을
+   모두 본다 — 배포에서 자식이 있는 AE 443개 중 218개가 다른 원본의 리소스를 갖고 있어 `aei` 만으로는 부족하다.
 
 ### 3층 — 진단 (읽기 전용)
 
