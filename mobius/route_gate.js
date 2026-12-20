@@ -1,10 +1,11 @@
 /** Allowed (fu, rcn) combinations per HTTP method. Comparison is loose (==) because query values are strings. Pure value-to-value; knows nothing about request objects. */
 'use strict';
 
+// rcn 9 (modified attributes) is valid for create and update only (TS-0001 table 8.1.2-1). mobius/modified_attrs.js selects the attributes to keep.
 var GATE = {
-    POST:   { fu: [2],    rcn: [0, 1, 2, 3],    reject: '400-43' },
+    POST:   { fu: [2],    rcn: [0, 1, 2, 3, 9], reject: '400-43' },
     GET:    { fu: [1, 2], rcn: [1, 4, 5, 6, 7], reject: '400-44' },
-    PUT:    { fu: [2],    rcn: [0, 1],          reject: '400-45' },
+    PUT:    { fu: [2],    rcn: [0, 1, 9],       reject: '400-45' },
     DELETE: { fu: [2],    rcn: [0, 1],          reject: '400-46' }
 };
 

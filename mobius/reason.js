@@ -16,10 +16,10 @@ var REASON = {
     '400-2': { code: RSC.BAD_REQUEST, msg: "X-M2M-Origin header is Mandatory" },
     '400-3': { code: RSC.BAD_REQUEST, msg: "not supported resource type requested" },
     '400-7': { code: RSC.BAD_REQUEST, msg: "root tag of body does not match a known resource type", detail: 'parse_to_json: rootnm' },
-    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv, csz) attribute should be json array format" },
+    '400-8': { code: RSC.BAD_REQUEST, msg: "(aa, at, poa, acpi, srt, nu, mid, macp, rels, rqps, srv, csz, osd, asd, " +
+                                           "daci, scp, dcse, adri, apri, airi, hael, hsl) attribute should be json array format" },
     '400-9': { code: RSC.BAD_REQUEST, msg: "(lbl) attribute should be json array format" },
     '400-10': { code: RSC.BAD_REQUEST, msg: "(enc.net) attribute should be json array format" },
-    '400-11': { code: RSC.BAD_REQUEST, msg: "(enc) attribute should have net key as child in json format" },
     '400-12': { code: RSC.BAD_REQUEST, msg: "(pv.acr, pvs.acr) attribute should be json array format" },
     '400-13': { code: RSC.BAD_REQUEST, msg: "(pv.acr.acor, pvs.acr.acor) attribute should be json array format" },
     '400-14': { code: RSC.BAD_REQUEST, msg: "(pv.acr.acco, pvs.acr.acco) attribute should be json array format" },
@@ -30,7 +30,6 @@ var REASON = {
     // POST without ty in Content-Type.
     '400-19': { code: RSC.BAD_REQUEST, msg: "POST must carry ty in Content-Type", detail: 'check_post_content_type' },
     '400-20': { code: RSC.BAD_REQUEST, msg: "Content-Type header is required", detail: 'check_notification' },
-    '400-21': { code: RSC.BAD_REQUEST, msg: "X-M2M-RTU is none" },
     '400-22': { code: RSC.BAD_REQUEST, msg: "'Not Present' attribute" },
     '400-23': { code: RSC.BAD_REQUEST, msg: ".acr must have values" },
     '400-24': { code: RSC.BAD_REQUEST, msg: "nu must have values" },
@@ -42,7 +41,7 @@ var REASON = {
     '400-31': { code: RSC.BAD_REQUEST, msg: "mia is a negative value" },
     '400-32': { code: RSC.BAD_REQUEST, msg: "contentInfo(cnf) format does not match" },
     '400-33': { code: RSC.MAX_NUMBER_OF_MEMBER_EXCEEDED, msg: "MAX_NUMBER_OF_MEMBER_EXCEEDED" },
-    '400-34': { code: RSC.MEMBER_TYPE_INCONSISTENT, msg: "can not create group because csy is ABANDON_GROUP when MEMBER_TYPE_INCONSISTENT" },
+    '400-34': { code: RSC.GROUP_MEMBER_TYPE_INCONSISTENT, msg: "member type is inconsistent with mt and csy is ABANDON_GROUP" },
     '400-35': { code: RSC.BAD_REQUEST, msg: "mgmtDefinition does not match the mgmtObj resource" },
     '400-36': { code: RSC.BAD_REQUEST, msg: "resource type is not supported for create" },
     '400-40': { code: RSC.BAD_REQUEST, msg: "body is empty" },
@@ -62,20 +61,18 @@ var REASON = {
     '400-56': { code: RSC.BAD_REQUEST, msg: "privileges must be a JSON object", detail: 'acp: privileges shape' },
     '400-57': { code: RSC.BAD_REQUEST, msg: "acop must be an integer from 0 to 63", detail: 'acp: acop' },
     '400-58': { code: RSC.BAD_REQUEST, msg: "acor entries must be strings", detail: 'acp: acor' },
-    '400-59': { code: RSC.BAD_REQUEST, msg: "actw must have six cron fields (sec min hour day month weekday)", detail: 'acp: actw' },
+    '400-59': { code: RSC.BAD_REQUEST, msg: "actw must be a scheduleEntry (sec min hour day month weekday year)", detail: 'acp: actw' },
     '400-60': { code: RSC.BAD_REQUEST, msg: "acip cannot carry both ipv4 and ipv6", detail: 'acp: acip' },
     '400-61': { code: RSC.BAD_REQUEST, msg: "acpi entries must be strings", detail: 'acpi: element type' },
     '400-62': { code: RSC.BAD_REQUEST, msg: "acpi is too long to store (200 characters when serialized)", detail: 'acpi: length' },
     '400-63': { code: RSC.BAD_REQUEST, msg: "acpi refers to an accessControlPolicy that does not exist", detail: 'acpi: dangling' },
 
-    // This CSE handles JSON only; an xml/cbor request body is rejected here. Responses are always JSON regardless of Accept. detail records the format that was sent.
-    '400-64': { code: RSC.BAD_REQUEST, msg: "only json is supported; send the request body as application/json", detail: 'json_only' },
+    // This CSE handles JSON only; an xml/cbor request body is rejected here (4015, TS-0004 7.3.2.1). Responses are always JSON regardless of Accept. detail records the format that was sent.
+    '415-1': { code: RSC.UNSUPPORTED_MEDIA_TYPE, msg: "only json is supported; send the request body as application/json", detail: 'json_only' },
     // The cty (contentType) filter is not supported. It compares against cin.cnf, which holds only what clients sent (mostly empty) and has no index, so the answer would be wrong and slow. Restoring it requires filling cnf first, then an index, then removing this gate.
     '400-65': { code: RSC.BAD_REQUEST,
                 msg: "the cty filter is not supported by this CSE",
                 detail: 'cty: unsupported filter' },
-    // rn is a reserved word (la, ol, latest, oldest); an invalid attribute value, hence BAD_REQUEST.
-    '400-66': { code: RSC.BAD_REQUEST, msg: "resource name can not use that is keyword" },
     // The body is cut before it is fully received. The actual limit is logged (detail) but not sent in the response.
     '413-1':  { code: RSC.CONTENT_TOO_LARGE, msg: "request body is too large", detail: 'body_limit' },
 
@@ -83,8 +80,16 @@ var REASON = {
     '403-2': { code: RSC.TARGET_NOT_SUBSCRIBABLE, msg: "this resource type cannot be created under the parent resource" },
     '403-3': { code: RSC.ACCESS_DENIED, msg: "ACCESS DENIED" },
     '403-4': { code: RSC.AE_NOT_ALLOWED, msg: "APP-ID in AE is not allowed" },
-    '403-5': { code: RSC.AE_NOT_ALLOWED, msg: "ACCESS DENIED (fanOutPoint)", detail: 'fopt: access check failed' },
+    '403-5': { code: RSC.ACCESS_DENIED, msg: "ACCESS DENIED (fanOutPoint)", detail: 'fopt: access check failed' },
     '403-6': { code: RSC.NO_MEMBERS, msg: "memberID in parent group is empty" },
+    // The AE-ID is already registered. When the rn is the same, 409-5 (4105) comes first; the AE create branch in resource.js tells them apart.
+    '403-7': { code: RSC.ORIGINATOR_HAS_ALREADY_REGISTERED, msg: "aei is already registered", detail: 'create_action: aei duplicate' },
+    // osd or asd of a session that is ONLINE (mms sst 2) was updated without setting sst to 1 (OFFLINE); update_resource in resource.js.
+    '403-8': { code: RSC.SESSION_IS_ONLINE, msg: "session is online — set sst to 1 (OFFLINE) to change osd or asd" },
+    // The parent AE of a new mms has no sessionCapabilities (scp), TS-0004 7.4.56.2.1; mms.build_mms.
+    '403-9': { code: RSC.TARGET_HAS_NO_SESSION_CAPABILITY, msg: "parent AE has no sessionCapabilities (scp)" },
+    // A remote CSE denied access (4103) to a group member; grp.validate_members.
+    '403-10': { code: RSC.RECEIVER_HAS_NO_PRIVILEGE, msg: "no privilege to retrieve the resource type of a remote member" },
 
     // No detail on purpose: this is the most common 404 in normal operation and detail would log every one of them.
     '404-1': { code: RSC.NOT_FOUND, msg: "resource does not exist" },
@@ -109,13 +114,16 @@ var REASON = {
     '405-13': { code: RSC.OPERATION_NOT_ALLOWED, msg: "can not use post, put method at latest resource" },
     '405-14': { code: RSC.OPERATION_NOT_ALLOWED, msg: "can not use post, put method at oldest resource" },
     '405-15': { code: RSC.OPERATION_NOT_ALLOWED, msg: "requested resource is not supported" },
+    // rn is a reserved word (la, ol, latest, oldest).
+    '405-16': { code: RSC.OPERATION_NOT_ALLOWED, msg: "resource name can not use that is keyword" },
 
     '406-1': { code: RSC.NOT_ACCEPTABLE, msg: "can not create cin because mni value is zero" },
     '406-2': { code: RSC.NOT_ACCEPTABLE, msg: "can not create cin because mbs value is zero" },
     '406-3': { code: RSC.NOT_ACCEPTABLE, msg: "cs is exceed mbs" },
 
     '409-5': { code: RSC.ALREADY_EXISTS, msg: "resource already exists" },
-    '409-6': { code: RSC.AEI_DUPLICATED, msg: "aei is already registered", detail: 'create_action: aei duplicate' },
+    // Fan-out cycle: this group is already on the path of groups the request came through (x-mobius-fopt-path); run_fanout in app.js.
+    '409-7': { code: RSC.GROUP_REQUEST_IDENTIFIER_EXISTS, msg: "group is already on the fanOutPoint path (loop)" },
 
 
     '500-1': { code: RSC.INTERNAL_SERVER_ERROR, msg: "database error" },
@@ -154,12 +162,32 @@ var REASON = {
     // A boolean attribute holds something other than true or false; checked at the entry by numeric_attrs.BOOLEAN.
     '400-76': { code: RSC.BAD_REQUEST,
                 msg: "boolean attribute (" + NUMERIC.BOOLEAN.join(', ') + ") must be true or false" },
-    // An object or array where a string is required: ae/csr nl (nodeLink, one URI) and the entries of ae csz (MIME types); checked at the entry (parse_body_format in app.js). A csz that is not a list is 400-8.
-    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl) attribute and (csz) entries should be strings" },
+    // An object or array where a string is required: ae/csr nl (nodeLink, one URI), or, mei, egid, aid, nfu, soi, and the entries of string lists such as ae csz (MIME types); checked at the entry (STRING_ATTRS and STRING_LIST_ATTRS in app.js). A csz that is not a list is 400-8.
+    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi, or, mei, egid, aid, nfu) attribute and (csz, osd, asd, daci, scp, dcse, adri, " +
+                                            "apri, airi, hael, hsl) entries should be strings" },
+    // Something other than an object in a complex attribute (esi, ape, spty, nar, conr); checked at the entry (OBJECT_ATTRS in app.js). The inside is not looked at, because these are stored and returned only.
+    '400-79': { code: RSC.BAD_REQUEST, msg: "(esi, ape, spty, nar, conr) attribute should be a json object" },
     // A real-valued attribute (hd_tempe curT0) holds something other than a finite number; checked at the entry by numeric_attrs.FLOAT. 400-73 means a non-negative integer and cannot hold a temperature, hence a separate reason.
     '400-78': { code: RSC.BAD_REQUEST,
                 msg: "numeric attribute (" + NUMERIC.FLOAT.join(', ') + ") must be a finite number " +
                      "(no longer than " + NUMERIC.FLOAT_MAX_LEN + " characters as text)" },
+    // et (expirationTime) is not an m2m:timestamp (TS-0004 6.3.3); mobius/et_rules.js.
+    '400-80': { code: RSC.BAD_REQUEST, msg: "expirationTime must be a timestamp YYYYMMDDThhmmss (optionally ,ffffff)" },
+    // enc (eventNotificationCriteria) and nct of a subscription; mobius/sub_enc.js. An enc without net is accepted and means net 1 (TS-0004 7.5.1.2.2).
+    '400-82': { code: RSC.BAD_REQUEST, msg: "(enc) attribute should be a json object" },
+    '400-83': { code: RSC.BAD_REQUEST,
+                msg: "(enc) condition has an invalid value — net 1~8, crb/cra/ms/us/exb/exa timestamps, sts/szb >= 1, " +
+                     "stb/sza >= 0, atr a list of attribute names, chty a list of resource types, fo 1 or 2" },
+    // Blocking_Update (7) can not be set by an update (TS-0004 7.4.8.2.3 Recv-6.4).
+    '400-84': { code: RSC.BAD_REQUEST, msg: "(enc.net) Blocking_Update (7) can not be set by an update" },
+    // chty names a type that can not be a child of the subscribed resource (TS-0004 7.4.8.2.1, 7.4.8.2.3 Recv-6.5); the table is mobius/child_types.js.
+    '400-85': { code: RSC.BAD_REQUEST, msg: "(enc.chty) contains a type that can not be a child of the subscribed-to resource" },
+    // nct is 1 to 4, and 4 (Trigger Payload) only together with net 6 (TS-0001 9.6.8).
+    '400-86': { code: RSC.BAD_REQUEST,
+                msg: "(nct) must be 1, 2, 3, or 4 — 4 (Trigger Payload) only with notificationEventType 6" },
+    // Numeric conditions of filterCriteria (TS-0004 6.3.5.8, mobius/filter_criteria.js). ofst 0 is accepted.
+    '400-87': { code: RSC.BAD_REQUEST,
+                msg: "filter criteria has an invalid value — sts/szb/lvl integers >= 1, stb/sza/lim/ofst integers >= 0" },
     // Upstream (remote CSE or AE) returned a non-JSON body. This CSE only emits JSON, so the body is not relayed; detail records the received content type.
     '500-7': { code: RSC.INTERNAL_SERVER_ERROR,
                msg: "upstream returned a body this CSE cannot relay",
@@ -173,7 +201,15 @@ var REASON = {
                msg: "this resource type is not supported by the configured storage backend" },
     // remoteCSE forwarding with a scheme this CSE does not implement.
     '501-3': { code: RSC.NOT_IMPLEMENTED, msg: "forwarding with mqtt is not supported" },
-    '501-4': { code: RSC.NOT_IMPLEMENTED, msg: "protocol in poa of csr is not supported" }
+    '501-4': { code: RSC.NOT_IMPLEMENTED, msg: "protocol in poa of csr is not supported" },
+    // rt=1 (nonBlockingRequestSynch): the standard's answer of a CSE without <request> (TS-0004 7.3.2.2).
+    '501-5': { code: RSC.NON_BLOCKING_SYNCH_REQUEST_NOT_SUPPORTED, msg: "non-blocking synchronous request (rt=1) is not supported" },
+    // Content-based discovery conditions (cfs, cfq): a CSE that does not support them answers NOT_IMPLEMENTED (TS-0004 7.3.3.17.13.2). presearch_action in resource.js stops them before the DB.
+    '501-6': { code: RSC.NOT_IMPLEMENTED, msg: "content-based discovery (cfs, cfq) is not supported" },
+    // rt=2 without X-M2M-RTU. The standard sends the result to the Originator (TS-0004 7.5.1.2.5); this CSE sends it only to the addresses in X-M2M-RTU. accept_nonblocking in app.js answers this.
+    '501-7': { code: RSC.NOT_IMPLEMENTED, msg: "non-blocking asynchronous request (rt=2) without X-M2M-RTU is not supported" },
+    // om (operationMonitor) and md (missingData) of a subscription enc are not accepted: if they were stored, the subscriber would wait for notifications that never come. mobius/sub_enc.js.
+    '501-8': { code: RSC.NOT_IMPLEMENTED, msg: "(enc) operationMonitor (om) and missingData (md) are not supported" }
 };
 
 // Builds the { key: [status, rsc, msg] } table shape used by app.js callers. status is a string.

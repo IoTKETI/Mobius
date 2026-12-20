@@ -35,11 +35,36 @@ function apply_headers(request, response, rsc) {
     var h = request.headers || {};
 
     if (h.hasOwnProperty('x-m2m-ri'))  { response.header('X-M2M-RI',  h['x-m2m-ri']); }
-    if (h.hasOwnProperty('x-m2m-rvi')) { response.header('X-M2M-RVI', h['x-m2m-rvi']); }
+    // rvi is the release version this response follows (TS-0001 8.1.3): the version of this CSE, not the one of the request. The guard is for callers that did not set it (tests): a throw while building a response would also lose the connection release.
+    if (global.uservi) { response.header('X-M2M-RVI', global.uservi); }
     if (h.hasOwnProperty('locale'))    { response.header('Locale',    h['locale']); }
 
     response.header('Content-Type', 'application/json');
     response.header('X-M2M-RSC', rsc);
+}
+
+// Folds an address of this CSE (absolute, SP-relative, internal ri '/<CSEBase>/...') into a CSE-relative one. An SP-relative address of another CSE ('/csr1/grp/fopt') stays, because without the leading '/' it would become a path under this CSE. CSE-relative and unstructured addresses stay as they are.
+function fold_cse_relative(v) {
+    if (v.indexOf(usespid + usecseid + '/') === 0) {
+        return v.slice((usespid + usecseid).length + 1);
+    }
+    if (v.indexOf(usecseid + '/') === 0) {
+        return v.slice(usecseid.length + 1);
+    }
+    return fold_internal_ri(v);
+}
+
+function fold_internal_ri(v) {
+    if (v.indexOf('/' + usecsebase + '/') === 0 || v === '/' + usecsebase) {
+        return v.slice(1);
+    }
+    return v;
+}
+
+// acpi and macp are always stored as internal ri by validate_acpi, so they are read as internal ri first. When the CSE-ID is '/' plus the CSEBase name, the internal ri '/Mobius/acp1' and the SP-relative unstructured '/Mobius/acp1' are the same text, and reading it as SP-relative would give 'acp1', which does not exist. mid is stored as received and follows the order of fold_cse_relative.
+function fold_stored_acpi(v) {
+    var folded = fold_internal_ri(v);
+    return (folded !== v) ? folded : fold_cse_relative(v);
 }
 
 /** Reads a column that must be an array as an array. Never throws; an unreadable value becomes an empty array, matching makeObject in resource.js. */
@@ -119,6 +144,19 @@ function as_bool(v) {
 
 exports.as_bool = as_bool;
 
+// Turns list entries and numeric conditions of enc into numbers; anything but an object is left as is
+function enc_numbers(enc) {
+    if (enc === null || typeof enc !== 'object' || Array.isArray(enc)) { return; }
+    ['net', 'chty'].forEach(function (k) {
+        if (Array.isArray(enc[k])) {
+            enc[k] = enc[k].map(function (x) { return parseInt(x); });
+        }
+    });
+    ['sts', 'stb', 'sza', 'szb', 'fo'].forEach(function (k) {
+        if (enc[k] != null) { enc[k] = parseInt(enc[k]); }
+    });
+}
+
 function typeCheckAction(index1, body_Obj) {
     for (var index2 in body_Obj) {
         if(body_Obj.hasOwnProperty(index2)) {
@@ -143,12 +181,13 @@ function typeCheckAction(index1, body_Obj) {
                     delete body_Obj[index2];
                 }
             }
-            // sub psn/nsp (positiveInteger), pn (enumeration) and nec (eventCat) are integers in the specification, and ln is in the boolean branch below; they are stored as varchar and converted here. The entry check is in mobius/numeric_attrs.js. smd dcrp is not included: it is a string in Release 2 (application/rdf+xml) and an integer in later releases.
+            // sub psn/nsp (positiveInteger), pn (enumeration) and nec (eventCat) are integers in the specification, and ln is in the boolean branch below; they are stored as varchar and converted here. The entry check is in mobius/numeric_attrs.js. smd dcrp is not included: it is a string in Release 2 and an integer later. The sst of mms (m2m:sessionState, 1 OFFLINE, 2 ONLINE) is an integer too.
             else if (index2 == 'acp' || index2 == 'cst' || index2 == 'los' || index2 == 'mt' || index2 == 'csy' || index2 == 'nct' ||
                 index2 == 'cs' || index2 == 'st' || index2 == 'ty' || index2 == 'cbs' || index2 == 'cni' || index2 == 'mni' ||
                 index2 == 'cnm' || index2 == 'mia' || index2 == 'mbs' || index2 == 'mgd' || index2 == 'btl' || index2 == 'bts' ||
                 index2 == 'mnm' || index2 == 'exc' || index2 == 'rs' || index2 == 'ors' ||
-                index2 == 'psn' || index2 == 'pn' || index2 == 'nsp' || index2 == 'nec') {
+                index2 == 'psn' || index2 == 'pn' || index2 == 'nsp' || index2 == 'nec' || index2 == 'sst' ||
+                index2 == 'regs' || index2 == 'trn' || index2 == 'mtcc' || index2 == 'lit' || index2 == 'gec' || index2 == 'luec') {
 
                 if ((index1 == 'm2m:cb' || index1 == 'm2m:cin' || index1 == 'm2m:nod' || index1 == 'm2m:ae' || index1 == 'm2m:sub' || index1 == 'm2m:acp' ||
                         index1 == 'm2m:csr' || index1 == 'm2m:grp' || index1 == 'm2m:fwr' || index1 == 'm2m:bat' || index1 == 'm2m:dvi' || index1 == 'm2m:dvc' ||
@@ -239,7 +278,10 @@ function typeCheckAction(index1, body_Obj) {
                     }
                 }
             }
-            else if (index2 == 'srv' || index2 == 'aa' || index2 == 'at' || index2 == 'poa' || index2 == 'lbl' || index2 == 'acpi' || index2 == 'srt' || index2 == 'nu' || index2 == 'mid' || index2 == 'macp') {
+            else if (index2 == 'srv' || index2 == 'aa' || index2 == 'at' || index2 == 'poa' || index2 == 'lbl' || index2 == 'acpi' || index2 == 'srt' || index2 == 'nu' || index2 == 'mid' || index2 == 'macp' ||
+                index2 == 'osd' || index2 == 'asd' ||
+                index2 == 'daci' || index2 == 'scp' || index2 == 'dcse' || index2 == 'adri' || index2 == 'apri' || index2 == 'airi' ||
+                index2 == 'hael' || index2 == 'hsl') {
                 if (!Array.isArray(body_Obj[index2])) {
                     // Values arriving here already failed to parse once in makeObject (resource.js), which leaves the original string; parse_db_array never throws, so a broken row cannot kill the worker during serialisation.
                     body_Obj[index2] = parse_db_array(body_Obj[index2], index2);
@@ -252,38 +294,21 @@ function typeCheckAction(index1, body_Obj) {
                         }
                     }
                 }
-                else if (index2 == 'mid') {
-                    if(body_Obj[index2].length > 0) {
-                        for(var idx in body_Obj[index2]) {
-                            if(body_Obj[index2].hasOwnProperty(idx)) {
-                                body_Obj[index2][idx] = body_Obj[index2][idx].replace(usespid + usecseid + '/', '/'); // absolute
-                                body_Obj[index2][idx] = body_Obj[index2][idx].replace(usecseid + '/', '/'); // SP
-
-
-                                if(body_Obj[index2][idx].charAt(0) == '/') {
-                                    body_Obj[index2][idx] = body_Obj[index2][idx].replace('/', '');
-                                }
-                            }
-                        }
+                // mid, acpi and macp fold addresses of this CSE into CSE-relative ones (fold_cse_relative). acpi and macp are stored as internal ri ('/Mobius/acp1'), which would read as SP-relative if returned as is. The form that was sent is not remembered: an acpi sent as an unstructured address is returned as a structured one.
+                else if (index2 == 'mid' || index2 == 'acpi' || index2 == 'macp') {
+                    var fold = (index2 == 'mid') ? fold_cse_relative : fold_stored_acpi;
+                    for (var idx = 0; idx < body_Obj[index2].length; idx++) {
+                        body_Obj[index2][idx] = fold(String(body_Obj[index2][idx]));
                     }
                 }
             }
+            // Subscription enc: list entries (net, chty) and numeric conditions (sts, stb, sza, szb, fo) are returned as numbers. They are stored as received ("3" or 3). A stored row is JSON text, so it is told apart by type.
             else if (index2 == 'enc') {
-                if (Object.keys(body_Obj[index2])[0] != 'net') {
-                    body_Obj[index2] = JSON.parse(body_Obj[index2]);
+                if (typeof body_Obj[index2] === 'string') {
+                    try { body_Obj[index2] = JSON.parse(body_Obj[index2]); }
+                    catch (e) { console.error('[typeCheckAction] enc 를 읽을 수 없어 원본 그대로 내보낸다'); }
                 }
-
-                for (var index3 in body_Obj[index2]) {
-                    if (body_Obj[index2].hasOwnProperty(index3)) {
-                        if(index3 == 'net') {
-                            for (var index4 in body_Obj[index2][index3]) {
-                                if (body_Obj[index2][index3].hasOwnProperty(index4)) {
-                                    body_Obj[index2][index3][index4] = parseInt(body_Obj[index2][index3][index4]);
-                                }
-                            }
-                        }
-                    }
-                }
+                enc_numbers(body_Obj[index2]);
             }
             else if (index2 == 'bn') {
                 if(Object.keys(body_Obj[index2]).length == 0) {
@@ -309,8 +334,19 @@ function typeCheckAction(index1, body_Obj) {
                 }
             }
             else if (index2 == 'rr' || index2 == 'mtv' || index2 == 'ud' || index2 == 'att' || index2 == 'cus' || index2 == 'ena' || index2 == 'dis' || index2 == 'rbo' ||
-                index2 == 'far' || index2 == 'disr' || index2 == 'ln') {
+                index2 == 'far' || index2 == 'disr' || index2 == 'ln' ||
+                index2 == 'trps' || index2 == 'tren' || index2 == 'rlkl' || index2 == 'vlde') {
                 body_Obj[index2] = as_bool(body_Obj[index2]);
+            }
+            // Release 3 complex attributes (024), stored as JSON; parsed here for a row that did not go through makeObject. An unreadable value is left as is, since a throw here would lose the response and the connection release. gta (anyType) is not included: makeObject has already parsed it and the value may be the string "123".
+            else if (index2 == 'esi' || index2 == 'ape' || index2 == 'spty' || index2 == 'nar' || index2 == 'conr') {
+                if (typeof body_Obj[index2] === 'string') {
+                    try {
+                        body_Obj[index2] = JSON.parse(body_Obj[index2]);
+                    }
+                    catch (e) {
+                    }
+                }
             }
             else if (index2 == 'sri') {
                 body_Obj.ri = body_Obj[index2];
@@ -381,7 +417,7 @@ exports.typeCheckforJson2 = typeCheckforJson2;
 
 exports.body_of = function (out, rcn) {
     switch (out.shape) {
-        case 'single':  return shape.single(out.body, rcn, _this.typeCheckforJson);
+        case 'single':  return shape.single(out.body, rcn, _this.typeCheckforJson, out.keep);
         case 'rce':     return shape.rce(out.body, out.rootnm, _this.typeCheckforJson);
         case 'uril':    return shape.uril(out.body, out.rootnm);
         case 'grouped': return shape.grouped(out.body, out.rootnm, typeCheckforJson2);
@@ -412,6 +448,13 @@ function send(request, response, status, rsc, body, headers, done) {
         rsc = '5000';
         body = { 'm2m:dbg': 'internal error' };
         headers = null;
+    }
+
+    // rt=2: the acknowledgement has already gone out, so the result is notified instead of sent (mobius/nonblocking.js). done is called as when blocking.
+    if (typeof request.deliver === 'function') {
+        request.deliver(rsc, body);
+        done();
+        return;
     }
 
     apply_headers(request, response, rsc);

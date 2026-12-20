@@ -13,6 +13,11 @@ function canonical(ty) {
     return ALIAS_OF.hasOwnProperty(ty) ? ALIAS_OF[ty] : ty;
 }
 
+// The types announced as srt of the CSEBase: a copy of the types that can be created (ty_list) without the internal aliases. The numbers of the aliases are not in the m2m:resourceType enumeration; their standard number (28) stays in the list.
+exports.advertised = function (ty_list) {
+    return ty_list.filter(function (ty) { return !ALIAS_OF.hasOwnProperty(String(ty)); });
+};
+
 // 'm2m:cnt' -> 'cnt', 'hd:dooLk' -> 'hd_dooLk', bare 'cnt' -> 'cnt'.
 exports.normalize_root_name = function (key) {
     if (typeof key !== 'string') {

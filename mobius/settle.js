@@ -29,8 +29,13 @@ exports.make = function (request, response, connection, on_error, release) {
         return true;
     }
 
+    // Released once: releasing again after release_now would return a connection another request may have leased meanwhile.
+    var released = false;
     function finish() {
-        if (connection) { release(connection); }
+        if (connection && !released) {
+            released = true;
+            release(connection);
+        }
     }
 
     var api = {
@@ -74,6 +79,17 @@ exports.make = function (request, response, connection, on_error, release) {
             if (!claim('raw ' + what)) { return; }
             fn();
             finish();
+        },
+
+        /**
+         * Releases only the connection before the response, for a request that waits long after its DB work (fopt.check waits for the members). The response and settlement still go through done/error.
+         *
+         * request.db_connection is cleared too: the pool soon gives the connection to another request, and a null shows accidental use at once. Does not use this (it is passed as a function).
+         */
+        release_now: function () {
+            if (!connection || released) { return; }
+            finish();
+            request.db_connection = null;
         },
 
         /** Whether the request has been settled; for tests and diagnostics. */

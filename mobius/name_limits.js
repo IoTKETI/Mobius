@@ -31,13 +31,14 @@ function check_creator(cr) {
 }
 
 // ── Stored widths ──
-// ae nl/csz/srv and csr nl/srv are stored in varchar(45) columns. A longer value would fail in MySQL strict mode, so it is rejected with 400 at the entry. Lists are stored as JSON text, so that length is measured. The values are the widths in mobiusdb.sql.
+// ae nl/csz/srv and csr nl/srv are stored in varchar(45) columns. A longer value would fail in MySQL strict mode, so it is rejected with 400 at the entry. Lists are stored as JSON text, so that length is measured. The values are the widths in mobiusdb.sql. The soi of mms (sessionOriginatorID, m2m:ID) has the width of the identifier columns (200).
 var STORED = {
     ae:  { nl: 45, csz: 45, srv: 45 },
-    csr: { nl: 45, srv: 45 }
+    csr: { nl: 45, srv: 45 },
+    mms: { soi: 200 }
 };
 // Attributes stored as plain strings; the others are stored as JSON.stringify output (sql_action insert/update).
-var STORED_AS_TEXT = { nl: true };
+var STORED_AS_TEXT = { nl: true, soi: true };
 
 function stored_text(attr, v) {
     return (STORED_AS_TEXT[attr] && typeof v === 'string') ? v : JSON.stringify(v);

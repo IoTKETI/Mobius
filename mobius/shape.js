@@ -38,8 +38,8 @@ var typeRsrc = {
     "16": "csr",
     "23": "sub",
     "24": "smd",
-    "27": "mms",
     "28": "fcnt",
+    "46": "mms",
     "91": "hd_brigs",
     "92": "hd_color",
     "93": "hd_colSn",
@@ -133,7 +133,7 @@ exports.root_key = function (rootnm, obj) {
  * @param {function} normalize    normalisation applied to the prefixed body, one level (responder.typeCheckforJson)
  * @returns {object|null}         the body object; null when rcn means 'no body'
  */
-exports.single = function (resourceObj, rcn, normalize) {
+exports.single = function (resourceObj, rcn, normalize, keep) {
     if (typeof normalize !== 'function') {
         throw new TypeError('shape.single: normalize 함수가 필요하다');
     }
@@ -152,6 +152,13 @@ exports.single = function (resourceObj, rcn, normalize) {
 
     // Normalise after prefixing: typeCheckAction branches on the prefixed key ('m2m:cb' et, 'm2m:ae'/'m2m:csr' cr, 'hd:bat' lvl). One level only; bodies here are {key: resource}.
     normalize(resourceObj);
+
+    // rcn 9 (modified attributes): when the names to keep are given (mobius/modified_attrs.js), the rest is removed. This happens after prefixing and normalisation, because the prefix depends on mgd and cnd and normalisation looks at the whole resource, and a requested cnd is not in the list to keep.
+    if (Array.isArray(keep) && resourceObj[key] && typeof resourceObj[key] === 'object') {
+        Object.keys(resourceObj[key]).forEach(function (a) {
+            if (keep.indexOf(a) < 0) { delete resourceObj[key][a]; }
+        });
+    }
 
     return resourceObj;
 };

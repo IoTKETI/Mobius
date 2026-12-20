@@ -21,45 +21,67 @@ var RSC = {
     // 400
     BAD_REQUEST:                   { name: 'BAD_REQUEST',                   rsc: '4000', http: 400, coap: '4.00' },
     MAX_NUMBER_OF_MEMBER_EXCEEDED: { name: 'MAX_NUMBER_OF_MEMBER_EXCEEDED', rsc: '6010', http: 400, coap: '4.00' },
-    MEMBER_TYPE_INCONSISTENT:      { name: 'MEMBER_TYPE_INCONSISTENT',      rsc: '6011', http: 400, coap: '4.00' },
+    // Group member type mismatch with csy ABANDON_GROUP (TS-0004 7.4.13; TS-0009 table 6.3.2-1: 400).
+    GROUP_MEMBER_TYPE_INCONSISTENT: { name: 'GROUP_MEMBER_TYPE_INCONSISTENT', rsc: '4110', http: 400, coap: null },
 
     // 403
     ACCESS_DENIED:           { name: 'ACCESS_DENIED',           rsc: '4103', http: 403, coap: '4.03' },
-    // Used for the allowed_ae_ids / allowed_app_ids allow-list rejections and fopt access denial.
+    // Used for the allowed_ae_ids / allowed_app_ids allow-list rejections.
     AE_NOT_ALLOWED:          { name: 'AE_NOT_ALLOWED',          rsc: '4107', http: 403, coap: null },
     NO_MEMBERS:              { name: 'NO_MEMBERS',              rsc: '4109', http: 403, coap: null },
     // The actual condition is 'ty cannot be created under this parent'; the rsc is subscription-related.
     TARGET_NOT_SUBSCRIBABLE: { name: 'TARGET_NOT_SUBSCRIBABLE', rsc: '5203', http: 403, coap: '4.03' },
 
-    // 404 / 405 / 406
+    // No access to read the resource type of a member when creating or updating a group (TS-0004 7.4.13.2.1, 7.4.13.2.3; TS-0009 V3.5.0: 403).
+    RECEIVER_HAS_NO_PRIVILEGE:
+        { name: 'RECEIVER_HAS_NO_PRIVILEGE', rsc: '5105', http: 403, coap: '4.03' },
+
+    // ── 404 / 405 / 406 ──────────────────────────────────────────────────
     NOT_FOUND:             { name: 'NOT_FOUND',             rsc: '4004', http: 404, coap: '4.04' },
     // Target not reachable: a remoteCSE without poa (404-9). TS-0009 maps 5103 to 404.
     TARGET_NOT_REACHABLE:  { name: 'TARGET_NOT_REACHABLE',  rsc: '5103', http: 404, coap: '4.04' },
     OPERATION_NOT_ALLOWED: { name: 'OPERATION_NOT_ALLOWED', rsc: '4005', http: 405, coap: '4.05' },
     NOT_ACCEPTABLE:        { name: 'NOT_ACCEPTABLE',        rsc: '5207', http: 406, coap: '4.06' },
 
-    // 409
+    // ── 409 ──
     ALREADY_EXISTS:     { name: 'ALREADY_EXISTS',     rsc: '4105', http: 409, coap: '4.03' },
-    AEI_DUPLICATED:     { name: 'AEI_DUPLICATED',     rsc: '4106', http: 409, coap: null },
+    // Fan-out cycle (409-7): the group is already on the path the request came through. In the standard this is the code of a CSE that receives the same group request identifier (X-M2M-GID) again (TS-0001 10.2.7.1); this CSE uses the path instead (fanout.js).
+    GROUP_REQUEST_IDENTIFIER_EXISTS:
+        { name: 'GROUP_REQUEST_IDENTIFIER_EXISTS', rsc: '4104', http: 409, coap: '4.00' },
+    // The AE-ID is already registered (TS-0004 7.4.5.2.1; TS-0009: 403).
+    ORIGINATOR_HAS_ALREADY_REGISTERED:
+        { name: 'ORIGINATOR_HAS_ALREADY_REGISTERED', rsc: '4117', http: 403, coap: null },
+    // Updating osd or asd of a multimediaSession (46) that is ONLINE without setting it OFFLINE (TS-0004 7.4.56.2.3; TS-0009 V3.3.1: 403).
+    SESSION_IS_ONLINE:  { name: 'SESSION_IS_ONLINE',  rsc: '5215', http: 403, coap: null },
+    // The parent AE of a new multimediaSession has no sessionCapabilities (TS-0004 7.4.56.2.1; TS-0009 V3.3.1: 403).
+    TARGET_HAS_NO_SESSION_CAPABILITY:
+        { name: 'TARGET_HAS_NO_SESSION_CAPABILITY', rsc: '5214', http: 403, coap: null },
 
     // 413
     //
     // oneM2M has no rsc for 'body too large', so the rsc is 4000 like BAD_REQUEST and only the HTTP status is 413. This is the only exception to 'one rsc, one HTTP status'. coap is 4.00, not 4.13, because the table's invariant is 'same rsc, same coap' and 4000 is bound to 4.00.
     CONTENT_TOO_LARGE: { name: 'CONTENT_TOO_LARGE', rsc: '4000', http: 413, coap: '4.00' },
 
-    // 423 / 500 / 501
+    // ── 415 ──
+    // A body format that is not accepted (xml, cbor; this CSE handles JSON only). TS-0004 7.3.2.1, TS-0009 V3.3.1.
+    UNSUPPORTED_MEDIA_TYPE: { name: 'UNSUPPORTED_MEDIA_TYPE', rsc: '4015', http: 415, coap: null },
+
+    // ── 423 / 500 / 501 ──────────────────────────────────────────────────
     LOCKED:                { name: 'LOCKED',                rsc: '4230', http: 423, coap: null },
     INTERNAL_SERVER_ERROR: { name: 'INTERNAL_SERVER_ERROR', rsc: '5000', http: 500, coap: '5.00' },
     SUBSCRIPTION_VERIFICATION_INITIATION_FAILED:
         { name: 'SUBSCRIPTION_VERIFICATION_INITIATION_FAILED', rsc: '5204', http: 500, coap: '5.00' },
-    NOT_IMPLEMENTED:       { name: 'NOT_IMPLEMENTED',       rsc: '5001', http: 501, coap: '5.01' }
+    NOT_IMPLEMENTED:       { name: 'NOT_IMPLEMENTED',       rsc: '5001', http: 501, coap: '5.01' },
+    // The answer of a CSE without <request> to rt=1 (TS-0004 7.3.2.2; TS-0009: 501).
+    NON_BLOCKING_SYNCH_REQUEST_NOT_SUPPORTED:
+        { name: 'NON_BLOCKING_SYNCH_REQUEST_NOT_SUPPORTED', rsc: '5206', http: 501, coap: '5.00' }
 };
 
 // rsc values that appear in the CoAP table but are never produced by this server. Kept until confirmed dead.
 var COAP_ONLY = {
-    '4008': '4.04', '4101': '4.03', '4102': '4.00', '4104': '4.00',
-    '5105': '4.03', '5106': '5.06', '5205': '4.03', '5206': '5.00',
-    '6003': '4.04', '6005': '4.04', '6020': '5.00', '6021': '5.00', '6022': '4.00',
+    '4008': '4.04', '4101': '4.03', '4102': '4.00',
+    '5106': '5.06', '5205': '4.03',
+    '6003': '4.04', '6005': '4.04', '6011': '4.00', '6020': '5.00', '6021': '5.00', '6022': '4.00',
     '6023': '4.00', '6024': '4.00', '6025': '5.00', '6026': '5.00',
     '6028': '4.00', '6029': '4.00'
 };

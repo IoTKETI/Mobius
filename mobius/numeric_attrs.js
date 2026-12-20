@@ -20,9 +20,10 @@ var attr_lists = require('./attr_lists');
 var MAX_SAFE = 9007199254740991;
 var LIMIT = { mia: 4294967295 };
 
-// The last six are hd_* (home domain moduleclass) attributes, which the response turns back with parseInt. Battery level, brightness, colour saturation and RGB cannot be negative, so the same rule applies; ranges such as 0-100 or 0-255 are not checked.
+// The hd_* (home domain moduleclass) attributes at the end are turned back with parseInt in the response. Battery level, brightness, colour saturation and RGB cannot be negative, so the same rule applies; ranges such as 0 to 100 are not checked. sst is the sessionState of mms (46): 1 OFFLINE, 2 ONLINE. The Release 3 integers are ae regs, csr trn and mtcc, lcp lit, gec and luec; the range of an enumeration is not checked.
 var NUMERIC = ['mni', 'mbs', 'mia', 'mnm', 'mt', 'csy', 'nct', 'exc', 'los', 'cst', 'mgd', 'btl', 'bts',
-               'psn', 'pn', 'nsp', 'nec',
+               'psn', 'pn', 'nsp', 'nec', 'sst',
+               'regs', 'trn', 'mtcc', 'lit', 'gec', 'luec',
                'lvl', 'colSn', 'red', 'green', 'blue', 'brigs'];
 
 // Real-valued attributes: hd_tempe curT0 (temperature, which may be negative or fractional), turned back with parseFloat. Only finite numbers and strings that spell one (exponent notation included) are accepted, otherwise 400-78. The string is stored as sent, so its length must fit the column (fcnt.curT0 varchar(45)).
@@ -30,8 +31,9 @@ var FLOAT = ['curT0'];
 var FLOAT_MAX_LEN = 45;
 var FLOAT_TEXT = /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 
-// Boolean attributes: only true, false and the strings "true" and "false" (the entry has already turned booleans into strings). Other values (1, "yes", objects) are 400-76; an empty string becomes null as for numbers. ae rr is mandatory, so an empty rr is 400-26 on create and 400-72 on update. The last three are hd_* lock, powerSe and sus.
+// Boolean attributes: only true, false and the strings "true" and "false" (the entry has already turned booleans into strings). Other values (1, "yes", objects) are 400-76; an empty string becomes null as for numbers. ae rr is mandatory, so an empty string is 400-26 on create and 400-72 on update. trps and tren (ae, csr), rlkl (lcp) and vlde (smd) are from Release 3.
 var BOOLEAN = ['rr', 'disr', 'ln', 'ud', 'att', 'cus', 'ena', 'dis', 'rbo', 'far',
+               'trps', 'tren', 'rlkl', 'vlde',
                'lock', 'powerSe', 'sus'];
 
 // Only attributes in that type's create or update lists are checked. The same name may not be numeric in another type, and attributes missing from the lists (filled by the CSE, such as cni or ty) are rejected later.
