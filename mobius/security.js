@@ -18,6 +18,7 @@ var url = require('url');
 var db_sql = require('./sql_action');
 var local_ip = require('./local_ip');
 var acp_observe = require('./acp_observe');
+var schedule_entry = require('./schedule_entry');
 
 var moment = require('moment');
 
@@ -49,28 +50,19 @@ function parse_acp_rule(raw, attr, ri) {
 /**
  * Whether now is inside an accessControlWindow.
  *
- * actw is a list of crontab-style windows (sec min hour day month weekday). A window matches only when all six fields match; '*' matches anything. Lists, ranges and steps (1,3 or 1-5) are not supported; only exact matches.
+ * actw is a list of allowed windows, each an m2m:scheduleEntry (TS-0004 table 7.4.9.1-4: second minute hour day month weekday year, UTC). A field takes '*', a number, a range (a-b), a step (/n) or a comma-separated list, and a window matches only when all seven fields match. A six-field window has no year restriction. The rules are in mobius/schedule_entry.js.
  *
- * @param {string} window  one window, e.g. '0 0 3 * * *'
- * @param {Array}  now     [sec, min, hour, day, month, weekday]
- * @returns {boolean} true when inside the window; false when the format is not six fields
+ * @param {string} window  one window, e.g. '0 0 3 * * * *'
+ * @param {Array}  now     [sec, min, hour, day, month, weekday, year] in UTC
+ * @returns {boolean} true when inside the window; false (with a log line) when the format is wrong
  */
 function actw_matches(window, now) {
-    var parts = String(window).trim().split(/\s+/);
-    if (parts.length !== 6) {
+    if (!schedule_entry.parse(window)) {
         // A window that cannot be evaluated does not allow.
-        console.error('[security] actw 형식이 6자리가 아니다: ' + window);
+        console.error('[security] actw 형식이 m2m:scheduleEntry 가 아니다: ' + window);
         return false;
     }
-    for (var d = 0; d < 6; d++) {
-        if (parts[d] === '*') {
-            continue;                       // unrestricted field
-        }
-        if (parts[d] !== String(now[d])) {
-            return false;
-        }
-    }
-    return true;
+    return schedule_entry.matches(window, now);
 }
 
 exports._parse_acp_rule = parse_acp_rule;
@@ -174,13 +166,8 @@ function actw_allows(actw) {
     if (keys.length === 0) {
         return true;
     }
-    var now = [];
-    now[5] = moment().utc().day();
-    now[4] = moment().utc().month() + 1;
-    now[3] = moment().utc().date();
-    now[2] = moment().utc().hour();
-    now[1] = moment().utc().minute();
-    now[0] = moment().utc().second();
+    var t = moment().utc();
+    var now = [t.second(), t.minute(), t.hour(), t.date(), t.month() + 1, t.day(), t.year()];
 
     for (var i = 0; i < keys.length; i++) {
         if (actw_matches(actw[keys[i]], now)) { return true; }
@@ -418,27 +405,17 @@ function security_default_check_action(request, response, cr, access_value, call
         }
     }
 }
-
-/** Whether the creator passes regardless of ACP. ACPs add permissions; they never lock the creator out of its own resource. ty=1 (the ACP itself) is excluded: who may change an ACP is decided by its pvs, and the cr passed here is the target resource's creator. */
-function creator_bypasses(ty, cr, from) {
-    if (ty == '1') {
-        return false;
-    }
-    // Some resources have an empty or undefined cr (acp and ae have no cr column); an empty from must not pass.
-    if (!cr || !from) {
-        return false;
-    }
-    return String(from) === String(cr);
-}
-
-exports._creator_bypasses = creator_bypasses;
+// The simulator calls this directly so the two cannot drift apart.
+exports._default_check = security_default_check_action;
 
 /**
  * Decides access.
  *
  * callback(code, trace): the trace carries the reasoning (which ACP, which rule, what was skipped).
  *
- * ty is the target resource's type and decides three things: the creator bypass exclusion (ty 1), the field (field_of: only ty 1 uses pvs) and ancestor lookup for an empty acpi (INHERITS_ACPI).
+ * ty is the target resource's type and decides two things: the field (field_of: only ty 1 uses pvs) and ancestor lookup for an empty acpi (INHERITS_ACPI).
+ *
+ * The creator gets no separate pass: once an ACP applies, its own or inherited, the creator must be listed in its acor, as oneM2M defines. The creator (cr) is looked at in three places only: the default policy when there is no ACP, a referenced ACP that does not exist (no_acp_row), and a pv without acr (no_acr_cr). The console simulator (acp_simulate) and the discovery filter (acp_filter) decide the same way.
  */
 exports.check = function(request, response, ty, acpiList, access_value, cr, callback) {
     var from = request.headers['x-m2m-origin'];
@@ -455,9 +432,6 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
     if(from == usesuperuser || from == ('/'+usesuperuser)) {
         // The superuser sees no ACP at all; this pass is not a policy check.
         done('1', { decided_by: 'superuser', from: from, cr: cr });
-    }
-    else if (creator_bypasses(ty, cr, from)) {
-        done('1', { decided_by: 'creator', from: from, cr: cr });
     }
     else {
         if (field === 'pvs') { // the ACP itself: selfPrivileges

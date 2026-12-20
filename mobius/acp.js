@@ -17,6 +17,7 @@
 var url = require('url');
 var util = require('util');
 var responder = require('./responder');
+var schedule_entry = require('./schedule_entry');
 
 
 // acop is a 6-bit mask: 1 CREATE / 2 RETRIEVE / 4 UPDATE / 8 DELETE / 16 NOTIFY / 32 DISCOVERY
@@ -48,7 +49,8 @@ exports.validate_privileges = function (obj, attr) {
     if (!Array.isArray(obj.acr)) {
         return deny('400-12', attr + '.acr');
     }
-    if (obj.acr.length === 0) {
+    // TS-0004 6.3.5.26: accessControlRule is 0..n, so an empty acr in pv is accepted (no rules, evaluation moves on to the next ACP). An empty acr in pvs is rejected because nobody could change that ACP any more.
+    if (obj.acr.length === 0 && attr !== 'pv') {
         return deny('400-23', attr + '.acr');
     }
 
@@ -116,14 +118,14 @@ exports.validate_privileges = function (obj, attr) {
                         return deny('400-59', ck + '.actw');
                     }
                     for (var w = 0; w < one.actw.length; w++) {
-                        var fields = String(one.actw[w]).trim().split(/\s+/);
-                        if (fields.length !== 6) {
-                            // Anything but 6 fields is rejected at every evaluation.
+                        if (!schedule_entry.parse(one.actw[w])) {
+                            // Anything that is not an m2m:scheduleEntry would be refused, with a log line, at every evaluation.
                             return deny('400-59', ck + '.actw[' + w + ']');
                         }
-                        if (fields[0] !== '*' || fields[1] !== '*') {
+                        var fields = String(one.actw[w]).trim().split(/\s+/);
+                        if (/^\d+$/.test(fields[0]) || /^\d+$/.test(fields[1])) {
                             warnings.push({ rule: 'actw_second_pinned', path: ck + '.actw[' + w + ']',
-                                message: "초 또는 분이 '*' 가 아니다 — 하루에 그 순간만 열린다" });
+                                message: '초 또는 분이 한 값이다 — 그 순간에만 열린다' });
                         }
                     }
                 }

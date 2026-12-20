@@ -23,13 +23,13 @@ var BY_CODE = {
     '400-14': { rule: 'acco_not_array', severity: 'error',
         message: 'acco 가 배열이 아니다' },
     '400-59': { rule: 'actw_bad_arity', severity: 'error',
-        message: 'actw 가 6자리가 아니다 — 평가할 때마다 로그를 찍고 언제나 거부한다' },
+        message: 'actw 가 scheduleEntry(초 분 시 일 월 요일 연)가 아니다 — 평가할 때마다 로그를 찍고 언제나 거부한다' },
     '400-60': { rule: 'acip_both_families', severity: 'error',
         message: 'acip 에 ipv4 와 ipv6 가 함께 있다 — ipv6 는 무시된다' }
 };
 
 var WARN_MESSAGE = {
-    actw_second_pinned: '초 또는 분이 * 가 아니다 — 하루에 그 순간만 열린다',
+    actw_second_pinned: '초 또는 분이 한 값이다 — 그 순간에만 열린다',
     acor_looks_like_regex: '정규식처럼 보인다 — 발신자 비교는 문자열 등치라 맞지 않는다',
     acor_not_normalized: "'/' 로 시작한다 — '/X' 와 'X' 는 서로 다른 주체로 본다",
     pvs_no_admin: '관리자가 없다 — 수퍼유저 말고는 이 ACP 를 못 고친다',

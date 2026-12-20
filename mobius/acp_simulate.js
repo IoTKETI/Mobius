@@ -103,13 +103,7 @@ exports.simulate = function (connection, params, callback) {
             }));
         }
 
-        if (security._creator_bypasses(ty, cr, p.origin)) {
-            return callback(null, Object.assign(base, {
-                source: 'none', inherited_from: null, acpi: [], resolved: [],
-                allowed: true, code: '1', decided_by: 'creator',
-                acp_ri: null, field: null, acr_index: null, trace: null, warnings: warnings
-            }));
-        }
+        // The creator gets no separate pass, as in security.check: once an ACP applies, the creator must be in acor.
 
         // Which field and which options apply is decided by security.
         var field = security.field_of(ty);
@@ -151,18 +145,15 @@ exports.simulate = function (connection, params, callback) {
         finish_default(src_none, null);
 
         function finish_default(source, from) {
-            // No acpi anywhere: same rule as security_default_check_action.
-            var policy = global.useaccesscontrolpolicy;
-            var allowed;
-            if (policy === 'enable') { allowed = false; }
-            else { allowed = !!(access_value & 1 || access_value & 2 || access_value & 32); }
-            callback(null, Object.assign(base, {
-                source: source, inherited_from: from, acpi: [], resolved: [],
-                allowed: allowed, code: allowed ? '1' : '0', decided_by: 'default_policy',
-                acp_ri: null, field: null, acr_index: null,
-                trace: { decided_by: 'default_policy', policy: policy, cr_match: false },
-                warnings: warnings
-            }));
+            // No acpi anywhere: security's own function decides, so the simulator cannot drift from the default policy.
+            security._default_check(fake_request(connection, p, target.ri), null, cr, access_value, function (code, trace) {
+                callback(null, Object.assign(base, {
+                    source: source, inherited_from: from, acpi: [], resolved: [],
+                    allowed: code === '1', code: code, decided_by: 'default_policy',
+                    acp_ri: null, field: null, acr_index: null,
+                    trace: trace, warnings: warnings
+                }));
+            });
         }
 
         function finish(source, from, acpi_list) {
@@ -189,8 +180,11 @@ exports.simulate = function (connection, params, callback) {
 
                 var use_rows = rows2 || [];
                 if (Array.isArray(p.acpRowsOverride)) {
-                    // Evaluate with bodies that are not stored yet, ordered by ri ascending like select_acp_in.
-                    use_rows = p.acpRowsOverride.slice().sort(function (a, b) {
+                    // Evaluate with bodies that are not stored yet. Only the ACPs that were sent are replaced; other attached ACPs stay, since dropping them would show the origins they allow as denied. Ordered by ri ascending like select_acp_in.
+                    var sent = {};
+                    p.acpRowsOverride.forEach(function (r) { sent[r.ri] = true; });
+                    use_rows = use_rows.filter(function (r) { return !sent[r.ri]; })
+                                       .concat(p.acpRowsOverride).sort(function (a, b) {
                         return String(a.ri) < String(b.ri) ? -1 : (String(a.ri) > String(b.ri) ? 1 : 0);
                     });
                 }
@@ -262,10 +256,9 @@ exports.simulate_many = function (connection, params, callback) {
     var src = null;       // acpi source: read only from a result that actually resolved acpi
     var i = 0;
 
-    // Superuser and creator are decided before acpi is resolved; their results carry source 'none' and acpi [], which means 'not needed', not 'no ACP'.
+    // The superuser is decided before acpi is resolved; that result carries source 'none' and acpi [], which means 'not needed', not 'no ACP'.
     function resolved_acpi(r) {
-        return r && r.found !== false &&
-               r.decided_by !== 'superuser' && r.decided_by !== 'creator';
+        return r && r.found !== false && r.decided_by !== 'superuser';
     }
 
     function next() {
@@ -285,15 +278,15 @@ exports.simulate_many = function (connection, params, callback) {
                 out.resolved = src.resolved;
             }
             else {
-                // Every cell was decided as superuser or creator, so the acpi source is unknown. It is reported as null rather than 'none' so inheritance warnings are not lost.
+                // Every cell was decided as superuser, so the acpi source is unknown. It is reported as null rather than 'none' so inheritance warnings are not lost.
                 out.source = null;
                 out.inherited_from = null;
                 out.acpi = null;
                 out.resolved = null;
                 if (head && head.found !== false) {
                     warnings.push({ rule: 'source_unknown', acp_ri: null,
-                        message: '모든 원본이 수퍼유저·생성자로 단축 판정돼 acpi 출처를 확인하지 못했다 — ' +
-                                 '출처를 보려면 그 둘이 아닌 원본을 하나 넣는다' });
+                        message: '모든 원본이 수퍼유저로 단축 판정돼 acpi 출처를 확인하지 못했다 — ' +
+                                 '출처를 보려면 수퍼유저가 아닌 원본을 하나 넣는다' });
                 }
             }
             return callback(null, out);
@@ -323,6 +316,68 @@ exports.simulate_many = function (connection, params, callback) {
     }
 
     next();
+};
+
+// Operations checked before attaching. NOTIFY is left out: this CSE does not accept m2m:sgn, so no request can be blocked by it.
+var ATTACH_OPS = ['CREATE', 'RETRIEVE', 'UPDATE', 'DELETE', 'DISCOVERY'];
+// Number of origins judged at once. Beyond it the list is cut and the rest is reported as unchecked.
+var ATTACH_ORIGINS = 300;
+
+/**
+ * Which origins that use an AE would be blocked if this acpi were attached to it; the console calls this before attaching.
+ *
+ * An ACP on an AE applies to the whole tree below it, and the creator must be in acor as well. So the AE itself (aei) and every origin that created a resource under it (select_creators_under) are judged, through simulate_many.
+ *
+ * Not covered: origins that only add cin to containers created by others (cin are too many to read). An ACP with acip or actw is judged with 127.0.0.1 and the current time.
+ *
+ * Detaching everything (empty acpi) is not judged: the default policy applies and the creator always passes it.
+ *
+ * @param params {ri, acpi, maxOrigins}
+ * @param callback(err, {ri, aei, ops, checked, unchecked, blocked: [{origin, self, n, ops}]})
+ *   n is the number of resources that origin created, self whether it is the AE itself, ops the blocked operations. self comes first, the others by n descending.
+ */
+exports.attach_check = function (connection, params, callback) {
+    var p = params || {};
+    db_sql.select_ae(connection, p.ri, function (err, rows) {
+        if (err) { return callback(err, rows); }
+        if (!rows || rows.length === 0) { return callback(true, { code: 'NOT_AE', message: 'AE 가 아니거나 없다: ' + p.ri }); }
+        var aei = rows[0].aei;
+        var out = { ri: p.ri, aei: aei, ops: ATTACH_OPS.slice(), checked: 0, unchecked: 0, blocked: [] };
+        if (!Array.isArray(p.acpi) || p.acpi.length === 0) { return callback(null, out); }
+
+        db_sql.select_creators_under(connection, p.ri, function (err2, creators) {
+            if (err2) { return callback(err2, creators); }
+            var self_n = 0;
+            var all = [];
+            creators.forEach(function (c) {
+                if (c.cr === aei) { self_n = c.n; }
+                else { all.push({ origin: c.cr, self: false, n: c.n }); }
+            });
+            all.unshift({ origin: aei, self: true, n: self_n });
+            var who = all.slice(0, p.maxOrigins || ATTACH_ORIGINS);
+            out.unchecked = all.length - who.length;
+
+            var step = Math.min(MATRIX_ORIGINS, Math.floor(MATRIX_MAX / ATTACH_OPS.length));
+            (function next() {
+                if (out.checked >= who.length) { return callback(null, out); }
+                var part = who.slice(out.checked, out.checked + step);
+                exports.simulate_many(connection, {
+                    ri: p.ri, acpiOverride: p.acpi, ops: ATTACH_OPS,
+                    origins: part.map(function (w) { return w.origin; })
+                }, function (err3, r) {
+                    if (err3) { return callback(err3, r); }
+                    if (!r.found) { return callback(true, { code: 'NOT_AE', message: 'AE 가 아니거나 없다: ' + p.ri }); }
+                    part.forEach(function (w) {
+                        var denied = r.matrix.filter(function (m) { return m.origin === w.origin && !m.allowed; })
+                                             .map(function (m) { return m.op; });
+                        if (denied.length) { out.blocked.push({ origin: w.origin, self: w.self, n: w.n, ops: denied }); }
+                    });
+                    out.checked += part.length;
+                    next();
+                });
+            }());
+        });
+    });
 };
 
 exports._OPS = OPS;

@@ -1,7 +1,9 @@
 'use strict';
 // Filters discovery results by each resource's ACP so that a locked subtree does not leak its paths through a discovery on an ancestor.
 //
-// The check is cheap: rows already carry acpi (search_lookup selects r.*), ancestors are string prefixes of ri, and the discovery root has already passed the request-level check, so rows that inherit from the root need no evaluation. Only rows whose effective acpi differs from the root's are evaluated, grouped by acpi so each ACP set is read once. cr is available because this runs after select_spec_ri merged the type-specific columns.
+// The check is cheap: rows already carry acpi (search_lookup selects r.*), ancestors are string prefixes of ri, and the discovery root has already passed the request-level check, so rows that inherit from the root need nothing more. Only rows with an acpi different from the root's are evaluated, and the cost follows the number of distinct acpi combinations, not the number of rows.
+//
+// cr is at hand because this runs after select_spec_ri; the no_acp_row and no_acr_cr branches of the evaluator read it.
 
 var db_sql = require('./sql_action');
 var security = require('./security');
@@ -125,9 +127,7 @@ exports.filter_found = function (connection, request, root_ri, foundObj, callbac
             var eff = effective_acpi(ri, ancMap);
             if (eff === null) { continue; }
 
-            // The creator passes regardless of ACP, as in a direct retrieve.
-            if (security._creator_bypasses(foundObj[ri].ty, cr_of(foundObj[ri]), from)) { continue; }
-
+            // The creator gets no separate pass, as in a direct retrieve (security.check).
             var key = JSON.stringify(db_sql.fold_acpi_list(eff));
             if (!groups[key]) { groups[key] = { acpi: db_sql.fold_acpi_list(eff), ris: [] }; }
             groups[key].ris.push(ri);
