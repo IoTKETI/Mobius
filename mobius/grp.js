@@ -27,179 +27,235 @@ var db_sql = require('./sql_action');
 var outbound = require('./outbound');
 var once = require('./once');
 
-function check_mt(request, res_body, callback) {
-    var mt = request.mt;
+var poa_util = require('./poa');
 
-    // The body came from a remote CSE and may not be JSON (proxy error page, truncated response). This runs inside res.on('end'), so a throw would be uncaught; an unreadable body counts as a type mismatch ('0').
-    var result;
-    try {
-        result = JSON.parse(res_body);
+// ── Member type check ──
+//
+// TS-0001 10.2.7.2 (create) and 10.2.7.4 (update): when mt is not mixed, the resource type of every member must equal mt. A member ending in '/fopt' is a sub-group and the mt of that group is compared; a group member without '/fopt' is the group itself (type 9). When a member does not match, csy decides: 1 ABANDON_MEMBER (default) drops the member, 2 ABANDON_GROUP refuses with 4110 (400-34), 3 SET_MIXED sets mt to mixed (0). After the check mtv is true, with SET_MIXED as well.
+//
+// When the CSE that holds a member cannot be reached (no response, a failure other than 404, a CSE without a csr) the member is kept without a verdict and mtv is false: the "temporarily unreachable Hosting CSE" of the standard. It is not validated again later.
+//
+// When the CSE that holds a member answers that access is denied, the request is refused with 5105 (403-10) whatever csy is (TS-0004 7.4.13.2.1, 7.4.13.2.3). Members of this CSE are read from the DB directly and access is not asked.
+
+var MIXED = '0';
+
+function split_fopt(id) {
+    var s = String(id);
+    return /\/fopt$/.test(s) ? { base: s.slice(0, -5), fopt: true } : { base: s, fopt: false };
+}
+
+// row: { ty, mt } of the member resource, or null when it does not exist
+function member_verdict(mt, fopt, row) {
+    if (!row) {
+        return 'bad';
     }
-    catch (e) {
-        console.error('[grp check_mt] 멤버 응답이 JSON 이 아니다: ' + e.message);
-        callback('0');
+    if (fopt) {
+        return (String(row.ty) === '9' && String(row.mt) === String(mt)) ? 'ok' : 'bad';
+    }
+    return String(row.ty) === String(mt) ? 'ok' : 'bad';
+}
+
+// Whether the resolved address belongs to this CSE. A value that is not a structured path (an unresolved sri) was also looked up here and not found.
+function is_local(ri) {
+    return ri.charAt(0) !== '/' || ri.split('/')[1] === usecsebase;
+}
+
+// verdicts holds 'ok', 'bad' or 'unknown' in the order of group.mid. Changes group in place.
+function apply_consistency(group, verdicts) {
+    if (verdicts.indexOf('bad') >= 0) {
+        var csy = String(group.csy);
+        if (csy === '2') { // ABANDON_GROUP
+            return '400-34';
+        }
+        if (csy === '3') { // SET_MIXED
+            group.mt = MIXED;
+            group.mtv = 'true';
+            return '200';
+        }
+        // ABANDON_MEMBER
+        group.mid = group.mid.filter(function (m, i) { return verdicts[i] !== 'bad'; });
+        group.cnm = group.mid.length.toString();
+    }
+    group.mtv = (verdicts.indexOf('unknown') >= 0) ? 'false' : 'true';
+    return '200';
+}
+
+// Whether a remote CSE answered that access is denied: X-M2M-RSC 4103 (ORIGINATOR_HAS_NO_PRIVILEGE), or HTTP 403 when that header is missing. Another rsc with 403 (4107 and others) is not about access and gives no verdict.
+function is_denied(res) {
+    var rsc = res.headers['x-m2m-rsc'];
+    return rsc ? String(rsc) === '4103' : res.statusCode == 403;
+}
+
+// Asks for the { ty, mt } of one remote member; callback(verdict) with 'ok', 'bad', 'unknown' or 'denied'
+function fetch_member_type(origin, ri, poa, mt, fopt, callback) {
+    // The callback can be reached from both the response path and the error path, and both move on to the next member; it must run once.
+    callback = once(callback, 'grp member check ' + ri);
+    var target = url.parse(poa);
+    var options = {
+        hostname: target.hostname,
+        port: target.port,
+        path: ri,
+        method: 'get',
+        headers: {
+            'X-M2M-RI': require('shortid').generate(),
+            // This CSE reads JSON only
+            'Accept': 'application/json',
+            'X-M2M-Origin': origin,
+            'X-M2M-RVI': uservi
+        }
+    };
+
+    var req = http.request(options, function (res) {
+        body.read(res, function (err, responseBody) {
+            if (err) {
+                console.error('[grp member check] 멤버 응답을 받지 못했다: ' + ri + ' — ' + err.message);
+                callback('unknown');
+                return;
+            }
+            if (res.statusCode == 404) {
+                callback('bad');
+                return;
+            }
+            if (is_denied(res)) {
+                callback('denied');
+                return;
+            }
+            if (res.statusCode != 200) {
+                callback('unknown');
+                return;
+            }
+            // The body came from a remote CSE and may not be JSON. This runs inside the response callback, so a throw would be uncaught.
+            var result;
+            try {
+                result = JSON.parse(responseBody);
+            }
+            catch (e) {
+                console.error('[grp member check] 멤버 응답이 JSON 이 아니다: ' + ri + ' — ' + e.message);
+                callback('unknown');
+                return;
+            }
+            var root = (result && typeof result === 'object') ? result[Object.keys(result)[0]] : null;
+            callback((root && typeof root === 'object') ? member_verdict(mt, fopt, root) : 'unknown');
+        });
+    });
+
+    // Cut the request when no response arrives; destroying it triggers the error handler below.
+    outbound.arm(req, 'grp member check');
+    req.on('error', function (e) {
+        if (e.message != 'read ECONNRESET') {
+            console.log('[grp member check] problem with request: ' + e.message);
+        }
+        callback('unknown');
+    });
+
+    req.end();
+}
+
+// The poa of the remote CSEs from the csr rows, keyed by the rn of the csr (the third segment of the structured path), as in update_route of app.js.
+function remote_poas(connection, callback) {
+    db_sql.select_csr_like(connection, usecsebase, function (err, rows) {
+        if (err) {
+            callback('500-1');
+            return;
+        }
+        var poa = {};
+        for (var i = 0; i < rows.length; i++) {
+            var poa_arr = poa_util.parse(rows[i].poa, '[grp member check] ' + rows[i].ri);
+            if (poa_arr === null) {
+                continue;
+            }
+            for (var j = 0; j < poa_arr.length; j++) {
+                var protocol = url.parse(poa_arr[j]).protocol;
+                if (protocol == 'http:' || protocol == 'https:') {
+                    poa[rows[i].ri.split('/')[2]] = poa_arr[j];
+                }
+            }
+        }
+        callback(null, poa);
+    });
+}
+
+/**
+ * Checks the member types of a group (group = { mt, csy, mid }) and changes group (mid, cnm, mt, mtv) as csy says. callback('200') means group can be used as it is; anything else is a reason code (400-34, 403-10, 500-1). Not called when mt is mixed (the caller leaves mtv false).
+ *
+ * Member addresses are resolved as in fanOutPoint (mobius/fopt.js): the ri of the value when it is an sri, otherwise the ri of the folded value (make_internal_ri) when that is an sri, otherwise the folded value. Members of this CSE are read with one query, remote members with one GET each.
+ */
+exports.validate_members = function (connection, origin, group, callback) {
+    callback = once(callback, 'grp validate_members');
+    var parts = group.mid.map(split_fopt);
+    if (parts.length === 0) {
+        callback(apply_consistency(group, []));
         return;
     }
 
-    for (var prop in result) {
-        if(result.hasOwnProperty(prop)) {
-            if (result[prop].ty == mt) {
-                result = null;
-                callback('1');
+    var raw = parts.map(function (x) { return x.base; });
+    var folded = raw.slice();
+    make_internal_ri(folded);
+    db_sql.get_ri_sri_in(connection, raw.concat(folded), function (err, rows) {
+        if (err) {
+            callback('500-1');
+            return;
+        }
+        var by_sri = Object.create(null);
+        rows.forEach(function (r) { if (!(r.sri in by_sri)) { by_sri[r.sri] = r.ri; } });
+        var ris = raw.map(function (r, i) {
+            return (r in by_sri) ? by_sri[r] : ((folded[i] in by_sri) ? by_sri[folded[i]] : folded[i]);
+        });
+
+        var local = ris.filter(is_local);
+        db_sql.select_member_types(connection, local, function (err2, typed) {
+            if (err2) {
+                callback('500-1');
                 return;
             }
-        }
-    }
-    result = null;
-    callback('0');
-}
+            var by_ri = Object.create(null);
+            typed.forEach(function (r) { by_ri[r.ri] = r; });
 
-function check_member(request, response, req_count, cse_poa, callback) {
-    // The callback can be reached from both the response path and the error path, and both advance the recursion with ++req_count; it must run once.
-    callback = once(callback, 'grp check_member ' + req_count);
-
-    if(req_count >= request.mid.length) {
-        callback('200');
-    }
-    else {
-        var ri = request.mid[req_count];
-        if (ri.charAt(0) != '/') {
-            var absolute_ri = '/' + ri;
-        }
-        else {
-            absolute_ri = ri.replace(/\/\/[^\/]+\/?/, '\/');
-            absolute_ri = absolute_ri.replace(/\/[^\/]+\/?/, '/');
-        }
-        db_sql.get_ri_sri(request.db_connection, absolute_ri, function (err, results) {
-            // On a DB error results is the error object; the input ri is used as is, the same as when no row matches.
-            if (err) {
-                console.error('[grp check_member] get_ri_sri 실패, 입력한 ri 를 그대로 쓴다: ' + absolute_ri);
-            }
-            ri = ((err || results.length == 0) ? ri : results[0].ri);
-            var target_cb = ri.split('/')[1];
-            if (target_cb != usecsebase) {
-                if (cse_poa[target_cb]) {
-                    var options = {
-                        hostname: url.parse(cse_poa[target_cb]).hostname,
-                        port: url.parse(cse_poa[target_cb]).port,
-                        path: ri,
-                        method: 'get',
-                        headers: {
-                            'X-M2M-RI': require('shortid').generate(),
-                            // This CSE reads and produces JSON only.
-                            'Accept': 'application/json',
-                            'X-M2M-Origin': request.headers['x-m2m-origin'],
-                            'X-M2M-RVI': uservi
-                        }
-                    };
-
-                    var req = http.request(options, function (res) {
-                        // body.read decodes the whole body as UTF-8 so multi-byte characters are not split across chunks.
-                        body.read(res, function (err, responseBody) {
-                            if (err) {
-                                // Member response not received: not counted as a valid member; continue with the next one, as for a non-200 status.
-                                console.error('[grp check_member] 멤버 응답을 받지 못했다: ' +
-                                              ri + ' — ' + err.message);
-                                check_member(request, response, ++req_count, cse_poa, function (code) {
-                                    callback(code);
-                                });
-                                return;
-                            }
-                            if (res.statusCode == 200) {
-                                check_mt(request, responseBody, function (rsc) {
-                                    if (rsc == '1') {
-                                        request.valid_mid.push(ri);
-                                    }
-
-                                    check_member(request, response, ++req_count, cse_poa, function (code) {
-                                        callback(code);
-                                    });
-                                });
-                            }
-                            else {
-                                check_member(request, response, ++req_count, cse_poa, function (code) {
-                                    callback(code);
-                                });
-                            }
-                        });
-                    });
-
-                    // Cut the request when no response arrives; destroying it triggers the error handler below.
-                    outbound.arm(req, 'grp member check');
-                    req.on('error', function (e) {
-                        if (e.message != 'read ECONNRESET') {
-                            console.log('[check_member] problem with request: ' + e.message);
-                        }
-
-                        check_member(request, response, ++req_count, cse_poa, function (code) {
-                            callback(code);
-                        });
-                    });
-
-                    req.write('');
-                    req.end();
+            var verdicts = [];
+            var remote = [];
+            ris.forEach(function (ri, i) {
+                if (is_local(ri)) {
+                    verdicts[i] = member_verdict(group.mt, parts[i].fopt, by_ri[ri] || null);
                 }
                 else {
-                    check_member(request, response, ++req_count, cse_poa, function (code) {
-                        callback(code);
-                    });
-                }
-            }
-            else {
-                check_member(request, response, ++req_count, cse_poa, function (code) {
-                    callback(code);
-                });
-            }
-        });
-    }
-}
-
-
-function check_mtv(request, response, resource_Obj, callback) {
-    var cse_poa = {};
-    update_route(request.db_connection, cse_poa, function (code) {
-        if(code === '200') {
-            var req_count = 0;
-            var rootnm = Object.keys(resource_Obj)[0];
-            var mid = resource_Obj[rootnm].mid;
-            make_internal_ri(mid);
-            request.mid = mid;
-            request.mt = resource_Obj[Object.keys(resource_Obj)[0]].mt;
-            request.valid_mid = [];
-            check_member(request, response, req_count, cse_poa, function (code) {
-                if (code === '200') {
-                    if (request.valid_mid.length == mid.length) {
-                        if (resource_Obj[rootnm].csy == '1') { // ABANDON_MEMBER
-                            resource_Obj[rootnm].mid = JSON.parse(JSON.stringify(request.valid_mid));
-                            resource_Obj[rootnm].cnm = request.valid_mid.length.toString();
-                            resource_Obj[rootnm].mtv = 'true';
-                            callback('200');
-                        }
-                        else if (resource_Obj[rootnm].csy == '2') { // ABANDON_GROUP
-                            callback('400-34');
-                        }
-                        else { // SET_MIXED
-                            resource_Obj[rootnm].mt = '0';
-                            resource_Obj[rootnm].mtv = 'false';
-                            callback('200');
-                        }
-                    }
-                    else {
-                        resource_Obj[rootnm].mtv = 'true';
-                        callback('200');
-                    }
-                }
-                else {
-                    // A non-'200' code from check_member is passed up so the group creation is answered.
-                    callback(code);
+                    remote.push(i);
                 }
             });
-        }
-        else {
-            callback(code);
-        }
+            if (remote.length === 0) {
+                callback(apply_consistency(group, verdicts));
+                return;
+            }
+
+            remote_poas(connection, function (code, poa) {
+                if (code) {
+                    callback(code);
+                    return;
+                }
+                (function next(k) {
+                    if (k >= remote.length) {
+                        callback(apply_consistency(group, verdicts));
+                        return;
+                    }
+                    var i = remote[k];
+                    var cb_name = ris[i].split('/')[1];
+                    if (!poa[cb_name]) {
+                        verdicts[i] = 'unknown';
+                        next(k + 1);
+                        return;
+                    }
+                    fetch_member_type(origin, ris[i], poa[cb_name], group.mt, parts[i].fopt, function (v) {
+                        if (v === 'denied') {
+                            callback('403-10');
+                            return;
+                        }
+                        verdicts[i] = v;
+                        next(k + 1);
+                    });
+                })(0);
+            });
+        });
     });
-}
+};
 
 global.remove_duplicated_mid = function(mid) {
     var temp_mid = {};
@@ -254,8 +310,8 @@ exports.build_grp = function(request, response, resource_Obj, body_Obj, callback
         return;
     }
 
-    if(resource_Obj[rootnm].mt != '0') {
-        check_mtv(request, response, resource_Obj, function(code) {
+    if(resource_Obj[rootnm].mt != MIXED) {
+        exports.validate_members(request.db_connection, request.headers['x-m2m-origin'], resource_Obj[rootnm], function (code) {
             if(code === '200') {
                 request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
                 resource_Obj = null;

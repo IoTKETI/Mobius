@@ -20,8 +20,9 @@ var resource = require('./resource');   // sets the make_internal_ri global
 var fanout = require('./fanout');
 var once = require('./once');
 
-exports.check = function(request, response, grp, body_Obj, callback) {
-    // Top-level callback of the fan-out; it leads to the response and the connection release.
+// release_db is called once the DB work (the two queries below) is done; it is release_now of the settlement (run_fanout in app.js). The connection is not held while waiting for the members. What follows the fan-out (aggregation, response, rt=2 notification) does not use the DB. When a query fails it is not called and the settlement releases the connection after the response.
+exports.check = function(request, response, grp, body_Obj, callback, release_db) {
+    // Top-level callback of the fan-out; it leads to the response.
     callback = once(callback, 'fopt.check');
 
     request.headers.rootnm = 'agr';
@@ -49,6 +50,7 @@ exports.check = function(request, response, grp, body_Obj, callback) {
             });
 
             var targets = fanout.route(ri_list, cse_poa, { cb: usecsebase, port: usecsebaseport });
+            if (typeof release_db === 'function') { release_db(); }
             fanout.run(request, targets, function (agr) {
                 if (Object.keys(agr).length == 0) {
                     callback('404-5');
