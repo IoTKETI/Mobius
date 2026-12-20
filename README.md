@@ -18,6 +18,20 @@ A single page per language covering the whole path from first install to daily u
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
 
+## What's New in 4.0.1
+
+### Periodic jobs
+- The retention sweep and the counter reconcile run in a process of their own, which the master starts and keeps running. In 4.0.0 they ran inside the master, where a job that stopped responding stayed stopped until Mobius was restarted as a whole.
+- When a job makes no progress for `latchStaleMs` (15 minutes by default), that process exits and the master starts a new one. The workers are not affected. `latchStaleMs` takes `0` (off) or 180000 and above; a smaller value left in `conf.json` is treated as 180000.
+- With MySQL this process has a connection pool of its own, so Mobius uses one pool more than before. The value Mobius computes for `max_connections` at start includes it.
+
+### Counter reconcile
+- The reconcile after a start and once a day reads the contentInstance index once per container and looks closer only when the stored counters differ. On a database with containers of several hundred thousand entries, the check of those containers no longer runs into its time limit, and a full pass takes less time.
+
+### Upgrading from 4.0.0
+1. There is no schema change and no new dependency. Get the code and restart Mobius.
+2. From 3.2, follow [Upgrading from 3.2](#upgrading-from-32); the steps are the same.
+
 ## What's New in 4.0.0
 
 Mobius 4.0.0 follows oneM2M Release 3 (TS-0001 V3, TS-0004 V3, TS-0009 V3). Responses, result codes and notifications change, so read [Upgrading from 3.2](#upgrading-from-32) before replacing a running server.
@@ -300,8 +314,9 @@ To enable Internet of Things, things are connected to &Cube via TAS (Thing Adapt
 ## Software Architecture
 
 Mobius runs as a Node.js cluster: a master process and one worker per CPU core. Workers handle the
-requests. The master handles none of them and instead runs the two periodic jobs, the retention
-sweep and the counter reconcile, and restarts any worker that dies.
+requests. The master handles none of them; it starts the workers and restarts any that dies. A
+separate child process runs the two periodic jobs, the retention sweep and the counter reconcile. If
+a job stops making progress, that process exits and the master starts a new one.
 
 Inside a worker a request always takes the same path. `app.js` collects the body, validates the
 headers, resolves the resource type and routes the request; `security.js` checks it against the

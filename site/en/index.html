@@ -412,8 +412,8 @@
   <h3 id="arch-cluster">Master and workers</h3>
   <p>
     Mobius forks one worker process per CPU core and spreads incoming requests across them. The
-    master process takes no part in handling requests; it is responsible only for two jobs that run
-    on a schedule.
+    master process takes no part in handling requests; it starts the workers and looks after them.
+    Two jobs that run on a schedule are handled by a separate process.
   </p>
   <ul>
     <li><strong>Retention sweep</strong>: deletes the oldest data once a container passes the count or size limit set on it. Data past the limit stops appearing in retrieves and discovery at once, and the sweep deletes only what is already hidden.</li>
@@ -425,6 +425,11 @@
     file, or a secret whose seal no longer matches — no replacement is started and the master exits
     with the same code. This is deliberate: a problem that a person has to fix should not be papered
     over by restarts.
+  </p>
+  <p>
+    The process that runs the scheduled jobs is always started again when it exits. If a job stops
+    making progress, that process exits on its own and starts over, so the workers that handle
+    requests are not affected.
   </p>
 
   <h3 id="arch-db">The database layer</h3>
@@ -715,14 +720,15 @@
 
   <div class="note note--warn" id="run-upgrade-4">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
-    <b>Upgrading from 3.2.1 to 4.0.0</b>
-    <p>4.0.0 follows oneM2M Release 3. Its migrations have to be applied to the store while the server is
+    <b>Upgrading from 3.2 to 4.0</b>
+    <p>4.0 follows oneM2M Release 3. Its migrations have to be applied to the store while the server is
     stopped; the steps are under
     <a href="https://github.com/IoTKETI/Mobius#upgrading-from-32">Upgrading from 3.2</a> in the README
     on GitHub. If you use access policies, check the <code>pv</code> of each one before upgrading: from
     this release on, the AE that created a resource has to be named in the policy as well to work with
     it. Some response codes and the shape of notifications change too, so check whether your devices and
-    applications depend on them.</p>
+    applications depend on them. Going from 4.0.0 to 4.0.1 leaves the store unchanged: fetch the code and
+    restart.</p>
   </div>
 
   <div class="note">
@@ -965,7 +971,7 @@ Content-Type: application/json
   </div>
   <p>
     <code>mni</code> sets how many entries this container will keep. Once that number is passed,
-    the oldest ones stop appearing in retrieves and discovery, and the master's retention sweep deletes
+    the oldest ones stop appearing in retrieves and discovery, and the retention sweep deletes
     them later. To limit by size instead of by count, give
     <code>mbs</code> in bytes; a single contentInstance larger than <code>mbs</code> is not stored and
     gets 406. If you set neither, entries accumulate essentially without bound, so
