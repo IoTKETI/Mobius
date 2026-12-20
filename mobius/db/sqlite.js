@@ -74,6 +74,12 @@ exports.numericExpr = function (expr) {
     return 'CAST(' + expr + ' AS INTEGER)';
 };
 
+// One statement that deletes the k oldest cin of a container at or below the boundary (ct, ri); deleteCinUpTo of the facade, bindings [pi, ct, ct, ri, k]. Used to purge hidden cin (mobius/cin_window.js). SQLite is built without ORDER BY ... LIMIT on DELETE, so a subquery selects the rows. A write statement takes the write lock when it starts, so nothing comes between selecting and deleting.
+exports.deleteCinUpToSql = function () {
+    return 'delete from lookup where ri in (select ri from lookup where pi = ? and ty = 4' +
+           ' and (ct < ? or (ct = ? and ri <= ?)) order by ct asc, ri asc limit ?)';
+};
+
 // SQLite has no concurrent-connection ceiling: there is no server. The function exists so both adapters have the same export surface (test/db-adapter-contract.test.js). Lock waiting is handled by busy_timeout in connect (sqliteBusyTimeoutMs).
 exports.ensureConnectionCeiling = function (floor, handle, callback) {
     callback(null, { applied: false, reason: 'SQLite 에는 동시 접속 상한이 없다' });

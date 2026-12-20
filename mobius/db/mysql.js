@@ -109,7 +109,18 @@ exports.numericExpr = function (expr) {
     return expr;
 };
 
+// One statement that deletes the k oldest cin of a container at or below the boundary (ct, ri); deleteCinUpTo of the facade, bindings [pi, ct, ct, ri, k]. Used to purge hidden cin (mobius/cin_window.js).
+// The (pi, ty, ct) index also holds ri (the PK), so the sort order is the index order and only the first few rows are read whatever the number of children.
+// The INDEX hint is required: for a single-table DELETE the optimizer does not consider ORDER BY when choosing an index and picks PRIMARY (pi, ri, ty), which reads, sorts and locks every child of the container. Single-table DELETE has no place for FORCE INDEX, so it is an optimizer hint (8.0.20 or later).
+exports.deleteCinUpToSql = function () {
+    return 'delete /*+ INDEX(`lookup` `idx_lookup_pi_ty_ct`) */ from `lookup`' +
+           ' where `pi` = ? and `ty` = 4 and (`ct` < ? or (`ct` = ? and `ri` <= ?))' +
+           ' order by `ct` asc, `ri` asc limit ?';
+};
+
 // Makes the server accept at least floor concurrent connections. Only raises: a higher value set by an operator is kept. Uses SET PERSIST so the value survives a restart (mysqld-auto.cnf).
+//
+// It lives in the adapter because the core only knows how many are needed (mobius/pool_sizing.js); how that is set differs per backend.
 //
 // callback(null, {applied, before, after}) / callback(true, err)
 exports.ensureConnectionCeiling = function (floor, handle, callback) {

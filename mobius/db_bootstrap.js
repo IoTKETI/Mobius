@@ -44,6 +44,20 @@ function set_data_switches(applied) {
     if (global.cin_has_con_type) {
         console.log('[db_bootstrap] cin.con_type 있음 — con 의 타입을 지킨다');
     }
+
+    // Whether the Release 3 attribute columns exist (024, autoApply). When they do not, the new attributes are rejected with 400-25 (r3_unavailable in mobius/attr_lists.js) and the columns are not written. 024 is applied at boot, so this is normally on from the first boot; it stays off only for a boot where applying it failed on a lock wait, and the next boot tries again.
+    global.r3_attr_columns = has('024-release3-attrs');
+
+    if (global.r3_attr_columns) {
+        console.log('[db_bootstrap] Release 3 속성 컬럼 있음 — 새 속성을 받는다');
+    }
+
+    // Whether the lookup triggers count the containers (026, autoApply). When on, the application does not change cni and cbs; the trigger does it in the statement that changes the cin row. When off the application counts (a server where triggers may not be created, or a boot where applying 026 failed). The switch and the triggers must agree, so one migration creates both the triggers and the record, and the boot applies it before the workers start.
+    global.cnt_counter_trigger = has('026-cnt-counter-triggers');
+
+    if (global.cnt_counter_trigger) {
+        console.log('[db_bootstrap] 컨테이너 카운터 트리거 있음 — 앱은 cni · cbs 를 세지 않는다');
+    }
 }
 
 // Reads only the data-state switches; called by workers. A single select, safe to run concurrently. Never blocks the boot: a failed read leaves the switches false.
@@ -123,7 +137,13 @@ exports.run = function (callback) {
 
                 console.log('[db_bootstrap] 즉시 끝나는 마이그레이션 ' +
                             auto.length + '개를 적용한다');
-                migrate.apply(ctx, auto, finish);
+                // An automatic migration can turn a switch on (024). The switches set above come from the record before it was applied, so they are read again for the master of this boot. Workers read them on their own after being forked (readDataSwitches).
+                migrate.apply(ctx, auto, function (err) {
+                    migrate.appliedIds(ctx, function (aerr2, applied2) {
+                        if (!aerr2) { set_data_switches(applied2 || []); }
+                        finish(err);
+                    });
+                });
             });
         });
     });

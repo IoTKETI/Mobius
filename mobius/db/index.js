@@ -388,6 +388,12 @@ exports.numericExpr = function (expr) {
     return adapter.numericExpr ? adapter.numericExpr(expr) : expr;
 };
 
+// One statement that deletes the k oldest cin of a container (pi) at or below the boundary (ct, ri); passed to run. Used to purge hidden cin (mobius/cin_window.js). The adapter decides the form of the statement: MySQL uses DELETE ... ORDER BY ... LIMIT (knex drops orderBy on a MySQL delete), SQLite, which lacks that syntax, a subquery. Both bind [pi, ct, ct, ri, k].
+exports.deleteCinUpTo = function (pi, ct, ri, k) {
+    var kx = builder();
+    return kx.raw(adapter.deleteCinUpToSql(), [pi, ct, ct, ri, k]);
+};
+
 // Name of the selected backend.
 //
 // Not for branching behaviour; use the facade functions. It is used only where the name itself is data: migration filtering (migrations declare backends: ['mysql']) and diagnostics. Callers must not read global.usedb directly: pick() maps an unknown name to the default, so the two can differ.
