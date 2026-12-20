@@ -27,7 +27,7 @@ exports.build_nod = function(request, response, resource_Obj, body_Obj, callback
 
     // - specific attributes
     resource_Obj[rootnm].ni = body_Obj[rootnm].ni;
-    resource_Obj[rootnm].hcl = (body_Obj[rootnm].hcl) ? body_Obj[rootnm].hcl : '';
+    resource_Obj[rootnm].hcl = (body_Obj[rootnm].hcl) ? body_Obj[rootnm].hcl : attr_defaults.of('nod', 'hcl');
     resource_Obj[rootnm].mgca = (body_Obj[rootnm].mgca) ? body_Obj[rootnm].mgca : attr_defaults.of('nod', 'mgca');
     // Creator. security.check compares it with the requester, as for mms.
     resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];

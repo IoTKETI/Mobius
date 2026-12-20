@@ -20,16 +20,32 @@ var responder = require('./responder');
 var attr_defaults = require('./attr_defaults');   // create defaults; an update null reads the same table
 
 
+// Whether the parent is an AE without sessionCapabilities (scp): TS-0004 7.4.56.2.1 asks it only of an AE, and a remoteCSE has no scp. The column of scp comes from migration 024, so it is not checked while that switch is off.
+function parent_lacks_scp(request) {
+    if (!global.r3_attr_columns || !request.targetObject) {
+        return false;
+    }
+    var parent = request.targetObject[Object.keys(request.targetObject)[0]];
+    if (!parent || String(parent.ty) !== '2') {
+        return false;
+    }
+    return !Array.isArray(parent.scp) || parent.scp.length === 0;
+}
+
 exports.build_mms = function(request, response, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
-    resource_Obj[rootnm].soid = body_Obj[rootnm]['soid'];
-    resource_Obj[rootnm].asd = body_Obj[rootnm]['asd'];
-    resource_Obj[rootnm].stid = body_Obj[rootnm]['stid'] == null ? attr_defaults.of('mms', 'stid') : body_Obj[rootnm]['stid'];
-    resource_Obj[rootnm].osd = body_Obj[rootnm]['osd'] == null ? attr_defaults.of('mms', 'osd') : body_Obj[rootnm]['osd'];
-    resource_Obj[rootnm].sst = body_Obj[rootnm]['sst'] == null ? attr_defaults.of('mms', 'sst') : body_Obj[rootnm]['sst'];
+    if (parent_lacks_scp(request)) {
+        callback('403-9');
+        return;
+    }
 
-    // sid is set to the sri by create_action in resource.js, because the sri is decided after this builder.
+    // multimediaSession of Release 3 (46, TS-0004 7.4.56). soi and osd are mandatory and were checked already; asd and sst cannot be sent at creation and start with their defaults (empty list, 1 OFFLINE).
+    resource_Obj[rootnm].soi = body_Obj[rootnm]['soi'];
+    resource_Obj[rootnm].osd = body_Obj[rootnm]['osd'];
+    resource_Obj[rootnm].asd = attr_defaults.of('mms', 'asd');
+    resource_Obj[rootnm].sst = attr_defaults.of('mms', 'sst');
+
     // Creator. security.check compares it with the requester, so the creating AE can update and delete its own mms.
     resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
 

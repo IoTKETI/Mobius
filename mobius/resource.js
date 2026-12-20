@@ -49,6 +49,7 @@ var db_sql = require('./sql_action');
 var db_errors = require('./db/errors');
 var shape = require('./shape');
 var con_value = require('./con_value');   // restores cin con to its stored type (makeObject)
+var cin_window = require('./cin_window');   // hides cin outside the limits (mni, mbs) and deletes them before the boundary is lowered
 
 // moduleclass short name -> name of the sql_action insert/update function. cnd -> short name is shape.MODULE_CLASS; this table only maps short names to DB functions. Names are bound late through db_sql[name] so tests can replace the functions.
 var HD_INSERT = {
@@ -60,26 +61,32 @@ var HD_UPDATE = {
     fauDn: 'update_hd_fauDn', colSn: 'update_hd_colSn', color: 'update_hd_color', brigs: 'update_hd_brigs'
 };
 var defaults = require('./defaults');
+var et_rules = require('./et_rules');
+var modified_attrs = require('./modified_attrs');
+var sub_enc = require('./sub_enc');
+var child_types = require('./child_types');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
 
 var _this = this;
 
 // search_action walks this list and queries the table of each type; every entry costs one query per discovery.
-global.ty_list = ['1', '2', '3', '4', '5', '9', '10', '13', '14', '16', '23', '24', '27', '28', '91', '92', '93', '94', '95', '96', '97', '98'];
+global.ty_list = ['1', '2', '3', '4', '5', '9', '10', '13', '14', '16', '23', '24', '28', '46', '91', '92', '93', '94', '95', '96', '97', '98'];
 
 var create_np_attr_list = {};
 create_np_attr_list.acp = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list.csr = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list.ae = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'aei'];
-create_np_attr_list.cnt = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cni', 'cbs'];
+// li (locationID) is NP for create and update in Release 3; a location policy fills it.
+create_np_attr_list.cnt = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cni', 'cbs', 'li'];
 create_np_attr_list.cin = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cs'];
 create_np_attr_list.sub = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list.lcp = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'loi', 'lost'];
 create_np_attr_list.grp = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'cnm', 'mtv', 'ssi'];
 create_np_attr_list.nod = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list.smd = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'soe'];
-create_np_attr_list.mms =['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'sid'];
+// asd and sst cannot be sent at creation (Release 3, TS-0004 7.4.56); the session peer sets them by an update.
+create_np_attr_list.mms =['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'asd', 'sst'];
 
 create_np_attr_list.fwr = ['ty', 'ri', 'pi', 'ct', 'lt', 'st', 'uds'];
 create_np_attr_list.bat = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
@@ -98,7 +105,7 @@ create_np_attr_list['hd_color'] = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 create_np_attr_list['hd_brigs'] = ['ty', 'ri', 'pi', 'ct', 'lt', 'st'];
 
 // The attribute lists per type live in mobius/attr_lists.js, which sets the globals.
-require('./attr_lists');
+var attr_lists = require('./attr_lists');
 
 exports.t_isr = function (id, param1, param2, param3) {
     console.log(id, param1, param2, param3);
@@ -184,6 +191,20 @@ function check_db_support(ty) {
     return allowed.indexOf(String(ty)) >= 0;
 }
 
+// The AE-ID is already registered: 4117 (403-7). When the rn is the same, the name conflict (4105, 409-5) comes first: the AE-ID check is added to the name check of Recv-6.4 (TS-0004 7.4.5.2.1), and a client that registers again under the same rn expects 4105.
+//
+// The constraint the driver reports cannot tell them apart (MySQL reports the PRIMARY of lookup first, SQLite the UNIQUE of lookup.sri), so the ri is looked up once, by primary key and only for a failed registration. insert_ae removes its own lookup row before calling this, so an ri found here belongs to another resource.
+function ae_duplicate_code(connection, ri, callback) {
+    db_sql.select_ri_lookup(connection, ri, function (err, rows) {
+        if (!err && rows && rows.length > 0) {
+            callback('409-5');
+        }
+        else {
+            callback('403-7');
+        }
+    });
+}
+
 function create_action(request, response, callback) {
     var rootnm = request.headers.rootnm;
     var ty = request.ty;
@@ -229,7 +250,7 @@ function create_action(request, response, callback) {
                 if (db_errors.isDuplicateKey(results)) {
                     // An AE's sri is its aei, so the sri UNIQUE index may reject it before ae.aei
                     if(db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results)) {
-                        callback('409-6');
+                        ae_duplicate_code(request.db_connection, resource_Obj[rootnm].ri, callback);
                     }
                     else {
                         callback('409-5');
@@ -275,7 +296,7 @@ function create_action(request, response, callback) {
                 var cs = parseInt(resource_Obj[rootnm].cs, 10);
                 var parent_ri = request.targetObject[parent_rootnm].ri;
 
-                // The parent counters are updated in place with two statements, both on the primary key. Limit enforcement is not done here; the primary's purge sweep does it (app.js), so there is a single purger and delete_oldest needs no locking.
+                // The parent counters are updated in place with two statements, both on the primary key. cin over the limits (mni, mbs) are not deleted here: they are hidden when read (mobius/cin_window.js, TS-0004 7.4.7.2.1) and removed by the primary's purge sweep (app.js).
                 db_sql.update_parent_counters(request.db_connection, parent_ri, cs,
                     function () {
                         results = null;
@@ -516,9 +537,8 @@ function create_action(request, response, callback) {
             }
         });
     }
-    else if (ty == '27') {
-        // sessionID is the ri a client sees (the short id, sri), which fits the mms.sid column. It is set here rather than in the builder because the sri is decided after the builder.
-        resource_Obj[rootnm].sid = resource_Obj[rootnm].sri;
+    else if (ty == '46') {
+        // multimediaSession (Release 3).
         db_sql.insert_mms(request.db_connection, resource_Obj[rootnm], function (err, results) {
             if (!err) {
                 callback('200');
@@ -547,7 +567,7 @@ function build_resource(request, response, callback) {
     resource_Obj[rootnm] = {};
 
     if (body_Obj[rootnm]['rn'] == 'latest' || body_Obj[rootnm]['rn'] == 'oldest' || body_Obj[rootnm]['rn'] == 'ol' || body_Obj[rootnm]['rn'] == 'la') {
-        callback('400-66');   // reserved rn: an invalid value, hence BAD_REQUEST
+        callback('405-16');   // reserved rn: OPERATION_NOT_ALLOWED (4005)
         return;
     }
 
@@ -605,6 +625,11 @@ function build_resource(request, response, callback) {
                     callback('400-22');
                     return;
                 }
+                // Attributes stored in the columns migration 024 adds; without that migration the columns do not exist (attr_lists.R3_COLUMNS)
+                else if (attr_lists.r3_unavailable(rootnm, attr)) {
+                    callback('400-25');
+                    return;
+                }
                 else {
                     if (create_opt_attr_list[rootnm].includes(attr)) {
                     }
@@ -656,17 +681,23 @@ function build_resource(request, response, callback) {
     }
 
     resource_Obj[rootnm].acpi = (body_Obj[rootnm].acpi) ? body_Obj[rootnm].acpi : attr_defaults.of(rootnm, 'acpi');
-    resource_Obj[rootnm].et = (body_Obj[rootnm].et) ? body_Obj[rootnm].et : resource_Obj[rootnm].et;
+    // et: a past time or a wrong format is rejected, otherwise the value sent (or the default) is used. The et of the parent is not considered (mobius/et_rules.js).
+    var et_got = et_rules.for_create(body_Obj[rootnm].et, et_rules.now());
+    if (et_got.code) {
+        callback(et_got.code);
+        return;
+    }
+    resource_Obj[rootnm].et = et_got.et;
     resource_Obj[rootnm].lbl = (body_Obj[rootnm].lbl) ? body_Obj[rootnm].lbl : attr_defaults.of(rootnm, 'lbl');
     resource_Obj[rootnm].at = (body_Obj[rootnm].at) ? body_Obj[rootnm].at : attr_defaults.of(rootnm, 'at');
     resource_Obj[rootnm].aa = (body_Obj[rootnm].aa) ? body_Obj[rootnm].aa : attr_defaults.of(rootnm, 'aa');
 
-    if (body_Obj[rootnm].et == '') {
-        if (body_Obj[rootnm].et < resource_Obj[rootnm].ct) {
-            callback('400-27');
-            return;
+    // Of the Release 3 attributes only those sent are copied: they are stored and returned only and have no default. For the others the SQL leaves the column out, it stays NULL, and the response omits it.
+    (attr_lists.R3_COLUMNS[rootnm] || []).forEach(function (a) {
+        if (body_Obj[rootnm][a] != null) {
+            resource_Obj[rootnm][a] = body_Obj[rootnm][a];
         }
-    }
+    });
 
     switch (request.ty) {
         case '1':
@@ -737,7 +768,7 @@ function build_resource(request, response, callback) {
                 callback(code);
             });
             break;
-        case '27':
+        case '46':
             mms.build_mms(request, response, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
@@ -758,6 +789,9 @@ exports.create = function (request, response, callback) {
         callback('501-2');
         return;
     }
+
+    // rcn 9 (modified attributes) compares with the requested values, so a copy is taken before acpi normalisation and the builder change the body
+    var requested = (request.query && request.query.rcn == 9) ? modified_attrs.snapshot(request.bodyObj[rootnm]) : null;
 
     // Only requests that actually send acpi are validated; without acpi no query is made.
     var body = request.bodyObj && request.bodyObj[rootnm] ? request.bodyObj[rootnm] : {};
@@ -843,6 +877,10 @@ exports.create = function (request, response, callback) {
                             // rcn=3: rce shape.
                             callback(null, { rsc: 'CREATED', shape: 'rce', rootnm: rootnm, body: request.resourceObj });
                         }
+                        else if (request.query.rcn == 9) { // modified attributes: only what the CSE added or set differently from the request
+                            callback(null, { rsc: 'CREATED', shape: 'single', rootnm: rootnm, body: request.resourceObj,
+                                keep: modified_attrs.keys(request.resourceObj[rootnm], requested, null) });
+                        }
                         else {
                             callback(null, { rsc: 'CREATED', shape: 'single', rootnm: rootnm, body: request.resourceObj });
                         }
@@ -865,6 +903,12 @@ function presearch_action(request, response, pi_list, found_parent_list, callbac
     // The cty filter is rejected before the DB is touched: it compares against cin.cnf, which holds only what clients sent (mostly empty) and has no index, so the answer would be wrong and slow. sza / szb are accepted: cs is filled by the server, so the answer is correct (and lookup.cs avoids the join since migration 012).
     if (request.query.cty != null) {
         callback('400-65');
+        return;
+    }
+
+    // Content-based discovery (cfs, cfq) is not implemented and answers NOT_IMPLEMENTED, as the standard asks (TS-0004 7.3.3.17.13.2).
+    if (request.query.cfs != null || request.query.cfq != null) {
+        callback('501-6');
         return;
     }
 
@@ -965,9 +1009,18 @@ function read_csz(raw) {
     return [raw];
 }
 
+var R3_JSON_ATTRS = ['daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl', 'esi', 'ape', 'spty', 'nar', 'conr', 'gta'];
+
+// Mark on a row makeObject has already converted; the same row given again is left alone. A parsed gta (anyType) can itself be a string ("123"), and parsing it again would make it a number. The mark is a non-enumerable Symbol, so for-in, Object.keys and JSON do not see it (a JSON copy loses it; do not run makeObject on a copy).
+var MADE = Symbol('makeObject');
+
 global.makeObject = function (obj) {
     if(getType(obj) == 'object') {
-        // cin con: restored to the type recorded when it was stored (con_type). Old rows without a record are read as before (JSON-shaped text becomes an object). con_type is a storage marker and is removed here, since rows are read with select *.
+        if (obj[MADE]) {
+            return;
+        }
+        Object.defineProperty(obj, MADE, { value: true });
+        // cin con: restored to the type recorded when it was stored (con_type). Old rows without a record are read as before (JSON-shaped text becomes an object). con_type is a storage marker and is removed here, since rows are read with select * (mobius/con_value.js).
         if (obj.hasOwnProperty('con')) {
             obj.con = con_value.decode(obj.con, obj.con_type);
         }
@@ -982,7 +1035,7 @@ global.makeObject = function (obj) {
                     }
                     else if (attr == 'aa' || attr == 'at' || attr == 'lbl' || attr == 'srt' || attr == 'nu' || attr == 'acpi' || attr == 'poa' || attr == 'enc'
                         || attr == 'bn' || attr == 'pv' || attr == 'pvs' || attr == 'mid' || attr == 'uds' || attr == 'cas' || attr == 'macp'
-                        || attr == 'rels' || attr == 'srv' || attr == 'mi') {
+                        || attr == 'rels' || attr == 'srv' || attr == 'mi' || attr == 'osd' || attr == 'asd') {
                         try {
                             if((obj[attr] == null) || (obj[attr] == '')) {
                                 obj[attr] = '[]';
@@ -992,6 +1045,17 @@ global.makeObject = function (obj) {
                         }
                         catch (e) {
                             console.log(e.message);
+                        }
+                    }
+                    // Release 3 list and complex attributes (024) are stored as JSON, gta (anyType) too. NULL stays NULL: an update passes the row it read (targetObject) back to SQL, so turning NULL into an empty list would change attributes that were not sent. Both are left out of responses.
+                    else if (R3_JSON_ATTRS.indexOf(attr) !== -1) {
+                        if (obj[attr] !== null && obj[attr] !== undefined) {
+                            try {
+                                obj[attr] = JSON.parse(obj[attr] === '' ? '[]' : obj[attr]);
+                            }
+                            catch (e) {
+                                console.log(e.message);
+                            }
                         }
                     }
                     else if (attr == 'trqp') {
@@ -1035,11 +1099,23 @@ exports.retrieve = function (request, response, callback) {
     var resource_Obj = request.resourceObj;
 
     if (request.query.fu == 2 && request.query.rcn == 1) {
-        _this.set_rootnm(request, ty);
-        _this.remove_no_value(request, request.resourceObj);
+        // cni and cbs of a container count only visible cin; those outside the limits are hidden (mobius/cin_window.js). No query when the container is within its limits.
+        var shown = function (cb) {
+            if (ty == '3') { return cin_window.present(request.db_connection, request.resourceObj[rootnm], cb); }
+            cb(null);
+        };
+        shown(function (perr, pres) {
+            if (perr) {
+                console.error('[retrieve] 컨테이너의 보이는 cin 을 세지 못했다 ri=' + request.resourceObj[rootnm].ri +
+                              ' : ' + db_errors.text(pres));
+                return callback('500-1');
+            }
+            _this.set_rootnm(request, ty);
+            _this.remove_no_value(request, request.resourceObj);
 
-        // The result goes up as an argument: an OK result object with the single shape and the current request.resourceObj as body.
-        callback(null, { rsc: 'OK', shape: 'single', rootnm: request.headers.rootnm, body: request.resourceObj });
+            // The result goes up as an argument: an OK result object with the single shape and the current request.resourceObj as body.
+            callback(null, { rsc: 'OK', shape: 'single', rootnm: request.headers.rootnm, body: request.resourceObj });
+        });
     }
     // A ?smf= parameter (semantic filter) is ignored and the request falls through to ordinary discovery; there is no semantic broker.
     else {
@@ -1066,7 +1142,15 @@ exports.retrieve = function (request, response, callback) {
                     if (code === '200') {
                         db_sql.select_spec_ri(request.db_connection, foundObj, 0, function (code) {
                             if(code !== '200') { return callback(code); }
-                            // Filter the results by per-resource ACP so a locked subtree does not leak its paths. Runs after select_spec_ri so cr is already merged and the creator bypass needs no query.
+                            // Removes the cin outside the limits (mobius/cin_window.js). Like the ACP filter it works after the SQL, so a page can be shorter than lim, and CTO still counts the rows the SQL read. For rcn=4, 5 and 6 the cni and cbs of container rows in the result are corrected too. No query when no container is over its limits.
+                            cin_window.filter_found(request.db_connection, foundObj, request.query.fu != 1,
+                                function (werr, wstat) {
+                            if (werr) {
+                                console.error('[discovery] 숨은 cin 거르기 실패 — 결과를 내보내지 않는다: ' +
+                                    db_errors.text(wstat));
+                                return callback('500-1');
+                            }
+                            // Filter the results by per-resource ACP so a locked subtree does not leak its paths. Runs after select_spec_ri so cr is already merged (the no_acp_row and no_acr_cr branches of the evaluator read it).
                             acp_filter.filter_found(request.db_connection, request,
                                 resource_Obj[rootnm].ri, foundObj, function (ferr, fstat) {
                             if (ferr) {
@@ -1097,17 +1181,19 @@ exports.retrieve = function (request, response, callback) {
                                         '(찾으려면 ty=4 와 더 좁은 대상) url=' + request.url);
                                 }
 
+                                // drt (Desired Identifier Result Type) is the address format of a discovery: 2 gives unstructured addresses (the sri, no slash), anything else (absent, 1, unknown) structured ones (TS-0004 7.3.3.17.11 NOTE 2). A wrong value is not rejected, like the other discovery arguments (sanitize_discovery_query).
+                                var unstructured = (request.query.fu == 1 && request.query.drt == 2);
                                 if (Object.keys(foundObj).length >= 1) {
                                     for (var index in foundObj) {
                                         if (foundObj.hasOwnProperty(index)) {
-                                            ri_list.push(foundObj[index].ri);
+                                            ri_list.push(unstructured ? foundObj[index].sri : foundObj[index].ri);
                                         }
                                     }
                                 }
 
                                 if (request.query.fu == 1) {
                                     request.headers.rootnm = 'uril';
-                                    make_cse_relative(ri_list);
+                                    if (!unstructured) { make_cse_relative(ri_list); }
                                     request.resourceObj = {};
                                     request.resourceObj.uril = {};
                                     request.resourceObj.uril = ri_list;
@@ -1128,6 +1214,7 @@ exports.retrieve = function (request, response, callback) {
                                     callback('400-44');
                                 }
                             }
+                            });
                             });
                         });
                     }
@@ -1211,19 +1298,35 @@ function update_action(request, response, callback) {
         });
     }
     else if (ty == '3') {
-        db_sql.get_cni_count(request.db_connection, resource_Obj[rootnm], function (cni, cbs, st) {
-            resource_Obj[rootnm].cni = cni;
-            resource_Obj[rootnm].cbs = cbs;
-            resource_Obj[rootnm].st = st + 1;
-            db_sql.update_cnt(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    console.log('[update_action] ty=' + ty + ' error: ' +
-                                (results.driverCode || results.code) + ' / ' + results.message);
-                    callback('500-1');
-                }
+        // Raising a limit would make hidden cin visible again, so they are deleted before the new limits are written (mobius/cin_window.js). The purge computes the boundary from the limits currently in the DB, so cin that arrive meanwhile are handled too. Lowering a limit deletes nothing: the cin are hidden and the sweep removes them. This purge has no time budget, because anything left would become visible.
+        var before = request.targetObject && request.targetObject[rootnm];
+        var raises = !!before && (parseInt(resource_Obj[rootnm].mni, 10) > parseInt(before.mni, 10) ||
+                                  parseInt(resource_Obj[rootnm].mbs, 10) > parseInt(before.mbs, 10));
+        var purge_first = raises ? function (cb) { cin_window.purge(request.db_connection, resource_Obj[rootnm].ri, {}, cb); }
+                                 : function (cb) { cb(null); };
+        purge_first(function (perr, pres) {
+            if (perr) {
+                console.log('[update_action] ty=' + ty + ' 숨은 cin 정리 실패: ' + db_errors.text(pres));
+                return callback('500-1');
+            }
+            db_sql.get_cni_count(request.db_connection, resource_Obj[rootnm], function (cni, cbs, st) {
+                resource_Obj[rootnm].cni = cni;
+                resource_Obj[rootnm].cbs = cbs;
+                resource_Obj[rootnm].st = st + 1;
+                db_sql.update_cnt(request.db_connection, resource_Obj[rootnm], function (err, results) {
+                    if (err) {
+                        console.log('[update_action] ty=' + ty + ' error: ' +
+                                    (results.driverCode || results.code) + ' / ' + results.message);
+                        return callback('500-1');
+                    }
+                    // cni and cbs in the response count visible cin only; update_cnt does not write them, so the stored values are unaffected.
+                    cin_window.present(request.db_connection, resource_Obj[rootnm], function (verr, vres) {
+                        if (verr) {
+                            console.log('[update_action] ty=' + ty + ' 보이는 cin 을 세지 못했다: ' + db_errors.text(vres));
+                        }
+                        callback('200');
+                    });
+                });
             });
         });
     }
@@ -1403,7 +1506,7 @@ function update_action(request, response, callback) {
             }
         });
     }
-    else if (ty == '27') {
+    else if (ty == '46') {
         db_sql.update_mms(request.db_connection, resource_Obj[rootnm], function (err, results) {
             if (!err) {
                 callback('200');
@@ -1519,16 +1622,21 @@ function check_acp_update_acpi(request, response, acpi, cr, newAcpi, callback) {
         return;
     }
 
-    // With no ACP attached, acpiAttachPolicy decides: 'open' lets any authenticated originator attach the first acpi; 'creator' restricts it to the creator and the superuser. The attachment is recorded for observation either way.
+    // With no ACP attached, acpiAttachPolicy decides who may attach the first acpi. 'open' lets any authenticated originator do it; since an ACP then decides for the creator as well, the creator could be shut out and only the superuser could undo it. So the default is 'creator' (the creator and the superuser).
+    //
+    // When nothing is attached (an update without acpi, or an empty list) the policy is not consulted; access to the target was checked before. Updates without acpi pass through here too (run_acp_check([]) in update_resource).
     var from = request.headers['x-m2m-origin'];
     var target_ri = request.url ? request.url.split('?')[0] : '';
 
-    if (newAcpi !== undefined && newAcpi !== null && newAcpi.length > 0) {
-        acp_observe.record('acpi_attach', {
-            ri: target_ri, ty: request.ty, origin: from, cr: cr,
-            before: [], after: newAcpi
-        });
+    if (newAcpi === undefined || newAcpi === null || newAcpi.length === 0) {
+        callback('1');
+        return;
     }
+
+    acp_observe.record('acpi_attach', {
+        ri: target_ri, ty: request.ty, origin: from, cr: cr,
+        before: [], after: newAcpi
+    });
 
     if (global.acpi_attach_policy === 'creator') {
         var is_su = (from === usesuperuser || from === ('/' + usesuperuser));
@@ -1560,6 +1668,17 @@ function null_on_update(rootnm, attr, ri) {
 }
 
 exports.null_on_update = null_on_update;
+// For tests: runs the create branch (where insert failures become reason codes) against a real DB
+exports._create_action = create_action;
+// For tests: runs the update checks (attribute tables, deletion by null, the 5215 of mms) without a DB
+exports._update_resource = update_resource;
+// For tests: the acpiAttachPolicy decision
+exports._check_acp_update_acpi = check_acp_update_acpi;
+// For tests: runs the create checks and type builders without a DB
+exports._build_resource = build_resource;
+// For tests: checks against a real DB that a container update and a cin delete remove hidden cin first
+exports._update_action = update_action;
+exports._delete_action = delete_action;
 
 function update_resource(request, response, callback) {
     var rootnm = request.headers.rootnm;
@@ -1582,6 +1701,10 @@ function update_resource(request, response, callback) {
             if (body_Obj[rootnm].hasOwnProperty(attr)) {
                 if (update_np_attr_list[rootnm].includes(attr)) {
                     callback('400-22');
+                    return;
+                }
+                else if (attr_lists.r3_unavailable(rootnm, attr)) {
+                    callback('400-25');
                     return;
                 }
                 else {
@@ -1637,6 +1760,55 @@ function update_resource(request, response, callback) {
             }
         }
 
+        // multimediaSession (46): while the session is ONLINE (sst 2), an update that does not set sst to 1 (OFFLINE) cannot change osd or asd (TS-0004 7.4.56.2.3, 5215). resource_Obj still holds the stored values (update_body runs later). sst: null in the body has already become the default 1 and counts as setting OFFLINE.
+        if (rootnm === 'mms' && String(resource_Obj[rootnm].sst) === '2' &&
+            (body_Obj[rootnm].hasOwnProperty('osd') || body_Obj[rootnm].hasOwnProperty('asd')) &&
+            String(body_Obj[rootnm].sst) !== '1') {
+            callback('403-8');
+            return;
+        }
+
+        // Subscription: whether the nct after the update fits the enc after the update (4 only with net 6, 400-86), and whether the chty of the body can be children of the subscribed resource (TS-0004 7.4.8.2.3 Recv-6.5, 400-85). The shape was checked at the entry (mobius/sub_enc.js). The type of the subscribed resource is read only when chty was sent; a missing parent row does not block the update.
+        if (rootnm === 'sub') {
+            var sub_body = body_Obj[rootnm];
+            var enc_after = sub_body.hasOwnProperty('enc') ? sub_body.enc : resource_Obj[rootnm].enc;
+            var nct_after = sub_body.hasOwnProperty('nct') ? sub_body.nct : resource_Obj[rootnm].nct;
+            var nct_code = sub_enc.check_nct(nct_after, enc_after);
+            if (nct_code) {
+                callback(nct_code);
+                return;
+            }
+            if (sub_body.enc && Array.isArray(sub_body.enc.chty) && sub_body.enc.chty.length) {
+                db_sql.select_lookup(request.db_connection, resource_Obj[rootnm].pi, function (err, rows) {
+                    if (err) {
+                        callback('500-1');
+                        return;
+                    }
+                    var chty_code = (rows && rows.length) ? sub_enc.check_chty(sub_body.enc, rows[0].ty) : null;
+                    if (chty_code) {
+                        callback(chty_code);
+                        return;
+                    }
+                    check_et();
+                });
+                return;
+            }
+        }
+        check_et();
+
+        function check_et() {
+        // et: only a past time or a wrong format is rejected; an earlier or later value is taken as sent and children are not considered (mobius/et_rules.js). et: null in the body has already become the default.
+        if (body_Obj[rootnm].hasOwnProperty('et')) {
+            var et_got = et_rules.for_update(body_Obj[rootnm].et, et_rules.now());
+            if (et_got.code) {
+                callback(et_got.code);
+                return;
+            }
+        }
+        after_et();
+        }
+
+        function after_et() {
         // macp takes the same path into the access check as acpi (the group fan-out in app.js passes it to security.check), so it is validated the same way.
         if (body_Obj[rootnm].hasOwnProperty('macp')) {
             validate_acpi(request, response, body_Obj[rootnm].macp, { maxJson: 2000 },
@@ -1677,12 +1849,31 @@ function update_resource(request, response, callback) {
                 resource_Obj[rootnm].st = (parseInt(resource_Obj[rootnm].st, 10) + 1).toString();
                 resource_Obj[rootnm].lt = moment().utc().format('YYYYMMDDTHHmmss');
 
-                if (body_Obj[rootnm].et == '') {
-                    if (body_Obj[rootnm].et < resource_Obj[rootnm].ct) {
-                        callback('400-27');
+                // When the mid of a group changes, cnm is counted again and, unless mt is mixed, the types of the new members are checked (TS-0001 10.2.7.4, validate_members in mobius/grp.js). mt and csy cannot be updated, so the stored values apply. With ABANDON_GROUP the update is refused with 400-34 (4110) and the group is unchanged. When the number of members after the update exceeds mnm it is 400-33 (6010 MAX_NUMBER_OF_MEMBER_EXCEEDED, TS-0004 7.4.13.2.3).
+                if (rootnm === 'grp' && (body_Obj[rootnm].hasOwnProperty('mid') || body_Obj[rootnm].hasOwnProperty('mnm'))) {
+                    var group = resource_Obj[rootnm];
+                    if (body_Obj[rootnm].hasOwnProperty('mid')) {
+                        group.cnm = group.mid.length.toString();
+                    }
+                    if (parseInt(group.mnm, 10) < parseInt(group.cnm, 10)) {
+                        callback('400-33');
                         return;
                     }
                 }
+                if (rootnm === 'grp' && body_Obj[rootnm].hasOwnProperty('mid')) {
+                    if (String(group.mt) !== '0') {
+                        grp.validate_members(request.db_connection, request.headers['x-m2m-origin'], group, function (gcode) {
+                            if (gcode !== '200') {
+                                callback(gcode);
+                                return;
+                            }
+                            request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
+                            callback('200');
+                        });
+                        return;
+                    }
+                }
+
                 request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
 
                 callback('200');
@@ -1694,6 +1885,7 @@ function update_resource(request, response, callback) {
                 callback(code);
             }
         });
+        }
         }
         }
     }
@@ -1748,6 +1940,11 @@ exports.update = function (request, response, callback) {
         updateObj[rootnm].cr = updateObj[rootnm].cb;
     }
 
+    // rcn 9 (modified attributes) and the updated attributes of a notification (atr and nct 2 of a subscription, sub_enc.updated_attrs) compare with the values before the update and the requested ones, so copies are taken before update_resource changes the target row and the body in place
+    var rcn9 = !!(request.query && request.query.rcn == 9);
+    var before_all = modified_attrs.snapshot(updateObj[rootnm]);
+    var requested = modified_attrs.snapshot(request.bodyObj[rootnm]);
+
     // Capture the old values before update_resource builds a new resourceObj.
     var before_acpi = acpi_of(updateObj[rootnm]);
     var before_pv = updateObj[rootnm].pv;
@@ -1768,12 +1965,17 @@ exports.update = function (request, response, callback) {
 
                     _this.remove_no_value(request, request.resourceObj);
 
+                    // The updated attributes are passed along; the atr of a subscription enc and nct 2 use them
                     sgn.check(request, request.resourceObj[rootnm], 1, function (code) {
 
-                    });
+                    }, sub_enc.updated_attrs(request.resourceObj[rootnm], requested, before_all));
 
                     // The result goes up as an argument: UPDATED, single shape.
-                    callback(null, { rsc: 'UPDATED', shape: 'single', rootnm: rootnm, body: request.resourceObj });
+                    var out = { rsc: 'UPDATED', shape: 'single', rootnm: rootnm, body: request.resourceObj };
+                    if (rcn9) {
+                        out.keep = modified_attrs.keys(request.resourceObj[rootnm], requested, before_all);
+                    }
+                    callback(null, out);
                     });
                     });
                 }
@@ -1789,10 +1991,9 @@ exports.update = function (request, response, callback) {
 };
 
 
-// Leaf types (types that cannot have children) need no background subtree delete. Types not listed schedule a descendant scan on delete.
-var leaf_ty_list = ['1', '4', '9', '23'];
+// Types that cannot have children need no background subtree delete; the parent-child table decides (child_types.has_children).
 
-// Asynchronous subtree delete (R4 style): the response goes out right after the root row is deleted and the descendants are deleted in the background on a separate connection. Orphans left by a crash mid-way are cleaned by delete_orphan_lookup.
+// Asynchronous subtree delete: the response goes out right after the root row is deleted and the descendants are deleted in the background on a separate connection. Orphans left by a crash mid-way are not removed automatically; the admin console lists them (count_orphan_lookup, select_orphan_page).
 function delete_descendants_background(root_ri, attempt) {
     attempt = attempt || 1;
 
@@ -1851,9 +2052,27 @@ function delete_action(request, response, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(request.resourceObj)[0];
 
+    // Deleting a visible cin of a container over its limits frees a visible slot, and a hidden cin would reappear, so the hidden cin are deleted first (mobius/cin_window.js). Within the limits this is one cnt read by primary key. A hidden cin itself is 404 in the target lookup.
+    if (String(resource_Obj[rootnm].ty) === '4' && resource_Obj[rootnm].pi) {
+        cin_window.purge(request.db_connection, resource_Obj[rootnm].pi, {}, function (perr, pres) {
+            if (perr) {
+                console.log('[delete_action] 숨은 cin 정리 실패: ' + db_errors.text(pres));
+                return callback('500-1');
+            }
+            delete_resource_row(request, response, callback);
+        });
+        return;
+    }
+    delete_resource_row(request, response, callback);
+}
+
+function delete_resource_row(request, response, callback) {
+    var resource_Obj = request.resourceObj;
+    var rootnm = Object.keys(request.resourceObj)[0];
+
     db_sql.delete_ri_lookup(request.db_connection, resource_Obj[rootnm].ri, function (err) {
         if(!err) {
-            if (leaf_ty_list.indexOf(String(resource_Obj[rootnm].ty)) < 0) {
+            if (child_types.has_children(resource_Obj[rootnm].ty)) {
                 setImmediate(delete_descendants_background, resource_Obj[rootnm].ri);
             }
 
@@ -1919,6 +2138,53 @@ function delete_action(request, response, callback) {
     });
 }
 
+// net 2 (Delete_of_Resource): collects the subscriptions with 2 in their net on the resource being deleted and on its descendants, grouped by subscribed resource. Must be called before the delete, because the sub rows go with the CASCADE (sql_action.select_subs_under). A group is { ri, res, rows }; res is the resource used as the notification body. For the deleted resource itself the object received is kept as is (sent after the same cleanup as the response); descendants are read here. The conditions of enc (crb to szb) and nct are applied by sgn.check_deleted when sending. A read failure does not stop the delete; only the notification is skipped.
+function deleted_subs(request, root, callback) {
+    // Types under which no subscription can exist at any depth (sub, lcp, mgmtObj and others) are not asked. cin is asked: a subscription can be created under an smd below it (child_types table).
+    if (!child_types.may_contain(23, root.ty)) {
+        callback([]);
+        return;
+    }
+    db_sql.select_subs_under(request.db_connection, root.ri, function (err, rows) {
+        if (err) {
+            console.error('[delete] net 2 구독을 읽지 못해 삭제 알림을 건너뛴다 — ' + root.ri);
+            callback([]);
+            return;
+        }
+        var groups = [];
+        var by_ri = {};
+        (rows || []).forEach(function (row) {
+            var net = sub_enc.net_of(row.enc);
+            if (!net || net.indexOf(2) === -1) { return; }
+            if (!by_ri[row.pi]) {
+                by_ri[row.pi] = { ri: row.pi, res: (row.pi === root.ri) ? root : null, rows: [] };
+                groups.push(by_ri[row.pi]);
+            }
+            by_ri[row.pi].rows.push(row);
+        });
+        var need = groups.filter(function (g) { return g.res === null; }).map(function (g) { return g.ri; });
+        if (need.length === 0) {
+            callback(groups);
+            return;
+        }
+        db_sql.select_resources_in(request.db_connection, need, [], function (err2, found) {
+            if (err2) {
+                console.error('[delete] net 2 구독의 리소스를 읽지 못해 자손의 삭제 알림을 건너뛴다 — ' + root.ri);
+            }
+            (err2 ? [] : (found || [])).forEach(function (r) {
+                if (by_ri[r.ri] && by_ri[r.ri].res === null) {
+                    makeObject(r);
+                    by_ri[r.ri].res = r;
+                }
+            });
+            callback(groups.filter(function (g) { return g.res !== null; }));
+        });
+    });
+}
+
+// For tests: collects the net 2 subscriptions against a real DB
+exports._deleted_subs = deleted_subs;
+
 exports.delete = function (request, response, callback) {
     request.resourceObj = JSON.parse(JSON.stringify(request.targetObject));
     var rootnm = Object.keys(request.resourceObj)[0];
@@ -1928,6 +2194,7 @@ exports.delete = function (request, response, callback) {
 
     _this.set_rootnm(request, ty);
 
+    deleted_subs(request, request.resourceObj[rootnm], function (net2_groups) {
     delete_action(request, response, function (code) {
         if (code === '200') {
             var gone = request.resourceObj[rootnm];
@@ -1943,6 +2210,11 @@ exports.delete = function (request, response, callback) {
 
             });
 
+            // net 2: subscriptions on the deleted resource and its descendants. The group of the deleted resource itself refers to request.resourceObj[rootnm], which went through remove_no_value above (deleted_subs)
+            sgn.check_deleted(net2_groups, function () {
+
+            });
+
             // The result goes up as an argument: DELETED, single shape.
             callback(null, { rsc: 'DELETED', shape: 'single', rootnm: rootnm, body: request.resourceObj });
             });
@@ -1950,6 +2222,7 @@ exports.delete = function (request, response, callback) {
         else {
             callback(code);
         }
+    });
     });
 };
 
