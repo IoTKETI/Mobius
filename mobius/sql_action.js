@@ -32,36 +32,6 @@ global.max_lim = 2000;
 
 const max_search_count = 2000;
 
-// Maximum number of rows delete_oldest removes in one pass. A lookup delete cascades to the cin body (FK cin_ri ON DELETE CASCADE); whatever is left over is removed by the next sweep.
-const MAX_PURGE_PER_PASS = 100;
-
-
-// Computes how much one pass must remove.
-//   need_cnt   rows over the count limit
-//   need_cs    bytes over the size limit
-//   candidates rows to fetch. A size overrun cannot know in advance how many rows it takes, so the cap is fetched and the caller trims while accumulating
-//   est_count  estimated row count for paths that cannot read cs, based on the average size
-exports.purge_plan = function (cni, cbs, mni, mbs) {
-    var need_cnt = (cni > mni) ? (cni - mni) : 0;
-    var need_cs = (cbs > mbs) ? (cbs - mbs) : 0;
-
-    var est_count = need_cnt;
-    if (need_cs > 0) {
-        var avg_cs = (cni > 0) ? Math.ceil(cbs / cni) : 1;
-        var by_size = Math.ceil(need_cs / avg_cs);
-        if (by_size > est_count) est_count = by_size;
-    }
-    if (est_count > MAX_PURGE_PER_PASS) est_count = MAX_PURGE_PER_PASS;
-
-    return {
-        need_cnt: need_cnt,
-        need_cs: need_cs,
-        est_count: est_count,
-        candidates: (need_cs > 0) ? MAX_PURGE_PER_PASS : Math.min(need_cnt, MAX_PURGE_PER_PASS)
-    };
-};
-
-
 exports.get_hit_all = function (connection, callback) {
     var until = moment().utc().subtract(1, 'year').format('YYYYMMDD');
 
@@ -117,6 +87,16 @@ exports.get_ri_sri_in = function (connection, sri_list, callback) {
     facade.run(facade.k('lookup').select('ri', 'sri').whereIn('sri', sri_list || []), connection, callback);
 };
 
+// Types of group members: (ri, ty, mt). mt is set only when the member is a group (sub-group check, validate_members in mobius/grp.js). No query for an empty list.
+exports.select_member_types = function (connection, ri_list, callback) {
+    if (!ri_list || ri_list.length === 0) {
+        callback(null, []);
+        return;
+    }
+    facade.run(facade.k('lookup').select('lookup.ri', 'lookup.ty', 'grp.mt')
+        .leftJoin('grp', 'grp.ri', 'lookup.ri').whereIn('lookup.ri', ri_list), connection, callback);
+};
+
 exports.get_ri_sri = function (connection, sri, callback) {
     facade.run(facade.k('lookup').select('ri').where({ sri: sri }), connection, function (err, results) {
         callback(err, results);
@@ -124,9 +104,30 @@ exports.get_ri_sri = function (connection, sri, callback) {
 };
 
 
-// Common entry point of every resource creation (insert_cb / insert_acp / insert_ae / insert_cnt / insert_cin / insert_sub ...). All values go out as bindings; JSON columns default to [] so an undefined attribute cannot crash the worker.
+// Adds the values of the Release 3 columns (migrations/024) to row.
+//
+// An attribute that was not sent (undefined) is left out with its column, because a DB without migration 024 does not have the column; resource.js rejects the new attributes there (400-25), so create and update work either way. With 024 an attribute that was not sent stays NULL. null means delete (resource.null_on_update) and is written as NULL. Lists and complex types are JSON text.
+function put_r3(row, obj, cols, json_cols) {
+    cols.forEach(function (c) {
+        if (obj[c] === undefined) {
+            return;
+        }
+        if (obj[c] === null) {
+            row[c] = null;
+            return;
+        }
+        row[c] = (json_cols.indexOf(c) >= 0) ? JSON.stringify(obj[c]) : obj[c];
+    });
+    return row;
+}
+
+// Release 3 columns (024) of the hand-written insert and update functions. For the table-driven ones (BODY_TABLES, BODY_UPDATES) they are the fourth column.
+var ACP_R3 = ['adri', 'apri', 'airi'];
+var AE_R3 = ['esi', 'mei', 'regs', 'trps', 'scp', 'tren', 'ape'];
+var AE_R3_JSON = ['esi', 'scp', 'ape'];
+
 exports.insert_lookup = function (connection, obj, callback) {
-    facade.run(facade.k('lookup').insert({
+    facade.run(facade.k('lookup').insert(put_r3({
         pi: obj.pi,
         ri: obj.ri,
         ty: obj.ty,
@@ -146,13 +147,15 @@ exports.insert_lookup = function (connection, obj, callback) {
         // Copies of the CIN's size and format; discovery's sza / szb / cty read these without joining cin. Null for non-CIN resources (0 would be indistinguishable from an empty body).
         cs: (obj.ty == 4 && obj.cs != null) ? obj.cs : null,
         cnf: (obj.ty == 4 && obj.cnf != null) ? obj.cnf : null
-    }), connection, callback);
+    // daci (dynamicAuthorizationConsultationIDs) belongs to every type with acpi, so it is next to acpi in lookup (024). Types without daci, such as cin, leave the column out and it stays NULL.
+    }, obj, ['daci'], ['daci'])), connection, callback);
 };
 
 exports.insert_cb = function (connection, obj, callback) {
     _this.insert_lookup(connection, obj, function (err, results) {
         if (!err) {
-            var qb = facade.k('cb').insert({
+            // csz (contentSerialization) is a column of 024; cb.js sets it only when the switch is on.
+            var qb = facade.k('cb').insert(put_r3({
                 ri: obj.ri,
                 cst: obj.cst,
                 csi: obj.csi,
@@ -161,7 +164,7 @@ exports.insert_cb = function (connection, obj, callback) {
                 nl: obj.nl,
                 ncp: obj.ncp,
                 srv: JSON.stringify(obj.srv)
-            });
+            }, obj, ['csz'], ['csz']));
 
             facade.run(qb, connection, function (err2, results2) {
                 if (!err2) {
@@ -188,11 +191,12 @@ exports.insert_acp = function (connection, obj, callback) {
             return;
         }
 
-        facade.run(facade.k('acp').insert({
+        // adri, apri and airi (m2m:listOfURIs) are columns of 024, stored and returned only, not evaluated.
+        facade.run(facade.k('acp').insert(put_r3({
             ri: obj.ri,
             pv: JSON.stringify(obj.pv),
             pvs: JSON.stringify(obj.pvs)
-        }), connection, function (err2, results2) {
+        }, obj, ACP_R3, ACP_R3)), connection, function (err2, results2) {
             if (!err2) {
                 callback(err2, results2);
                 return;
@@ -209,7 +213,7 @@ exports.insert_acp = function (connection, obj, callback) {
 exports.insert_ae = function (connection, obj, callback) {
     _this.insert_lookup(connection, obj, (err, results) => {
         if (!err) {
-            facade.run(facade.k('ae').insert({
+            facade.run(facade.k('ae').insert(put_r3({
                 ri: obj.ri,
                 apn: obj.apn,
                 api: obj.api,
@@ -221,7 +225,7 @@ exports.insert_ae = function (connection, obj, callback) {
                 // csz is a list. Drivers bind an array differently, so it is stored as JSON like srv and makeObject parses it.
                 csz: JSON.stringify(obj.csz || []),
                 srv: JSON.stringify(obj.srv || [])
-            }), connection, function (aerr, ares) {
+            }, obj, AE_R3, AE_R3_JSON)), connection, function (aerr, ares) {
                 if (!aerr) {
                     callback(aerr, ares);
                     return;
@@ -300,7 +304,11 @@ global.getType = function (p) {
     return type;
 };
 
-// Returns the container's current cni / cbs / st from the stored counters. Read-only: limit enforcement is not done here but by the primary's purge_sweep, which is the single purger (so delete_oldest needs no locking); drift is corrected by reconcile_cnt_counters.
+// Returns the container's current cni / cbs / st from the stored counters. Read-only.
+//
+// An update that lowers mni deletes nothing: the cin outside the limits are hidden when read (mobius/cin_window.js) and removed by the sweep. An update that raises a limit deletes the hidden cin first (update_action in resource.js), otherwise they would become visible again.
+//
+// Drift of the stored values is corrected by reconcile_cnt_counters.
 exports.get_cni_count = function (connection, obj, callback) {
     _this.select_cni_parent(connection, obj.ri, function (err, rows) {
         if (err || !rows || rows.length !== 1) {
@@ -336,6 +344,8 @@ exports.insert_cin = function (connection, obj, callback) {
             if (global.cin_has_con_type) {
                 row.con_type = stored.type;
             }
+            // conr (m2m:contentRef) is a column of 024, written only when sent (put_r3).
+            put_r3(row, obj, ['conr'], ['conr']);
             facade.run(facade.k('cin').insert(row), connection, function (ierr, ires) {
                 if (!ierr) {
                     callback(ierr, ires);
@@ -359,22 +369,22 @@ exports.insert_cin = function (connection, obj, callback) {
 //
 // Every entry has the same shape: insert into lookup -> insert into the body table -> roll back lookup if the body insert fails. Only the table name and the column list differ, and each column name is the key of the same name in obj. A new resource type is one more row in this table.
 //
-//   [table, columns (space separated), columns stored as JSON]
+//   [table, columns (space separated), columns stored as JSON, columns of 024 (written only when there is a value, put_r3)]
 var BODY_TABLES = {
-    insert_grp:      ['grp',  'ri cr mt cnm mnm mid macp mtv csy gn', 'mid macp'],
+    insert_grp:      ['grp',  'ri cr mt cnm mnm mid macp mtv csy gn', 'mid macp spty nar', 'spty nar'],
     // lcp.cr is NOT NULL without a default, so cr is part of the column list.
-    insert_lcp:      ['lcp',  'ri los lou lot lor loi lon lost cr'],
-    insert_fcnt:     ['fcnt', 'ri cnd cr'],
+    insert_lcp:      ['lcp',  'ri los lou lot lor loi lon lost cr', 'gta', 'lit gta gec aid rlkl luec'],
+    insert_fcnt:     ['fcnt', 'ri cnd cr', '', 'or nl'],
 
     // The eight hd_* entries all use the fcnt table and differ in one middle column. The key is the export name; the caller (resource.js) uses the same spelling.
-    insert_hd_dooLk: ['fcnt', 'ri cnd lock cr'],
-    insert_hd_bat:   ['fcnt', 'ri cnd lvl cr'],
-    insert_hd_tempe: ['fcnt', 'ri cnd curT0 cr'],
-    insert_hd_binSh: ['fcnt', 'ri cnd powerSe cr'],
-    insert_hd_fauDn: ['fcnt', 'ri cnd sus cr'],
-    insert_hd_colSn: ['fcnt', 'ri cnd colSn cr'],
-    insert_hd_brigs: ['fcnt', 'ri cnd brigs cr'],
-    insert_hd_color: ['fcnt', 'ri cnd red green blue cr'],
+    insert_hd_dooLk: ['fcnt', 'ri cnd lock cr', '', 'or nl'],
+    insert_hd_bat:   ['fcnt', 'ri cnd lvl cr', '', 'or nl'],
+    insert_hd_tempe: ['fcnt', 'ri cnd curT0 cr', '', 'or nl'],
+    insert_hd_binSh: ['fcnt', 'ri cnd powerSe cr', '', 'or nl'],
+    insert_hd_fauDn: ['fcnt', 'ri cnd sus cr', '', 'or nl'],
+    insert_hd_colSn: ['fcnt', 'ri cnd colSn cr', '', 'or nl'],
+    insert_hd_brigs: ['fcnt', 'ri cnd brigs cr', '', 'or nl'],
+    insert_hd_color: ['fcnt', 'ri cnd red green blue cr', '', 'or nl'],
 
     // mgmtObj family.
     insert_fwr:      ['mgo',  'ri mgd objs obps dc vr fwnnam url ud uds', 'uds'],
@@ -383,13 +393,15 @@ var BODY_TABLES = {
     insert_dvc:      ['mgo',  'ri mgd objs obps dc can att cas cus ena dis', 'cas'],
     insert_rbo:      ['mgo',  'ri mgd objs obps dc rbo far'],
 
-    insert_nod:      ['nod',  'ri ni hcl mgca cr'],
-    insert_csr:      ['csr',  'ri cst poa cb csi mei tri rr nl srv', 'poa srv'],
-    insert_smd:      ['smd',  'ri cr dsp dcrp soe rels or', 'rels'],
-    insert_mms:      ['mms',  'ri sid soid stid asd osd sst cr']
+    insert_nod:      ['nod',  'ri ni hcl mgca cr', 'hael hsl', 'hael hsl'],
+    insert_csr:      ['csr',  'ri cst poa cb csi mei tri rr nl srv', 'poa srv esi csz dcse ape',
+                      'esi trn csz dcse mtcc egid tren ape'],
+    insert_smd:      ['smd',  'ri cr dsp dcrp soe rels or', 'rels', 'vlde'],
+    // multimediaSession of Release 3 (46): osd and asd are lists of SDP strings, stored as JSON (migrations/023).
+    insert_mms:      ['mms',  'ri soi asd osd sst cr', 'asd osd']
 };
 
-function make_body_insert(name, table, cols, json_cols) {
+function make_body_insert(name, table, cols, json_cols, r3_cols) {
     return function (connection, obj, callback) {
 
         _this.insert_lookup(connection, obj, function (err, results) {
@@ -408,6 +420,7 @@ function make_body_insert(name, table, cols, json_cols) {
                 // undefined and null are stored as an empty string. The builder would send them as NULL and most columns of these tables are NOT NULL; an attribute the client did not send (or sent as null) is stored as 'not filled'. Filling type-specific defaults belongs to each build_* function.
                 row[c] = (obj[c] === undefined || obj[c] === null) ? '' : obj[c];
             });
+            put_r3(row, obj, r3_cols, json_cols);
 
             facade.run(facade.k(table).insert(row), connection, function (err2, results2) {
                 if (!err2) {
@@ -428,7 +441,7 @@ function make_body_insert(name, table, cols, json_cols) {
 Object.keys(BODY_TABLES).forEach(function (name) {
     var t = BODY_TABLES[name];
     exports[name] = make_body_insert(
-        name, t[0], t[1].split(' '), (t[2] || '').split(' ').filter(Boolean));
+        name, t[0], t[1].split(' '), (t[2] || '').split(' ').filter(Boolean), (t[3] || '').split(' ').filter(Boolean));
 });
 // ---------------------------------------------------------------------------
 
@@ -436,6 +449,34 @@ Object.keys(BODY_TABLES).forEach(function (name) {
 exports.select_subs_by_pi = function (connection, pi, callback) {
     facade.run(facade.k('sub').select('ri', 'nu', 'enc', 'nct', 'nec', 'cr')
                      .where({ pi: pi }).orderBy('ri', 'asc'), connection, callback);
+};
+
+// net 2 (Delete_of_Resource): subscriptions on the resource being deleted and on its descendants (deleted_subs in resource.js). Read before the delete, because the sub rows go with the CASCADE of lookup. Descendants are rows whose pi starts with '<ri>/'; a range is used instead of LIKE ('0' follows '/', so '<ri>/' < pi < '<ri>0' is exactly that prefix), because LIKE would read '_' and '%' in ri as wildcards. It uses the sub.pi index (013).
+exports.select_subs_under = function (connection, ri, callback) {
+    facade.run(facade.k('sub').select('ri', 'pi', 'nu', 'enc', 'nct', 'nec', 'cr')
+                     .where('pi', ri)
+                     .orWhere(function () { this.where('pi', '>', ri + '/').andWhere('pi', '<', ri + '0'); })
+                     .orderBy('pi', 'asc').orderBy('ri', 'asc'), connection, callback);
+};
+
+// Who created resources under a resource (an AE): the check before attaching an ACP (acp_simulate.attach_check) uses it to find origins that would be blocked. The creator (cr) is in the type tables, not in lookup. The list covers every type that can be under an AE and has cr, except cin (too many rows). Each table is one ri range on PRIMARY; a range and not LIKE for the same reason as in select_subs_under.
+// @return [{cr, n}], by n descending, then cr. Rows with an empty cr are left out.
+var CREATOR_TABLES = ['cnt', 'sub', 'grp', 'fcnt', 'smd', 'mms'];
+exports.CREATOR_TABLES = CREATOR_TABLES;
+exports.select_creators_under = function (connection, ri, callback) {
+    var n = Object.create(null);
+    (function next(i) {
+        if (i >= CREATOR_TABLES.length) {
+            return callback(null, Object.keys(n).map(function (cr) { return { cr: cr, n: n[cr] }; })
+                .sort(function (a, b) { return b.n - a.n || (a.cr < b.cr ? -1 : 1); }));
+        }
+        facade.run(facade.k(CREATOR_TABLES[i]).select('cr').count('* as n')
+                         .where('ri', '>', ri + '/').andWhere('ri', '<', ri + '0').groupBy('cr'), connection, function (err, rows) {
+            if (err) { return callback(err, rows); }
+            rows.forEach(function (r) { if (r.cr) { n[r.cr] = (n[r.cr] || 0) + Number(r.n); } });
+            next(i + 1);
+        });
+    }(0));
 };
 
 // Before a cin is retrieved or deleted, reads the parent container's disableRetrieval (mobius/disable_retrieval.js). One cnt primary key lookup, made only when the target is a cin.
@@ -483,8 +524,25 @@ exports.insert_sub = function (connection, obj, callback) {
 };
 
 exports.select_resource_from_url = function (connection, ri, sri, callback) {
+    exports.select_target(connection, ri, sri, null, callback);
+};
+
+// Target lookup. Like select_resource_from_url, and with sub_col it also tells in the same query whether there is a subscription.
+//
+// sub_col  'ri': on this row (create, update: the target's own subscriptions are notified)
+//          'pi': on the parent of this row (delete: the parent's subscriptions are notified)
+//          absent: not asked (retrieve, /la, /ol, /fopt, where the notified row can be another one)
+// callback(err, rows, has_sub): has_sub is true or false, undefined when not asked. The column is removed from the row, because the row becomes the response body. sgn.check leases no connection for a write without subscriptions. The correlated subquery uses idx_sub_pi.
+var SUB_COLS = { ri: 'ri', pi: 'pi' };
+
+exports.select_target = function (connection, ri, sri, sub_col, callback) {
     // A structured address is looked up by ri (the primary key) alone; the caller (app.js get_target_url) sends an empty sri. Only unstructured addresses (/~/<cseid>/<id>, /<id>) look at both columns.
     var qb = facade.k('lookup').select('*');
+    var col = sub_col ? SUB_COLS[sub_col] : null;
+    if (col) {
+        qb.select(facade.raw('exists (select 1 from ?? where ?? = ??) as ??',
+            ['sub', 'sub.pi', 'lookup.' + col, 'has_sub']));
+    }
     if (ri && sri) { qb.where({ ri: ri }).orWhere({ sri: sri }); }
     else if (ri) { qb.where({ ri: ri }); }
     else { qb.where({ sri: sri }); }
@@ -498,6 +556,12 @@ exports.select_resource_from_url = function (connection, ri, sri, callback) {
         if (comm_Obj.length === 0) {
             callback(err, comm_Obj);
             return;
+        }
+
+        var has_sub;
+        if (col) {
+            has_sub = Number(comm_Obj[0].has_sub) === 1;
+            delete comm_Obj[0].has_sub;
         }
 
         var table = responder.typeRsrc[comm_Obj[0].ty];
@@ -519,7 +583,7 @@ exports.select_resource_from_url = function (connection, ri, sri, callback) {
                 resource_Obj.push(spec_Obj.length > 0
                     ? Object.assign(comm_Obj[0], spec_Obj[0])
                     : comm_Obj[0]);
-                callback(null, resource_Obj);
+                callback(null, resource_Obj, has_sub);
             });
     });
 };
@@ -987,6 +1051,58 @@ function build_skeleton_sql(ri, query, budget_ms) {
 }
 exports.build_skeleton_sql = build_skeleton_sql;
 
+// ── 'cin created after this time' builds no recursive skeleton ──
+//
+// The parent of a cin is always a container (child_types), and a container whose newest cin is older than cra has no answer. So the containers under the target are walked on an index and only the newest cin of each is looked at.
+//
+// A depth limit (lvl) uses the depth counted by the recursion, so it takes the recursive path. With la there is always a single parent.
+function only_new_cin(query) {
+    if (typeof query.cra !== 'string' || query.la != null || descendant_max_lvl(query) !== null) { return false; }
+    if (has_size_filter(query)) { return true; }      // only cin have a size; a request for other types only has ended before this
+    var tys = requested_ty_list(query);
+    return tys !== null && tys.length === 1 && tys[0] === '4';
+}
+
+// Containers under the target that have a cin created after cra. {sql, bindings}, rows are (sk_ri, sk_pi).
+//
+//   outer  idx_lookup_ty (ty) + PK (pi, ri, ty) = (ty, pi, ri). From 'root/' up to but excluding 'root0' is exactly what is under root, because '0' follows '/'. The index is forced, otherwise one starting with pi could be chosen and cin scanned too
+//   inner  one step backwards on idx_lookup_pi_ty_ct. The sort must name pi and ty as well: with ct alone MySQL chooses a filesort and reads every cin of the container
+//
+// Selection is by path, so orphans (containers whose middle row is gone) and descendants of another resource (a sibling with a slash in its name, 'ae' and 'ae/x') can be among the rows; the caller follows pi and drops them (unread_ancestors, attached).
+function build_new_cin_parents_sql(ri, query, budget_ms) {
+    var lead = 'select ' + facade.optimizerHints([facade.statementTimeoutHint(budget_ms || DISCOVERY_TIMEOUT_MS)]);
+    return {
+        sql: lead + 'l.ri as sk_ri, l.pi as sk_pi from lookup l' + facade.indexHint('idx_lookup_ty') + '\n' +
+            ' where l.ty = 3 and (l.pi = :root_ri or (l.pi >= :below and l.pi < :beyond))\n' +
+            ' and (select c.ct from lookup c' + facade.indexHint('idx_lookup_pi_ty_ct') +
+            ' where c.pi = l.ri and c.ty = 4 order by c.pi desc, c.ty desc, c.ct desc limit 1) >= :cra',
+        bindings: { root_ri: ri, below: ri + '/', beyond: ri + '0', cra: query.cra }
+    };
+}
+exports.build_new_cin_parents_sql = build_new_cin_parents_sql;
+
+// The ri of the ancestors that must still be read to tell whether a container is connected to the target: those not yet in pi_of (ri to pi). An ancestor is always a prefix of the path (ri = pi + '/' + rn), so it is among the prefixes cut at each slash. A slash in a name adds paths that do not exist, which are simply not found.
+function unread_ancestors(pi_of, root) {
+    var want = new Set();
+    pi_of.forEach(function (pi) {
+        for (var p = pi; p.length > root.length; p = p.slice(0, p.lastIndexOf('/'))) {
+            if (want.has(p)) { break; }              // what comes before it is already in
+            if (!pi_of.has(p)) { want.add(p); }
+        }
+    });
+    return Array.from(want);
+}
+
+// Whether following pi from ri reaches root
+function attached(pi_of, ri, root) {
+    for (var cur = ri; ;) {
+        var pi = pi_of.get(cur);
+        if (pi === root) { return true; }
+        if (pi === undefined || pi.length >= cur.length) { return false; }
+        cur = pi;
+    }
+}
+
 /**
  * SQL fetching the children of one skeleton batch. Returns {sql, bindings}.
  *
@@ -1155,10 +1271,8 @@ exports.build_descendant_sql = build_descendant_sql;
 //   { rows, limit, offset }   rows actually taken, the limit and the offset applied
 // which the caller uses to decide whether the result was truncated and to compute the next offset (X-M2M-CTS / X-M2M-CTO).
 //
-// rows is counted before select_spec_ri drops orphan rows: the next offset must be what the DB actually skipped, not the response count.
-//
 // ── One path ──
-// Every request takes the batch path: one skeleton statement plus ceil(parents / batch size) children statements, typically two round trips in total. build_descendant_sql has no caller.
+// Every request takes the batch path: one skeleton statement plus ceil(parents / batch size) children statements, typically two round trips in total (three for ty=4 with cra when there are new cin, which adds the ancestor check). build_descendant_sql has no caller.
 //
 // ── Row order ──
 // Within a batch, range access returns rows in pi ascending order. The order is deterministic, and paging stays consistent because every page takes the same path.
@@ -1263,7 +1377,7 @@ exports.search_lookup = function (connection, ri, query, cur_lim, pi_list, pi_in
     //
     // lvl still needs the skeleton: depth is only known through sk_lvl.
     //
-    // cra / crb still need the skeleton: dropping the parent restriction also drops idx_lookup_pi_ty_ct (pi, ty, ct), leaving idx_lookup_ty(ty) with ct filtered on rows.
+    // cra / crb still need it as well: dropping the parent restriction also drops idx_lookup_pi_ty_ct (pi, ty, ct), leaving idx_lookup_ty(ty) with ct filtered on rows. (ty=4 with cra takes only the containers with new cin as parents, build_new_cin_parents_sql.)
     //
     // A lbl request without ty still needs the skeleton for the same reason: the like_filter_without_ty path relies on idx_lookup_pi_notcin (pi, not_cin), whose leading column is pi.
     var root_ri = '/' + (global.usecsebase || '');
@@ -1275,6 +1389,8 @@ exports.search_lookup = function (connection, ri, query, cur_lim, pi_list, pi_in
         // One statement without parent restriction. Batching exists to bound the IN list, and here there is no list.
         return fetch_batch(0, ALL_PARENTS);
     }
+
+    if (only_new_cin(query)) { return find_new_cin_parents(); }
 
     var skel = build_skeleton_sql(ri, query, budget_left());
     facade.run(facade.raw(skel.sql, skel.bindings), connection, function (err, res) {
@@ -1292,6 +1408,34 @@ exports.search_lookup = function (connection, ri, query, cur_lim, pi_list, pi_in
 
         next_batch(0);
     });
+
+    // Takes as parents only the containers with a cin after cra (build_new_cin_parents_sql). The target itself is always included: it may be a container, and otherwise the children query only looks up one empty range.
+    function find_new_cin_parents() {
+        var pi_of = new Map();
+        var q = build_new_cin_parents_sql(ri, query, budget_left());
+        facade.run(facade.raw(q.sql, q.bindings), connection, function (err, res) {
+            if (err) { return bail(res); }
+            var hits = (res || []).map(function (r) { pi_of.set(r.sk_ri, r.sk_pi); return r.sk_ri; });
+            read_ancestors(unread_ancestors(pi_of, ri), 0, function () {
+                parents = [ri].concat(hits.filter(function (h) { return attached(pi_of, h, ri); }));
+                next_batch(0);
+            });
+        });
+
+        function read_ancestors(list, start, then) {
+            if (start >= list.length) { return then(); }
+            var left = budget_left();
+            if (left < MIN_BATCH_BUDGET_MS) { return out_of_budget(); }
+            var b = {};
+            var slots = list.slice(start, start + DISCOVERY_PARENT_BATCH).map(function (p, i) { b['a' + i] = p; return ':a' + i; });
+            facade.run(facade.raw('select ' + facade.optimizerHints([facade.statementTimeoutHint(left)]) +
+                'ri, pi from lookup where ri in (' + slots.join(', ') + ')', b), connection, function (err, res) {
+                if (err) { return bail(res); }
+                (res || []).forEach(function (r) { pi_of.set(r.ri, r.pi); });
+                read_ancestors(list, start + DISCOVERY_PARENT_BATCH, then);
+            });
+        }
+    }
 
     function next_batch(start) {
         if (settled) { return; }
@@ -1354,8 +1498,10 @@ exports.search_lookup = function (connection, ri, query, cur_lim, pi_list, pi_in
 
 // Selects one child under a parent, filtered by type, at either end of creation order. Used by la / ol.
 //
-// The sort key is (ct, ri): ct has second resolution, so ri breaks ties (auto-generated rn are fixed width, so lexical order is creation order; mobius/rid.js). The (pi, ty, ct) index on both backends serves order by ct desc, ri desc limit 1 from the index end.
-function select_edge_resource(connection, parent_ri, child_ty, direction, outObj, callback) {
+// The sort key is (ct, ri): ct has second resolution, so ri breaks ties (auto-generated rn are fixed width, so lexical order is creation order; mobius/rid.js). The (pi, ty, ct) index on both backends serves this order from the end of the index, so one entry is read.
+//
+// With after, only rows whose (ct, ri) is later are looked at: the oldest one after the hidden cin (ol in mobius/cin_window.js).
+function select_edge_resource(connection, parent_ri, child_ty, direction, outObj, callback, after) {
     var table = responder.typeRsrc[child_ty];
     if (!table) {
         // Unknown type: no table to query; treated as an empty result.
@@ -1364,9 +1510,9 @@ function select_edge_resource(connection, parent_ri, child_ty, direction, outObj
     }
 
     // ty is int on MySQL and INTEGER on SQLite; it is passed as a string and converted by the column type on both.
-    var inner = facade.k('lookup')
+    var inner = keyset(facade.k('lookup')
         .select('*')
-        .where({ pi: parent_ri, ty: String(child_ty) })
+        .where({ pi: parent_ri, ty: String(child_ty) }), direction, after)
         .orderBy([{ column: 'ct', order: direction }, { column: 'ri', order: direction }])
         .limit(1);
 
@@ -1403,6 +1549,32 @@ exports.select_oldest_resource = function (connection, ty, ri, oldestObj, callba
         });
 };
 
+// The oldest child after the boundary w: ol of a container over its limits (mobius/cin_window.js).
+exports.select_oldest_after = function (connection, parent_ri, child_ty, w, outObj, callback) {
+    select_edge_resource(connection, parent_ri, parseInt(child_ty, 10), 'asc', outObj,
+        function (code) { callback(code); }, { ct: w.ct, ri: w.ri });
+};
+
+// Key condition in (ct, ri) order: after (asc) or before (desc) the given row. The (pi, ty, ct) index holds the PK ri as well, so it is read as a range. Written out instead of the tuple comparison (ct, ri) > (?, ?) so both backends use the index.
+function keyset(qb, direction, after) {
+    if (!after) { return qb; }
+    var op = (direction === 'desc') ? '<' : '>';
+    return qb.andWhere(function () {
+        this.where('ct', op, after.ct).orWhere(function () {
+            this.where('ct', after.ct).andWhere('ri', op, after.ri);
+        });
+    });
+}
+
+// At or below the boundary w: (ct, ri) <= (w.ct, w.ri). These are the hidden cin.
+function upto(qb, w) {
+    return qb.andWhere(function () {
+        this.where('ct', '<', w.ct).orWhere(function () {
+            this.where('ct', w.ct).andWhere('ri', '<=', w.ri);
+        });
+    });
+}
+
 exports.select_lookup = function (connection, ri, callback) {
     facade.run(facade.k('lookup').select('*').where({ ri: ri }), connection, callback);
 };
@@ -1419,45 +1591,74 @@ exports.select_acp = function (connection, ri, callback) {
     facade.run(facade.k('acp').select('*').where({ ri: ri }), connection, callback);
 };
 
-exports.select_acp_cnt = function (connection, loop, uri_arr, callback) {
+// Structured path of the ancestor loop levels up; uri_arr is the request path split at '/'. loop 0 is the parent, 1 the grandparent. Empty segments are skipped; '' when there is nothing further up.
+function acp_ancestor_at(loop, uri_arr) {
     var pi = '';
-
-    for (var idx in uri_arr) {
-        if (uri_arr.hasOwnProperty(idx)) {
-            if (uri_arr[idx] != '') {
-                if (idx < uri_arr.length - (loop + 1)) {
-                    pi += '/' + uri_arr[idx];
-                }
-            }
+    for (var idx = 0; idx < uri_arr.length; idx++) {
+        if (uri_arr[idx] != '' && idx < uri_arr.length - (loop + 1)) {
+            pi += '/' + uri_arr[idx];
         }
     }
+    return pi;
+}
 
-    // A row with broken acpi falls back to an empty list instead of failing the request.
-    facade.run(facade.k('lookup').select('acpi', 'ty').where({ ri: pi }), connection,
+/**
+ * The acpi of the ancestor that decides for a cnt, cin or sub with an empty acpi; callback(err, acpi, found_ri).
+ *
+ * Walks up from the parent: no row gives an empty list, a container (ty 3) with an empty acpi goes one level up, anything else gives the acpi and ri of that row. An empty list when nothing is found up to the root.
+ *
+ * One query: the ancestor paths all follow from the request path, so they are read at once with where ri in (...) and the rule is applied in memory from the nearest ancestor. A NULL acpi (the SQLite schema allows it) counts as an empty list.
+ *
+ * The third argument tells which ancestor it was found on, so an inherited decision can be explained.
+ */
+exports.select_acp_cnt = function (connection, loop, uri_arr, callback) {
+    var chain = [];
+    for (var l = loop; ; l++) {
+        var pi = acp_ancestor_at(l, uri_arr);
+        if (pi === '') { break; }
+        chain.push(pi);
+    }
+    if (chain.length === 0) {
+        callback(null, []);
+        return;
+    }
+
+    var wanted = chain.filter(function (p, i) { return chain.indexOf(p) === i; });
+    facade.run(facade.k('lookup').select('ri', 'acpi', 'ty').whereIn('ri', wanted), connection,
         function (err, results) {
             if (err) {
                 callback(err, results && results.message);
                 return;
             }
 
-            if (results.length === 0) {
-                callback(err, results);
+            var by_ri = {};
+            results.forEach(function (r) { by_ri[r.ri] = r; });
+
+            for (var i = 0; i < chain.length; i++) {
+                var row = by_ri[chain[i]];
+                if (!row) {
+                    callback(null, []);
+                    return;
+                }
+
+                // A broken acpi must not fail the whole request.
+                var acpi;
+                try {
+                    acpi = JSON.parse(row.acpi);
+                } catch (e) {
+                    acpi = [];
+                }
+                if (acpi === null) {
+                    acpi = [];
+                }
+
+                if (acpi.length === 0 && row.ty == '3') {
+                    continue;
+                }
+                callback(null, acpi, chain[i]);
                 return;
             }
-
-            try {
-                results[0].acpi = JSON.parse(results[0].acpi);
-            } catch (e) {
-                results[0].acpi = [];
-            }
-
-            if (results[0].acpi.length === 0 && results[0].ty == '3') {
-                _this.select_acp_cnt(connection, ++loop, uri_arr, callback);
-                return;
-            }
-
-            // The third argument tells which ancestor the acpi was found on, so an inherited decision can be traced. Existing callers take two arguments.
-            callback(err, results[0].acpi, pi);
+            callback(null, []);
         });
 };
 
@@ -1485,18 +1686,19 @@ exports.select_cni_parent = function (connection, ri, callback) {
 };
 
 
-// Deletes the oldest children of one container. Called only by the primary's purge_sweep.
+// Deletes the hidden children (outside the limits) of one container. Called only by the primary's purge_sweep.
 //
-// Order: measure -> decide -> delete. Stored values (cnt.cni/cbs) never decide whether to delete; they can exceed the real count because delete_lookup_et and delete_descendants_background remove lookup rows without decrementing cnt, and a lookup delete cascades irreversibly to the cin body.
+// Order: measure, correct the drift, purge. The stored values (cnt.cni/cbs) never decide whether to delete: they can exceed the real count (without the counter triggers, 026, delete_lookup_et and delete_descendants_background do not decrement; with them, drift from before may remain), and the purge counts the oldest side by the counter, so an inflated one would make visible cin look hidden. A lookup delete cascades to the cin body and cannot be undone.
 //
 // The measurement reads only the cin_ri_idx(pi, ri, cs) covering index.
 //
-// No transaction and no SELECT ... FOR UPDATE: there is a single purger (get_cni_count no longer purges), so no row lock is needed and the algorithm is the same on every backend.
-function delete_oldest(connection, obj, count, callback) {
-    var del_id = 'delete_oldest (' + count + ') ' + obj.ri + ' - ' + require('shortid').generate() + '';
+// No transaction and no row lock: only rows at or below the boundary of cin_window are deleted, and a hidden row stays hidden, so a worker purging the same container at the same time never removes a visible row. The counters are lowered by the trigger (026) or by the number of rows actually deleted.
+//
+// budgetMs is the time for this container; after the chunk that passes it the rest is left for the next round, so one large backlog does not hold up the other containers.
+function delete_oldest(connection, obj, budgetMs, callback) {
+    var del_id = 'delete_oldest ' + obj.ri + ' - ' + require('shortid').generate() + '';
     console.time(del_id);
 
-    var child_ty = String(parseInt(obj.ty, 10) + 1);
     var mni = parseInt(obj.mni, 10);
     var mbs = parseInt(obj.mbs, 10);
 
@@ -1512,105 +1714,78 @@ function delete_oldest(connection, obj, count, callback) {
         return done(null, 0);
     }
 
-    // 1) Measure. Only this value decides the deletion.
-    facade.run(facade.k('cin')
-        .count('* as n')
-        .sum({ s: facade.raw('coalesce(cs, 0)') })
-        .where({ pi: obj.ri }), connection, function (err0, rc) {
+    // With the counter triggers (026) absolute values are not written: the triggers have also counted the cin that came and went between the measurement and the assignment. The stored value and the measurement are read in one statement and only the difference is added, as in the reconcile.
+    var by_trigger = !!global.cnt_counter_trigger;
 
-        if (err0 || !rc || !rc.length) {
-            console.error('[delete_oldest] 실측 실패 ri=' + obj.ri + ' — 아무것도 지우지 않는다');
-            return done(err0 || true, rc);
-        }
-
-        var actual_cni = parseInt(rc[0].n || 0, 10);
-        var actual_cbs = parseInt(rc[0].s || 0, 10);
-
-        // 2) Within the limits: delete nothing. If the stored values disagree, fix them from the measurement (drift self-healing).
-        if (actual_cni <= mni && actual_cbs <= mbs) {
-            facade.run(facade.k('cnt')
-                .update({ cni: actual_cni, cbs: actual_cbs })
-                .where({ ri: obj.ri })
-                .andWhere(function () {
-                    this.whereNot('cni', actual_cni).orWhereNot('cbs', actual_cbs);
-                }), connection, function (eh, rh) {
-                if (eh) {
-                    // If the correction fails the stored value stays inflated and select_over_limit picks this container again on the next sweep; logged so the cause can be seen.
-                    console.error('[delete_oldest] 드리프트 보정 실패 ri=' + obj.ri +
-                                  ' : ' + ((rh && rh.message) || rh));
-                }
-                else if (rh && rh.affectedRows) {
-                    console.log('[delete_oldest] 이미 한도 안 — 드리프트만 보정했다 ri=' +
-                                obj.ri + ' cni->' + actual_cni + ' cbs->' + actual_cbs);
-                }
-                done(null, 0);
+    // 1) Measure.
+    function measure(cb) {
+        if (by_trigger) {
+            _this.measure_cnt_counters(connection, obj.ri, 0, function (e, rows) {
+                var m = e ? null : _this.counter_drift(rows);
+                if (!m) { return cb(e || true, rows); }
+                cb(null, m.nc, m.sc, m);
             });
             return;
         }
+        facade.run(facade.k('cin')
+            .count('* as n')
+            .sum({ s: facade.raw('coalesce(cs, 0)') })
+            .where({ pi: obj.ri }), connection, function (e, rc) {
+            if (e || !rc || !rc.length) { return cb(e || true, rc); }
+            cb(null, parseInt(rc[0].n || 0, 10), parseInt(rc[0].s || 0, 10), null);
+        });
+    }
 
-        // 3) Plan again from the measurement. The count purge_sweep derived from stored values is only an upper bound.
-        var plan = _this.purge_plan(actual_cni, actual_cbs, mni, mbs);
-        var need_cnt = plan.need_cnt;
-        var need_cs = plan.need_cs;
-        var candidates = plan.candidates;
-        if (candidates < 1) { candidates = 1; }
-        if (candidates > count) { candidates = count; }
-
-        // 4) Pick candidates. ct can tie, so ri breaks ties; otherwise LIMIT could return a different set from the one counted.
-        facade.run(facade.k('lookup as l')
-            .leftJoin('cin as c', 'l.ri', 'c.ri')
-            .select('l.ri as ri', 'c.cs as cs')
-            .where({ 'l.pi': obj.ri, 'l.ty': child_ty })
-            .orderBy([{ column: 'l.ct', order: 'asc' }, { column: 'l.ri', order: 'asc' }])
-            .limit(candidates), connection, function (err, rows) {
-
-            if (err) { return done(err, rows); }
-            if (!rows || rows.length === 0) { return done(null, 0); }
-
-            // 5) Trim to what is needed: stop where both the count and the size condition are satisfied. est_count is an average-based estimate and over-estimates when actual sizes are below average.
-            var total_cs = 0;
-            var del_ri = [];
-            for (var i = 0; i < rows.length; i++) {
-                total_cs += parseInt(rows[i].cs || 0, 10);
-                del_ri.push(rows[i].ri);
-                if (del_ri.length >= need_cnt && total_cs >= need_cs) { break; }
+    // 2) If the stored values disagree, fix them from the measurement (drift self-healing).
+    function fix(actual_cni, actual_cbs, snap, cb) {
+        if (by_trigger) {
+            // A create between its two statements (busy) is not real drift; leave it to the next round or the reconcile.
+            if (snap.busy || (snap.d_cni === 0 && snap.d_cbs === 0)) { return cb(); }
+            _this.adjust_cnt_counters(connection, obj.ri, snap.d_cni, snap.d_cbs, function (eh, rh) {
+                if (eh) {
+                    console.error('[delete_oldest] 드리프트 보정 실패 ri=' + obj.ri + ' : ' + ((rh && rh.message) || rh));
+                }
+                else {
+                    console.log('[delete_oldest] 드리프트를 보정했다 ri=' + obj.ri +
+                                ' cni->' + actual_cni + ' cbs->' + actual_cbs);
+                }
+                cb();
+            });
+            return;
+        }
+        // Without the triggers, absolute values are written; this path runs in the primary only. An increment of a worker landing between the measurement and the assignment is overwritten, and the reconcile (at boot and once a day) corrects it.
+        facade.run(facade.k('cnt')
+            .update({ cni: actual_cni, cbs: actual_cbs })
+            .where({ ri: obj.ri })
+            .andWhere(function () {
+                this.whereNot('cni', actual_cni).orWhereNot('cbs', actual_cbs);
+            }), connection, function (eh, rh) {
+            if (eh) {
+                // If the correction fails the stored value stays inflated and select_over_limit picks this container again on the next sweep; logged so the cause can be seen.
+                console.error('[delete_oldest] 드리프트 보정 실패 ri=' + obj.ri + ' : ' + ((rh && rh.message) || rh));
             }
-            if (del_ri.length === 0) { return done(null, 0); }
+            else if (rh && rh.affectedRows) {
+                console.log('[delete_oldest] 드리프트를 보정했다 ri=' + obj.ri +
+                            ' cni->' + actual_cni + ' cbs->' + actual_cbs);
+            }
+            cb();
+        });
+    }
 
-            // 6) Delete exactly the set that was counted; it is not re-selected.
-            facade.run(facade.k('lookup').whereIn('ri', del_ri).del(),
-                connection, function (err2, res2) {
-                if (err2) { return done(err2, res2); }
+    measure(function (err0, actual_cni, actual_cbs, snap) {
+        if (err0) {
+            console.error('[delete_oldest] 실측 실패 ri=' + obj.ri + ' — 아무것도 지우지 않는다');
+            return done(err0, actual_cni);
+        }
 
-                var deleted = del_ri.length;
+        fix(actual_cni, actual_cbs, snap, function () {
+            // 3) Within the limits by measurement: delete nothing.
+            if (actual_cni <= mni && actual_cbs <= mbs) { return done(null, 0); }
 
-                // 7) Counters are absolute values derived from the measurement, not relative decrements, so accumulated drift heals on every purge.
-                //
-                // Accepted inaccuracy: an increment from a concurrent CIN creation (update_parent_counters) landing between the measurement and this assignment is overwritten. The error is on the safe side (the stored value becomes smaller, so less is deleted, not more); the next sweep does not see it because select_over_limit selects by stored values, and reconcile_cnt_counters corrects it.
-                var new_cni = actual_cni - deleted;
-                var new_cbs = actual_cbs - total_cs;
-                if (new_cni < 0) { new_cni = 0; }
-                if (new_cbs < 0) { new_cbs = 0; }   // cbs is bigint unsigned
-
-                facade.run(facade.k('cnt')
-                    .update({ cni: new_cni, cbs: new_cbs })
-                    .where({ ri: obj.ri }), connection, function (err4, r4) {
-                    if (err4) {
-                        console.error('[delete_oldest] cnt 보정 실패 ri=' + obj.ri +
-                                      ' : ' + ((r4 && r4.message) || r4));
-                    }
-
-                    // Children were removed, so the parent's stateTag goes up. A failure is logged: a client holding a cached copy would otherwise miss the change.
-                    facade.run(facade.k('lookup')
-                        .update({ st: facade.raw('st + 1') })
-                        .where({ ri: obj.ri }), connection, function (err5, r5) {
-                        if (err5) {
-                            console.error('[delete_oldest] st 갱신 실패 ri=' + obj.ri +
-                                          ' : ' + ((r5 && r5.message) || r5));
-                        }
-                        done(null, deleted);
-                    });
-                });
+            // 4) Delete only what is hidden (at or below the boundary). Required here to avoid a circular require: cin_window requires this file.
+            require('./cin_window').purge(connection, obj.ri, { budgetMs: budgetMs }, function (e, r) {
+                if (e) { return done(e, r); }
+                done(null, r.deleted);
             });
         });
     });
@@ -1662,10 +1837,20 @@ exports.update_cb_poa_csi = function (connection, poa, csi, srt, ri, callback) {
         });
 };
 
+// srv (supportedReleaseVersions) of the CSEBase, rewritten by cb.js at every boot so the cb row of an existing installation follows a change of the list.
+exports.update_cb_srv = function (connection, obj, callback) {
+    facade.run(facade.k('cb').update({ srv: JSON.stringify(obj.srv) }).where({ ri: obj.ri }), connection, callback);
+};
+
+// csz (contentSerialization) of the CSEBase. A column of 024, so separate from update_cb_poa_csi; cb.js calls it at boot only when the switch (global.r3_attr_columns) is on.
+exports.update_cb_csz = function (connection, obj, callback) {
+    facade.run(facade.k('cb').update({ csz: JSON.stringify(obj.csz) }).where({ ri: obj.ri }), connection, callback);
+};
+
 
 // subl is not written here or anywhere else: notification routing reads the sub table (select_subs_by_pi) and the column was dropped by migration 015.
 exports.update_lookup = function (connection, obj, callback) {
-    facade.run(facade.k('lookup').update({
+    facade.run(facade.k('lookup').update(put_r3({
         lt: obj.lt,
         acpi: JSON.stringify(obj.acpi),
         et: obj.et,
@@ -1673,7 +1858,7 @@ exports.update_lookup = function (connection, obj, callback) {
         lbl: JSON.stringify(obj.lbl),
         at: JSON.stringify(obj.at),
         aa: JSON.stringify(obj.aa)
-    }).where({ ri: obj.ri }), connection, function (err, results) {
+    }, obj, ['daci'], ['daci'])).where({ ri: obj.ri }), connection, function (err, results) {
         callback(err, results);
     });
 };
@@ -1685,10 +1870,10 @@ exports.update_acp = function (connection, obj, callback) {
         _this.update_lookup(conn, obj, function (err, results) {
             if (err) { return finish(err, results); }
 
-            facade.run(facade.k('acp').update({
+            facade.run(facade.k('acp').update(put_r3({
                 pv: JSON.stringify(obj.pv),
                 pvs: JSON.stringify(obj.pvs)
-            }).where({ ri: obj.ri }), conn, function (err2, results2) {
+            }, obj, ACP_R3, ACP_R3)).where({ ri: obj.ri }), conn, function (err2, results2) {
                 finish(err2, err2 ? results2 : results);
             });
         });
@@ -1703,7 +1888,7 @@ exports.update_ae = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
         if (!err) {
             // Every attribute an update can set (update_opt_attr_list.ae) is written. nl is NOT NULL, so '' when absent.
-            facade.run(facade.k('ae').where({ ri: obj.ri }).update({
+            facade.run(facade.k('ae').where({ ri: obj.ri }).update(put_r3({
                 apn: obj.apn,
                 poa: JSON.stringify(obj.poa || []),
                 or: obj.or,
@@ -1711,7 +1896,7 @@ exports.update_ae = function (connection, obj, callback) {
                 nl: (obj.nl === undefined || obj.nl === null) ? '' : obj.nl,
                 csz: JSON.stringify(obj.csz || []),
                 srv: JSON.stringify(obj.srv || [])
-            }), connection, function (uerr, ures) {
+            }, obj, AE_R3, AE_R3_JSON)), connection, function (uerr, ures) {
                 callback(uerr, ures);
             });
         }
@@ -1724,14 +1909,14 @@ exports.update_ae = function (connection, obj, callback) {
 exports.update_cnt = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
         if (!err) {
+            // cni and cbs are not written: a client cannot change them, and the values here were read at the start of the request, so writing them would overwrite cin that came and went meanwhile. The create and delete paths (or the triggers, 026) count.
             facade.run(facade.k('cnt').where({ ri: obj.ri }).update({
                 mni: obj.mni,
                 mbs: obj.mbs,
                 mia: obj.mia,
                 li: obj.li,
                 or: obj.or,
-                cni: obj.cni,
-                cbs: obj.cbs
+                disr: obj.disr
             }), connection, function (uerr, ures) {
                 callback(uerr, ures);
             });
@@ -1745,12 +1930,16 @@ exports.update_cnt = function (connection, obj, callback) {
 exports.update_grp = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
         if (!err) {
-            facade.run(facade.k('grp').update({
+            // A client cannot change mt, cnm and mtv, but the CSE does in an update: a new mid changes cnm, SET_MIXED sets mt to 0, and the result of the member check goes to mtv (validate_members in mobius/grp.js). Written as strings: the row may hold numbers or booleans after response normalisation, and MySQL stores a bound true as '1'.
+            facade.run(facade.k('grp').update(put_r3({
+                mt: String(obj.mt),
+                cnm: String(obj.cnm),
+                mtv: String(obj.mtv),
                 mnm: obj.mnm,
                 mid: JSON.stringify(obj.mid),
                 macp: JSON.stringify(obj.macp),
                 gn: obj.gn
-            }).where({ ri: obj.ri }), connection, function (err2, results2) {
+            }, obj, ['nar'], ['nar'])).where({ ri: obj.ri }), connection, function (err2, results2) {
                 if (!err2) {
                 }
                 callback(err2, results2);
@@ -1765,7 +1954,8 @@ exports.update_grp = function (connection, obj, callback) {
 exports.update_lcp = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
         if (!err) {
-            facade.run(facade.k('lcp').update({ lou: obj.lou, lon: obj.lon })
+            facade.run(facade.k('lcp').update(put_r3({ lou: obj.lou, lon: obj.lon }, obj,
+                ['lit', 'gta', 'gec', 'rlkl', 'luec'], ['gta']))
                 .where({ ri: obj.ri }), connection, function (err2, results2) {
                 if (!err2) {
                 }
@@ -1778,14 +1968,21 @@ exports.update_lcp = function (connection, obj, callback) {
     });
 };
 
+// Updates of moduleclass resources (hd_*) come here too (update_action in resource.js). or and nl are columns of 024 and are written only when there is a value; without one the fcnt statement is not issued, since the builder throws on an empty update.
 exports.update_fcnt = function (connection, obj, callback) {
     _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
+        if (err) {
             callback(err, results);
+            return;
         }
-        else {
+        var row = put_r3({}, obj, ['or', 'nl'], []);
+        if (Object.keys(row).length === 0) {
             callback(err, results);
+            return;
         }
+        facade.run(facade.k('fcnt').update(row).where({ ri: obj.ri }), connection, function (err2, results2) {
+            callback(err2, err2 ? results2 : results);
+        });
     });
 };
 
@@ -1948,20 +2145,21 @@ exports.update_hd_color = function (connection, obj, callback) {
 //
 // The column list differs from creation: creation writes all columns, update only the mutable ones (mgo's mgd/objs/obps are written at creation only), hence a separate table.
 //
-//   [table, columns to set (space separated), columns stored as JSON]
+//   [table, columns to set (space separated), columns stored as JSON, columns of 024 (written only when there is a value, put_r3)]
 var BODY_UPDATES = {
     update_fwr: ['mgo', 'dc vr fwnnam url ud uds', 'uds'],
     update_bat: ['mgo', 'dc btl bts'],
     update_dvi: ['mgo', 'dc dlb man mod dty fwv swv hwv'],
     update_dvc: ['mgo', 'dc can att cas cus ena dis', 'cas'],
     update_rbo: ['mgo', 'dc rbo far'],
-    update_nod: ['nod', 'ni mgca'],
-    update_csr: ['csr', 'poa mei tri rr nl srv', 'poa srv'],
-    update_smd: ['smd', 'dsp dcrp soe rels or', 'rels'],
-    update_mms: ['mms', 'stid asd osd sst']
+    // hcl can be updated since Release 3; hsl cannot, so it is not written.
+    update_nod: ['nod', 'ni mgca hcl', 'hael', 'hael'],
+    update_csr: ['csr', 'poa mei tri rr nl srv', 'poa srv esi csz dcse ape', 'esi trn csz dcse mtcc egid tren ape'],
+    update_smd: ['smd', 'dsp dcrp soe rels or', 'rels', 'vlde'],
+    update_mms: ['mms', 'asd osd sst', 'asd osd']
 };
 
-function make_body_update(name, table, cols, json_cols) {
+function make_body_update(name, table, cols, json_cols, r3_cols) {
     return function (connection, obj, callback) {
 
         _this.update_lookup(connection, obj, function (err, results) {
@@ -1980,6 +2178,7 @@ function make_body_update(name, table, cols, json_cols) {
                 // undefined / null are stored as an empty string as at creation; the builder would send NULL and fail on NOT NULL columns.
                 row[c] = (obj[c] === undefined || obj[c] === null) ? '' : obj[c];
             });
+            put_r3(row, obj, r3_cols, json_cols);
 
             facade.run(facade.k(table).update(row).where({ ri: obj.ri }), connection,
                 function (err2, results2) {
@@ -1992,7 +2191,7 @@ function make_body_update(name, table, cols, json_cols) {
 Object.keys(BODY_UPDATES).forEach(function (name) {
     var t = BODY_UPDATES[name];
     exports[name] = make_body_update(
-        name, t[0], t[1].split(' '), (t[2] || '').split(' ').filter(Boolean));
+        name, t[0], t[1].split(' '), (t[2] || '').split(' ').filter(Boolean), (t[3] || '').split(' ').filter(Boolean));
 });
 // ---------------------------------------------------------------------------
 
@@ -2040,7 +2239,7 @@ exports.update_cnt_cni = function (connection, obj, callback) {
 
 // Reconciles stored cni / cbs with the actual cin aggregates.
 //
-// Paths that do not decrement the counters (background subtree delete, expiry sweep, process interruption, direct DB edits) can cause drift.
+// Without the counter triggers (026), paths that do not decrement the counters (background subtree delete, expiry sweep, process interruption, direct DB edits) can cause drift. With the triggers only drift from before they existed and rows changed without them remain; then the difference is added instead of writing absolute values.
 //
 // Design:
 // 1. Cursor-based: each call checks limit containers from cursor on and returns nextCursor.
@@ -2090,6 +2289,7 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
         var fixed = 0;
         var failed = [];      // containers whose aggregate failed (timeout etc.)
         var deferred = [];    // containers skipped because they exceed maxCni
+        var busy = [];        // containers postponed because a create was between its two statements (trigger mode); the next round looks at them
         var lastRi = cursor;
 
         // finish does not call the callback; it only stores the result. The callback is called outside the trampoline (see pump below), so an exception thrown by the caller is not recorded as this loop's fault.
@@ -2097,10 +2297,11 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
 
         function finish(outOfBudget) {
             // console.timeEnd is called only at the trampoline's single exit; calling it here too would consume the label twice.
-            if (fixed > 0 || failed.length > 0 || deferred.length > 0) {
+            if (fixed > 0 || failed.length > 0 || deferred.length > 0 || busy.length > 0) {
                 console.log('[reconcile_cnt_counters] ' + idx + '건 확인, ' + fixed + '건 교정' +
                             (failed.length ? ', ' + failed.length + '건 실패' : '') +
-                            (deferred.length ? ', ' + deferred.length + '건 유예(대형)' : ''));
+                            (deferred.length ? ', ' + deferred.length + '건 유예(대형)' : '') +
+                            (busy.length ? ', ' + busy.length + '건 생성 중이라 미룸' : ''));
             }
             result = {
                 checked: idx,
@@ -2109,6 +2310,8 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
                 failedRis: failed,
                 deferred: deferred.length,
                 deferredRis: deferred,
+                busy: busy.length,
+                busyRis: busy,
                 nextCursor: lastRi,
                 // A full batch or an exhausted budget means more remains.
                 done: !outOfBudget && rows.length < limit
@@ -2172,18 +2375,51 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
                 return setImmediate(next);
             }
 
+            // The aggregate cap cannot exceed the remaining budget, or the last container would overrun it.
+            var capMs = 0;
+            if (aggTimeoutMs) {
+                var left = hasBudget ? (budgetMs - (Date.now() - started)) : 0;
+                capMs = (left > 0 && left < aggTimeoutMs) ? left : aggTimeoutMs;
+            }
+
+            // With the counter triggers (026) absolute values are not written. The stored value and the measurement are read in one statement (one snapshot) and only the difference is added, because the triggers have already counted cin that came and went in between. When the number of rows in lookup and cin differ, a create is between its two statements and the container is postponed to the next round (busy).
+            if (global.cnt_counter_trigger) {
+                _this.measure_cnt_counters(connection, row.ri, capMs, function (merr, mrows) {
+                    if (merr) {
+                        failed.push(row.ri);
+                        console.error('[reconcile_cnt_counters] 집계 실패 ri=' + row.ri + ': ' +
+                                      ((mrows && (mrows.driverCode || mrows.code)) || mrows));
+                        return next();
+                    }
+                    var m = _this.counter_drift(mrows);
+                    if (!m) { return next(); }   // the container was deleted meanwhile
+                    if (m.busy) { busy.push(row.ri); return next(); }
+                    if (m.d_cni === 0 && m.d_cbs === 0) { return next(); }
+
+                    console.log('[reconcile_cnt_counters] drift ri=' + row.ri +
+                                ' cni ' + m.cni + '->' + m.nc + ' cbs ' + m.cbs + '->' + m.sc);
+                    _this.adjust_cnt_counters(connection, row.ri, m.d_cni, m.d_cbs, function (uerr, ures) {
+                        if (uerr) {
+                            console.error('[reconcile_cnt_counters] 교정 실패 ri=' + row.ri + ': ' +
+                                          ((ures && (ures.driverCode || ures.code)) || ures));
+                        }
+                        else {
+                            fixed++;
+                        }
+                        next();
+                    });
+                });
+                return;
+            }
+
             // Aggregate with a literal pi; reads only the cin_ri_idx(pi, ri, cs) covering index.
             var agg = facade.k('cin')
                 .count('* as n')
                 .sum('cs as s')
                 .where({ pi: row.ri });
 
-            // The aggregate cap cannot exceed the remaining budget, or the last container would overrun it.
-            //
-            // The cap is a server-side hint. A driver timeout (run's opts.timeoutMs) would kill the connection on the first hit and fail every remaining container with PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR; the server hint aborts only that statement and keeps the connection.
-            if (aggTimeoutMs) {
-                var remain = hasBudget ? (budgetMs - (Date.now() - started)) : 0;
-                var capMs = (remain > 0 && remain < aggTimeoutMs) ? remain : aggTimeoutMs;
+            // The cap (capMs, tightened by the remaining budget above) is a server-side hint. A driver timeout (run's opts.timeoutMs) would kill the connection on the first hit and fail every remaining container; the server hint aborts only that statement.
+            if (capMs) {
                 // facade.withStatementTimeout applies the cap; whether the backend has such a hint is the adapter's knowledge, not the core's.
                 agg = facade.withStatementTimeout(agg, capMs);
             }
@@ -2228,14 +2464,16 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
     });
 };
 
-// One round of the retention sweep: finds containers over their limits and deletes their oldest children.
+// One round of the retention sweep: finds the containers over their limits and deletes their hidden children.
 //
-// Runs on the primary only (app.js). A single purger is what lets delete_oldest work without locks.
+// Runs on the primary only (app.js). A create does not delete cin outside the limits; they are hidden when read (mobius/cin_window.js) and deleted here. Workers run the same purge before an update that raises a limit and before the delete of a visible cin, but only rows at or below the boundary are deleted, so overlapping runs never remove a visible row.
 //
-// A container is not fully purged in one round; at most MAX_PURGE_PER_PASS rows are deleted per round and the next round continues. Delete I/O is the bound, so larger passes would only delay other containers.
+// The time per container is PURGE_BUDGET_MS (opts.budgetMs overrides it); the next round continues where it stopped. The query that finds the containers reads only those over their limits through a functional index (027).
+var PURGE_BUDGET_MS = 2000;
 exports.purge_sweep = function (connection, opts, callback) {
     var o = opts || {};
     var limit = o.limit || 100;
+    var budgetMs = (typeof o.budgetMs === 'number') ? o.budgetMs : PURGE_BUDGET_MS;
     var report = { scanned: 0, purged: 0, deleted: 0, failed: 0 };
 
     // Called after each container is finished, so the watchdog measures 'time since the last progress' rather than the length of a whole round (purge has no budget, so a round has no upper bound).
@@ -2291,7 +2529,7 @@ exports.purge_sweep = function (connection, opts, callback) {
             var r = rows[i];
             i++;
 
-            // On the SQLite schema these five columns are TEXT and arrive as strings; they are converted so purge_plan's comparisons and subtraction are numeric.
+            // On the SQLite schema these five columns are TEXT and arrive as strings; they are converted so the comparisons are numeric.
             var cni = parseInt(r.cni || 0, 10);
             var cbs = parseInt(r.cbs || 0, 10);
 
@@ -2306,15 +2544,12 @@ exports.purge_sweep = function (connection, opts, callback) {
                 return next();
             }
 
-            var plan = _this.purge_plan(cni, cbs, mni, mbs);
-            var count = plan.est_count < 1 ? 1 : plan.est_count;
-
             console.log('[purge_sweep] ri=' + r.ri + ' cni=' + cni + '/' + mni +
-                        ' cbs=' + cbs + '/' + mbs + ' -> 최대 ' + count + '건');
+                        ' cbs=' + cbs + '/' + mbs);
 
-            // mni / mbs are passed along. delete_oldest measures against them and deletes nothing when the container is within limits; the cni / cbs above are stored values that may exceed reality, and count is only an upper bound.
+            // mni / mbs are passed along. delete_oldest measures against them and deletes nothing when the container is within its limits; the cni / cbs above are stored values that may exceed the real count.
             delete_oldest(connection, { ri: r.ri, ty: r.ty, mni: mni, mbs: mbs },
-                count, function (e, deleted) {
+                budgetMs, function (e, deleted) {
                 if (e) {
                     report.failed++;
                     console.error('[purge_sweep] 실패 ri=' + r.ri + ' : ' +
@@ -2332,7 +2567,14 @@ exports.purge_sweep = function (connection, opts, callback) {
     });
 };
 
-// Containers over their limits. cnt is scanned in full; the table is small.
+// 1 when a container is over its limits, otherwise 0: the expression of idx_cnt_over_limit (migrations/027 and both schema files). The index is used only when the expression is identical; written differently the result is the same but cnt is scanned in full.
+function over_limit_expr() {
+    var num = function (col) { return facade.numericExpr(col); };
+    return '(case when ' + num('cnt.cni') + ' > ' + num('cnt.mni') +
+           ' or ' + num('cnt.cbs') + ' > ' + num('cnt.mbs') + ' then 1 else 0 end)';
+}
+
+// Containers over their limits, read through idx_cnt_over_limit. Without migration 027 the same query scans cnt.
 //
 // ty is not in cnt, only in lookup; delete_oldest derives the child type as ty+1, so it is fetched through the join (cnt.ri references lookup.ri, 1:1).
 //
@@ -2341,23 +2583,35 @@ exports.select_over_limit = function (connection, limit, callback) {
     var n = parseInt(limit, 10);
     if (!(n > 0)) { n = 100; }
 
-    var num = function (col) { return facade.numericExpr(col); };
-
     facade.run(facade.k('cnt')
         .join('lookup', 'lookup.ri', 'cnt.ri')
         .select('cnt.ri as ri', 'lookup.ty as ty',
                 'cnt.cni as cni', 'cnt.cbs as cbs',
                 'cnt.mni as mni', 'cnt.mbs as mbs')
-        .where(function () {
-            this.whereRaw(num('cnt.cni') + ' > ' + num('cnt.mni'))
-                .orWhereRaw(num('cnt.cbs') + ' > ' + num('cnt.mbs'));
-        })
+        .whereRaw(over_limit_expr() + ' = 1')
         .limit(n), connection, callback);
 };
 
 // After a CIN is created: increments the parent cnt's cni / cbs and the lookup st, two statements in one transaction so a failure between them cannot leave cni raised and st unchanged. MySQL runs BEGIN/COMMIT; SQLite runs the body without one.
+//
+// With the counter triggers (026) cni and cbs were already raised by the statement that inserted the lookup row, so only st is raised here (one statement, no transaction). Raising them again would count twice.
 exports.update_parent_counters = function (connection, pi, cs, callback) {
     var n = (typeof cs === 'number' && isFinite(cs)) ? cs : 0;
+
+    if (global.cnt_counter_trigger) {
+        facade.run(facade.k('lookup')
+            .update({ st: facade.raw('st + 1') })
+            .where({ ri: pi })
+            .whereExists(facade.k('cnt').select('*').whereRaw('cnt.ri = ?', [pi])),
+            connection, function (err, results) {
+            if (err) {
+                console.error('[update_parent_counters] 부모 st 갱신 실패 pi=' + pi +
+                              ' : ' + ((results && results.message) || results));
+            }
+            callback(err, results);
+        });
+        return;
+    }
 
     facade.transaction(connection, function (conn, finish) {
         facade.run(facade.k('cnt').update({
@@ -2385,6 +2639,121 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
     });
 };
 
+// ── Hiding and deleting cin outside the limits (mobius/cin_window.js) ──
+//
+// Called by workers (retrieve, an update that raises a limit, the delete of a visible cin) and by the master (sweep), so nothing is locked and counters change by relative values only. Every read is a range on the (pi, ty, ct) index, which also holds the PK ri, so (ct, ri) order is the index order.
+
+// n cin of one container from one end: dir 'asc' is the oldest side, 'desc' the newest. With after, starts behind it (keyset paging).
+// cs is the copy in lookup (011, 012); the cin body is not read.
+exports.select_cin_side = function (connection, pi, dir, after, n, callback) {
+    var d = (dir === 'desc') ? 'desc' : 'asc';
+    facade.run(keyset(facade.k('lookup')
+        .select('ri', 'ct', 'cs')
+        .where({ pi: pi, ty: '4' }), d, after)
+        .orderBy([{ column: 'ct', order: d }, { column: 'ri', order: d }])
+        .limit(n), connection, callback);
+};
+
+// The n oldest cin at or below the boundary w (ri, cs): the rows cin_window.purge deletes when there are no counter triggers.
+exports.select_cin_upto = function (connection, pi, w, n, callback) {
+    facade.run(upto(facade.k('lookup')
+        .select('ri', 'cs')
+        .where({ pi: pi, ty: '4' }), w)
+        .orderBy([{ column: 'ct', order: 'asc' }, { column: 'ri', order: 'asc' }])
+        .limit(n), connection, callback);
+};
+
+// Deletes the n oldest cin at or below the boundary w in one statement; cin_window.purge uses it with the counter triggers (026), which lower the counters within that statement. The statement differs per backend (DELETE ... ORDER BY ... LIMIT with an INDEX hint on MySQL, a subquery on SQLite, which lacks that syntax), so the adapter builds it. The second callback argument is the number of deleted rows.
+exports.delete_cin_upto = function (connection, pi, w, n, callback) {
+    facade.run(facade.deleteCinUpTo(pi, w.ct, w.ri, n), connection, function (err, res) {
+        callback(err, err ? res : ((res && res.affectedRows) || 0));
+    });
+};
+
+// Checks the boundary again in one statement: the counters, the limits, and the count (n_le) and bytes (s_le) at or below the boundary, from one snapshot. cin_window.purge uses it to tell whether a boundary counted over several statements has shifted because another purge deleted rows meanwhile.
+exports.select_cin_upto_stats = function (connection, pi, w, callback) {
+    var le = function () { return upto(facade.k('lookup').where({ pi: pi, ty: '4' }), w); };
+    facade.run(facade.k('cnt')
+        .select('cni', 'cbs', 'mni', 'mbs')
+        .select(le().count('*').as('n_le'))
+        .select(le().sum('cs').as('s_le'))
+        .where({ ri: pi }), connection, callback);
+};
+
+// Counters and limits of several containers, for a discovery whose result has cin but not their parent containers (cin_window.filter_found). Read by the cnt primary key, 500 at a time.
+exports.select_cnt_counters_in = function (connection, ris, callback) {
+    var list = (ris || []).slice();
+    var out = [];
+    (function next() {
+        if (list.length === 0) { return callback(null, out); }
+        var chunk = list.splice(0, 500);
+        facade.run(facade.k('cnt').select('ri', 'cni', 'cbs', 'mni', 'mbs').whereIn('ri', chunk), connection,
+            function (err, rows) {
+                if (err) { return callback(err, rows); }
+                out = out.concat(rows || []);
+                next();
+            });
+    })();
+};
+
+// Deletes one cin: deleting the lookup row removes the cin body through the foreign key (ON DELETE CASCADE). The second callback argument is the number of rows actually deleted; it is 0 when another purge deleted the row first, and the caller then does not subtract it. That keeps the counters right without locking.
+exports.delete_cin_one = function (connection, ri, callback) {
+    facade.run(facade.k('lookup').where({ ri: ri, ty: '4' }).del(), connection, function (err, res) {
+        callback(err, err ? res : ((res && res.affectedRows) || 0));
+    });
+};
+
+// Reads the stored cni / cbs and the measurement in one statement, so from one snapshot. Used by the reconcile and the sweep when the counter triggers (026) exist.
+//   nl  cin rows in lookup, the same thing the triggers count (reads only the (pi, ty, ct) index)
+//   nc  cin rows, sc  sum of cs over cin; reads only the cin_ri_idx(pi, ri, cs) covering index
+// The triggers run in the same statement as the lookup row, so cni and nl move together in this snapshot and the difference (nc - cni) is real drift, not a create or delete in between, as long as nl equals nc. A cin create inserts lookup and cin in two statements, so a snapshot taken between them has nl above nc (nothing is corrected then). capMs is a server-side statement cap (0 for none).
+exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
+    var qb = facade.k('cnt')
+        .select('cni', 'cbs')
+        .select(facade.k('lookup').count('*').where({ pi: ri, ty: '4' }).as('nl'))
+        .select(facade.k('cin').count('*').where({ pi: ri }).as('nc'))
+        .select(facade.k('cin').sum('cs').where({ pi: ri }).as('sc'))
+        .where({ ri: ri });
+    if (capMs) { qb = facade.withStatementTimeout(qb, capMs); }
+    facade.run(qb, connection, callback);
+};
+
+// One row of measure_cnt_counters as numbers: { cni, cbs, nl, nc, sc, busy, d_cni, d_cbs }. null when there is no row.
+exports.counter_drift = function (rows) {
+    var r = Array.isArray(rows) ? rows[0] : null;
+    if (!r) { return null; }
+    var n = function (v) { var x = parseInt(v, 10); return isFinite(x) ? x : 0; };
+    var m = { cni: n(r.cni), cbs: n(r.cbs), nl: n(r.nl), nc: n(r.nc), sc: n(r.sc) };
+    m.busy = (m.nl !== m.nc);
+    m.d_cni = m.nc - m.cni;
+    m.d_cbs = m.sc - m.cbs;
+    return m;
+};
+
+// Adds only the difference to cni / cbs: relative values do not overwrite what another request (or a trigger) changed meanwhile. Never goes below 0 (both columns are bigint unsigned on MySQL, where a negative value fails the statement). They are TEXT on SQLite, so they are compared as numbers (numericExpr).
+exports.adjust_cnt_counters = function (connection, ri, d_cni, d_cbs, callback) {
+    function rel(col, d) {
+        var c = facade.numericExpr(col);
+        if (d > 0) { return facade.raw(c + ' + ?', [d]); }
+        return facade.raw('case when ' + c + ' > ? then ' + c + ' - ? else 0 end', [-d, -d]);
+    }
+    var set = {};
+    if (d_cni) { set.cni = rel('cni', d_cni); }
+    if (d_cbs) { set.cbs = rel('cbs', d_cbs); }
+    if (!set.cni && !set.cbs) { return callback(null, { affectedRows: 0 }); }
+    facade.run(facade.k('cnt').update(set).where({ ri: ri }), connection, callback);
+};
+
+// Lowers cni / cbs by what was deleted. Relative values do not overwrite changes of other workers landing at the same time. Never goes below 0: cbs is bigint unsigned on MySQL, where a negative value fails the statement. Both columns are TEXT on SQLite, so they are compared as numbers (numericExpr).
+exports.decrement_cnt_counters = function (connection, pi, n, cs, callback) {
+    var cni = facade.numericExpr('cni');
+    var cbs = facade.numericExpr('cbs');
+    facade.run(facade.k('cnt').update({
+        cni: facade.raw('case when ' + cni + ' > ? then ' + cni + ' - ? else 0 end', [n, n]),
+        cbs: facade.raw('case when ' + cbs + ' > ? then ' + cbs + ' - ? else 0 end', [cs, cs])
+    }).where({ ri: pi }), connection, callback);
+};
+
 // Raises lookup.st only when the ri exists in the type table; tableName is used in the condition (EXISTS subquery), not in SET.
 exports.update_parent_st = function (connection, obj, callback) {
     var tableName = responder.typeRsrc[parseInt(obj.ty, 10)];
@@ -2402,8 +2771,15 @@ exports.update_parent_st = function (connection, obj, callback) {
 };
 
 // Decrements the parent's cni / cbs and raises its st, two statements in one transaction. MySQL runs BEGIN/COMMIT; SQLite runs the body without one.
+//
+// With the counter triggers (026) cni and cbs were already lowered by the statement that deleted the lookup row, so only st is raised here.
 exports.update_parent_by_delete = function (connection, obj, cs, callback) {
     var tableName = responder.typeRsrc[parseInt(obj.ty, 10)];
+
+    if (global.cnt_counter_trigger) {
+        facade.run(facade.k('lookup').update({ st: facade.raw('st + 1') }).where({ ri: obj.ri }), connection, callback);
+        return;
+    }
 
     facade.transaction(connection, function (conn, finish) {
         var q1 = facade.k(tableName)
