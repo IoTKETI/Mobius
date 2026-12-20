@@ -32,7 +32,7 @@
           <path d="M26.48 26.48 12.62 12.62" stroke="#fd790d"/>
         </g>
       </svg>
-      Mobius <span>3.2.1</span>
+      Mobius <span>4.0.0</span>
     </a>
     <nav class="topnav">
       <a href="../">한국어</a>
@@ -57,7 +57,7 @@
       install and start it, and how to work with it in a real service.
     </p>
     <div class="hero__meta">
-      <span>Version <b>3.2.1</b></span>
+      <span>Version <b>4.0.0</b></span>
       <span>Database <b>MySQL · SQLite</b></span>
       <span>Runtime <b>Node.js</b></span>
       <span>License <b>BSD 3-Clause</b></span>
@@ -291,8 +291,8 @@
         <tr><td>16</td><td>remoteCSE</td><td>Another CSE this one is registered with</td></tr>
         <tr><td>23</td><td>subscription</td><td>Watches for change and sends notifications</td></tr>
         <tr><td>24</td><td>semanticDescriptor</td><td>Carries semantic annotation</td></tr>
-        <tr><td>27</td><td>multimediaSession</td><td>A multimedia session</td></tr>
         <tr><td>28</td><td>flexContainer</td><td>A container whose attributes you define freely</td></tr>
+        <tr><td>46</td><td>multimediaSession</td><td>A multimedia session</td></tr>
         <tr><td>91–98</td><td>hd_*</td><td>Home-domain moduleClasses: lighting, colour, door lock, temperature, battery</td></tr>
       </tbody>
     </table>
@@ -416,7 +416,7 @@
     on a schedule.
   </p>
   <ul>
-    <li><strong>Retention sweep</strong>: deletes the oldest data once a container passes the count or size limit set on it. Because it counts the live rows again immediately before deleting, an inflated stored counter can never cause it to remove data that is still within the limit.</li>
+    <li><strong>Retention sweep</strong>: deletes the oldest data once a container passes the count or size limit set on it. Data past the limit stops appearing in retrieves and discovery at once, and the sweep deletes only what is already hidden.</li>
     <li><strong>Counter reconciliation</strong>: brings the count and size a container records back in line with the data actually stored.</li>
   </ul>
   <p>
@@ -481,7 +481,7 @@
       <thead><tr><th>Component</th><th>Required</th><th>Notes</th></tr></thead>
       <tbody>
         <tr><td>Node.js</td><td>Yes</td><td>The runtime Mobius executes on. An LTS release is recommended</td></tr>
-        <tr><td>MySQL</td><td>Optional</td><td>The store for large deployments, up to tens of millions of resources</td></tr>
+        <tr><td>MySQL</td><td>Optional</td><td>The store for large deployments, up to tens of millions of resources. Version 8.0.20 or later is needed</td></tr>
         <tr><td>SQLite</td><td>Automatic</td><td>Installed together with the modules, so there is nothing to prepare</td></tr>
         <tr><td>MQTT broker</td><td>Optional</td><td>Only needed when notifications go to <code>mqtt://</code> addresses, such as Mosquitto</td></tr>
       </tbody>
@@ -713,6 +713,18 @@
     unchanged: fetch the code, run <code>npm install</code> and restart.</p>
   </div>
 
+  <div class="note note--warn" id="run-upgrade-4">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+    <b>Upgrading from 3.2.1 to 4.0.0</b>
+    <p>4.0.0 follows oneM2M Release 3. Its migrations have to be applied to the store while the server is
+    stopped; the steps are under
+    <a href="https://github.com/IoTKETI/Mobius#upgrading-from-32">Upgrading from 3.2</a> in the README
+    on GitHub. If you use access policies, check the <code>pv</code> of each one before upgrading: from
+    this release on, the AE that created a resource has to be named in the policy as well to work with
+    it. Some response codes and the shape of notifications change too, so check whether your devices and
+    applications depend on them.</p>
+  </div>
+
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>Running under a supervisor</b>
@@ -800,7 +812,7 @@ Content-Type: application/json
       <tbody>
         <tr><td>Status</td><td>Statistics · Jobs</td><td>Shows the daily request counts, the number of AEs and the stored contentInstance bytes, and the progress and outcome of batch jobs</td></tr>
         <tr><td>Resource management</td><td>Expired resources · Unconnected resources</td><td>Finds and clears resources past their expiry time and resources whose parent is gone. Unconnected resources are scanned in chunks by a background job, which can continue where the previous run stopped</td></tr>
-        <tr><td>Access control</td><td>ACP problems · ACP list · ACP test</td><td>Reviews access policies, creates a policy under an AE and attaches or detaches it. Before saving you can see who will be allowed to do what</td></tr>
+        <tr><td>Access control</td><td>ACP problems · ACP list · ACP test</td><td>Reviews access policies, creates a policy under an AE and attaches or detaches it. Before saving you can see who will be allowed to do what, and a requester the policy would block is pointed out before it is attached</td></tr>
         <tr><td>Subscriptions</td><td>Endpoints</td><td>Groups subscriptions by notification address together with whether that address can be reached. Subscriptions whose notifications never arrive can be deleted as a batch</td></tr>
         <tr><td>Verification</td><td>Self test</td><td>Will check Mobius against standard test cases; this screen is not ready yet</td></tr>
       </tbody>
@@ -932,7 +944,7 @@ Content-Type: application/json
     <code>X-M2M-Origin</code> on every request this AE makes. If you would rather use an identifier
     of your own, send that instead of <code>S</code> and it becomes the <code>aei</code> as it is. It
     may be up to 45 characters long, and sending an <code>aei</code> that is already registered gets
-    409.
+    403. If an AE with the same name (<code>rn</code>) already exists, the answer is 409.
   </p>
   <ul>
     <li><code>rn</code>: the resource name, which becomes one segment of the address</li>
@@ -952,8 +964,9 @@ Content-Type: application/json
   -d <span class="s">'{"m2m:cnt": {"rn": "temperature", "mni": 1000}}'</span></pre>
   </div>
   <p>
-    <code>mni</code> sets how many entries this container will keep. Once that number is passed, the
-    master's retention sweep removes the oldest ones. To limit by size instead of by count, give
+    <code>mni</code> sets how many entries this container will keep. Once that number is passed,
+    the oldest ones stop appearing in retrieves and discovery, and the master's retention sweep deletes
+    them later. To limit by size instead of by count, give
     <code>mbs</code> in bytes; a single contentInstance larger than <code>mbs</code> is not stored and
     gets 406. If you set neither, entries accumulate essentially without bound, so
     it is worth deciding on one.
@@ -1004,7 +1017,7 @@ Content-Type: application/json
   -H <span class="s">"X-M2M-Origin: S2026090812345601a3"</span></pre>
   </div>
   <p>
-    In the response, <code>cni</code> is the number of entries currently stored and <code>cbs</code>
+    In the response, <code>cni</code> is the number of entries you can read now and <code>cbs</code>
     is how much space they take up in bytes.
   </p>
 
@@ -1035,6 +1048,7 @@ Content-Type: application/json
         <tr><td><code>cra</code> · <code>crb</code></td><td>Created after, and created before</td><td><code>cra=20260101T000000</code></td></tr>
         <tr><td><code>lvl</code></td><td>How many levels deep to walk</td><td><code>lvl=2</code></td></tr>
         <tr><td><code>lim</code> · <code>ofst</code></td><td>How many to return, and how many to skip</td><td><code>lim=100&amp;ofst=100</code></td></tr>
+        <tr><td><code>drt</code></td><td>The form of the addresses returned. <code>2</code> gives resource identifiers instead of paths</td><td><code>drt=2</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -1062,13 +1076,20 @@ Content-Type: application/json
   -d <span class="s">'{"m2m:sub": {
         "rn": "watch",
         "nu": ["http://192.168.0.10:9000/noti"],
-        "nct": 2
+        "enc": {"net": [3]}
       }}'</span></pre>
   </div>
   <p>
-    From now on, every value added to that container triggers a POST to the address you gave. Since
-    <code>nu</code> is an array you can notify several places at once, and the form of each address
-    decides how the notification is delivered.
+    From now on, every value added to that container triggers a POST to the address you gave. What to
+    report goes in the <code>net</code> list of <code>enc</code>: <code>3</code> for a new resource
+    below, <code>4</code> for one deleted below, <code>1</code> for an update of the subscribed resource
+    and <code>2</code> for its deletion. Without <code>enc</code> it counts as <code>1</code>, so a new
+    value sends no notification.
+  </p>
+  <p>
+    A notification carries the whole resource. To receive only the changed attributes of an update, add
+    <code>"nct": 2</code>. Since <code>nu</code> is an array you can notify several places at once, and
+    the form of each address decides how the notification is delivered.
   </p>
   <div class="table-scroll">
     <table class="wrap-first">
@@ -1092,8 +1113,9 @@ Content-Type: application/json
   <p>
     Out of the box, Mobius does not filter requests by who sent them. To control who may work with a
     particular resource, create an <strong>accessControlPolicy</strong> and attach it to that
-    resource. The example below lets a dashboard application that sends <code>Cdashboard</code> as
-    its <code>X-M2M-Origin</code> read the container created earlier, and nothing more.
+    resource. The example below allows every operation to the AE that created the container, and only
+    reading to a dashboard application that sends <code>Cdashboard</code> as its
+    <code>X-M2M-Origin</code>.
   </p>
   <div class="code">
     <div class="code__head"><span class="dot"></span>create a policy</div>
@@ -1104,7 +1126,8 @@ Content-Type: application/json
   -H <span class="s">"Content-Type: application/json; ty=1"</span> \
   -d <span class="s">'{"m2m:acp": {
         "rn": "readonly",
-        "pv":  {"acr": [{"acor": ["Cdashboard"], "acop": 34}]},
+        "pv":  {"acr": [{"acor": ["S2026090812345601a3"], "acop": 63},
+                        {"acor": ["Cdashboard"], "acop": 34}]},
         "pvs": {"acr": [{"acor": ["Sponde"], "acop": 63}]}
       }}'</span></pre>
   </div>
@@ -1136,9 +1159,9 @@ Content-Type: application/json
   </div>
   <p>
     From this point on, <code>Cdashboard</code> can read the container and the data under it but
-    cannot change them, and requesters the policy does not name get 403. The AE that created the
-    container can still work with it whatever the policy says, because a policy grants rights to
-    requesters other than the creator. If you would like to see which requests a policy would block
+    cannot change them, and requesters the policy does not name get 403. The same goes for the AE that
+    created the container, so a device that keeps adding values has to be in the policy. Only that AE and
+    the super-user can attach a policy to a resource that has none yet. If you would like to see which requests a policy would block
     before you attach it, the access-policy screen in the admin console can simulate it for you.
   </p>
   <p>To detach the policy, send <code>acpi</code> as <code>null</code>.</p>
@@ -1168,14 +1191,15 @@ Content-Type: application/json
       <tbody>
         <tr><td>2000</td><td>200</td><td>The retrieve or discovery succeeded</td></tr>
         <tr><td>2001</td><td>201</td><td>The resource was created</td></tr>
-        <tr><td>2002</td><td>200</td><td>The resource was deleted</td></tr>
+        <tr><td>2002</td><td>200</td><td>The resource was deleted. The response has no body; with <code>rcn=1</code> in the address it carries the deleted resource</td></tr>
         <tr><td>2004</td><td>200</td><td>The resource was updated</td></tr>
         <tr><td>4000</td><td>400</td><td>The request was malformed; check the body, the headers and the attribute value types</td></tr>
         <tr><td>4004</td><td>404</td><td>No such resource exists</td></tr>
         <tr><td>4005</td><td>405</td><td>The operation is not allowed; a container whose <code>disr</code> is <code>true</code> does not let you retrieve or delete the data under it</td></tr>
+        <tr><td>4015</td><td>415</td><td>The request body is not JSON</td></tr>
         <tr><td>4103</td><td>403</td><td>An access policy refused the request</td></tr>
         <tr><td>4105</td><td>409</td><td>A resource with that name already exists</td></tr>
-        <tr><td>4106</td><td>409</td><td>An AE with that AE-ID is already registered</td></tr>
+        <tr><td>4117</td><td>403</td><td>An AE with that AE-ID is already registered</td></tr>
         <tr><td>5000</td><td>500</td><td>Something went wrong inside the server; check the log</td></tr>
         <tr><td>5001</td><td>501</td><td>This CSE does not support the requested feature</td></tr>
         <tr><td>5207</td><td>406</td><td>The contentInstance is larger than the container's size limit (<code>mbs</code>)</td></tr>
