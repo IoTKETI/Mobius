@@ -52,7 +52,7 @@ exports.build_cin = function(request, response, resource_Obj, body_Obj, callback
         resource_Obj[rootnm].cs = Buffer.byteLength(JSON.stringify(resource_Obj[rootnm].con), 'utf8').toString();
     }
 
-    // A single instance larger than the container's mbs is rejected (TS-0004 7.4.7.2.1), whatever the type of con. A total over mbs is not rejected here: the older cin that fall outside the limit are hidden when read (mobius/cin_window.js) and removed by the primary's purge_sweep.
+    // A single instance larger than the container's mbs is rejected (TS-0004 7.4.7.2.1), whatever the type of con. A total over mbs is not rejected here: the older cin that fall outside the limit are hidden when read (mobius/cin_window.js) and removed by the periodic purge_sweep.
     if(request.headers.hasOwnProperty('mbs')) {
         if(parseInt(request.headers.mbs) < parseInt(resource_Obj[rootnm].cs)) {
             callback('406-3');

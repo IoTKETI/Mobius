@@ -296,7 +296,7 @@ function create_action(request, response, callback) {
                 var cs = parseInt(resource_Obj[rootnm].cs, 10);
                 var parent_ri = request.targetObject[parent_rootnm].ri;
 
-                // The parent counters are updated in place with two statements, both on the primary key. cin over the limits (mni, mbs) are not deleted here: they are hidden when read (mobius/cin_window.js, TS-0004 7.4.7.2.1) and removed by the primary's purge sweep (app.js).
+                // The parent counters are updated in place with two statements, both on the primary key. cin over the limits (mni, mbs) are not deleted here: they are hidden when read (mobius/cin_window.js, TS-0004 7.4.7.2.1) and removed by the periodic purge sweep (mobius/periodic_jobs.js).
                 db_sql.update_parent_counters(request.db_connection, parent_ri, cs,
                     function () {
                         results = null;

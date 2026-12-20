@@ -1686,7 +1686,7 @@ exports.select_cni_parent = function (connection, ri, callback) {
 };
 
 
-// Deletes the hidden children (outside the limits) of one container. Called only by the primary's purge_sweep.
+// Deletes the hidden children (outside the limits) of one container. Called only by the periodic purge_sweep.
 //
 // Order: measure, correct the drift, purge. The stored values (cnt.cni/cbs) never decide whether to delete: they can exceed the real count (without the counter triggers, 026, delete_lookup_et and delete_descendants_background do not decrement; with them, drift from before may remain), and the purge counts the oldest side by the counter, so an inflated one would make visible cin look hidden. A lookup delete cascades to the cin body and cannot be undone.
 //
@@ -1695,7 +1695,7 @@ exports.select_cni_parent = function (connection, ri, callback) {
 // No transaction and no row lock: only rows at or below the boundary of cin_window are deleted, and a hidden row stays hidden, so a worker purging the same container at the same time never removes a visible row. The counters are lowered by the trigger (026) or by the number of rows actually deleted.
 //
 // budgetMs is the time for this container; after the chunk that passes it the rest is left for the next round, so one large backlog does not hold up the other containers.
-function delete_oldest(connection, obj, budgetMs, callback) {
+function delete_oldest(connection, obj, budgetMs, onProgress, callback) {
     var del_id = 'delete_oldest ' + obj.ri + ' - ' + require('shortid').generate() + '';
     console.time(del_id);
 
@@ -1753,7 +1753,7 @@ function delete_oldest(connection, obj, budgetMs, callback) {
             });
             return;
         }
-        // Without the triggers, absolute values are written; this path runs in the primary only. An increment of a worker landing between the measurement and the assignment is overwritten, and the reconcile (at boot and once a day) corrects it.
+        // Without the triggers, absolute values are written; only the periodic job process runs this path. An increment of a worker landing between the measurement and the assignment is overwritten, and the reconcile (at boot and once a day) corrects it.
         facade.run(facade.k('cnt')
             .update({ cni: actual_cni, cbs: actual_cbs })
             .where({ ri: obj.ri })
@@ -1783,7 +1783,7 @@ function delete_oldest(connection, obj, budgetMs, callback) {
             if (actual_cni <= mni && actual_cbs <= mbs) { return done(null, 0); }
 
             // 4) Delete only what is hidden (at or below the boundary). Required here to avoid a circular require: cin_window requires this file.
-            require('./cin_window').purge(connection, obj.ri, { budgetMs: budgetMs }, function (e, r) {
+            require('./cin_window').purge(connection, obj.ri, { budgetMs: budgetMs, onProgress: onProgress }, function (e, r) {
                 if (e) { return done(e, r); }
                 done(null, r.deleted);
             });
@@ -2329,7 +2329,7 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
         //
         // The trampoline takes a synchronous return as a flag and keeps the stack constant. The asynchronous (normal) path gains no extra tick.
         //
-        // The cost is that on a dead connection the remaining rows are processed within one tick, blocking the event loop for that time (the primary is the accept loop). If the limit is raised substantially, add a yield point (setImmediate every N rows).
+        // The cost is that on a dead connection the remaining rows are processed within one tick, blocking the event loop of the periodic job process for that time. If the limit is raised substantially, add a yield point (setImmediate every N rows).
         var pumping = false;
         var again = false;
 
@@ -2466,7 +2466,7 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
 
 // One round of the retention sweep: finds the containers over their limits and deletes their hidden children.
 //
-// Runs on the primary only (app.js). A create does not delete cin outside the limits; they are hidden when read (mobius/cin_window.js) and deleted here. Workers run the same purge before an update that raises a limit and before the delete of a visible cin, but only rows at or below the boundary are deleted, so overlapping runs never remove a visible row.
+// Runs in the periodic job process only (mobius/periodic_jobs.js). A create does not delete cin outside the limits; they are hidden when read (mobius/cin_window.js) and deleted here. Workers run the same purge before an update that raises a limit and before the delete of a visible cin, but only rows at or below the boundary are deleted, so overlapping runs never remove a visible row.
 //
 // The time per container is PURGE_BUDGET_MS (opts.budgetMs overrides it); the next round continues where it stopped. The query that finds the containers reads only those over their limits through a functional index (027).
 var PURGE_BUDGET_MS = 2000;
@@ -2497,7 +2497,7 @@ exports.purge_sweep = function (connection, opts, callback) {
 
         // ── Trampoline ──
         //
-        // Same device as in reconcile_cnt_counters and for the same reason: a dead connection returns callbacks synchronously (mysql2's _addCommandClosedState), which would turn this loop into recursion. The stack stays constant whatever limit app.js passes.
+        // Same device as in reconcile_cnt_counters and for the same reason: a dead connection returns callbacks synchronously (mysql2's _addCommandClosedState), which would turn this loop into recursion. The stack stays constant whatever limit the caller passes.
         var pumping = false;
         var again = false;
 
@@ -2549,7 +2549,7 @@ exports.purge_sweep = function (connection, opts, callback) {
 
             // mni / mbs are passed along. delete_oldest measures against them and deletes nothing when the container is within its limits; the cni / cbs above are stored values that may exceed the real count.
             delete_oldest(connection, { ri: r.ri, ty: r.ty, mni: mni, mbs: mbs },
-                budgetMs, function (e, deleted) {
+                budgetMs, onProgress && function () { onProgress(r.ri); }, function (e, deleted) {
                 if (e) {
                     report.failed++;
                     console.error('[purge_sweep] 실패 ri=' + r.ri + ' : ' +
@@ -2641,7 +2641,7 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
 
 // ── Hiding and deleting cin outside the limits (mobius/cin_window.js) ──
 //
-// Called by workers (retrieve, an update that raises a limit, the delete of a visible cin) and by the master (sweep), so nothing is locked and counters change by relative values only. Every read is a range on the (pi, ty, ct) index, which also holds the PK ri, so (ct, ri) order is the index order.
+// Called by workers (retrieve, an update that raises a limit, the delete of a visible cin) and by the periodic sweep, so nothing is locked and counters change by relative values only. Every read is a range on the (pi, ty, ct) index, which also holds the PK ri, so (ct, ri) order is the index order.
 
 // n cin of one container from one end: dir 'asc' is the oldest side, 'desc' the newest. With after, starts behind it (keyset paging).
 // cs is the copy in lookup (011, 012); the cin body is not read.
@@ -2703,28 +2703,48 @@ exports.delete_cin_one = function (connection, ri, callback) {
     });
 };
 
-// Reads the stored cni / cbs and the measurement in one statement, so from one snapshot. Used by the reconcile and the sweep when the counter triggers (026) exist.
-//   nl  cin rows in lookup, the same thing the triggers count (reads only the (pi, ty, ct) index)
-//   nc  cin rows, sc  sum of cs over cin; reads only the cin_ri_idx(pi, ri, cs) covering index
-// The triggers run in the same statement as the lookup row, so cni and nl move together in this snapshot and the difference (nc - cni) is real drift, not a create or delete in between, as long as nl equals nc. A cin create inserts lookup and cin in two statements, so a snapshot taken between them has nl above nc (nothing is corrected then). capMs is a server-side statement cap (0 for none).
-exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
+// Reads the stored cni / cbs and the measurement in one statement, so from one snapshot.
+//   nc  cin rows, sc  sum of cs over cin; one pass over the cin_ri_idx(pi, ri, cs) covering index
+//   nl  cin rows in lookup, the same thing the triggers count; read only when with_lookup is set
+// The lookup part forces the (pi, ty, ct) index: the optimizer may otherwise pick PRIMARY and read the pages that hold the whole rows.
+exports.read_cnt_counters = function (connection, ri, with_lookup, capMs, callback) {
     var qb = facade.k('cnt')
-        .select('cni', 'cbs')
-        .select(facade.k('lookup').count('*').where({ pi: ri, ty: '4' }).as('nl'))
-        .select(facade.k('cin').count('*').where({ pi: ri }).as('nc'))
-        .select(facade.k('cin').sum('cs').where({ pi: ri }).as('sc'))
-        .where({ ri: ri });
+        .crossJoin(facade.k('cin').count('* as nc').sum('cs as sc').where({ pi: ri }).as('m'))
+        .select('cnt.cni', 'cnt.cbs', 'm.nc', 'm.sc')
+        .where('cnt.ri', ri);
+    if (with_lookup) {
+        qb = qb.select(facade.k(facade.raw('lookup' + facade.indexHint('idx_lookup_pi_ty_ct')))
+            .count('*').where({ pi: ri, ty: '4' }).as('nl'));
+    }
     if (capMs) { qb = facade.withStatementTimeout(qb, capMs); }
     facade.run(qb, connection, callback);
 };
 
-// One row of measure_cnt_counters as numbers: { cni, cbs, nl, nc, sc, busy, d_cni, d_cbs }. null when there is no row.
+// Measures the stored values against the rows. Used by the reconcile and the sweep when the counter triggers (026) exist; counter_drift reads the result.
+//
+// The first measurement leaves lookup out. When the stored values match there is nothing to correct and it ends there, which is the case for almost every container. Only a mismatch is measured again, with lookup, in one new statement, and the decision uses the values of that statement alone.
+//
+// The triggers run in the same statement as the lookup row, so cni and nl move together in one snapshot and the difference (nc - cni) is real drift, not a create or delete in between, as long as nl equals nc. A cin create inserts lookup and cin in two statements, so a snapshot taken between them has nl above nc (nothing is corrected then).
+//
+// capMs is the server-side cap for both statements together (0 for none). When it is used up the second statement gets 1 ms, because 0 would mean no cap.
+exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
+    var started = Date.now();
+    _this.read_cnt_counters(connection, ri, false, capMs, function (err, rows) {
+        if (err) { return callback(err, rows); }
+        var m = _this.counter_drift(rows);
+        if (!m || (m.d_cni === 0 && m.d_cbs === 0)) { return callback(null, rows); }
+        var left = capMs ? Math.max(1, capMs - (Date.now() - started)) : 0;
+        _this.read_cnt_counters(connection, ri, true, left, callback);
+    });
+};
+
+// That row as numbers: { cni, cbs, nl, nc, sc, busy, d_cni, d_cbs }. null when there is no row. nl exists only in the statement that read lookup; otherwise it is null and busy is false, which is the case when the stored values match the rows.
 exports.counter_drift = function (rows) {
     var r = Array.isArray(rows) ? rows[0] : null;
     if (!r) { return null; }
     var n = function (v) { var x = parseInt(v, 10); return isFinite(x) ? x : 0; };
-    var m = { cni: n(r.cni), cbs: n(r.cbs), nl: n(r.nl), nc: n(r.nc), sc: n(r.sc) };
-    m.busy = (m.nl !== m.nc);
+    var m = { cni: n(r.cni), cbs: n(r.cbs), nl: (r.nl === undefined) ? null : n(r.nl), nc: n(r.nc), sc: n(r.sc) };
+    m.busy = (m.nl !== null && m.nl !== m.nc);
     m.d_cni = m.nc - m.cni;
     m.d_cbs = m.sc - m.cbs;
     return m;

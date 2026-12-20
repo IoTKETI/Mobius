@@ -1,5 +1,5 @@
 'use strict';
-// Hides the cin outside a container's limits (mni, mbs). A create never deletes: it inserts and raises the counters. What is outside the limits is not visible when read, and the retention sweep of the primary removes it (purge_sweep in sql_action, purge here). The counters (cni, cbs) are physical counts that include hidden rows; the sweep selects containers by them.
+// Hides the cin outside a container's limits (mni, mbs). A create never deletes: it inserts and raises the counters. What is outside the limits is not visible when read, and the periodic retention sweep removes it (purge_sweep in sql_action, purge here). The counters (cni, cbs) are physical counts that include hidden rows; the sweep selects containers by them.
 //
 // ── What is hidden ──
 //
@@ -59,11 +59,12 @@ function edge(row) {
 }
 
 // From the newest side: the first row past mni rows or past mbs bytes is the boundary. Looks at rows only, so it is exact even when the counters are wrong.
-function from_newest(conn, pi, c, win, cb) {
+function from_newest(conn, pi, c, win, tick, cb) {
     var v = 0, vb = 0, after = null, n = Math.min(win + 1, PAGE);
     (function page() {
         db_sql.select_cin_side(conn, pi, 'desc', after, n, function (err, rows) {
             if (err) { return cb(err, rows); }
+            tick();
             rows = rows || [];
             for (var i = 0; i < rows.length; i++) {
                 var cs = num(rows[i].cs) || 0;
@@ -83,11 +84,12 @@ function from_newest(conn, pi, c, win, cb) {
 }
 
 // From the oldest side: the row that completes the number to hide (remaining count <= mni, remaining bytes <= mbs) is the boundary. Trusts the counters.
-function from_oldest(conn, pi, c, k, win, cb) {
+function from_oldest(conn, pi, c, k, win, tick, cb) {
     var h = 0, hb = 0, after = null, n = Math.min(k + 1, PAGE);
     (function page() {
         db_sql.select_cin_side(conn, pi, 'asc', after, n, function (err, rows) {
             if (err) { return cb(err, rows); }
+            tick();
             rows = rows || [];
             for (var i = 0; i < rows.length; i++) {
                 h++; hb += num(rows[i].cs) || 0;
@@ -97,7 +99,7 @@ function from_oldest(conn, pi, c, k, win, cb) {
                     return cb(null, w);
                 }
             }
-            if (rows.length < n) { return from_newest(conn, pi, c, win, cb); }   // fewer rows than expected: the counter is too high
+            if (rows.length < n) { return from_newest(conn, pi, c, win, tick, cb); }   // fewer rows than expected: the counter is too high
             after = edge(rows[rows.length - 1]);
             n = PAGE;
             page();
@@ -105,9 +107,12 @@ function from_oldest(conn, pi, c, k, win, cb) {
     })();
 }
 
-// Computes the boundary from the counters c; opts.newest uses the newest side only.
+function no_tick() { }
+
+// Computes the boundary from the counters c; opts.newest uses the newest side only. opts.onProgress is called for every page (PAGE) read, because with millions of hidden cin this takes minutes and the stall watch of the periodic jobs must not take it for a stall.
 function boundary(conn, pi, c, opts, cb) {
     if (!over(c)) { return cb(null, null); }
+    var tick = (opts && opts.onProgress) || no_tick;
     var k_cnt = Math.max(0, c.cni - c.mni);
     var k_b = 0;
     if (c.cbs > c.mbs) {
@@ -116,8 +121,8 @@ function boundary(conn, pi, c, opts, cb) {
     }
     var k = Math.max(k_cnt, k_b);
     var win = Math.max(0, c.cni - k);
-    if (!(opts && opts.newest) && k <= win) { return from_oldest(conn, pi, c, k, win, cb); }
-    from_newest(conn, pi, c, win, cb);
+    if (!(opts && opts.newest) && k <= win) { return from_oldest(conn, pi, c, k, win, tick, cb); }
+    from_newest(conn, pi, c, win, tick, cb);
 }
 
 // Boundary of container pi: reads the counters (one cnt row by primary key) and, when over the limits, the rows.
@@ -230,12 +235,13 @@ function filter_found(conn, found, with_cnt, cb) {
     });
 }
 
-// Deletes everything at or below the boundary. Stops after the chunk that passes opts.budgetMs (done: false, the rest is left for the next call). callback(err, { deleted, done })
+// Deletes everything at or below the boundary. Stops after the chunk that passes opts.budgetMs (done: false, the rest is left for the next call). opts.onProgress is called for every page of the boundary read and every chunk deleted. callback(err, { deleted, done })
 function purge(conn, pi, opts, cb) {
     var o = opts || {};
     var budget = (typeof o.budgetMs === 'number') ? o.budgetMs : Infinity;
     var t0 = Date.now();
     var by_trigger = !!global.cnt_counter_trigger;
+    var tick = o.onProgress || no_tick;
     var deleted = 0;
 
     db_sql.select_cni_parent(conn, pi, function (err, rows) {
@@ -243,7 +249,7 @@ function purge(conn, pi, opts, cb) {
         var c = counters_of(rows && rows[0]);
         if (!over(c)) { return cb(null, { deleted: 0, done: true }); }
 
-        boundary(conn, pi, c, { newest: !by_trigger }, function (e1, w) {
+        boundary(conn, pi, c, { newest: !by_trigger, onProgress: tick }, function (e1, w) {
             if (e1) { return cb(e1, w); }
             if (!w) { return cb(null, { deleted: 0, done: true }); }
             if (w.side !== 'asc') { return go(w); }
@@ -256,7 +262,7 @@ function purge(conn, pi, opts, cb) {
                 var ok = !!sc && ((sc.cni - (num(s.n_le) || 0)) >= sc.mni ||
                                   (sc.cbs - (num(s.s_le) || 0) + w.cs) > sc.mbs);
                 if (ok) { return go(w); }
-                boundary(conn, pi, sc || c, { newest: true }, function (e3, w2) {
+                boundary(conn, pi, sc || c, { newest: true, onProgress: tick }, function (e3, w2) {
                     if (e3) { return cb(e3, w2); }
                     if (!w2) { return cb(null, { deleted: 0, done: true }); }
                     go(w2);
@@ -270,6 +276,7 @@ function purge(conn, pi, opts, cb) {
             take(w, function (err, n, full) {
                 if (err) { return cb(err, n); }
                 deleted += n;
+                tick();
                 if (!full) { return cb(null, { deleted: deleted, done: true }); }
                 if (Date.now() - t0 > budget) { return cb(null, { deleted: deleted, done: false }); }
                 chunk();
