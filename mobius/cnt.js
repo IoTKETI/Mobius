@@ -119,7 +119,7 @@ exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback
     var rootnm = request.headers.rootnm;
 
     // body
-    resource_Obj[rootnm].disr = (body_Obj[rootnm].disr) ? body_Obj[rootnm].disr : '';
+    resource_Obj[rootnm].disr = (body_Obj[rootnm].disr) ? body_Obj[rootnm].disr : attr_defaults.of('cnt', 'disr');
 
     resource_Obj[rootnm].mni = (body_Obj[rootnm].mni) ? body_Obj[rootnm].mni : retention_default(resource_Obj[rootnm].ri, 'mni');
     if(parseInt(resource_Obj[rootnm].mni) >= 3153600000) {
@@ -144,7 +144,8 @@ exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback
         return;
     }
 
-    resource_Obj[rootnm].li = (body_Obj[rootnm].li) ? body_Obj[rootnm].li : attr_defaults.of('cnt', 'li');
+    // li (locationID) is NP for create and update in Release 3, so a body carrying it has already been rejected (create_np_attr_list in resource.js). The column is NOT NULL, hence the empty string, which is left out of responses.
+    resource_Obj[rootnm].li = '';
     resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : attr_defaults.of('cnt', 'or');
     // cr is set by the server from the origin header. A cr in the body is ignored (oneM2M allows sending it), never trusted.
     resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
