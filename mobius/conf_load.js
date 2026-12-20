@@ -92,7 +92,7 @@ function apply_conf(conf) {
     applied.maxBodyBytes = global.max_body_bytes;
 
 
-    // Retention sweep interval (ms); a timer that runs in the primary only.
+    // Retention sweep interval (ms); a timer of the periodic job process (mobius/jobs_process.js).
     global.purge_sweep_ms = (typeof conf.purgeSweepMs === 'number' && conf.purgeSweepMs >= 1000)
         ? conf.purgeSweepMs : 10000;
     applied.purgeSweepMs = global.purge_sweep_ms;
@@ -102,7 +102,7 @@ function apply_conf(conf) {
         ? conf.latchStaleMs : 900000;
     applied.latchStaleMs = global.latchStaleMs;
 
-    // DB connection pool. One pool per process, so the total is dbConnectionLimit x process count.
+    // DB connection pool. One pool per process, so the total is dbConnectionLimit x process count (mobius/pool_sizing.js).
     global.use_db_connection_limit =
         (typeof conf.dbConnectionLimit === 'number' && conf.dbConnectionLimit >= 1)
             ? conf.dbConnectionLimit : 25;
@@ -193,6 +193,10 @@ function read_conf(file, opts, callback) {
         conf = JSON.parse(fs.readFileSync(file, 'utf8'));
     }
     catch (e) {
+        // The periodic job process does not go on with the defaults: the default db is sqlite, so it would keep running on a different database.
+        if (opts.strict) {
+            return callback(new Error('[conf] conf.json 을 읽지 못했다: ' + ((e && e.message) || e)));
+        }
         // Never overwrite. The seal is not checked either: the file is broken, not hand-edited.
         conf = JSON.parse(JSON.stringify(DEFAULT_CONF));
         console.error('[conf] conf.json 을 읽지 못했다: ' + ((e && e.message) || e));
@@ -300,6 +304,7 @@ module.exports.resolve_opts = function (opts) {
         wizard: (opts.wizard !== undefined) ? !!opts.wizard : !opts.file,
         io: opts.io,
         isPrimary: opts.isPrimary,
+        strict: !!opts.strict,
         seal: (opts.seal !== undefined) ? !!opts.seal : !opts.file
     };
 };

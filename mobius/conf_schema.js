@@ -9,6 +9,8 @@
 // Each worker reads the file on its own start, so after a worker respawn the applied value can differ between workers.
 
 // Value validation: valid is either an array of allowed values or a function. Values decided at runtime (the backend list for db) use a function.
+var latch = require('./latch');
+
 var SCHEMA = {
     // Exposed: operational policy
     acpObserveMode: {
@@ -74,29 +76,25 @@ var SCHEMA = {
         apply: 'restart',
         label: '보존 정책 스윕 주기(ms)',
         help: '이 값이 곧 **한도를 얼마나 넘겨도 되는가** 다. mni/mbs 를 넘긴 ' +
-              '컨테이너를 찾아 오래된 자식을 지우는 주기이고, 마스터에서만 돈다. ' +
+              '컨테이너를 찾아 오래된 자식을 지우는 주기이고, 주기 작업 프로세스 하나에서만 돈다. ' +
               '찾는 질의는 한도를 넘긴 컨테이너만 읽는다(idx_cnt_over_limit).'
     },
     latchStaleMs: {
         group: '저장소',
         type: 'number', integer: true, dflt: 900000,
-        // 0 disables the check; negative values are typos.
-        valid: function (v) { return v >= 0; },
-        validHint: '0 이상 (ms). 0 이면 감시를 끈다',
+        // 0 disables the check. The lower bound is MIN_STALE_MS in mobius/latch.js: a threshold below the normal progress interval would end a healthy process.
+        valid: function (v) { return v === 0 || v >= latch.MIN_STALE_MS; },
+        validHint: '0(감시를 끈다) 또는 ' + latch.MIN_STALE_MS + ' 이상 (ms)',
         apply: 'runtime',
-        label: '주기 작업 래치 정지 경고 임계(ms)',
-        help: '마스터의 주기 작업 둘(보존 정책 스윕 · 카운터 정합)이 이 시간 동안 ' +
-              '**진전이 없으면** 로그로 알린다. 재는 것은 한 바퀴 길이가 아니라 ' +
+        label: '주기 작업 정지 판정 임계(ms)',
+        help: '주기 작업 둘(보존 정책 스윕 · 카운터 정합)이 이 시간 동안 ' +
+              '**진전이 없으면** 로그로 알리고 그 프로세스를 끝낸다. 마스터가 곧바로 새로 띄우고, 요청 ' +
+              '처리에는 영향이 없다. 재는 것은 한 바퀴 길이가 아니라 ' +
               '마지막 진전으로부터의 시간이다 — 한 바퀴는 데이터에 달려 몇 시간이 ' +
               '될 수 있어 임계값을 정할 수 없기 때문이다. 정상 진전 간격은 정합 ' +
               '쪽이 조각 30초 + 마지막 집계 5초 + 대기 60초 = 약 100초, 스윕 쪽은 ' +
               '컨테이너 하나 단위라 그보다 짧다. 기본 15분은 9배 여유다. ' +
-              '**경고만 하고 래치를 풀지는 않는다** — 풀어도 이미 도는 흐름은 안 ' +
-              '멈추고, 두 흐름이 겹치면 한도 밑으로 CIN 이 지워지거나(FK CASCADE 라 ' +
-              '복구 불가) 커서 구간이 무음으로 건너뛰어진다. 경고가 나오면 마스터를 ' +
-              '다시 띄운다. **읽는 것은 클러스터 마스터뿐이다** — 마스터는 워커와 ' +
-              '달리 되살아나지 않으므로, 값을 바꾸면 Mobius 프로세스를 다시 띄워야 ' +
-              '실제로 먹는다.'
+              '**읽는 것은 주기 작업 프로세스뿐이다.**'
     },
     outboundTimeoutMs: {
         group: '요청 처리',
