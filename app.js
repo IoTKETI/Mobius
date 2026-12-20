@@ -37,6 +37,7 @@ var responder = require('./mobius/responder');
 var resource = require('./mobius/resource');
 var security = require('./mobius/security');
 var fopt = require('./mobius/fopt');
+var fanout = require('./mobius/fanout');
 var sgn = require('./mobius/sgn');
 
 // Result codes and reasons live in the catalogues (mobius/rsc.js: codes and http/coap mapping; mobius/reason.js: messages). Every error response goes through response_error_result(request, response, code, cb). Required early because the primary's self-check uses them.
@@ -61,6 +62,12 @@ var once = require('./mobius/once');
 // Settles a request: response and connection release, once.
 var settle_mod = require('./mobius/settle');
 var route_gate = require('./mobius/route_gate');
+// Result notification of rt=2; uses the same sender and nu resolution as subscription notifications
+var nonblocking = require('./mobius/nonblocking');
+var nu_resolve = require('./mobius/nu_resolve');
+var sgn_man = require('./mobius/sgn_man');
+// Hit statistics: counted in worker memory and written periodically
+var hit_counter = require('./mobius/hit_counter');
 
 // Reads the poa column safely as an array.
 var poa_util = require('./mobius/poa');
@@ -68,9 +75,19 @@ var poa_util = require('./mobius/poa');
 // Entry checks for numeric and boolean attributes, called by parse_body_format
 var numeric_attrs = require('./mobius/numeric_attrs');
 var name_limits = require('./mobius/name_limits');
+// Shape check of the subscription enc, called by parse_body_format (400-82 to 84, 501-8)
+var sub_enc = require('./mobius/sub_enc');
+// Parent-child type table, asked by lookup_create (403-2). The chty of a subscription enc uses the same table
+var child_types = require('./mobius/child_types');
 
 // Rejects retrieval and deletion of a cin under a container whose disr is true (405-6); used by lookup_retrieve and lookup_delete
 var disable_retrieval = require('./mobius/disable_retrieval');
+
+// Hides the cin outside a container's mni/mbs; asked by the target lookup, la and ol
+var cin_window = require('./mobius/cin_window');
+
+// Numeric conditions of filterCriteria (sts, szb, lvl, stb, sza, lim, ofst); check_xm2m_headers rejects bad ones with 400-87
+var filter_criteria = require('./mobius/filter_criteria');
 
 // DB facade.
 var db = require('./mobius/db');
@@ -167,7 +184,12 @@ app.use(morgan(ACCESS_FORMAT, {stream: accessLogStream}));
 //   db_sql.delete_lookup_et(conn, et, limit, cb)          delete after review
 // Extending et is an ordinary oneM2M UPDATE.
 
-// Reconciles the stored cnt.cni/cbs with the actual cin aggregates (at boot and once a day). Paths that do not decrement yet (background subtree delete, expiry sweep) make this necessary. The cursor lives in the process: each call works for a time budget and the next continues where it stopped; after a full pass the cursor rewinds.
+
+// Expired resources are not deleted automatically; an operator reviews and deletes them from the admin console (db_sql.select_expired_resources, db_sql.delete_lookup_et). et is extended with an ordinary UPDATE.
+
+// Reconciles the stored cnt.cni/cbs with the actual cin aggregates (at boot and once a day). Without the counter triggers (026) some paths do not decrement (background subtree delete, expiry sweep), which makes this necessary. With the triggers it covers drift from before they existed and rows changed by hand, adding only the difference.
+//
+// The cursor lives in the process: each call works within a time budget and the next one continues where it stopped, then wraps around.
 var reconcile_cursor = '';
 var reconcile_running = false;
 // Containers that could not be aggregated during a pass are collected and reported once at the end of the pass.
@@ -177,7 +199,11 @@ var reconcile_failed = [];
 // Slices continue after this gap instead of waiting for the daily tick, so a full pass finishes within minutes rather than weeks.
 var RECONCILE_GAP_MS = 60 * 1000;
 
-// Retention sweep: deletes old children of containers over their mni/mbs. Runs in the primary only, so there is a single purger and no locking between workers is needed.
+// Retention sweep: deletes the cin that are outside a container's mni/mbs. Runs in the primary only.
+//
+// A create does not delete; cin outside the limits are hidden when read (mobius/cin_window.js) and this sweep removes them. An update that raises a limit and the delete of a visible cin run the same purge first. Only rows at or below the boundary (already hidden) are deleted, so overlapping runs never remove a visible cin.
+//
+// The query that finds the containers reads only those over their limit, through a functional index (migrations/027).
 var purge_running = false;
 
 // Latch watch.
@@ -189,6 +215,32 @@ var latch = require('./mobius/latch');
 function release_quietly(connection, who) {
     try { db.release(connection); }
     catch (e) { console.error('[' + who + '] 커넥션 반납 실패: ' + e.message); }
+}
+
+/**
+ * Boot chain of the primary: migrations (bootstrap), connection, worker forks (fork), CSEBase (create_cb), release.
+ *
+ * Migrations must not run while this function holds a connection: db_bootstrap.run leases its own, and with a pool of one (dbConnectionLimit 1) the second lease would wait forever and no worker would be forked.
+ *
+ * cb.create reads the data switches the migrations set, so migrations come first. They are skipped when no connection can be leased; if the primary then cannot lease one either, fail is called.
+ *
+ * Dependencies are passed in so tests can run the chain with a pool of one.
+ *
+ * @param d { db, bootstrap(cb), fork(), create_cb(connection, release), fail() }
+ */
+function boot_master(d) {
+    d.bootstrap(function () {
+        d.db.getConnection(function (code, connection) {
+            if (code !== '200') {
+                d.fail();
+                return;
+            }
+            d.fork();
+            d.create_cb(connection, function () {
+                d.db.release(connection);
+            });
+        });
+    });
 }
 
 function purge_sweep_tick() {
@@ -218,7 +270,7 @@ function purge_sweep_tick() {
         try {
             db_sql.purge_sweep(connection, {
                 limit: 100,
-                // Each finished container counts as progress; purge has no budget, so a pass has no upper length.
+                // Each finished container counts as progress. Containers have a time budget, but the length of a pass depends on how many there are, so a whole pass is not the unit.
                 onProgress: function () { latch.progress('purge_sweep'); }
             }, once(function (err, report) {
                 try {
@@ -387,7 +439,7 @@ if (use_clustering) {
         // Windows: prevents a console window per worker. The window is created by cluster.fork(), so windowsHide on spawn has no effect. Ignored on Linux.
         cluster.setupPrimary({ windowsHide: true });
 
-        // The latch watch is armed first, outside the db.connect -> getConnection -> db_bootstrap.run -> cb.create chain, so it can report that the periodic jobs never started if that chain breaks.
+        // The latch watch is armed first, outside the db.connect -> db_bootstrap.run -> db.getConnection -> cb.create chain (boot_master), so it can report that the periodic jobs never started if that chain breaks.
         setInterval(function () { latch.sweep(); }, 60 * 1000);
 
         // Self-check of the result code and reason catalogues, once in the primary. Problems are logged and never block the boot.
@@ -417,42 +469,45 @@ if (use_clustering) {
 
         db.connect((rsc) => {
             if (rsc == '1') {
-                db.getConnection((code, connection) => {
-                    if (code === '200') {
-                        // Server tuning is not done here at every boot. innodb_flush_log_at_trx_commit and transaction_isolation are set once by migrations/010 (SET PERSIST, recorded in schema_migrations); max_connections is checked at every boot by db_bootstrap, which only raises it. Only migrations that finish immediately run here (autoApply).
-                        db_bootstrap.run(() => {
-                            console.log('CPU Count:', cpuCount);
-                            for (var i = 0; i < cpuCount; i++) {
-                                worker[i] = cluster.fork();
-                            }
+                // Server tuning is not done here at every boot. innodb_flush_log_at_trx_commit and transaction_isolation are set once by migrations/010 (SET PERSIST, recorded in schema_migrations); max_connections is checked at every boot by db_bootstrap and only raised, to the floor computed in mobius/pool_sizing.js. Only migrations that finish immediately run automatically (autoApply).
+                //
+                // Order: migrations, connection, fork, cb.create (see boot_master).
+                boot_master({
+                    db: db,
+                    bootstrap: db_bootstrap.run,
+                    fork: function () {
+                        console.log('CPU Count:', cpuCount);
+                        for (var i = 0; i < cpuCount; i++) {
+                            worker[i] = cluster.fork();
+                        }
 
-                            // Admin console as a child process: when adminAutoStart is on, the master forks admin/server.js. It does not run inside the master because the master is the accept loop and slow console requests would hold up new connections. The console is restarted when it dies, and exits with the master when the IPC channel closes (the disconnect handler in admin/server.js). If it dies right after starting (no adminPassword, port in use) it is not restarted and Mobius keeps running. The policy is in mobius/admin_child.js.
-                            if (global.admin_auto_start === 'on') {
-                                // No backend is passed: the console picks it from the same db in conf.json.
-                                admin_child.start({
-                                    script: require('path').join(__dirname, 'admin', 'server.js')
-                                });
-                            }
-
-                            cb.create(connection, (rsp) => {
-                                console.log(JSON.stringify(rsp));
-
-
-                                // Register the timers before the immediate call: if reconcile_counters() threw, the setInterval calls after it would never run.
-
-                                // Retention sweep; the interval is how far over the limit a container may go.
-                                setInterval(purge_sweep_tick, global.purge_sweep_ms);
-                                setInterval(reconcile_counters, (24) * (60) * (60) * (1000));
-
-                                reconcile_counters();
-
-                                // There are no protocol proxies (MQTT/CoAP/WS bindings); HTTP is the only binding. Notifications are separate: mobius/sgn_man.js opens its own mqtt/coap clients.
-
-                                db.release(connection);
+                        // Admin console as a child process: when adminAutoStart is on, the master forks admin/server.js. It does not run inside the master because the master is the accept loop and slow console requests would hold up new connections. It is restarted when it dies, stops with the master (IPC disconnect), and is not restarted when it fails right after starting (mobius/admin_child.js).
+                        if (global.admin_auto_start === 'on') {
+                            // No backend is passed: the console picks it from the same db in conf.json.
+                            admin_child.start({
+                                script: require('path').join(__dirname, 'admin', 'server.js')
                             });
+                        }
+                    },
+                    create_cb: function (connection, release) {
+                        cb.create(connection, (rsp) => {
+                            console.log(JSON.stringify(rsp));
+
+
+                            // Register the timers before the immediate call: if reconcile_counters() threw, the setInterval calls after it would never run.
+
+                            // Retention sweep; the interval is how far over the limit a container may go.
+                            setInterval(purge_sweep_tick, global.purge_sweep_ms);
+                            setInterval(reconcile_counters, (24) * (60) * (60) * (1000));
+
+                            reconcile_counters();
+
+                            // There are no protocol proxies (MQTT/CoAP/WS bindings); HTTP is the only binding. Notifications are separate: mobius/sgn_man.js opens its own mqtt/coap clients.
+
+                            release();
                         });
-                    }
-                    else {
+                    },
+                    fail: function () {
                         console.log('[db.connect] No Connection');
                         fail_start('마스터', '커넥션을 못 얻어 워커를 하나도 못 띄운다');
                     }
@@ -468,6 +523,12 @@ if (use_clustering) {
     else {
         // A worker exits on an uncaught exception, unlike the primary: keeping it alive would leave the throwing request hanging with its connection lost from the pool. cluster.on('exit') above respawns it.
         backstop.install('worker');
+
+        // Only workers open the notification MQTT connection. The master handles no requests and sends no notifications (see start_mqtt in sgn_man.js).
+        sgn_man.start_mqtt();
+
+        // Writes the hit statistics periodically. Requests are what is counted, so only workers do this (mobius/hit_counter.js).
+        hit_counter.start(hit_deps());
 
         db.connect((rsc) => {
             if (rsc === '1') {
@@ -517,6 +578,10 @@ if (use_clustering) {
     }
 }
 else {
+    // Without the cluster this process handles the requests, so the notification connection and the hit writes are here too.
+    sgn_man.start_mqtt();
+    hit_counter.start(hit_deps());
+
     db.connect((rsc) => {
         if (rsc == '1') {
             db.getConnection((code, connection) => {
@@ -714,6 +779,15 @@ function all_strings(list) {
     return true;
 }
 
+// List attributes whose entries must be strings: ae csz (MIME types), mms osd/asd (SDP), and the Release 3 lists daci, adri, apri, airi (m2m:listOfURIs), scp (MediaType), dcse, hael, hsl (m2m:listOfM2MID).
+var STRING_LIST_ATTRS = ['csz', 'osd', 'asd', 'daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl'];
+
+// Attributes that are a single string: nl (nodeLink) and or (ontologyRef) are URIs, soi is an m2m:ID, mei, egid and aid are m2m:externalID, sub nfu (notificationForwardingURI) is a URI. A list or object bound to SQL would fail on MySQL.
+var STRING_ATTRS = ['nl', 'soi', 'or', 'mei', 'egid', 'aid', 'nfu'];
+
+// Complex (object) attributes, stored as JSON without looking inside: esi m2m:e2eSecInfo, ape m2m:activityPatternElements, spty m2m:specializationType, nar m2m:batchNotify, conr m2m:contentRef.
+var OBJECT_ATTRS = ['esi', 'ape', 'spty', 'nar', 'conr'];
+
 function parse_body_format(request, response, callback) {
     parse_to_json(request, response, (code) => {
         if (code === '200') {
@@ -730,7 +804,7 @@ function parse_body_format(request, response, callback) {
                         if (body_Obj[prop].hasOwnProperty(attr)) {
                             if (attr == 'aa' || attr == 'at' || attr == 'poa' || attr == 'acpi' || attr == 'srt' ||
                                 attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv' ||
-                                attr == 'csz') {
+                                STRING_LIST_ATTRS.indexOf(attr) !== -1) {
                                 // In an update, null means "delete this attribute" (oneM2M); resource.js null_on_update decides whether it can be deleted and what it becomes. In a create, null is still 400-8.
                                 if (body_Obj[prop][attr] === null && request.method === 'PUT') {
                                 }
@@ -742,8 +816,8 @@ function parse_body_format(request, response, callback) {
                                     callback('400-71');
                                     return;
                                 }
-                                // ae csz is a list of MIME type strings.
-                                else if (attr == 'csz' && !all_strings(body_Obj[prop][attr])) {
+                                // ae csz is a list of MIME type strings; the osd and asd of mms (46) are lists of SDP strings.
+                                else if (STRING_LIST_ATTRS.indexOf(attr) !== -1 && !all_strings(body_Obj[prop][attr])) {
                                     callback('400-77');
                                     return;
                                 }
@@ -764,24 +838,22 @@ function parse_body_format(request, response, callback) {
                             // The branches below look inside an object value. A null value is left to the later stages (400-26 for a mandatory attribute, the default for an optional one on create). The list attributes above and lbl handle null on their own.
                             else if (body_Obj[prop][attr] == null) {
                             }
-                            // nl (nodeLink, ae and csr) is a single URI string; objects and arrays are rejected. make_short_nametype has already turned numbers and booleans into strings.
-                            else if (attr == 'nl' && typeof body_Obj[prop][attr] === 'object') {
+                            // nl (nodeLink, ae and csr) is a single URI string; objects and arrays are rejected. make_short_nametype has already turned numbers and booleans into strings. The soi of mms and or, mei, egid, aid (STRING_ATTRS) follow the same rule.
+                            else if (STRING_ATTRS.indexOf(attr) !== -1 && typeof body_Obj[prop][attr] === 'object') {
                                 callback('400-77');
                                 return;
                             }
+                            // A complex attribute must be an object; a string, list or number would be stored as JSON and returned in a shape the standard does not define.
+                            else if (OBJECT_ATTRS.indexOf(attr) !== -1 &&
+                                     (typeof body_Obj[prop][attr] !== 'object' || Array.isArray(body_Obj[prop][attr]))) {
+                                callback('400-79');
+                                return;
+                            }
+                            // Shape of a subscription enc (mobius/sub_enc.js). A missing net is accepted and means 1 (TS-0004 7.5.1.2.2). Whether chty can be a child of the subscribed resource, and nct, need the target and are checked later (sub.build_sub, resource.update_resource).
                             else if (attr == 'enc') {
-                                if (body_Obj[prop][attr].net) {
-                                    if (!Array.isArray(body_Obj[prop][attr].net)) {
-                                        callback('400-10');
-                                        return;
-                                    }
-                                    if (has_null_entry(body_Obj[prop][attr].net)) {
-                                        callback('400-71');
-                                        return;
-                                    }
-                                }
-                                else {
-                                    callback('400-11');
+                                var enc_code = sub_enc.check_enc(body_Obj[prop][attr], { update: request.method === 'PUT' });
+                                if (enc_code) {
+                                    callback(enc_code);
                                     return;
                                 }
                             }
@@ -886,17 +958,15 @@ function check_request_query_rt(request, response, callback) {
     if (request.query.rt == 3) { // default, blocking
         callback('200');
     }
-    else if (request.query.rt == 1 || request.query.rt == 2) { // nonblocking
-        // rt=2 must carry the address for the result in X-M2M-RTU.
-        var rtu = request.headers['x-m2m-rtu'];
-        if (request.query.rt == 2 && (rtu == null || rtu === '')) {
-            callback('400-21');
-            return;
-        }
-
-        // Non-blocking requests are not supported.
-        console.log('[check_request_query_rt] 논블로킹(rt=' + request.query.rt + ')은 지원하지 않는다');
-        callback('405-4');
+    // Non-blocking synchronous requests are not supported; there is no <request> resource.
+    else if (request.query.rt == 1) { // nonBlockingRequestSynch
+        // The standard's answer of a CSE without <request>: 5206/501 (TS-0004 7.3.2.2).
+        console.log('[check_request_query_rt] 논블로킹(rt=1)은 지원하지 않는다');
+        callback('501-5');
+    }
+    else if (request.query.rt == 2) { // nonBlockingRequestAsynch
+        // Accepted: run_operation has already sent the acknowledgement and is now running the operation against a stand-in response (mobius/nonblocking.js). An rt=2 without X-M2M-RTU ended with 501-7 in accept_nonblocking and does not get here.
+        callback('200');
     }
     else {
         callback('405-4');
@@ -914,38 +984,60 @@ function check_request_query_rt(request, response, callback) {
  *   parse_body    whether the body must be read (POST and PUT)
  *
  *   1. check that the target is a group with members (check_grp)
- *   2. check access with the group's macp, not an ordinary acpi
+ *   2. check access with the group's macp, or its acpi when there is no macp (fanout.members_acpi)
  *   3. read the body if needed
  *   4. send the request to every member (fopt.check)
  *
  * Access denial is 403-5 here, not 403-3.
+ *
+ * rt is judged as on the other routes (check_request_query_rt): rt=1 is 501-5 (5206), an unknown value 405-4. An rt=2 request that passed the steps above is acknowledged and the aggregated member responses are notified (TS-0004 7.4.14.2.5); without X-M2M-RTU it is 501-7 (accept_nonblocking). Members are asked in blocking mode: fanout.js drops rt and X-M2M-RTU from the member requests.
  */
 function run_fanout(request, response, settle, access_value, parse_body) {
-    check_grp(request, response, (rsc, result_grp) => {
-        if (rsc !== '1') {
-            // '2' means a group with an empty mid; anything else is not a group.
-            settle.error(rsc === '2' ? '403-6' : '404-4');
-            return;
-        }
+    check_request_query_rt(request, response, (rt_code) => {
+        if (rt_code !== '200') { settle.error(rt_code); return; }
 
-        var body_Obj = {};
-        var target_ty = request.targetObject[Object.keys(request.targetObject)[0]].ty;
-
-        security.check(request, response, target_ty, result_grp.macp, access_value, result_grp.cr, (code) => {
-            if (code === '0') { settle.error('403-5'); return; }
-            if (code !== '1') { settle.error(code); return; }
-
-            function fan_out() {
-                fopt.check(request, response, result_grp, body_Obj, (code, out) => {
-                    settle.done(code, out);
-                });
+        check_grp(request, response, (rsc, result_grp) => {
+            if (rsc !== '1') {
+                // '2' means a group with an empty mid; anything else is not a group.
+                settle.error(rsc === '2' ? '403-6' : '404-4');
+                return;
             }
 
-            if (!parse_body) { fan_out(); return; }
+            var body_Obj = {};
+            var target_ty = request.targetObject[Object.keys(request.targetObject)[0]].ty;
 
-            parse_body_format(request, response, (code) => {
-                if (code !== '200') { settle.error(code); return; }
-                fan_out();
+            // Without macp the group's acpi decides (TS-0004 7.4.14.2.1 to 4, fanout.members_acpi).
+            security.check(request, response, target_ty, fanout.members_acpi(result_grp), access_value, result_grp.cr, (code) => {
+                if (code === '0') { settle.error('403-5'); return; }
+                if (code !== '1') { settle.error(code); return; }
+
+                // Fan-out cycle: stop when this group is already on the path of groups the request came through (PATH_HEADER in fanout.js). An entry is the CSE-ID plus the structured path. This comes after the access check, so a request without access is 403-5 whatever its path, and before the rt=2 acknowledgement.
+                var self_id = usecseid + result_grp.ri;
+                var seen = fanout.read_path(request.headers);
+                if (seen.indexOf(self_id) >= 0) { settle.error('409-7'); return; }
+                request.fopt_path = seen.concat([self_id]);
+
+                function fan_out() {
+                    if (request.query.rt == 2) {
+                        accept_nonblocking(request, response, settle, run);
+                        return;
+                    }
+                    run(response);
+                }
+
+                // The real response when blocking, the stand-in of nonblocking for rt=2. This is the only place that settles. The connection is released before the member requests: fopt.check calls settle.release_now after its two queries.
+                function run(response) {
+                    fopt.check(request, response, result_grp, body_Obj, (code, out) => {
+                        settle.done(code, out);
+                    }, settle.release_now);
+                }
+
+                if (!parse_body) { fan_out(); return; }
+
+                parse_body_format(request, response, (code) => {
+                    if (code !== '200') { settle.error(code); return; }
+                    fan_out();
+                });
             });
         });
     });
@@ -1008,18 +1100,41 @@ function run_operation(request, response, settle, method, lookup) {
     var reject = route_gate.reject(method, request.query);
     if (reject) { settle.error(reject); return; }
 
-    lookup(request, response, (code, out) => { settle.done(code, out); });
+    // rt=2 (nonBlockingRequestAsynch): a request that got this far can be accepted. The acknowledgement (1002/202) goes out first, then the operation runs against a stand-in response and its result is notified as m2m:rsp (mobius/nonblocking.js, TS-0004 7.3.2.2, 7.5.1.2.5). The settlement is the same: the response outlet hands the result to request.deliver and the connection is released in the same place.
+    if (request.query.rt == 2) {
+        accept_nonblocking(request, response, settle, run);
+        return;
+    }
+    run(response);
+
+    // The response the operation writes to: the real one when blocking, the stand-in of nonblocking for rt=2. This is the only place that settles.
+    function run(response) {
+        lookup(request, response, (code, out) => { settle.done(code, out); });
+    }
 }
 
-/** Counts one request in the hit table on a connection of its own, released by itself; the response does not wait for it. Counting happens after check_xm2m_headers passed and, for GET, after the extra API paths were excluded (test/hit-after-validation.test.js). */
+/**
+ * rt=2: sends the acknowledgement (1002/202), runs the operation with run(stand-in response) and notifies the result as m2m:rsp. Shared by run_operation and run_fanout (for a group the aggregate is notified, TS-0004 7.4.14.2.5).
+ *
+ * Without X-M2M-RTU the answer is 501-7 (5001 NOT_IMPLEMENTED) and no acknowledgement. The standard sends the result to the Originator (7.5.1.2.5), but that address is a poa that was never verified, and for an rt=2 AE registration the AE does not exist yet. The result goes only to the addresses in X-M2M-RTU; an empty one sends it nowhere.
+ */
+function accept_nonblocking(request, response, settle, run) {
+    if (nonblocking.targets(request.headers['x-m2m-rtu']) === null) { settle.error('501-7'); return; }
+    nonblocking.accept(request, response, run, { resolve: nu_resolve.resolve, respond: responder.respond, post: sgn_man.post });
+}
+
+/** Counts one request in the hit statistics: worker memory only, written by the hit_counter timer, no connection leased. Called after check_xm2m_headers passed and, for GET, after the extra API paths were excluded, so rejected requests are not counted. */
 function count_hit(binding) {
-    db.getConnection((code, connection) => {
-        if (code !== '200') { return; }
-        db_sql.set_hit(connection, binding, (err, results) => {
-            results = null;
-            db.release(connection);
-        });
-    });
+    hit_counter.add(binding);
+}
+
+// DB access of hit_counter.flush. It must be a function declaration: the cluster branch calls it while this module is still being evaluated, when a var would be undefined.
+function hit_deps() {
+    return {
+        getConnection: function (cb) { db.getConnection(cb); },
+        release: function (connection) { db.release(connection); },
+        write: db_sql.set_hit_n
+    };
 }
 
 // Builds the settler for one request; response_error_result ties the reason catalogue to responder.respond.
@@ -1086,35 +1201,8 @@ function lookup_create(request, response, callback) {
         if (code === '200') {
             var parentObj = request.targetObject[Object.keys(request.targetObject)[0]];
 
-                if ((request.ty == 1) && (parentObj.ty == 5 || parentObj.ty == 16 || parentObj.ty == 2)) { // accessControlPolicy
-                }
-                else if ((request.ty == 9) && (parentObj.ty == 5 || parentObj.ty == 16 || parentObj.ty == 2)) { // group
-                }
-                else if ((request.ty == 16) && (parentObj.ty == 5)) { // remoteCSE
-                }
-                else if ((request.ty == 10) && (parentObj.ty == 5)) { // locationPolicy
-                }
-                else if ((request.ty == 2) && (parentObj.ty == 5)) { // ae
-                }
-                else if ((request.ty == 3) && (parentObj.ty == 5 || parentObj.ty == 2 || parentObj.ty == 3)) { // container
-                }
-                else if ((request.ty == 23) && (parentObj.ty == 5 || parentObj.ty == 16 || parentObj.ty == 2 || parentObj.ty == 3 || parentObj.ty == 24 || parentObj.ty == 9 || parentObj.ty == 1 || parentObj.ty == 27 || parentObj.ty == 28)) { // sub
-                }
-                else if ((request.ty == 4) && (parentObj.ty == 3)) { // contentInstance
-                }
-                else if ((request.ty == 24) && (parentObj.ty == 2 || parentObj.ty == 3 || parentObj.ty == 4)) { // semanticDescriptor
-                }
-                else if ((request.ty == 27) && (parentObj.ty == 2 || parentObj.ty == 16)) { // multimediaSession
-                }
-                else if ((request.ty == 14) && (parentObj.ty == 5)) { // node
-                }
-                else if ((request.ty == 13) && (parentObj.ty == 14)) { // mgmtObj
-                }
-                else if ((request.ty == 28) && (parentObj.ty == 5 || parentObj.ty == 2 || parentObj.ty == 3 || parentObj.ty == 28)) { // flexcontainer
-                }
-                else if ((request.ty == 98 || request.ty == 97 || request.ty == 96 || request.ty == 95 || request.ty == 94 || request.ty == 93 || request.ty == 92 || request.ty == 91) && (parentObj.ty == 28)) { // flexcontainer
-                }
-                else {
+                // Which type may be created under which is decided by mobius/child_types.js.
+                if (!child_types.allowed(request.ty, parentObj.ty)) {
                     callback('403-2');
                     return;
                 }
@@ -1218,8 +1306,8 @@ function lookup_delete(request, response, callback) {
     });
 }
 
-function check_resource_from_url(connection, ri, sri, callback) {
-    db_sql.select_resource_from_url(connection, ri, sri, (err, results) => {
+function check_resource_from_url(connection, ri, sri, sub_col, callback) {
+    db_sql.select_target(connection, ri, sri, sub_col, (err, results, has_sub) => {
         if (err) {
             callback(null, 500);
         }
@@ -1233,16 +1321,27 @@ function check_resource_from_url(connection, ri, sri, callback) {
             callback(null, 501);
         }
         else {
-            // Not cached: the object returned here belongs to this request only; the caller's makeObject modifies it in place.
-            callback(results[0], 200);
+            // A cin outside the container's limits (mni, mbs) does not exist for clients: a create hides it instead of deleting it (mobius/cin_window.js). Asked only for a cin, with one read of the parent cnt by primary key.
+            cin_window.target_hidden(connection, results[0], (herr, is_hidden) => {
+                if (herr) {
+                    callback(null, 500);
+                }
+                else if (is_hidden) {
+                    callback(null, 404);
+                }
+                else {
+                    // Not cached: the object returned here belongs to this request only; the caller's makeObject modifies it in place.
+                    callback(results[0], 200, has_sub);
+                }
+            });
         }
     });
 }
 
-function get_resource_from_url(connection, ri, sri, option, callback) {
+function get_resource_from_url(connection, ri, sri, option, sub_col, callback) {
     var targetObject = {};
 
-    check_resource_from_url(connection, ri, sri, (result, code) => {
+    check_resource_from_url(connection, ri, sri, sub_col, (result, code, has_sub) => {
         if(code === 200) {
             var ty = result.ty;
             targetObject[responder.typeRsrc[ty]] = result;
@@ -1251,7 +1350,8 @@ function get_resource_from_url(connection, ri, sri, option, callback) {
 
             if (option == '/latest') {
                 var latestObj = [];
-                db_sql.select_latest_resource(connection, targetObject[rootnm], 0, latestObj, (code) => {
+                // cin outside the limits are hidden (mobius/cin_window.js); when the newest one is hidden (mni 0, for example) there is none
+                cin_window.select_latest(connection, targetObject[rootnm], latestObj, (code) => {
                     if (code === '200') {
                         if (latestObj.length == 1) {
 
@@ -1277,7 +1377,8 @@ function get_resource_from_url(connection, ri, sri, option, callback) {
             }
             else if (option == '/oldest') {
                 var oldestObj = [];
-                db_sql.select_oldest_resource(connection, parseInt(ty, 10) + 1, ri, oldestObj, (code) => {
+                // For a container over its limits, the oldest cin after the hidden ones (mobius/cin_window.js)
+                cin_window.select_oldest(connection, targetObject[rootnm], oldestObj, (code) => {
                     if (code === '200') {
                         if (oldestObj.length == 1) {
                             targetObject = {};
@@ -1300,7 +1401,7 @@ function get_resource_from_url(connection, ri, sri, option, callback) {
                 callback(targetObject, 200);
             }
             else {
-                callback(targetObject, 200);
+                callback(targetObject, 200, has_sub);
             }
         }
         else {
@@ -1322,9 +1423,9 @@ function check_xm2m_headers(request, callback) {
         return;
     }
 
-    // Check X-M2M-RVI Header
+    // X-M2M-RVI: the receiving CSE fills in 1 when it is missing (TS-0004 7.3.2.1). The value is not checked. The rvi of a response is the version of this CSE whatever was requested (responder.apply_headers). The filled value is carried on requests forwarded to a remote CSE and on group member requests.
     if (!request.headers.hasOwnProperty('x-m2m-rvi')) {
-        request.headers['x-m2m-rvi'] = uservi;
+        request.headers['x-m2m-rvi'] = '1';
     }
 
     // request.ty: the type of the resource this request creates or updates; null when not given.
@@ -1386,6 +1487,10 @@ function check_xm2m_headers(request, callback) {
             }
         }
     }
+    // Without a From header only an AE create is accepted (TS-0004 7.3.2.1): an AE without a preferred AE-ID sends no From (TS-0001 10.1.2), and the CSE assigns one as for an empty From, 'S'. A remoteCSE registration needs From. The body has not been read yet, so only the ty of the header is used.
+    else if (request.method === 'POST' && request.ty == '2') {
+        request.headers['x-m2m-origin'] = 'S';
+    }
     else {
         callback('400-2');
         return;
@@ -1395,8 +1500,16 @@ function check_xm2m_headers(request, callback) {
         request.query.fu = 2;
     }
 
+    // Numeric conditions of filterCriteria: a bad value is rejected, not dropped (TS-0004 6.3.5.8)
+    var fc_code = filter_criteria.check(request.query);
+    if (fc_code) {
+        callback(fc_code);
+        return;
+    }
+
+    // Without rcn, create, retrieve and update use 1 (attributes) and delete uses 0 (nothing) (TS-0004 7.3.3.12). rcn=1 returns the deleted resource.
     if (!request.query.hasOwnProperty('rcn')) {
-        request.query.rcn = 1;
+        request.query.rcn = (request.method === 'DELETE') ? 0 : 1;
     }
 
     if (!request.query.hasOwnProperty('rt')) {
@@ -1455,6 +1568,8 @@ function get_target_url(request, response, callback) {
     var absolute_url = request.url.replace('\/_\/', '\/\/').split('#')[0];
     absolute_url = absolute_url.replace(usespid, '/~');
     absolute_url = absolute_url.replace(/\/~\/[^\/]+\/?/, '/');
+    // '-' in place of the CSEBase name in a structured address (TS-0001 table 7.2-1): replaced only when the first segment is exactly '-'.
+    absolute_url = absolute_url.replace(/^\/-(?=\/|\?|$)/, '/' + usecsebase);
     var absolute_url_arr = absolute_url.split('/');
 
     // GET/DELETE have no body, so this is the only place that sets bodyObj for them. POST/PUT already parsed it in check_resource_supported and must not be overwritten.
@@ -1466,57 +1581,62 @@ function get_target_url(request, response, callback) {
     // A structured address (first segment is the CSEBase name) is looked up by ri (the primary key) only. Only an unstructured address (/~/<cseid>/<id> folded to /<id>) uses the second segment as sri.
     var head = absolute_url_arr[1].split('?')[0];
     request.sri = (head === usecsebase) ? null : head;
-    if (absolute_url_arr[absolute_url_arr.length - 1] == 'la') {
-        if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
-            request.ri = absolute_url.split('?')[0];
-            request.ri = request.ri.substr(0, request.ri.length-3);
-            request.option = '/latest';
-        }
-        else {
-            // Without the return the flow would continue into get_resource_from_url and the callback would run twice.
-            callback('405-13');
-            return;
-        }
-    }
-    else if (absolute_url_arr[absolute_url_arr.length - 1] == 'latest') {
-        if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
-            request.ri = absolute_url.split('?')[0];
-            request.ri = request.ri.substr(0, request.ri.length-7);
-            request.option = '/latest';
-        }
-        else {
-            // Without the return the flow would continue into get_resource_from_url and the callback would run twice.
-            callback('405-13');
-            return;
-        }
-    }
-    else if (absolute_url_arr[absolute_url_arr.length - 1] == 'ol') {
-        if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
-            request.ri = absolute_url.split('?')[0];
-            request.ri = request.ri.substr(0, request.ri.length-3);
-            request.option = '/oldest';
-        }
-        else {
-            // return is required for the same reason (a duplicate callback kills the worker)
-            callback('405-14');
-            return;
-        }
-    }
-    else if (absolute_url_arr[absolute_url_arr.length - 1] == 'oldest') {
-        if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
-            request.ri = absolute_url.split('?')[0];
-            request.ri = request.ri.substr(0, request.ri.length-7);
-            request.option = '/oldest';
-        }
-        else {
-            // return is required for the same reason (a duplicate callback kills the worker)
-            callback('405-14');
-            return;
-        }
-    }
-    else if (absolute_url_arr[absolute_url_arr.length - 1] == 'fopt') {
-        request.ri = absolute_url.split('?')[0].replace('/fopt', '');
+    // Virtual resources (la, latest, ol, oldest, fopt) are matched on the last segment without its query, so 'la?rcn=1' and 'fopt?rt=2' match too. Each branch below computes ri from absolute_url without the query.
+    var last = absolute_url_arr[absolute_url_arr.length - 1].split('?')[0];
+    // fanOutPoint is looked for first, anywhere in the path: <group>/fopt/<relative path> (TS-0001 10.2.7.6). The group is what comes before the 'fopt' segment; fanout.member_suffix appends the rest (relative path and query) to each member. So /g/fopt/la is the la of each member, not of the group, and the members do the method check (405) for la and ol. It is matched as a segment, not as text, so a resource whose name starts with fopt is not cut.
+    var path_arr = absolute_url.split('?')[0].split('/');
+    var fopt_at = path_arr.indexOf('fopt', 1);
+    if (fopt_at > 0) {
+        request.ri = path_arr.slice(0, fopt_at).join('/');
         request.option = '/fopt';
+    }
+    else if (last == 'la') {
+        if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
+            request.ri = absolute_url.split('?')[0];
+            request.ri = request.ri.substr(0, request.ri.length-3);
+            request.option = '/latest';
+        }
+        else {
+            // Without the return the flow would continue into get_resource_from_url and the callback would run twice.
+            callback('405-13');
+            return;
+        }
+    }
+    else if (last == 'latest') {
+        if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
+            request.ri = absolute_url.split('?')[0];
+            request.ri = request.ri.substr(0, request.ri.length-7);
+            request.option = '/latest';
+        }
+        else {
+            // Without the return the flow would continue into get_resource_from_url and the callback would run twice.
+            callback('405-13');
+            return;
+        }
+    }
+    else if (last == 'ol') {
+        if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
+            request.ri = absolute_url.split('?')[0];
+            request.ri = request.ri.substr(0, request.ri.length-3);
+            request.option = '/oldest';
+        }
+        else {
+            // return is required for the same reason (a duplicate callback kills the worker)
+            callback('405-14');
+            return;
+        }
+    }
+    else if (last == 'oldest') {
+        if (request.method.toLowerCase() == 'get' || request.method.toLowerCase() == 'delete') {
+            request.ri = absolute_url.split('?')[0];
+            request.ri = request.ri.substr(0, request.ri.length-7);
+            request.option = '/oldest';
+        }
+        else {
+            // return is required for the same reason (a duplicate callback kills the worker)
+            callback('405-14');
+            return;
+        }
     }
     else {
         request.ri = absolute_url.split('?')[0];
@@ -1525,7 +1645,15 @@ function get_target_url(request, response, callback) {
 
     request.absolute_url = absolute_url;
     absolute_url = null;
-    get_resource_from_url(request.db_connection, request.ri, request.sri, request.option, (targetObject, status) => {
+    // For a write, the target query also tells whether the row whose subscribers are notified has a subscription: the target itself (ri) for create and update, its parent (pi) for delete, the same rows sgn.check asks about. /la, /ol and /fopt replace the target row, so it is not asked there. The result is kept in request.target_has_sub; sgn.check skips the sub query and the connection lease only when it is false.
+    var sub_col = null;
+    if (request.option === '') {
+        var write_method = request.method.toLowerCase();
+        sub_col = (write_method === 'post' || write_method === 'put') ? 'ri' : (write_method === 'delete') ? 'pi' : null;
+    }
+
+    get_resource_from_url(request.db_connection, request.ri, request.sri, request.option, sub_col, (targetObject, status, has_sub) => {
+        request.target_has_sub = has_sub;
         if (status == 404) {
             if (url.parse(request.absolute_url).pathname.split('/')[1] == usecsebase) {
                 callback('404-1');
@@ -1636,7 +1764,7 @@ var onem2mParser = body.collect;
  *
  * Accept is not checked: responses are always JSON (responder.apply_headers), and a browser's default Accept includes application/xml.
  *
- * Only the MIME type before the semicolon is compared, so parameters such as ;ty=2;note=xmlish cannot cause a false match. The detail of 400-64 is logged with console.error, so the log shows how much xml/cbor arrives.
+ * Only the MIME type before the semicolon is compared, so parameters such as ;ty=2;note=xmlish cannot cause a false match. The detail of 415-1 is logged with console.error, so the log shows how much xml/cbor arrives.
  */
 var JSON_ONLY_DENY = /^(application|text)\/(.*\+)?(xml|cbor)$/;
 
@@ -1652,8 +1780,8 @@ app.use((req, res, next) => {
                   '  Content-Type: ' + mime +
                   '  origin=' + log_safe.origin(req.headers['x-m2m-origin']));
 
-    // The response goes through the same outlet as every other error: reason entries carry the rsc.js catalogue object, and respond() sets RI/RVI/Locale, Content-Type, RSC and the body. detail is not passed because the line above already logged more.
-    var r = reason.get('400-64');
+    // The response goes through the same outlet as every other error: reason entries carry the rsc.js catalogue object, and respond() sets RI/RVI/Locale, Content-Type, RSC and the body. detail is not passed because the line above already logs more. 4015 UNSUPPORTED_MEDIA_TYPE (HTTP 415), TS-0004 7.3.2.1.
+    var r = reason.get('415-1');
     responder.respond(req, res, { code: r.code, dbg: r.msg }, function () {});
 });
 
