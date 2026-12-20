@@ -20,6 +20,7 @@ var util = require('util');
 var responder = require('./responder');
 var attr_defaults = require('./attr_defaults');
 var db_sql = require('./sql_action');
+var sub_enc = require('./sub_enc');
 
 function verify_nu(request, response, body_Obj, req_count, callback) {
     var rootnm = request.headers.rootnm;
@@ -77,6 +78,16 @@ exports.build_sub = function(request, response, resource_Obj, body_Obj, callback
 
     // body
 
+    // The shape of enc was checked at the entry (parse_body_format in app.js). Two checks need the resource being subscribed to (mobius/sub_enc.js): whether chty lists types that can be its children (Recv-6.5, 400-85), and whether net has 6 when nct is 4 (400-86). They come before the nu validation, which queries the DB.
+    var parent = request.targetObject ? request.targetObject[Object.keys(request.targetObject)[0]] : null;
+    var enc_given = body_Obj[rootnm].enc ? body_Obj[rootnm].enc : attr_defaults.of('sub', 'enc');
+    var enc_code = sub_enc.check_chty(enc_given, parent ? parent.ty : null) ||
+                   sub_enc.check_nct(body_Obj[rootnm].nct, enc_given);
+    if (enc_code) {
+        callback(enc_code);
+        return;
+    }
+
     // verify nu
     verify_nu(request, response, body_Obj, 0, function (code) {
         if(code === '200') {
@@ -85,7 +96,7 @@ exports.build_sub = function(request, response, resource_Obj, body_Obj, callback
             resource_Obj[rootnm].enc = (body_Obj[rootnm].enc) ? body_Obj[rootnm].enc : attr_defaults.of('sub', 'enc');
             resource_Obj[rootnm].exc = (body_Obj[rootnm].exc) ? body_Obj[rootnm].exc : attr_defaults.of('sub', 'exc');
             resource_Obj[rootnm].gpi = (body_Obj[rootnm].gpi) ? body_Obj[rootnm].gpi : attr_defaults.of('sub', 'gpi');
-            resource_Obj[rootnm].nfu = (body_Obj[rootnm].nfu) ? body_Obj[rootnm].nfu : '';
+            resource_Obj[rootnm].nfu = (body_Obj[rootnm].nfu) ? body_Obj[rootnm].nfu : attr_defaults.of('sub', 'nfu');
             resource_Obj[rootnm].bn = (body_Obj[rootnm].bn) ? body_Obj[rootnm].bn : attr_defaults.of('sub', 'bn');
             resource_Obj[rootnm].rl = (body_Obj[rootnm].rl) ? body_Obj[rootnm].rl : attr_defaults.of('sub', 'rl');
             resource_Obj[rootnm].psn = (body_Obj[rootnm].psn) ? body_Obj[rootnm].psn : '';

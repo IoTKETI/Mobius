@@ -32,6 +32,8 @@ var sub_entry = require('./sub_entry');
 // Notification routing reads the sub table: sub_source picks the rows, nu_resolve turns ID-form nu entries into addresses. Neither loads sgn_man, so tests can load them.
 var sub_source = require('./sub_source');
 var nu_resolve = require('./nu_resolve');
+// Subscription enc matching and what nct puts in the notification
+var sub_enc = require('./sub_enc');
 
 var sgn_man = require('./sgn_man');
 
@@ -41,6 +43,8 @@ function make_json_noti_message(nu, pc, xm2mri, short_flag) {
         noti_message['m2m:rqp'] = {};
         noti_message['m2m:rqp'].op = 5; // notification
         noti_message['m2m:rqp'].rqi = xm2mri;
+        // rvi is a parameter of the request primitive, so it goes here and not into the m2m:sgn body (TS-0004 6.4.1). For HTTP and CoAP sgn_man sends it as a header or option.
+        noti_message['m2m:rqp'].rvi = uservi;
 
         if(short_flag == 1) {
 
@@ -137,7 +141,7 @@ function sgn_action_send(nu_arr, req_count, node, short_flag, check_value, ss_cr
         delete this_node['m2m:sgn'].nev;
     }
 
-    this_node['m2m:sgn'].rvi = uservi;
+    // The rvi of the request primitive is carried by the binding: the X-M2M-RVI header for HTTP, option 271 for CoAP (sgn_man), m2m:rqp.rvi for MQTT (make_json_noti_message). m2m:notification of Release 3 has no such member (TS-0004 table 6.3.5.13-1).
 
     make_body_string_for_noti(sub_nu.protocol, nu, this_node, xm2mri, this_short, function (bodyString) {
         if (bodyString === '') { // parse error
@@ -158,7 +162,9 @@ function sgn_action_send(nu_arr, req_count, node, short_flag, check_value, ss_cr
 }
 
 // rows are the sub rows returned by sub_source.rows_for.
-function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, parentObj, callback) {
+//
+// ev is the event: { updated: the updated attributes (net 1, null when unknown), uri: the structured path of the resource (without the leading /) }. Each subscription is filtered by its enc (sub_enc.matches) and its nct decides the content (sub_enc.content_of).
+function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, parentObj, ev, callback) {
     if(rows.length <= req_count) {
         callback('200');
         return;
@@ -170,16 +176,35 @@ function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, 
         console.error('[sgn] 구독 행을 읽을 수 없어 건너뛴다 — 부모=' +
                       ((parentObj && parentObj.ri) || '?') + ' 항목 ' + req_count +
                       ' sub=' + ((broken && broken.ri) || '?'));
-        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, function (code) {
+        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, ev, function (code) {
+            callback(code);
+        });
+        return;
+    }
+
+    // A subscription delete (128) ignores enc: the deleted subscription itself gets an sud
+    var event_net = parseInt(check_value, 10);
+    var content = (check_value == 128) ? 'all' : sub_enc.content_of(results_ss.nct, event_net);
+    if (check_value != 128 &&
+        (!sub_enc.matches(results_ss.enc, { net: event_net, res: noti_Obj, updated: ev.updated }) || content === null)) {
+        if (content === null) {
+            console.log('[sgn] nct ' + results_ss.nct + ' 는 보내지 않는다 — sub=' + results_ss.ri);
+        }
+        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, ev, function (code) {
             callback(code);
         });
         return;
     }
 
     var notiObj = Object.assign({}, noti_Obj);
+    // an update with nct 2 carries only the updated attributes
+    if (content === 'modified' && Array.isArray(ev.updated)) {
+        notiObj = {};
+        ev.updated.forEach(function (k) {
+            if (Object.prototype.hasOwnProperty.call(noti_Obj, k)) { notiObj[k] = noti_Obj[k]; }
+        });
+    }
 
-    var nct = results_ss.nct;
-    var net_arr = JSON.parse(JSON.stringify(results_ss.net));
     var nu_arr = JSON.parse(JSON.stringify(results_ss.nu));
 
     var xm2mri = require('shortid').generate();
@@ -203,47 +228,49 @@ function sgn_action(connection, rootnm, check_value, rows, req_count, noti_Obj, 
     node['m2m:sgn'].nev = {};
     node['m2m:sgn'].nev.rep = {};
 
-    // The nev.rep key is built by shape.root_key, the same rule the response body uses.
-    node['m2m:sgn'].nev.rep[shape.root_key(rootnm, notiObj)] = JSON.parse(JSON.stringify(notiObj));
-
-    responder.typeCheckforJson(node['m2m:sgn'].nev.rep);
+    // The nev.rep key is built by shape.root_key, the same rule the response body uses. The prefix is decided from the whole resource, because a partial body (nct 2) may lack cnd or mgd.
+    //
+    // nct 3 carries the URI of the resource (m2m:URI, TS-0004 table 6.3.5.62-1): the structured path without the leading /, as in the uril of a discovery.
+    if (content === 'uri') {
+        node['m2m:sgn'].nev.rep['m2m:uri'] = ev.uri;
+    }
+    else {
+        node['m2m:sgn'].nev.rep[shape.root_key(rootnm, noti_Obj)] = JSON.parse(JSON.stringify(notiObj));
+        responder.typeCheckforJson(node['m2m:sgn'].nev.rep);
+    }
 
     notiObj = null;
 
-    var matched = false;
-    for (var j = 0; j < net_arr.length; j++) {
-        if (net_arr[j] == check_value || check_value == 128) { // 1: Update_of_Subscribed_Resource, 3: Create_of_Direct_Child_Resource, 4: Delete_of_Direct_Child_Resource, 128: subscription deleted
-            matched = true;
-            node['m2m:sgn'].nev.net = parseInt(net_arr[j].toString());
+    // 1 update, 3 child created, 4 child deleted. For 128 (subscription deleted) sgn_action_send below removes nev and adds sud
+    node['m2m:sgn'].nev.net = event_net;
 
-            // ID-form nu entries are resolved in one batch (three queries). resolve always calls back; unresolved entries are dropped with a log line.
-            nu_resolve.resolve(connection, nu_arr, results_ss.ri, function (resolved) {
-                if (nct == 2 || nct == 1) {
-                    // Send without delay; within one worker the event order is the send order.
-                    sgn_action_send(resolved, 0, node, short_flag, check_value, results_ss.cr, results_ss.ri, xm2mri, results_ss.exc, parentObj, function (code) {
-                        console.log('[sgn_action_send] - ' + code);
-                    });
-                }
-                else {
-                    console.log('nct except 2 (All Attribute) do not support');
-                }
-                sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, function (code) {
-                    callback(code);
-                });
-            });
-            break;
-        }
-    }
-
-    // check_value not in net_arr: continue with the next subscription
-    if (!matched) {
-        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, function (code) {
+    // ID-form nu entries are resolved in one batch (three queries). resolve always calls back; unresolved entries are dropped with a log line.
+    nu_resolve.resolve(connection, nu_arr, results_ss.ri, function (resolved) {
+        // Send without delay; within one worker the event order is the send order.
+        sgn_action_send(resolved, 0, node, short_flag, check_value, results_ss.cr, results_ss.ri, xm2mri, results_ss.exc, parentObj, function (code) {
+            console.log('[sgn_action_send] - ' + code);
+        });
+        sgn_action(connection, rootnm, check_value, rows, ++req_count, noti_Obj, parentObj, ev, function (code) {
             callback(code);
         });
-    }
+    });
 }
 
-exports.check = function(request, notiObj, check_value, callback) {
+/**
+ * Notification of one event: each subscription on the subscribed resource (request.targetObject) is filtered by enc and filled by nct.
+ *
+ * check_value  1 update, 3 child created, 4 child deleted, 128 subscription deleted (sud to the deleted subscription itself)
+ * updated      names of the updated attributes for an update (1), used by the atr of enc and by nct 2 (sub_enc.updated_attrs); absent otherwise
+ */
+exports.check = function(request, notiObj, check_value, callback, updated) {
+    // The target lookup already found no subscription on the row whose subscribers are notified (request.target_has_sub, set by get_target_url in app.js), so neither the sub table is read nor a connection leased. When it was not asked (undefined), the sub table is read. 128 does not read the sub table.
+    //
+    // A subscription created on the same resource between the lookup and this point does not get this event; a write sent after the 201 of the subscription always does.
+    if (check_value != 128 && request.target_has_sub === false) {
+        callback('200');
+        return;
+    }
+
     var rootnm = request.headers.rootnm;
 
     if((request.method.toLowerCase() == "put" && check_value == 1)) {
@@ -271,13 +298,53 @@ exports.check = function(request, notiObj, check_value, callback) {
     }
 
     // Never use the request's connection: the callers pass an empty callback and respond immediately, so the request connection may already be released and reused by another request. The sub table is read on a connection of our own.
+    var ev = { updated: Array.isArray(updated) ? updated : null,
+               uri: (typeof notiObj.ri === 'string') ? notiObj.ri.replace(/^\//, '') : notiObj.ri };
+
     with_connection(function (connection, release) {
         sub_source.rows_for(connection, parentObj, notiObj, check_value, function (rows) {
-            sgn_action(connection, rootnm, check_value, rows, 0, noti_Obj, parentObj, function (code) {
+            sgn_action(connection, rootnm, check_value, rows, 0, noti_Obj, parentObj, ev, function (code) {
                 release();
                 callback(code);
             });
         });
+    }, callback);
+};
+
+/**
+ * net 2 (Delete_of_Resource): the subscribed resource was deleted.
+ *
+ * groups are the { ri, res, rows } collected by deleted_subs in resource.js before the delete. Each group uses its subscribed resource (res) as the body, and sgn_action applies the enc conditions and nct of each row. Without groups (most deletes) no connection is leased.
+ *
+ * The bodies are copied at the time of the call: the res of the deleted resource itself is request.resourceObj[rootnm], which shape.single normalises in place when the route sends the response.
+ */
+exports.check_deleted = function (groups, callback) {
+    if (!Array.isArray(groups) || groups.length === 0) {
+        callback('200');
+        return;
+    }
+    var jobs = groups.map(function (g) {
+        var res = JSON.parse(JSON.stringify(g.res));
+        var noti_Obj = JSON.parse(JSON.stringify(g.res));
+        noti_Obj.ri = noti_Obj.sri;
+        delete noti_Obj.sri;
+        noti_Obj.pi = noti_Obj.spi;
+        delete noti_Obj.spi;
+        return { res: res, rows: g.rows, noti_Obj: noti_Obj,
+                 ev: { updated: null, uri: String(res.ri).replace(/^\//, '') } };
+    });
+    with_connection(function (connection, release) {
+        (function next(i) {
+            if (i >= jobs.length) {
+                release();
+                callback('200');
+                return;
+            }
+            var j = jobs[i];
+            sgn_action(connection, responder.typeRsrc[j.res.ty], 2, j.rows, 0, j.noti_Obj, j.res, j.ev, function () {
+                next(i + 1);
+            });
+        })(0);
     }, callback);
 };
 

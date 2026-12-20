@@ -48,32 +48,48 @@ if (use_secure !== 'disable') {
     MQTT_OPTIONS.rejectUnauthorized = false;
 }
 
-var sgn_mqtt_client = mqtt.connect(MQTT_OPTIONS);
+/*
+ * ── Only workers connect (start_mqtt) ──
+ *
+ * This function opens the connection, and app.js calls it only in processes that handle requests (workers, and the single process when the cluster is off). The master sends no notifications. Calling it twice still gives one connection. In a process that did not call it, an MQTT notification is classified as 'client not ready' (request_noti_mqtt).
+ */
+var sgn_mqtt_client = null;
 
-sgn_mqtt_client.on('connect', function () {
-    console.log('sgn_mqtt_client is connected');
-});
+exports.start_mqtt = function () {
+    if (sgn_mqtt_client) {
+        return sgn_mqtt_client;
+    }
+    sgn_mqtt_client = mqtt.connect(MQTT_OPTIONS);
+    listen_mqtt();
+    return sgn_mqtt_client;
+};
 
-sgn_mqtt_client.on('error', function (err) {
-    console.log('[sgn_mqtt_client] error: ' + (err ? err.message : ''));
-    // reconnectPeriod makes the client reconnect on its own; the reference is kept.
-});
+function listen_mqtt() {
+    sgn_mqtt_client.on('connect', function () {
+        console.log('sgn_mqtt_client is connected');
+    });
 
-/* Connection loss is made visible: the broker going away produces 'offline' / 'close', not 'error'. queue.length is logged; with queueQoSZero: false it is 0 unless non-publish packets are pending. */
-sgn_mqtt_client.on('offline', function () {
-    console.error('[sgn_mqtt_client] offline — 브로커와 끊겼다. ' +
-                  '재연결까지 오는 알림은 버려진다 (queue=' +
-                  (sgn_mqtt_client.queue ? sgn_mqtt_client.queue.length : '?') + ')');
-});
+    sgn_mqtt_client.on('error', function (err) {
+        console.log('[sgn_mqtt_client] error: ' + (err ? err.message : ''));
+        // reconnectPeriod makes the client reconnect on its own; the reference is kept.
+    });
 
-sgn_mqtt_client.on('close', function () {
-    console.error('[sgn_mqtt_client] close — 연결이 닫혔다');
-});
+    /* Connection loss is made visible: the broker going away produces 'offline' / 'close', not 'error'. queue.length is logged; with queueQoSZero: false it is 0 unless non-publish packets are pending. */
+    sgn_mqtt_client.on('offline', function () {
+        console.error('[sgn_mqtt_client] offline — 브로커와 끊겼다. ' +
+                      '재연결까지 오는 알림은 버려진다 (queue=' +
+                      (sgn_mqtt_client.queue ? sgn_mqtt_client.queue.length : '?') + ')');
+    });
 
-sgn_mqtt_client.on('reconnect', function () {
-    console.error('[sgn_mqtt_client] reconnect — 재연결 시도 (queue=' +
-                  (sgn_mqtt_client.queue ? sgn_mqtt_client.queue.length : '?') + ')');
-});
+    sgn_mqtt_client.on('close', function () {
+        console.error('[sgn_mqtt_client] close — 연결이 닫혔다');
+    });
+
+    sgn_mqtt_client.on('reconnect', function () {
+        console.error('[sgn_mqtt_client] reconnect — 재연결 시도 (queue=' +
+                      (sgn_mqtt_client.queue ? sgn_mqtt_client.queue.length : '?') + ')');
+    });
+}
 
 /*
  * Notification result classification. Results are logged only; nothing is stored and no policy is applied.
@@ -135,6 +151,8 @@ function request_noti_http(nu, bodyString, xm2mri, ri) {
             'X-M2M-RI':       xm2mri,
             'Accept':         'application/json',
             'X-M2M-Origin':   usecseid,
+            // rvi of the request primitive (TS-0009 6.4.22).
+            'X-M2M-RVI':      uservi,
             'Content-Type':   'application/json',
             'Content-Length': Buffer.byteLength(bodyString)
         }
@@ -207,6 +225,7 @@ function request_noti_coap(nu, bodyString, xm2mri, ri) {
     var req = coap.request(options);
     req.setOption('256', Buffer.from(usecseid));   // X-M2M-Origin
     req.setOption('257', Buffer.from(xm2mri));     // X-M2M-RI
+    req.setOption('271', Buffer.from(uservi));     // oneM2M-RVI (TS-0008)
 
     // Cut the request when no response arrives; destroying it triggers the error handler below.
     outbound.arm(req, 'notify coap ' + (ri || nu));
