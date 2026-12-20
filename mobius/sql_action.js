@@ -3867,30 +3867,54 @@ exports.delete_cin_one = function (connection, ri, callback) {
     });
 };
 
-// 저장된 cni · cbs 와 실측을 **한 문장으로** 읽는다 — 같은 스냅숏이다. 카운터 트리거(026)가 있을 때 정합과 스윕이 쓴다.
-//   nl  lookup 의 cin 행 수 — 트리거가 세는 것과 같은 것((pi, ty, ct) 인덱스만 읽는다)
-//   nc  cin 행 수 · sc  cin 의 cs 합 — cin_ri_idx(pi, ri, cs) 커버링 인덱스만 읽는다
-// 트리거는 lookup 행과 같은 문장에서 돌므로 이 스냅숏에서 cni 와 nl 은 함께 움직인다. 그래서 차이(nc - cni)는 그 사이의
-// 생성·삭제가 아니라 진짜 어긋남이다 — 단 nl 과 nc 가 같을 때만. cin 생성은 lookup 과 cin 을 두 문장으로 넣으므로,
-// 그 사이에 찍힌 스냅숏은 nl 이 nc 보다 크다(그때는 고치지 않는다). capMs 는 서버 측 문장 상한이다(0 이면 없음).
-exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
+// 저장된 cni · cbs 와 실측을 **한 문장으로** 읽는다 — 같은 스냅숏이다.
+//   nc  cin 행 수 · sc  cin 의 cs 합 — cin_ri_idx(pi, ri, cs) 커버링 인덱스를 한 번만 훑는다
+//   nl  lookup 의 cin 행 수 — 트리거가 세는 것과 같은 것. with_lookup 일 때만 읽는다
+// lookup 은 (pi, ty, ct) 인덱스를 강제한다. 두면 배포의 옵티마이저가 PRIMARY 를 골라 행 전체가 든 페이지를 읽는다.
+// 배포 실측(2026-12-20, 35만~52만 건 컨테이너 넷): lookup 없이 104~150ms, lookup 까지 209~296ms(캐시가 비었을 때
+// 1.0~1.5초). cin 을 개수와 합으로 두 번 훑고 lookup 을 PRIMARY 로 읽던 문장은 326~623ms 였고, 캐시가 비면 5초 상한에 걸렸다.
+exports.read_cnt_counters = function (connection, ri, with_lookup, capMs, callback) {
     var qb = facade.k('cnt')
-        .select('cni', 'cbs')
-        .select(facade.k('lookup').count('*').where({ pi: ri, ty: '4' }).as('nl'))
-        .select(facade.k('cin').count('*').where({ pi: ri }).as('nc'))
-        .select(facade.k('cin').sum('cs').where({ pi: ri }).as('sc'))
-        .where({ ri: ri });
+        .crossJoin(facade.k('cin').count('* as nc').sum('cs as sc').where({ pi: ri }).as('m'))
+        .select('cnt.cni', 'cnt.cbs', 'm.nc', 'm.sc')
+        .where('cnt.ri', ri);
+    if (with_lookup) {
+        qb = qb.select(facade.k(facade.raw('lookup' + facade.indexHint('idx_lookup_pi_ty_ct')))
+            .count('*').where({ pi: ri, ty: '4' }).as('nl'));
+    }
     if (capMs) { qb = facade.withStatementTimeout(qb, capMs); }
     facade.run(qb, connection, callback);
 };
 
-// measure_cnt_counters 의 한 행을 수로 — { cni, cbs, nl, nc, sc, busy, d_cni, d_cbs }. 행이 없으면 null.
+// 저장값과 실측을 잰다 — 카운터 트리거(026)가 있을 때 정합과 스윕이 쓴다. 결과는 counter_drift 로 읽는다.
+//
+// 먼저 lookup 없이 잰다. 저장값과 맞으면 고칠 것이 없으니 거기서 끝이다 — 정합이 보는 컨테이너는 거의 모두 이 길이다.
+// 어긋났을 때만 lookup 까지 **새 문장 하나로** 다시 재고, 판단은 그 문장의 값으로만 한다(앞 문장의 값과 섞지 않는다).
+// 트리거는 lookup 행과 같은 문장에서 돌므로 한 스냅숏에서 cni 와 nl 은 함께 움직인다. 그래서 차이(nc - cni)는 그 사이의
+// 생성·삭제가 아니라 진짜 어긋남이다 — 단 nl 과 nc 가 같을 때만. cin 생성은 lookup 과 cin 을 두 문장으로 넣으므로,
+// 그 사이에 찍힌 스냅숏은 nl 이 nc 보다 크다(그때는 고치지 않는다).
+//
+// capMs 는 서버 측 상한이고 두 문장을 **합친** 시간이다(0 이면 없음). 다 썼으면 뒤 문장에 1ms 를 건다 —
+// 0 을 넘기면 상한이 없다는 뜻이 된다.
+exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
+    var started = Date.now();
+    _this.read_cnt_counters(connection, ri, false, capMs, function (err, rows) {
+        if (err) { return callback(err, rows); }
+        var m = _this.counter_drift(rows);
+        if (!m || (m.d_cni === 0 && m.d_cbs === 0)) { return callback(null, rows); }
+        var left = capMs ? Math.max(1, capMs - (Date.now() - started)) : 0;
+        _this.read_cnt_counters(connection, ri, true, left, callback);
+    });
+};
+
+// 위의 한 행을 수로 — { cni, cbs, nl, nc, sc, busy, d_cni, d_cbs }. 행이 없으면 null.
+// nl 은 lookup 까지 읽은 문장에만 있다. 없으면 null 이고 busy 는 false 다 — 저장값과 실측이 맞을 때다.
 exports.counter_drift = function (rows) {
     var r = Array.isArray(rows) ? rows[0] : null;
     if (!r) { return null; }
     var n = function (v) { var x = parseInt(v, 10); return isFinite(x) ? x : 0; };
-    var m = { cni: n(r.cni), cbs: n(r.cbs), nl: n(r.nl), nc: n(r.nc), sc: n(r.sc) };
-    m.busy = (m.nl !== m.nc);
+    var m = { cni: n(r.cni), cbs: n(r.cbs), nl: (r.nl === undefined) ? null : n(r.nl), nc: n(r.nc), sc: n(r.sc) };
+    m.busy = (m.nl !== null && m.nl !== m.nc);
     m.d_cni = m.nc - m.cni;
     m.d_cbs = m.sc - m.cbs;
     return m;

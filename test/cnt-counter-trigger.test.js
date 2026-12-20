@@ -283,6 +283,84 @@ test('정합: lookup 과 cin 개수가 다르면(생성이 두 문장 사이에 
     await raw('delete from lookup where ri = ?', [c + '/half']);
 });
 
+// ── 실측의 비용 — 맞는 컨테이너는 cin 을 한 번만 훑고 lookup 을 읽지 않는다 ─────────────
+//
+// 저장값과 실측이 맞으면 고칠 것이 없으므로 생성이 진행 중인지(lookup 의 개수)를 볼 까닭이 없다. 배포는 거의 모든
+// 컨테이너가 맞는데 세 값을 늘 같이 읽어서 정합 한 바퀴가 42분 걸리고 큰 컨테이너 8개가 5초 상한에 걸렸다(2026-12-20).
+
+// 이 컨테이너를 재는 동안 나간 문장을 모은다. onStmt(i) 가 있으면 i 번째 문장의 답이 온 뒤, 넘기기 전에 부른다.
+async function measured(ri, ms, onStmt) {
+    const seen = [];
+    const orig = db.run;
+    db.run = function (qb, c, cb, opts) {
+        if (measured.off) { return orig.call(db, qb, c, cb, opts); }
+        const i = seen.push(qb.toString()) - 1;
+        return orig.call(db, qb, c, function (e, r) {
+            if (!onStmt) { return cb(e, r); }
+            measured.off = true;
+            Promise.resolve(onStmt(i, e, r)).then((x) => { measured.off = false; cb(...(x || [e, r])); });
+        }, opts);
+    };
+    try {
+        const out = await new Promise((res) => db_sql.measure_cnt_counters(conn, ri, ms, (e, r) => res({ err: e, rows: r })));
+        return { seen, err: out.err, rows: out.rows, drift: out.err ? null : db_sql.counter_drift(out.rows) };
+    } finally { db.run = orig; measured.off = false; }
+}
+const reads = (sql, table) => (sql.match(new RegExp('from `?' + table + '`?[\\s)]', 'g')) || []).length;
+
+test('실측: 저장값과 맞으면 문장 하나로 끝낸다 — cin 은 한 번만 훑고 lookup 은 읽지 않는다', async () => {
+    const c = await make_cnt('m-same');
+    for (const rn of ['a', 'b', 'c']) { await put_cin(c, rn, 2); }
+    const m = await measured(c, 0);
+    assert.strictEqual(m.seen.length, 1, m.seen.join(' | '));
+    assert.strictEqual(reads(m.seen[0], 'cin'), 1, m.seen[0]);
+    assert.strictEqual(reads(m.seen[0], 'lookup'), 0, m.seen[0]);
+    assert.deepStrictEqual([m.drift.nc, m.drift.sc, m.drift.d_cni, m.drift.d_cbs, m.drift.busy], [3, 6, 0, 0, false]);
+});
+
+test('실측: cin 이 없는 컨테이너도 문장 하나로 맞다고 본다', async () => {
+    const c = await make_cnt('m-empty');
+    const m = await measured(c, 0);
+    assert.strictEqual(m.seen.length, 1, m.seen.join(' | '));
+    assert.deepStrictEqual([m.drift.nc, m.drift.sc, m.drift.d_cni, m.drift.d_cbs, m.drift.busy], [0, 0, 0, 0, false]);
+});
+
+test('실측: 개수나 바이트 하나라도 어긋나면 lookup 까지 한 문장으로 다시 잰다 — cin 은 거기서도 한 번만', async () => {
+    const c = await make_cnt('m-drift');
+    for (const rn of ['a', 'b']) { await put_cin(c, rn, 2); }
+    for (const [cni, cbs, want] of [['9', '4', [-7, 0]], ['2', '1', [0, 3]]]) {
+        await raw('update cnt set cni = ?, cbs = ? where ri = ?', [cni, cbs, c]);
+        const m = await measured(c, 0);
+        assert.strictEqual(m.seen.length, 2, m.seen.join(' | '));
+        assert.strictEqual(reads(m.seen[1], 'lookup'), 1, m.seen[1]);
+        assert.strictEqual(reads(m.seen[1], 'cin'), 1, m.seen[1]);
+        assert.deepStrictEqual([m.drift.nl, m.drift.nc, m.drift.d_cni, m.drift.d_cbs, m.drift.busy], [2, 2, want[0], want[1], false]);
+    }
+});
+
+test('실측: 두 문장 사이에 cin 이 들어와도 판단은 뒤 문장 하나의 값으로만 한다', async () => {
+    const c = await make_cnt('m-between');
+    for (const rn of ['a', 'b']) { await put_cin(c, rn, 2); }
+    await raw("update cnt set cni = '7', cbs = '7' where ri = ?", [c]);
+    const m = await measured(c, 0, async (i) => { if (i === 0) { await put_cin(c, 'late', 5); } });
+    // 트리거가 8 · 12 로 올렸고 실제는 3 · 9 다
+    assert.deepStrictEqual([m.drift.cni, m.drift.cbs, m.drift.nc, m.drift.sc, m.drift.d_cni, m.drift.d_cbs], [8, 12, 3, 9, -5, -3]);
+});
+
+test('실측: 앞 문장이 실패하면 그 에러를 올리고 뒤 문장을 보내지 않는다', async () => {
+    const c = await make_cnt('m-fail');
+    const m = await measured(c, 0, async (i) => (i === 0 ? [true, { code: 'ER_QUERY_TIMEOUT' }] : null));
+    assert.strictEqual(m.err, true);
+    assert.strictEqual(m.rows.code, 'ER_QUERY_TIMEOUT');
+    assert.strictEqual(m.seen.length, 1);
+});
+
+test('실측: 지워진 컨테이너는 빈 행이고 다시 재지 않는다', async () => {
+    const m = await measured('/Mobius/m-none', 0);
+    assert.strictEqual(m.seen.length, 1);
+    assert.strictEqual(m.drift, null);
+});
+
 // ── 스윕 — 지운 뒤 절대값을 쓰지 않는다 ──────────────────────────────────────
 
 test('스윕: 넘은 만큼 지우고, 그 사이 들어온 cin 의 몫을 덮지 않는다', async () => {
