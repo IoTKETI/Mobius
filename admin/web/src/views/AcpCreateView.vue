@@ -1,18 +1,23 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { acpValidate, acpCreate, acpSimulateWithRows } from '../api'
+import { acpValidate, acpCreate, acpSimulateWithRows, readAe } from '../api'
 import type { AcpOp, AcpSimulation, AcpValidation, EditRule, WriteInfo } from '../types'
 import AcpRulesEditor from '../components/AcpRulesEditor.vue'
 import AcpVerdictTable from '../components/AcpVerdictTable.vue'
 import AcpPolicyNote from '../components/AcpPolicyNote.vue'
-import { TEMPLATES, toPrivileges } from '../components/acp_templates'
+import { TEMPLATES, toPrivileges, withAei } from '../components/acp_templates'
 
 /** Creates a new ACP. The unit of locking is one AE, so the parent is an AE. Check, preview, save, in the same order as the edit screen: the console connects as the super-user and passes its own locks, so seeing the verdict before saving is the contract. */
 defineProps<{ write: WriteInfo }>()
 const router = useRouter()
 
 const parentRi = ref('')
+/** Origin of the parent AE; empty until it has been read. */
+const aei = ref('')
+/** The path aei was read for. When it differs from the path typed now, the aei is not filled in yet and the ACP is not created. */
+const aeiOf = ref('')
+const parentError = ref('')
 const rn = ref('')
 const pv = ref<EditRule[]>(TEMPLATES[0].pv.map((r) => ({ ...r })))
 const pvs = ref<EditRule[]>([{ acor: '', acop: 63 }])
@@ -30,13 +35,34 @@ const previewOriginList = computed(() => previewOrigins.value.split(/[\s,]+/).ma
 
 const rnOk = computed(() => /^[A-Za-z0-9_-]{1,64}$/.test(rn.value))
 const parentOk = computed(() => parentRi.value.startsWith('/'))
+const parentReady = computed(() => !!aei.value && aeiOf.value === parentRi.value)
 const blocking = computed(() => !!validation.value.pv?.code || !!validation.value.pvs?.code)
 
 function applyTemplate(key: string) {
   const t = TEMPLATES.find((x) => x.key === key)
   if (!t) return
-  pv.value = t.pv.map((r) => ({ ...r }))
+  pv.value = withAei(t.pv, aei.value)
   templateApplied.value = key
+}
+
+/** When a parent AE is entered, its aei goes into the first pv rule and the preview origins. Once an ACP applies, the creator must be listed to pass; without it the AE would be locked out of its own resources and only the superuser could undo that. */
+async function loadParent() {
+  const ri = parentRi.value
+  parentError.value = ''
+  let next = ''
+  if (parentOk.value) {
+    try {
+      next = (await readAe(ri)).aei
+    } catch (e) {
+      if (ri === parentRi.value) parentError.value = e instanceof Error ? e.message : String(e)
+    }
+  }
+  if (ri !== parentRi.value) return // another path was typed meanwhile
+  const prev = aei.value
+  aei.value = next
+  aeiOf.value = ri
+  if (pv.value.length) pv.value = withAei(pv.value, next, prev)
+  if (!previewOrigins.value || previewOrigins.value === prev) previewOrigins.value = next
 }
 
 async function check() {
@@ -49,14 +75,15 @@ async function check() {
 }
 
 async function runPreview() {
-  if (!parentOk.value || !previewOriginList.value.length) return
+  if (!parentReady.value || !previewOriginList.value.length) return
   previewing.value = true
   error.value = ''
   try {
-    // The ACP does not exist yet, so a placeholder ri goes into rows just to get the verdict. The target is the parent AE.
+    // The ACP does not exist yet, so a placeholder ri goes into rows and the verdict is taken as if it were attached to the parent AE.
+    const draft = parentRi.value + '/' + (rn.value || 'new-acp')
     preview.value = await acpSimulateWithRows({
-      ri: parentRi.value, origins: previewOriginList.value, ops: previewOps.value,
-      rows: [{ ri: parentRi.value + '/' + (rn.value || 'new-acp'), pv: toPrivileges(pv.value), pvs: toPrivileges(pvs.value) }],
+      ri: parentRi.value, origins: previewOriginList.value, ops: previewOps.value, acpi: [draft],
+      rows: [{ ri: draft, pv: toPrivileges(pv.value), pvs: toPrivileges(pvs.value) }],
     })
     previewFresh.value = true
   } catch (e) {
@@ -95,9 +122,11 @@ watch([pv, pvs], () => { previewFresh.value = false; void check() }, { deep: tru
     <p v-if="error" class="err">{{ error }}</p>
 
     <div class="form">
-      <label class="field"><span>부모 AE (경로)</span><input v-model.trim="parentRi" class="mono" placeholder="/Mobius/Cdevice1" /></label>
+      <label class="field"><span>부모 AE (경로)</span><input v-model.trim="parentRi" class="mono" placeholder="/Mobius/Cdevice1" @change="loadParent" /></label>
       <label class="field"><span>이름 (rn)</span><input v-model.trim="rn" class="mono" placeholder="acp_team" /></label>
       <p v-if="parentRi && !parentOk" class="err small">경로는 / 로 시작합니다.</p>
+      <p v-else-if="parentError" class="err small">{{ parentError }}</p>
+      <p v-else-if="parentReady" class="muted">이 AE 의 원본 <code class="mono">{{ aei }}</code> 을 pv 첫 규칙에 넣었습니다. 빼면 AE 가 자기 리소스에서 막힙니다.</p>
       <p v-if="rn && !rnOk" class="err small">영문·숫자·_·- 1~64자.</p>
     </div>
 
@@ -107,7 +136,7 @@ watch([pv, pvs], () => { previewFresh.value = false; void check() }, { deep: tru
     </div>
 
     <div class="cols">
-      <AcpRulesEditor v-model="pv" title="pv — 지켜지는 리소스의 권한" placeholder="Cteam, Cmaint (비우면 누구나)" empty-note="규칙이 없습니다 — 생성자만 통과합니다." />
+      <AcpRulesEditor v-model="pv" title="pv — 지켜지는 리소스의 권한" placeholder="Cteam, Cmaint (비우면 누구나)" empty-note="규칙이 없습니다 — 수퍼유저 말고는 아무도 통과하지 못합니다." />
       <AcpRulesEditor v-model="pvs" title="pvs — 이 ACP 를 고칠 권한" placeholder="Cowner" empty-note="규칙이 없습니다 — 수퍼유저 말고는 못 고칩니다." />
     </div>
 
@@ -121,7 +150,7 @@ watch([pv, pvs], () => { previewFresh.value = false; void check() }, { deep: tru
       <h3>만들기 전에 — 누가 무엇을 할 수 있게 되나</h3>
       <div class="pform">
         <label class="field"><span>원본</span><input v-model="previewOrigins" class="mono" placeholder="Cteam, Cother" /></label>
-        <button :disabled="previewing || !parentOk || !previewOriginList.length" @click="runPreview">{{ previewing ? '판정 중…' : '미리 보기' }}</button>
+        <button :disabled="previewing || !parentReady || !previewOriginList.length" @click="runPreview">{{ previewing ? '판정 중…' : '미리 보기' }}</button>
       </div>
       <AcpVerdictTable
         v-if="preview"
@@ -134,7 +163,7 @@ watch([pv, pvs], () => { previewFresh.value = false; void check() }, { deep: tru
     </div>
 
     <div class="actions">
-      <button class="primary" :disabled="!write.enabled || blocking || saving || !rnOk || !parentOk" @click="save">{{ saving ? '만드는 중…' : '만들기' }}</button>
+      <button class="primary" :disabled="!write.enabled || blocking || saving || !rnOk || !parentReady" @click="save">{{ saving ? '만드는 중…' : '만들기' }}</button>
       <span class="muted">만든 뒤에는 “acpi 연결/해제” 로 AE 에 붙입니다 — 붙이기 전에는 효력이 없습니다.</span>
     </div>
   </section>

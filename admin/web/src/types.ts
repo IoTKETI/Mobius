@@ -345,7 +345,7 @@ export interface AcpVerdict {
   op: AcpOp
   allowed: boolean
   code: string
-  /** superuser | creator | acr | no_acr_cr | no_acp_row | exhausted | eval_error | default_policy */
+  /** superuser | acr | no_acr_cr | no_acp_row | exhausted | eval_error | default_policy */
   decided_by: string
   acp_ri: string | null
 }
@@ -366,7 +366,7 @@ export interface AcpSimulation {
   /**
    * own | inherited | override | override_inherited | none
    *
-   * A property of the resource, not of the originator; independent of the order originators were given. When every originator is short-circuited as superuser or creator the value is null: 'none' would read as 'no ACP', which is false. A source_unknown warning comes with it.
+   * A property of the resource, not of the originator; independent of the order originators were given. When every originator is short-circuited as superuser the value is null: 'none' would read as 'no ACP', which would be false. A source_unknown warning comes with it.
    */
   source: string | null
   inherited_from?: string | null
@@ -374,6 +374,27 @@ export interface AcpSimulation {
   resolved?: AcpResolvedEntry[] | null
   matrix: AcpVerdict[]
   warnings: { rule: string; message: string }[]
+}
+
+/** One origin that attaching the ACP to the AE would block. */
+export interface AcpBlockedOrigin {
+  origin: string
+  /** Whether this is the AE itself (aei) */
+  self: boolean
+  /** Number of resources this origin created under the AE (containers, subscriptions and so on; cin are not counted) */
+  n: number
+  ops: AcpOp[]
+}
+
+/** The automatic check before attaching. The server returns this instead of saving when it finds origins that would be blocked (409 WILL_BLOCK). */
+export interface AcpAttachCheck {
+  ri: string
+  aei: string
+  ops: AcpOp[]
+  checked: number
+  /** Number of origins not judged because there were too many */
+  unchecked: number
+  blocked: AcpBlockedOrigin[]
 }
 
 export interface AcpAuditRow {
@@ -403,7 +424,6 @@ export interface AcpValidation {
 /** decided_by values in human words; the basis of the verdict is also 'how to fix it'. */
 export const DECIDED_BY_LABEL: Record<string, string> = {
   superuser: '수퍼유저 — ACP 를 보지 않고 통과',
-  creator: '생성자 — ACP 와 무관하게 통과',
   acr: 'ACP 규칙이 허용',
   no_acr_cr: 'pv 에 acr 이 없어 생성자만 통과',
   no_acp_row: '참조한 ACP 본문이 없음',

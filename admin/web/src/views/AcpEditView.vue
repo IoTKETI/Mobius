@@ -105,6 +105,8 @@ async function runPreview() {
       origins: previewOriginList.value,
       ops: previewOps.value,
       rows: [{ ri: props.ri, pv: pvObj.value, pvs: pvsObj.value }],
+      // No resource uses this ACP and the target was typed by hand: judge as if the ACP were attached to it.
+      acpi: detail.value?.refs?.refs?.length ? undefined : [props.ri],
     })
     previewFresh.value = true
   } catch (e) {
@@ -200,7 +202,7 @@ onMounted(load)
           v-model="pv"
           title="pv — 지켜지는 리소스의 권한"
           placeholder="Cteam, Cmaint (비우면 누구나)"
-          empty-note="규칙이 없습니다 — 이 ACP 를 가리키는 리소스는 생성자만 통과합니다."
+          empty-note="규칙이 없습니다 — 이 ACP 를 가리키는 리소스는 수퍼유저 말고는 아무도 통과하지 못합니다."
         />
         <AcpRulesEditor
           v-model="pvs"
@@ -265,10 +267,6 @@ onMounted(load)
             :stale="!previewFresh"
             stale-note="규칙을 고쳤습니다 — 아래는 고치기 전 결과입니다. 다시 미리 보세요."
           />
-          <p v-if="preview.matrix.some((m) => m.decided_by === 'creator')" class="note">
-            <code>creator</code> 로 통과한 칸은 <strong>이 ACP 와 무관합니다</strong> —
-            규칙을 어떻게 바꿔도 생성자는 남습니다.
-          </p>
         </template>
       </div>
 

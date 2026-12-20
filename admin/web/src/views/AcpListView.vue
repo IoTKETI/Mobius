@@ -202,8 +202,11 @@ onMounted(async () => {
         <div class="cols">
           <div class="col">
             <h4>pv — 이 ACP 가 지키는 리소스의 권한</h4>
-            <div v-if="!detail.detail.pv_parsed?.acr?.length" class="none">
-              규칙이 없습니다 — 생성자만 통과합니다.
+            <div v-if="!detail.detail.pv_parsed?.acr" class="none">
+              acr 이 없습니다 — 이 ACP 를 가리키는 리소스는 생성자만 통과합니다.
+            </div>
+            <div v-else-if="!detail.detail.pv_parsed.acr.length" class="none">
+              규칙이 없습니다 — 수퍼유저 말고는 아무도 통과하지 못합니다.
             </div>
             <div v-for="(r, i) in detail.detail.pv_parsed?.acr ?? []" :key="i" class="rule-card">
               <div class="who">{{ acorText(r) }}</div>

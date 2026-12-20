@@ -1,4 +1,5 @@
 import type {
+  AcpAttachCheck,
   AcpAuditPage,
   AcpDetailResponse,
   AcpLintPage,
@@ -31,6 +32,16 @@ export class BusyError extends Error {
   }
 }
 
+/** Attaching this ACP would block some origins. The screen shows them, asks for confirmation and sends the request again with confirm. */
+export class WillBlockError extends Error {
+  constructor(
+    message: string,
+    readonly check: AcpAttachCheck,
+  ) {
+    super(message)
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path, { credentials: 'same-origin' })
   if (res.status === 401) throw new AuthError('not authenticated')
@@ -50,7 +61,8 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
   })
   if (res.status === 401) throw new AuthError('not authenticated')
   if (!res.ok) {
-    const b = (await res.json().catch(() => ({}))) as { error?: string; active?: Job }
+    const b = (await res.json().catch(() => ({}))) as { error?: string; active?: Job; check?: AcpAttachCheck }
+    if (res.status === 409 && b.check) throw new WillBlockError(b.error ?? '막히는 원본이 있다', b.check)
     if (res.status === 409 && b.active) throw new BusyError(b.error ?? '이미 도는 작업이 있다', b.active)
     throw new Error(b.error ?? `HTTP ${res.status}`)
   }
@@ -193,6 +205,16 @@ export function acpSimulate(body: {
   return post<AcpSimulation>('/api/acp/simulate', body)
 }
 
+/**
+ * The aei (origin) of one AE and the acpi attached to it now. Throws when the resource is missing or not an AE.
+ * The values come from the simulator's own resolution, so there is no separate read path.
+ */
+export async function readAe(ri: string): Promise<{ aei: string; acpi: string[] }> {
+  const s = await acpSimulate({ ri, origins: ['__probe__'], ops: ['RETRIEVE'] })
+  if (s.ty !== 2) throw new Error('대상은 AE 여야 합니다 (잠금 단위는 AE 하나입니다)')
+  return { aei: s.cr, acpi: s.acpi ?? [] }
+}
+
 export function acpValidate(field: 'pv' | 'pvs', value: unknown) {
   return post<AcpValidation>('/api/acp/validate', { field, value })
 }
@@ -207,19 +229,22 @@ export function acpSave(ri: string, body: { pv?: AcpPrivileges; pvs?: AcpPrivile
 
 /**
  * Previews the verdict with an unsaved body.
- * acpRowsOverride is an array of {ri, pv, pvs} rows.
+ * acpRowsOverride is an array of {ri, pv, pvs} rows. A row replaces the stored ACP with the same ri; the others stay as stored.
+ * When acpi is given, the target is judged as if that list were attached. It is required when previewing an ACP that is not attached yet: without it the target's stored acpi (or the default policy) decides and the body is never looked at.
  */
 export function acpSimulateWithRows(body: {
   ri: string
   origins: string[]
   ops: AcpOp[]
   rows: { ri: string; pv?: AcpPrivileges; pvs?: AcpPrivileges }[]
+  acpi?: string[]
 }) {
   return post<AcpSimulation>('/api/acp/simulate', {
     ri: body.ri,
     origins: body.origins,
     ops: body.ops,
     acpRowsOverride: body.rows,
+    acpiOverride: body.acpi,
   })
 }
 
@@ -227,8 +252,11 @@ export function acpCreate(body: { parentRi: string; rn: string; pv: AcpPrivilege
   return post<{ ok: boolean; ri: string; status: number; rsc: string | null }>('/api/acp/create', body)
 }
 
-/** The unit of locking is one AE; the backend refuses other types. */
-export function acpAttach(body: { targetRi: string; acpi: string[] }) {
+/**
+ * The unit of locking is one AE; the backend refuses other types.
+ * Throws WillBlockError without saving when some origins would be blocked. Pass confirm once the user has confirmed.
+ */
+export function acpAttach(body: { targetRi: string; acpi: string[]; confirm?: boolean }) {
   return post<{ ok: boolean; status: number; rsc: string | null }>('/api/acp/attach', body)
 }
 

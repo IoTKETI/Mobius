@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { acpList, acpSimulate, acpAttach } from '../api'
-import type { AcpListRow, AcpOp, AcpSimulation, WriteInfo } from '../types'
+import { acpList, acpSimulate, acpAttach, readAe, WillBlockError } from '../api'
+import type { AcpAttachCheck, AcpListRow, AcpOp, AcpSimulation, WriteInfo } from '../types'
 import AcpVerdictTable from '../components/AcpVerdictTable.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 
 /** Attaches acpi to and detaches it from an AE. No manual input; entries are picked from a list (at most 7, column width 200). The current acpi is read from the simulator's acpi field, the value the core actually resolved. */
 const props = defineProps<{ initialRi: string | null; write: WriteInfo }>()
@@ -11,6 +12,8 @@ const router = useRouter()
 
 const targetRi = ref(props.initialRi ?? '')
 const current = ref<string[] | null>(null)
+/** Origin of the target AE; the default origin of the preview. */
+const aei = ref('')
 const chosen = ref<Set<string>>(new Set())
 const acps = ref<AcpListRow[]>([])
 const error = ref('')
@@ -21,6 +24,18 @@ const previewOrigins = ref('')
 const previewOps = ref<AcpOp[]>(['CREATE', 'RETRIEVE', 'UPDATE', 'DELETE'])
 const preview = ref<AcpSimulation | null>(null)
 const previewFresh = ref(false)
+/** Origins that saving would block, kept while the user is asked to confirm. */
+const willBlock = ref<AcpAttachCheck | null>(null)
+const blockedRows = computed(() => {
+  const c = willBlock.value
+  if (!c) return []
+  const rows = c.blocked.map((b) => {
+    const who = b.self ? 'AE 자신' : `이 AE 아래 ${b.n.toLocaleString()}개를 만든 원본`
+    return `${b.origin} — ${who} · ${b.ops.length === c.ops.length ? '모든 연산' : b.ops.join(', ')} 막힘`
+  })
+  if (c.unchecked) rows.push(`원본이 많아 ${c.unchecked.toLocaleString()}개는 점검하지 못했습니다`)
+  return rows
+})
 const previewOriginList = computed(() => previewOrigins.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))
 
 const chosenList = computed(() => [...chosen.value])
@@ -45,10 +60,11 @@ async function loadCurrent() {
   loading.value = true
   error.value = ''
   try {
-    const s = await acpSimulate({ ri: targetRi.value, origins: ['__probe__'], ops: ['RETRIEVE'] })
-    if (s.ty !== 2) { error.value = '대상은 AE 여야 합니다 (잠금 단위는 AE 하나입니다)'; current.value = null; return }
-    current.value = s.acpi ?? []
+    const ae = await readAe(targetRi.value)
+    current.value = ae.acpi
     chosen.value = new Set(current.value)
+    if (!previewOrigins.value || previewOrigins.value === aei.value) previewOrigins.value = ae.aei
+    aei.value = ae.aei
     preview.value = null
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
@@ -78,13 +94,17 @@ async function runPreview() {
   }
 }
 
-async function save() {
+/** The server looks for origins that would be blocked before saving. If there are any it reports them without saving, and the request is sent again after confirmation. */
+async function save(confirm = false) {
   saving.value = true
   error.value = ''
   try {
-    await acpAttach({ targetRi: targetRi.value, acpi: chosenList.value })
+    await acpAttach({ targetRi: targetRi.value, acpi: chosenList.value, confirm })
+    willBlock.value = null
     await loadCurrent()
   } catch (e) {
+    if (e instanceof WillBlockError) { willBlock.value = e.check; return }
+    willBlock.value = null
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
     saving.value = false
@@ -148,11 +168,32 @@ onMounted(async () => {
       </div>
 
       <div class="actions">
-        <button class="primary" :disabled="!write.enabled || saving || !changed" @click="save">{{ saving ? '저장 중…' : chosen.size ? `저장 (${chosen.size}개 연결)` : '저장 (전부 해제)' }}</button>
+        <button class="primary" :disabled="!write.enabled || saving || !changed" @click="save()">{{ saving ? '저장 중…' : chosen.size ? `저장 (${chosen.size}개 연결)` : '저장 (전부 해제)' }}</button>
         <span v-if="!changed" class="muted">바뀐 것이 없습니다.</span>
-        <span v-else-if="!previewFresh" class="muted">바뀐 조합을 아직 미리 보지 않았습니다.</span>
+        <span v-else class="muted">저장할 때 이 AE 를 쓰던 원본이 막히는지 먼저 점검합니다.</span>
       </div>
     </template>
+
+    <ConfirmDialog
+      v-if="willBlock"
+      title="붙이면 막히는 원본이 있습니다"
+      confirm-label="그래도 붙이기"
+      :paths="blockedRows"
+      :shown="301"
+      :busy="saving"
+      destructive
+      @cancel="willBlock = null"
+      @confirm="save(true)"
+    >
+      <p>
+        아직 저장하지 않았습니다. 아래 원본은 이 AE 를 쓰고 있지만 고른 ACP 의 <code>pv</code> 에 없거나 권한이 모자랍니다.
+        막지 않으려면 그만두고 ACP 의 <code>acor</code> 에 먼저 넣습니다.
+      </p>
+      <p class="muted">
+        컨테이너·구독 등을 만든 원본만 봅니다 — 남이 만든 컨테이너에 데이터만 올리는 원본은 여기 없습니다.
+        IP·시간 조건이 있는 ACP 는 127.0.0.1 과 지금 시각으로 본 결과입니다.
+      </p>
+    </ConfirmDialog>
   </section>
 </template>
 

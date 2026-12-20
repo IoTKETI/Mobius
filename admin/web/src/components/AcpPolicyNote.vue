@@ -28,14 +28,14 @@ withDefaults(defineProps<{ variant?: 'full' | 'compact' }>(), { variant: 'full' 
     <div class="alert">
       <h4>ACP 를 걸면 기본 정책이 <em>통째로 대체됩니다</em></h4>
       <p>
-        덧붙는 것이 아니라 갈아치우는 것입니다. <code>pv.acr</code> 에 적힌 원본과
-        <strong>생성자</strong>만 통과하고, 기본 정책의 “누구나 조회”는 사라집니다.
-        적지 않은 팀·시스템은 그 순간부터 못 봅니다.
+        덧붙는 것이 아니라 갈아치우는 것입니다. <code>pv.acr</code> 에 적힌 원본만
+        통과하고, 기본 정책의 “누구나 조회”는 사라집니다. 적지 않은 팀·시스템·장치는
+        그 순간부터 못 봅니다.
       </p>
       <p>
-        <strong>생성자는 ACP 로 배제할 수 없습니다.</strong> 어떤 규칙을 써도 만든 주체는
-        남으므로 “이 리소스를 완전히 잠갔다”는 말은 언제나 틀립니다. 그게 필요하면
-        AE 를 나눠야 합니다.
+        <strong>생성자도 적어야 합니다.</strong> AE 에 걸 때는 그 AE 의 <code>aei</code> 를,
+        그 아래에 다른 원본으로 쓰는 장치가 있으면 그 원본을 <code>acor</code> 에 넣습니다.
+        빠뜨리면 만든 주체도 자기 리소스를 읽지 못하고 잠금을 스스로 풀지 못합니다.
       </p>
     </div>
 
@@ -86,8 +86,8 @@ withDefaults(defineProps<{ variant?: 'full' | 'compact' }>(), { variant: 'full' 
         <dl>
           <dt>A · 완전 비공개</dt>
           <dd>
-            정해진 곳만 봅니다. <strong>장치 ID 를 적지 않아도 됩니다</strong> — 생성자는
-            자동으로 통과하므로 장치는 자기가 만든 것을 계속 읽고 씁니다.
+            정해진 곳만 봅니다. <strong>AE 자신(<code>aei</code>)과 장치 원본도 적어야</strong>
+            장치가 자기가 만든 것을 계속 읽고 씁니다.
           </dd>
           <dt>B · 올리기는 열고, 보는 것만 제한</dt>
           <dd>
@@ -111,9 +111,9 @@ withDefaults(defineProps<{ variant?: 'full' | 'compact' }>(), { variant: 'full' 
         <summary>사고를 막는 규칙</summary>
         <ol class="rules">
           <li>
-            <strong>생성자가 아닌 접근자만 <code>pv.acr</code> 에 적습니다.</strong>
-            팀 AE·관리자처럼 <em>자기가 만들지 않은 것을 봐야 하는</em> 원본만 적으면
-            됩니다. 장치 ID 는 몰라도 됩니다.
+            <strong>접근할 원본을 <code>pv.acr</code> 에 빠짐없이 적습니다 — 생성자도 포함입니다.</strong>
+            AE 자신의 <code>aei</code>, 그 아래에 쓰는 장치 원본, 팀 AE·관리자를 적습니다.
+            장치 원본을 모르면 B 로 올리기만 열 수 있고, 그 장치는 자기 데이터를 읽지 못합니다.
           </li>
           <li>
             <strong><code>pvs</code> 에 관리자를 반드시 넣습니다.</strong>
@@ -130,8 +130,9 @@ withDefaults(defineProps<{ variant?: 'full' | 'compact' }>(), { variant: 'full' 
           </li>
           <li>
             <strong><code>actw</code>(시간창)는 UTC 기준입니다.</strong> KST 09:00 은
-            <code>0 0 0 * * *</code> 입니다. <code>초 분 시 일 월 요일</code> 6자리 정확히
-            일치만 지원합니다.
+            <code>* * 0 * * * *</code> 입니다. <code>초 분 시 일 월 요일 연</code> 7자리이고
+            자리마다 범위(<code>8-20</code>)·주기(<code>*/10</code>)·목록(<code>1,3</code>)을 씁니다.
+            6자리는 연 제한이 없는 것으로 읽습니다.
           </li>
         </ol>
       </details>
@@ -146,8 +147,8 @@ withDefaults(defineProps<{ variant?: 'full' | 'compact' }>(), { variant: 'full' 
               <td><strong>생성자</strong> 또는 수퍼유저</td>
             </tr>
             <tr>
-              <td>정상 ACP 인데 <code>acr</code> 에 자기가 없음</td>
-              <td><strong>생성자</strong>, <code>acr</code> 에 적힌 원본, 수퍼유저</td>
+              <td>정상 ACP 인데 <code>pv</code> 에 자기가 없음</td>
+              <td>그 ACP 의 <code>pv</code>(UPDATE)와 <code>pvs</code>(UPDATE)에 함께 적힌 원본, 수퍼유저</td>
             </tr>
             <tr>
               <td><code>pvs</code> 를 잘못 줌</td>

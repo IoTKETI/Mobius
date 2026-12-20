@@ -69,6 +69,8 @@ global.usecsebase = conf_or_dflt('cseBase');
 global.usecseid = conf_or_dflt('cseId');
 global.usespid = conf_or_dflt('spId');
 global.usesuperuser = SUPER_USER;
+// Read by the simulator when it judges a resource without an ACP (security._default_check).
+global.useaccesscontrolpolicy = conf_or_dflt('defaultAccessPolicy');
 
 var db = require(path.join(ROOT, 'mobius', 'db'));
 var db_sql = require(path.join(ROOT, 'mobius', 'sql_action'));

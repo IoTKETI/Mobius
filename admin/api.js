@@ -136,7 +136,8 @@ exports.install = function (app, ctx) {
             // ACP settings. What the console reads is conf.json, not the workers' actual state: workers hold these values in their own process memory, which the console cannot reach, so the two differ until a restart after editing conf. The screen says the values are from the configuration.
             acp: {
                 observeMode: conf.acpObserveMode || 'off',
-                attachPolicy: conf.acpiAttachPolicy || 'open',
+                // Same rule as conf_load: only a written 'open' is open, anything else is the default creator.
+                attachPolicy: conf.acpiAttachPolicy === 'open' ? 'open' : 'creator',
                 defaultPolicy: conf.defaultAccessPolicy || 'disable',
                 audit: conf.acpAudit || 'on',
                 denyLog: conf.acpDenyLog || 'sample',
@@ -430,8 +431,7 @@ exports.install = function (app, ctx) {
             // Ask with unsaved state. This is how a lock is previewed before it is applied.
             if (Array.isArray(b.acpiOverride)) { opts.acpiOverride = b.acpiOverride; }
             if (Array.isArray(b.acpRowsOverride)) { opts.acpRowsOverride = b.acpRowsOverride; }
-            // source / acpi / inherited_from / resolved are properties of the resource, not of an origin. The core reads them from the first result that actually resolved acpi, so the origin order does not matter. When every origin was short-circuited as super-user or creator, null comes back with a source_unknown warning instead of 'none', because 'none' reads as "no ACP", which would be false.
-            //
+            // source, acpi, inherited_from and resolved are properties of the resource, not of an origin. The core reads them from the first result that actually resolved acpi, so the origin order does not matter. When every origin is decided as superuser, source is null (not 'none', which would read as 'no ACP') and a source_unknown warning is attached.
             // The core guarantees this, so the console does not compute the value a second time.
             acp_simulate.simulate_many(conn, opts, function (err, r) {
                 done();
@@ -547,7 +547,11 @@ exports.install = function (app, ctx) {
         });
     });
 
-    /** Attaches or detaches acpi. Replaces the whole acpi of the AE (a oneM2M UPDATE changes only the attributes sent, so only acpi is sent). At most 7 entries, because lookup.acpi is varchar(200). No manual input: the screen picks from a list, and here each ri is checked to really be an ACP. */
+    /**
+     * Attaches or detaches acpi. Replaces the whole acpi of the AE (a oneM2M UPDATE changes only the attributes sent, so only acpi is sent). At most 7 entries, because lookup.acpi is varchar(200). No manual input: the screen picks from a list, and each ri is checked here to be an ACP.
+     *
+     * Before saving it looks for origins the change would block (acp_simulate.attach_check). If there are any, or not all could be checked, it answers 409 WILL_BLOCK and does not save; sending the request again with confirm: true saves it. The check is here and not in the screen because the console connects as superuser and never feels the lock it creates.
+     */
     app.post('/api/acp/attach', function (req, res) {
         if (!require_write(res)) { return; }
         var b = req.body || {};
@@ -569,10 +573,12 @@ exports.install = function (app, ctx) {
                 var idx = 0;
                 (function check() {
                     if (idx >= b.acpi.length) {
-                        done();
-                        return cse.update(b.targetRi, 'm2m:ae', { acpi: b.acpi }, function (r) {
-                            if (!r.ok) { return cse_failure(res, r); }
-                            res.json({ ok: true, status: r.status, rsc: r.rsc });
+                        if (b.confirm === true) { return put(); }
+                        return acp_simulate.attach_check(conn, { ri: b.targetRi, acpi: b.acpi }, function (e3, r) {
+                            if (e3) { done(); return res.status(500).json({ error: '붙이기 전 점검 실패: ' + String((r && r.message) || e3) }); }
+                            if (!r.blocked.length && !r.unchecked) { return put(); }
+                            done();
+                            res.status(409).json({ error: '이 ACP 를 붙이면 막히는 원본이 있다', code: 'WILL_BLOCK', check: r });
                         });
                     }
                     var ri = b.acpi[idx++];
@@ -582,6 +588,14 @@ exports.install = function (app, ctx) {
                         check();
                     });
                 }());
+
+                function put() {
+                    done();
+                    cse.update(b.targetRi, 'm2m:ae', { acpi: b.acpi }, function (r) {
+                        if (!r.ok) { return cse_failure(res, r); }
+                        res.json({ ok: true, status: r.status, rsc: r.rsc });
+                    });
+                }
             });
         });
     });

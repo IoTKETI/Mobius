@@ -9,12 +9,13 @@ const props = defineProps<{
   /** Whether the action cannot be undone; if so the button is coloured as dangerous. */
   destructive?: boolean
   busy?: boolean
+  /** How many lines the list shows; the rest are summarised as a count. */
+  shown?: number
 }>()
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
 
-const SHOWN = 12
-const shown = computed(() => props.paths.slice(0, SHOWN))
-const rest = computed(() => props.paths.length - shown.value.length)
+const visible = computed(() => props.paths.slice(0, props.shown ?? 12))
+const rest = computed(() => props.paths.length - visible.value.length)
 </script>
 
 <template>
@@ -25,7 +26,7 @@ const rest = computed(() => props.paths.length - shown.value.length)
       <slot />
 
       <div class="paths">
-        <div v-for="p in shown" :key="p" class="p">{{ p }}</div>
+        <div v-for="p in visible" :key="p" class="p">{{ p }}</div>
         <div v-if="rest > 0" class="more">그 외 {{ rest.toLocaleString() }}건</div>
       </div>
 
