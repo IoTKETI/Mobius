@@ -1,7 +1,7 @@
 'use strict';
 // Last line of defence: handles exceptions nobody caught.
 //
-// The primary (cluster management only) keeps running and logs the exception. A worker logs diagnostics, flushes registered streams and exits so that cluster respawns it and the pool recovers its connection. The HTTP response is never touched here.
+// The primary (cluster management only) keeps running and logs the exception. A worker logs diagnostics, flushes registered streams and exits so that cluster respawns it and the pool recovers its connection. The periodic job process (mobius/jobs_process.js) exits like a worker and the primary starts a new one. The HTTP response is never touched here.
 
 var util = require('util');
 
@@ -125,7 +125,7 @@ exports.report = function (role, err, origin, now) {
 /**
  * Installs the backstop on the process.
  *
- * @param {string} role   'master' or 'worker'
+ * @param {string} role   'master', 'worker' or 'jobs' (the periodic job process)
  * @param {object} [deps] injection for tests: { proc, onFatal }
  */
 exports.install = function (role, deps) {
@@ -138,7 +138,7 @@ exports.install = function (role, deps) {
     function handle(err, origin) {
         exports.report(role, err, origin);
 
-        if (role === 'worker') {
+        if (role === 'worker' || role === 'jobs') {
             // Log which connections were still leased; only this point knows which request held them.
             try {
                 var lease = require('./lease');
@@ -150,8 +150,10 @@ exports.install = function (role, deps) {
             }
             catch (e) { /* exit even if the ledger cannot be read */ }
 
-            console.error('[backstop] 워커를 종료한다 — cluster 가 다시 띄운다. ' +
-                          '살려 두면 이 요청이 응답 없이 매달리고 커넥션이 풀에서 빠진다.');
+            console.error(role === 'jobs'
+                ? '[backstop] 주기 작업 프로세스를 종료한다 — 마스터가 다시 띄운다.'
+                : '[backstop] 워커를 종료한다 — cluster 가 다시 띄운다. ' +
+                  '살려 두면 이 요청이 응답 없이 매달리고 커넥션이 풀에서 빠진다.');
 
             // Flush before exit: proc.exit does not wait for pending asynchronous I/O, so a buffered access-log line would be lost. What to flush is registered by app.js via flushOnExit.
             flush_then(function () {

@@ -1,12 +1,17 @@
 /**
- * Ledger of the latches held by the primary's periodic jobs (retention sweep, counter reconcile).
+ * Ledger of the latches held by the periodic jobs (retention sweep, counter reconcile; mobius/periodic_jobs.js).
  *
- * Each job sets a flag while it runs and clears it in a DB callback. This ledger records enter/progress/leave and logs a warning when a latch shows no progress for latchStaleMs (default 15 minutes). It never releases a latch: releasing would let a second flow into an unguarded critical section. Time is measured from the last progress, not from the start of a cycle, because cycle length depends on the data; what counts as progress is decided by the caller. The ledger lives in the primary's memory only.
+ * Each job sets a flag while it runs and clears it in a DB callback. If the callback never comes or throws, the flag stays set and every later tick returns silently. This ledger records enter/progress/leave and reports a latch that shows no progress for latchStaleMs (default 15 minutes); the periodic job process (mobius/jobs_process.js) then ends itself and the primary starts a new one.
+ *
+ * It never releases a latch: releasing would let a second flow into an unguarded critical section, while ending the process ends the first flow too. Time is measured from the last progress, not from the start of a cycle, because cycle length depends on the data; what counts as progress is decided by the caller. The ledger lives in the memory of the periodic job process only, so an HTTP route (answered by a worker) could not show it; the warning line carries the whole state.
  */
 
 var util = require('util');
 
 var DEFAULT_STALE_MS = 15 * 60 * 1000;
+
+// Lower bound of the threshold. A stall ends the process, so a threshold below the normal progress interval (about 100 seconds) would end a healthy one. Shared by the validation in conf_schema and the bound in jobs_process.
+var MIN_STALE_MS = 3 * 60 * 1000;
 
 // Re-warn interval. The first warning is immediate; later ones repeat at this interval so the evidence survives log rotation.
 var REWARN_MS = 10 * 60 * 1000;
@@ -38,7 +43,7 @@ exports.enter = function (name, now) {
     if (held[name]) {
         stats.overlapped++;
         console.error(util.format(
-            '[latch] %s 이 이미 잡혀 있는데 또 시작했다 — 두 흐름이 겹친다 (master pid=%d)',
+            '[latch] %s 이 이미 잡혀 있는데 또 시작했다 — 두 흐름이 겹친다 (jobs pid=%d)',
             name, process.pid));
         // On overlap the original clock is kept; rewinding would hide a stuck latch.
         return false;
@@ -89,13 +94,11 @@ exports.sweep = function (now) {
         stats.warned++;
         warned.push(name);
 
-        // The line carries pid and time (pm2 merges primary and worker stdout) and states the impact first: these jobs are not on the request path.
+        // The line carries pid and time (pm2 merges the stdout of all processes) and states the impact first: these jobs are not on the request path.
         console.error(util.format(
-            '[latch] %s 이 %d초째 진전이 없다 (총 보유 %d초). 이 주기 작업은 ' +
-            '멈춰 있다. **요청 처리에는 영향이 없다** — 이 작업은 보존 한도 ' +
-            '적용과 cnt 카운터 정합만 한다. 다음 점검 창에 Mobius 를 재기동하면 ' +
-            '처음부터 다시 돈다(마스터만 따로 띄울 수는 없다). 자동으로 풀지 ' +
-            '않는 이유는 mobius/latch.js 머리주석. master pid=%d at=%s ' +
+            '[latch] %s 이 %d초째 진전이 없다 (총 보유 %d초). **요청 처리에는 ' +
+            '영향이 없다** — 이 작업은 보존 한도 적용과 cnt 카운터 정합만 한다. ' +
+            '주기 작업 프로세스를 끝내고 새로 띄운다. jobs pid=%d at=%s ' +
             'entered=%d left=%d',
             name, Math.round(idle / 1000), Math.round((t - h.at) / 1000),
             process.pid, new Date(t).toISOString(), stats.entered, stats.left));
@@ -134,4 +137,5 @@ exports._reset = function () {
 };
 
 exports.DEFAULT_STALE_MS = DEFAULT_STALE_MS;
+exports.MIN_STALE_MS = MIN_STALE_MS;
 exports.REWARN_MS = REWARN_MS;

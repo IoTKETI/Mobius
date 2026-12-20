@@ -3,9 +3,9 @@
 
 var os = require('os');
 
-// Process count = workers + primary. app.js forks os.cpus().length workers.
+// Process count = workers + primary + the periodic job process. app.js forks os.cpus().length workers; the primary and its child (mobius/jobs_process.js) add one each.
 exports.processCount = function () {
-    return os.cpus().length + 1;
+    return os.cpus().length + 2;
 };
 
 // Total connections the application can demand; every process has its own pool.
@@ -14,8 +14,8 @@ exports.appDemand = function (connectionLimit, processes) {
 };
 
 // Floor for max_connections: demand plus 20% headroom, rounded up to the next 100.
-// 
-//   e.g. 25 x 25 = 625 -> 750 -> 800
+//
+//   e.g. 25 x 26 = 650 -> 780 -> 800
 exports.floorFor = function (connectionLimit, processes) {
     var demand = exports.appDemand(connectionLimit, processes);
     return Math.ceil(demand * 1.2 / 100) * 100;

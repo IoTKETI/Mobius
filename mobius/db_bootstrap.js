@@ -60,9 +60,11 @@ function set_data_switches(applied) {
     }
 }
 
-// Reads only the data-state switches; called by workers. A single select, safe to run concurrently. Never blocks the boot: a failed read leaves the switches false.
+// Reads only the data-state switches; called by workers and by the periodic job process. A single select, safe to run concurrently. Never blocks the boot: a failed read leaves the switches false.
+//
+// callback(null, ok): ok tells whether the switches were read. Workers ignore it. The periodic job process does not run without them, because with the counter triggers (026) in the DB and the switch off it would subtract purged cin twice.
 exports.readDataSwitches = function (callback) {
-    var done = function () { if (callback) { callback(null); } };
+    var done = function (ok) { if (callback) { callback(null, !!ok); } };
 
     db.getConnection(function (code, connection) {
         if (code !== '200' || !connection) { return done(); }
@@ -73,7 +75,7 @@ exports.readDataSwitches = function (callback) {
             migrate.appliedIds(ctx, function (aerr, applied) {
                 if (!aerr) { set_data_switches(applied || []); }
                 db.release(connection);
-                done();
+                done(!aerr);
             });
         });
     });
