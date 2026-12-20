@@ -232,8 +232,8 @@ test('보고에 failed/deferred 가 항상 들어간다', function (t, done) {
         }));
 });
 
-// --- app.js 의 이어 돌기 -----------------------------------------------------
-// app.js 는 서버를 띄우므로 단독 로드가 안 된다. 소스 수준으로 확인한다.
+// --- periodic_jobs.js 의 이어 돌기 -----------------------------------------------------
+// 상태(커서 · 래치)를 모듈 안에 두고 타이머로 도므로 소스 수준으로 확인한다.
 //
 // 커서는 "다음 호출이 멈춘 자리에서 계속한다" 를 전제로 만들었는데, 예전에는
 // 그 다음 호출이 24시간 뒤뿐이었다. 배포 기준 컨테이너 30,220개를 조각당
@@ -243,12 +243,12 @@ test('보고에 failed/deferred 가 항상 들어간다', function (t, done) {
 // `/reconcile_running = false;\s*\/\/\s*한 바퀴 끝/` 은 **주석 글자**를 봤다.
 // 정산을 settle_reconcile 한 곳으로 모으면서 그 주석이 사라지자, 동작은 더
 // 정확해졌는데 시험이 깨졌다. 시험이 구조가 아니라 글자를 보고 있었다는 뜻이다.
-const APP_RAW = require('node:fs').readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+const APP_RAW = require('node:fs').readFileSync(path.join(ROOT, 'mobius', 'periodic_jobs.js'), 'utf8');
 const APP = APP_RAW
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
-test('app.js: 한 바퀴가 안 끝났으면 24시간을 기다리지 않고 이어서 돈다', function () {
+test('periodic_jobs.js: 한 바퀴가 안 끝났으면 24시간을 기다리지 않고 이어서 돈다', function () {
     assert.match(APP, /RECONCILE_GAP_MS\s*=\s*60\s*\*\s*1000/,
         '조각 사이 간격 상수가 없다');
     assert.match(APP,
@@ -256,7 +256,7 @@ test('app.js: 한 바퀴가 안 끝났으면 24시간을 기다리지 않고 이
         'done=false 일 때 이어 돌기를 예약하지 않는다');
 });
 
-test('app.js: 24시간 틱은 한 바퀴가 도는 중이면 끼어들지 않는다', function () {
+test('periodic_jobs.js: 24시간 틱은 한 바퀴가 도는 중이면 끼어들지 않는다', function () {
     assert.match(APP, /if\s*\(reconcile_running\s*&&\s*!is_continuation\)\s*\{\s*return;\s*\}/,
         '겹침 방어가 없다 — 두 흐름이 같은 커서를 각자 전진시켜 컨테이너를 건너뛴다');
 
@@ -280,7 +280,7 @@ test('app.js: 24시간 틱은 한 바퀴가 도는 중이면 끼어들지 않는
         '(정산기 1곳 + 커넥션 취득 실패 1곳)');
 });
 
-test('app.js: 두 주기 작업의 정산이 대칭이다', function () {
+test('periodic_jobs.js: 두 주기 작업의 정산이 대칭이다', function () {
     // purge 는 예전에 "정산 세 문장을 콜백 첫머리에 둔다" 는 **문장 순서**로만
     // 지켜져 있었다. 그 앞에 줄 하나만 붙으면 창이 다시 열린다.
     // reconcile 만 구조로 닫고 purge 는 관행으로 닫은 비대칭이었다.
@@ -299,7 +299,7 @@ test('app.js: 두 주기 작업의 정산이 대칭이다', function () {
     assert.strictEqual(rethrows, 2,
         '동기 throw 갈래에서 정산하고 되던지는 자리가 ' + rethrows + '곳이다 — 둘이어야 한다');
 
-    // 반납을 하는 콜백은 once 로 감싼다(저장소 규약). 마스터 주기 작업 두
+    // 반납을 하는 콜백은 once 로 감싼다(저장소 규약). 주기 작업 두
     // 자리에서만 안 지켜져 있었다. **둘 다** 세야 한다 — 하나만 보면 다른
     // 하나에서 걷어내도 통과한다.
     const wrapped = (APP.match(/once\(function\s*\(err,\s*report\)/g) || []).length;
@@ -314,7 +314,7 @@ test('app.js: 두 주기 작업의 정산이 대칭이다', function () {
         '주기 작업의 커넥션 취득 콜백 중 ' + acquired + '곳만 once 로 감싸여 있다');
 });
 
-test('app.js: 손대지 못한 컨테이너를 바퀴 끝에 한 번만 보고한다', function () {
+test('periodic_jobs.js: 손대지 못한 컨테이너를 바퀴 끝에 한 번만 보고한다', function () {
     assert.match(APP, /report\.deferredRis/, 'deferredRis 를 안 읽는다');
     assert.match(APP, /report\.failedRis/, 'failedRis 를 안 읽는다');
     assert.match(APP, /관리자 UI 에서 개별 처리 필요/, '유예/실패를 알리지 않는다');

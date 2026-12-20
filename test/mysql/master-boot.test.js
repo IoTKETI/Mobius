@@ -24,7 +24,8 @@ function app_fn(name) {
     const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
     const s = src.indexOf('\nfunction ' + name + '(');
     assert.ok(s >= 0, 'app.js 에서 ' + name + ' 를 못 찾았다');
-    const e = src.indexOf('\nfunction ', s + 10);
+    const e = s + src.slice(s).search(/\n\}\r?\n/) + 2;          // 첫 칸의 닫는 중괄호까지
+    assert.ok(e > s + 2, name + ' 의 끝을 못 찾았다');
     const tmp = path.join(os.tmpdir(), 'mobius-mysql-master-boot-' + name + '-' + process.pid + '.js');
     fs.writeFileSync(tmp, src.slice(s, e) + '\nmodule.exports = ' + name + ';\n', 'utf8');
     try { return require(tmp); } finally { fs.unlinkSync(tmp); }

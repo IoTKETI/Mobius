@@ -142,7 +142,8 @@ test('기동을 막지 않는다 — 실패해도 콜백은 불린다', function
     const calls = code.match(/callback\([^)]*\)/g) || [];
     assert.ok(calls.length >= 3, 'callback 호출이 너무 적다 — 경로를 빠뜨렸나');
     for (const c of calls) {
-        assert.match(c, /callback\(null\)/,
+        // readDataSwitches 는 읽었는지를 둘째 인자로 더 준다 — 에러 자리는 그대로 null 이다.
+        assert.match(c, /callback\(null(, !!ok)?\)/,
             '기동을 막는 콜백이 있다: ' + c + ' — 실패해도 null 로 넘겨야 한다');
     }
 });
@@ -298,8 +299,8 @@ test('바닥은 풀 크기와 프로세스 수에서 계산된다', function () 
     // MySQL 기본값 151 은 어떤 현실적인 설정에서도 바닥에 못 미친다.
     assert.ok(ps.floorFor(25, 25) > 151);
 
-    // 프로세스 수는 워커 + 마스터다. 마스터를 빼면 풀 하나만큼 모자란다.
-    assert.strictEqual(ps.processCount(), require('node:os').cpus().length + 1);
+    // 프로세스 수는 워커 + 마스터 + 주기 작업이다. 하나를 빼면 풀 하나만큼 모자란다.
+    assert.strictEqual(ps.processCount(), require('node:os').cpus().length + 2);
 });
 
 // db_bootstrap 을 가짜 파사드 위에서 실제로 돌린다.

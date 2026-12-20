@@ -412,8 +412,8 @@
   <h3 id="arch-cluster">Master and workers</h3>
   <p>
     Mobius forks one worker process per CPU core and spreads incoming requests across them. The
-    master process takes no part in handling requests; it is responsible only for two jobs that run
-    on a schedule.
+    master process takes no part in handling requests; it starts the workers and looks after them.
+    Two jobs that run on a schedule are handled by a separate process.
   </p>
   <ul>
     <li><strong>Retention sweep</strong>: deletes the oldest data once a container passes the count or size limit set on it. Data past the limit stops appearing in retrieves and discovery at once, and the sweep deletes only what is already hidden.</li>
@@ -425,6 +425,11 @@
     file, or a secret whose seal no longer matches — no replacement is started and the master exits
     with the same code. This is deliberate: a problem that a person has to fix should not be papered
     over by restarts.
+  </p>
+  <p>
+    The process that runs the scheduled jobs is always started again when it exits. If a job stops
+    making progress, that process exits on its own and starts over, so the workers that handle
+    requests are not affected.
   </p>
 
   <h3 id="arch-db">The database layer</h3>
@@ -965,7 +970,7 @@ Content-Type: application/json
   </div>
   <p>
     <code>mni</code> sets how many entries this container will keep. Once that number is passed,
-    the oldest ones stop appearing in retrieves and discovery, and the master's retention sweep deletes
+    the oldest ones stop appearing in retrieves and discovery, and the retention sweep deletes
     them later. To limit by size instead of by count, give
     <code>mbs</code> in bytes; a single contentInstance larger than <code>mbs</code> is not stored and
     gets 406. If you set neither, entries accumulate essentially without bound, so

@@ -409,12 +409,12 @@ global.getType = function (p) {
 // **여기 있던 한도 정리(checkAndPurge -> delete_oldest)를 뺐다.**
 //
 // 이 함수의 유일한 호출부는 resource.js 의 update_action(ty=='3'), 즉 컨테이너
-// PUT 이고 그것은 **워커 25개**가 처리한다. 그런데 한도 정리는 마스터의
+// PUT 이고 그것은 **워커**가 처리한다. 그런데 한도 정리는 주기 작업의
 // purge_sweep 이 맡기로 했고, 그 "정리 주체가 하나" 라는 전제 위에서
 // delete_oldest 의 트랜잭션과 SELECT ... FOR UPDATE NOWAIT 를 걷어냈다.
 // 즉 이 호출이 남아 있는 한 전제가 거짓이고, 잠금을 뺀 것이 위험해진다.
 //
-// 구체적으로: 마스터가 컨테이너를 한도까지 내려놓은 직후, 낡은 cni 를 들고
+// 구체적으로: 주기 작업이 컨테이너를 한도까지 내려놓은 직후, 낡은 cni 를 들고
 // 진입한 워커가 재확인 없이 다음 100건을 더 지운다. lookup 삭제는
 // FK(cin_ri ON DELETE CASCADE)라 cin 본문까지 되돌릴 수 없이 사라진다.
 //
@@ -2577,7 +2577,7 @@ exports.select_cni_parent = function (connection, ri, callback) {
 // select_st 는 여기 있었다. 호출부가 없어 지웠다 — st 는 select_cni_parent 가
 // lookup 조인으로 함께 읽는다.
 
-// 한 컨테이너에서 숨은 자식(한도 밖)을 지운다. **마스터의 purge_sweep 만 부른다.**
+// 한 컨테이너에서 숨은 자식(한도 밖)을 지운다. **주기 작업의 purge_sweep 만 부른다.**
 //
 // 순서: **실측 -> 어긋남 보정 -> 정리.** 저장값(cnt.cni/cbs)으로는 지울지 말지를 정하지 않는다.
 //
@@ -2597,7 +2597,7 @@ exports.select_cni_parent = function (connection, ri, callback) {
 //
 // budgetMs 는 이 컨테이너에 쓸 시간이다. 넘기면 그 조각을 끝으로 멈추고 남은 것은 다음 바퀴가 지운다 — 한 컨테이너의
 // 큰 백로그(mni 를 낮춘 큰 컨테이너)가 다른 컨테이너를 밀어내지 않게. 한 바퀴 몇 건이라는 상한은 없다.
-function delete_oldest(connection, obj, budgetMs, callback) {
+function delete_oldest(connection, obj, budgetMs, onProgress, callback) {
     var del_id = 'delete_oldest ' + obj.ri + ' - ' + require('shortid').generate() + '';
     console.time(del_id);
 
@@ -2658,7 +2658,7 @@ function delete_oldest(connection, obj, budgetMs, callback) {
             });
             return;
         }
-        // 트리거가 없으면 절대값으로 맞춘다 — 마스터 단독 경로다. 실측과 대입 사이에 착지한 워커의 증감은 덮이지만
+        // 트리거가 없으면 절대값으로 맞춘다 — 주기 작업 프로세스의 단독 경로다. 실측과 대입 사이에 착지한 워커의 증감은 덮이지만
         // (몇 ms 의 창) 정합이 기동 때와 하루 한 번 실측으로 다시 맞춘다. 잠금을 들이지 않는다.
         facade.run(facade.k('cnt')
             .update({ cni: actual_cni, cbs: actual_cbs })
@@ -2690,7 +2690,7 @@ function delete_oldest(connection, obj, budgetMs, callback) {
             if (actual_cni <= mni && actual_cbs <= mbs) { return done(null, 0); }
 
             // 4) 숨은 것만 지운다(경계 이하). 순환 require 를 피해 여기서 부른다 — cin_window 가 이 파일을 require 한다.
-            require('./cin_window').purge(connection, obj.ri, { budgetMs: budgetMs }, function (e, r) {
+            require('./cin_window').purge(connection, obj.ri, { budgetMs: budgetMs, onProgress: onProgress }, function (e, r) {
                 if (e) { return done(e, r); }
                 done(null, r.deleted);
             });
@@ -3348,10 +3348,9 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
         //     행 1,500  RangeError: Maximum call stack size exceeded
         //     행 2,000  RangeError — **콜백이 아예 안 온다**
         //
-        // app.js 는 limit 2000 을 준다. 즉 이 경로는 오늘 열려 있다. 그리고
+        // periodic_jobs.js 는 limit 2000 을 준다. 즉 이 경로는 오늘 열려 있다. 그리고
         // 그 RangeError 는 드라이버 프레임에서 터져 나오므로 호출부의 어떤
-        // try 로도 못 잡는다 — 마스터의 reconcile_running 이 켜진 채 영구히
-        // 남고, backstop 이 마스터를 살리므로 24시간 틱이 영원히 튕긴다.
+        // try 로도 못 잡는다 — 주기 작업 프로세스가 죽고, 새로 떠서 같은 자리에서 또 죽는다.
         //
         // 트램펄린은 동기로 돌아온 호출을 깃발로만 받아 **스택을 상수로**
         // 유지한다. 정상(비동기) 경로에는 tick 이 하나도 늘지 않는다.
@@ -3365,10 +3364,8 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
         //     행  2,000   블로킹 28.5ms   신규 접속 응답 31.1ms
         //     행 20,000   블로킹  145ms   신규 접속 응답  146ms
         //
-        // **마스터는 accept 루프다**(SCHED_RR). 그 시간 동안 워커가 전부
-        // 멀쩡해도 신규 연결이 수락되지 않는다. 배포 cnt 가 30,220행이라
-        // 현실 최악은 약 0.24초이고, 그것은 커넥션이 죽었을 때만 일어난다 —
-        // 크래시와 영구 정지를 그것과 바꾼 것이다.
+        // 표의 신규 접속 응답은 이 코드가 마스터(accept 루프)에서 돌 때 잰 것이다. 지금은 주기 작업
+        // 프로세스에서 돌아 접속 수락과 상관없다 — 막히는 것은 그 프로세스의 다음 틱뿐이다.
         //
         // 한도를 크게 올릴 일이 생기면 이 숫자를 다시 재고, N행마다
         // setImmediate 로 양보하는 항복점을 넣을 것.
@@ -3578,7 +3575,7 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
 // 넘은 컨테이너를 찾는 질의는 함수 인덱스(027)로 넘은 것만 읽는다 — 아래 select_over_limit.
 // 보존 정책 스윕 한 바퀴. 한도를 넘긴 컨테이너를 찾아 숨은 자식(한도 밖)을 지운다.
 //
-// **마스터에서만 돈다** (app.js). 한도 밖 cin 은 생성이 지우지 않고 읽을 때 숨긴다(mobius/cin_window.js) — 실제로
+// **주기 작업 프로세스에서만 돈다** (mobius/periodic_jobs.js). 한도 밖 cin 은 생성이 지우지 않고 읽을 때 숨긴다(mobius/cin_window.js) — 실제로
 // 지우는 것은 여기다. 워커도 한도를 높이는 PUT · 보이는 cin 의 DELETE 앞에서 같은 정리를 부르지만, 지우는 것이 경계
 // 이하뿐이라 겹쳐도 보이는 행을 지우지 않는다.
 //
@@ -3691,7 +3688,7 @@ exports.purge_sweep = function (connection, opts, callback) {
             // 실제보다 클 수 있고(트리거 026 이 없으면 delete_lookup_et 등이 감산하지 않는다),
             // 그것만 믿으면 멀쩡한 컨테이너를 비운다.
             delete_oldest(connection, { ri: r.ri, ty: r.ty, mni: mni, mbs: mbs },
-                budgetMs, function (e, deleted) {
+                budgetMs, onProgress && function () { onProgress(r.ri); }, function (e, deleted) {
                 if (e) {
                     report.failed++;
                     console.error('[purge_sweep] 실패 ri=' + r.ri + ' : ' +
@@ -3797,7 +3794,7 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
 
 // ── 한도 밖 cin 의 숨김과 정리 (mobius/cin_window.js) ─────────────────────────
 //
-// 워커(조회 · 한도를 높이는 PUT · 보이는 cin 의 DELETE)와 마스터(스윕)가 같이 부른다. 그래서 잠그지 않고, 카운터는
+// 워커(조회 · 한도를 높이는 PUT · 보이는 cin 의 DELETE)와 주기 작업(스윕)이 같이 부른다. 그래서 잠그지 않고, 카운터는
 // 상대값으로만 고친다(test/counter-increment). 읽는 질의는 모두 (pi, ty, ct) 인덱스의 범위다 — 인덱스가 PK ri 까지
 // 담고 있어 (ct, ri) 순서가 인덱스 순서 그대로다(test/mysql/cin-window 가 EXPLAIN 으로 본다).
 

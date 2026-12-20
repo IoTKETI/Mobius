@@ -62,7 +62,7 @@ exports.build_cin = function(request, response, resource_Obj, body_Obj, callback
     // 한 건이 컨테이너 mbs 보다 크면 받지 않는다(TS-0004 7.4.7.2.1) — con 의 타입과 상관없이.
     // 이 비교가 문자열 갈래 안에 있어서 숫자·불리언·객체 con 은 mbs 를 넘어도 만들어졌다
     // (test/cin-mbs.test.js). 합계가 넘는 것은 여기서 막지 않는다 — 넣고 나면 한도 밖이 된 오래된 cin 은 읽을 때
-    // 숨고(mobius/cin_window.js) 마스터의 purge_sweep 이 지운다.
+    // 숨고(mobius/cin_window.js) 주기 작업의 purge_sweep 이 지운다.
     if(request.headers.hasOwnProperty('mbs')) {
         if(parseInt(request.headers.mbs) < parseInt(resource_Obj[rootnm].cs)) {
             callback('406-3');

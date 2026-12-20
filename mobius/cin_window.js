@@ -8,7 +8,7 @@
 // 행" 의 잠금을 줄지어 기다려 꼬리 지연이 길어졌다(동시 24 × 40 실측 p99 450~490ms · 최대 1.1초). mni · mbs 를 낮게
 // 잡는 컨테이너가 생기면 그것이 곧 서버 지연이 된다.
 //
-// 생성은 이제 넣고 카운터를 올리기만 한다. 한도 밖은 **읽을 때 보이지 않게** 하고, 실제로 지우는 것은 마스터 스윕이다
+// 생성은 이제 넣고 카운터를 올리기만 한다. 한도 밖은 **읽을 때 보이지 않게** 하고, 실제로 지우는 것은 주기 스윕이다
 // (sql_action 의 purge_sweep → 여기의 purge). 카운터(cni · cbs)는 숨은 행까지 센 물리 개수이고, 스윕의 선택 기준이다.
 //
 // ── 무엇이 숨는가 ───────────────────────────────────────────────────────────
@@ -79,11 +79,12 @@ function edge(row) {
 }
 
 // 새 쪽부터 — 최신부터 세어 mni 건을 넘거나 mbs 를 넘는 첫 행이 경계다. 행만 보므로 카운터가 틀려도 정확하다.
-function from_newest(conn, pi, c, win, cb) {
+function from_newest(conn, pi, c, win, tick, cb) {
     var v = 0, vb = 0, after = null, n = Math.min(win + 1, PAGE);
     (function page() {
         db_sql.select_cin_side(conn, pi, 'desc', after, n, function (err, rows) {
             if (err) { return cb(err, rows); }
+            tick();
             rows = rows || [];
             for (var i = 0; i < rows.length; i++) {
                 var cs = num(rows[i].cs) || 0;
@@ -103,11 +104,12 @@ function from_newest(conn, pi, c, win, cb) {
 }
 
 // 오래된 쪽부터 — 숨길 만큼(남은 개수 ≤ mni, 남은 바이트 ≤ mbs)을 채우는 행이 경계다. 카운터를 믿는다.
-function from_oldest(conn, pi, c, k, win, cb) {
+function from_oldest(conn, pi, c, k, win, tick, cb) {
     var h = 0, hb = 0, after = null, n = Math.min(k + 1, PAGE);
     (function page() {
         db_sql.select_cin_side(conn, pi, 'asc', after, n, function (err, rows) {
             if (err) { return cb(err, rows); }
+            tick();
             rows = rows || [];
             for (var i = 0; i < rows.length; i++) {
                 h++; hb += num(rows[i].cs) || 0;
@@ -117,7 +119,7 @@ function from_oldest(conn, pi, c, k, win, cb) {
                     return cb(null, w);
                 }
             }
-            if (rows.length < n) { return from_newest(conn, pi, c, win, cb); }   // 행이 모자라다 — 카운터가 부풀었다
+            if (rows.length < n) { return from_newest(conn, pi, c, win, tick, cb); }   // 행이 모자라다 — 카운터가 부풀었다
             after = edge(rows[rows.length - 1]);
             n = PAGE;
             page();
@@ -125,9 +127,13 @@ function from_oldest(conn, pi, c, k, win, cb) {
     })();
 }
 
-// 카운터 c 로 경계를 구한다. opts.newest 면 새 쪽으로만.
+function no_tick() { }
+
+// 카운터 c 로 경계를 구한다. opts.newest 면 새 쪽으로만. opts.onProgress 는 한 쪽(PAGE)을 읽을 때마다 부른다 —
+// 숨은 cin 이 수백만 건이면 여기가 몇 분 걸리고, 주기 작업의 감시가 그것을 굳은 것으로 보면 안 된다.
 function boundary(conn, pi, c, opts, cb) {
     if (!over(c)) { return cb(null, null); }
+    var tick = (opts && opts.onProgress) || no_tick;
     var k_cnt = Math.max(0, c.cni - c.mni);
     var k_b = 0;
     if (c.cbs > c.mbs) {
@@ -136,8 +142,8 @@ function boundary(conn, pi, c, opts, cb) {
     }
     var k = Math.max(k_cnt, k_b);
     var win = Math.max(0, c.cni - k);
-    if (!(opts && opts.newest) && k <= win) { return from_oldest(conn, pi, c, k, win, cb); }
-    from_newest(conn, pi, c, win, cb);
+    if (!(opts && opts.newest) && k <= win) { return from_oldest(conn, pi, c, k, win, tick, cb); }
+    from_newest(conn, pi, c, win, tick, cb);
 }
 
 // 컨테이너 pi 의 경계 — 카운터를 읽고(cnt PK 한 행) 넘었으면 행을 읽는다.
@@ -254,12 +260,13 @@ function filter_found(conn, found, with_cnt, cb) {
 }
 
 // 경계 이하를 지운다. opts.budgetMs 를 넘기면 그 조각을 끝으로 멈춘다(done: false — 남은 것은 다음에).
-// callback(err, { deleted, done })
+// opts.onProgress 는 경계를 한 쪽 읽거나 한 조각 지울 때마다 부른다. callback(err, { deleted, done })
 function purge(conn, pi, opts, cb) {
     var o = opts || {};
     var budget = (typeof o.budgetMs === 'number') ? o.budgetMs : Infinity;
     var t0 = Date.now();
     var by_trigger = !!global.cnt_counter_trigger;
+    var tick = o.onProgress || no_tick;
     var deleted = 0;
 
     db_sql.select_cni_parent(conn, pi, function (err, rows) {
@@ -267,7 +274,7 @@ function purge(conn, pi, opts, cb) {
         var c = counters_of(rows && rows[0]);
         if (!over(c)) { return cb(null, { deleted: 0, done: true }); }
 
-        boundary(conn, pi, c, { newest: !by_trigger }, function (e1, w) {
+        boundary(conn, pi, c, { newest: !by_trigger, onProgress: tick }, function (e1, w) {
             if (e1) { return cb(e1, w); }
             if (!w) { return cb(null, { deleted: 0, done: true }); }
             if (w.side !== 'asc') { return go(w); }
@@ -280,7 +287,7 @@ function purge(conn, pi, opts, cb) {
                 var ok = !!sc && ((sc.cni - (num(s.n_le) || 0)) >= sc.mni ||
                                   (sc.cbs - (num(s.s_le) || 0) + w.cs) > sc.mbs);
                 if (ok) { return go(w); }
-                boundary(conn, pi, sc || c, { newest: true }, function (e3, w2) {
+                boundary(conn, pi, sc || c, { newest: true, onProgress: tick }, function (e3, w2) {
                     if (e3) { return cb(e3, w2); }
                     if (!w2) { return cb(null, { deleted: 0, done: true }); }
                     go(w2);
@@ -294,6 +301,7 @@ function purge(conn, pi, opts, cb) {
             take(w, function (err, n, full) {
                 if (err) { return cb(err, n); }
                 deleted += n;
+                tick();
                 if (!full) { return cb(null, { deleted: deleted, done: true }); }
                 if (Date.now() - t0 > budget) { return cb(null, { deleted: deleted, done: false }); }
                 chunk();

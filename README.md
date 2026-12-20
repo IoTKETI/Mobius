@@ -303,8 +303,9 @@ To enable Internet of Things, things are connected to &Cube via TAS (Thing Adapt
 ## Software Architecture
 
 Mobius runs as a Node.js cluster: a master process and one worker per CPU core. Workers handle the
-requests. The master handles none of them and instead runs the two periodic jobs, the retention
-sweep and the counter reconcile, and restarts any worker that dies.
+requests. The master handles none of them; it starts the workers and restarts any that dies. A
+separate child process runs the two periodic jobs, the retention sweep and the counter reconcile. If
+a job stops making progress, that process exits and the master starts a new one.
 
 Inside a worker a request always takes the same path. `app.js` collects the body, validates the
 headers, resolves the resource type and routes the request; `security.js` checks it against the

@@ -234,7 +234,7 @@ test('워커 카운터 — 상대 증분이 실제로 더해지고 빼진다', a
     assert.deepStrictEqual([after.cni, after.cbs], [before.cni, before.cbs]);
 });
 
-test('카운터 정합(마스터 작업) — 실측으로 cni/cbs 를 맞춘다', async () => {
+test('카운터 정합(주기 작업) — 실측으로 cni/cbs 를 맞춘다', async () => {
     await raw('update cnt set cni = 0, cbs = 0 where ri = ?', ['/Mobius/ae1/c2']);
     const quiet = console.log; console.log = () => {};
     try { await p((cb) => sql.reconcile_cnt_counters(f.conn, { limit: 100, budgetMs: 20000, aggTimeoutMs: 10000, maxCni: 1e9, cursor: null }, cb)); }
@@ -243,7 +243,7 @@ test('카운터 정합(마스터 작업) — 실측으로 cni/cbs 를 맞춘다'
     assert.deepStrictEqual([c2.cni, c2.cbs], [400, 800]);
 });
 
-test('보존 정책 스윕(마스터 작업) — mni 를 넘긴 만큼 오래된 것부터 지운다', async () => {
+test('보존 정책 스윕(주기 작업) — mni 를 넘긴 만큼 오래된 것부터 지운다', async () => {
     await raw('update cnt set mni = 350 where ri = ?', ['/Mobius/ae1/c3']);
     // 이 DB 에는 mobiusdb.sql 이 만든 카운터 트리거(026)가 있다 — 운영처럼 스위치를 그에 맞춘다. 스위치가 꺼진 채로
     // 지우면 트리거와 앱이 같은 행을 두 번 뺀다(운영은 기동 때 이력으로 스위치를 읽어 둘이 어긋나지 않는다).

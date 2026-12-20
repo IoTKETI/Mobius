@@ -157,8 +157,11 @@ function set_data_switches(applied) {
 //
 // **어떤 실패에도 기동을 막지 않는다.** 못 읽으면 스위치가 false 로 남고,
 // false 는 예전 경로다 — 느리지만 답이 맞다.
+//
+// callback(null, ok) — ok 는 스위치를 읽었는가. 워커는 보지 않는다. 주기 작업 프로세스는 못 읽었으면 돌지 않는다
+// (카운터 트리거 026 이 있는데 스위치가 꺼져 있으면 정리한 cin 을 두 번 뺀다).
 exports.readDataSwitches = function (callback) {
-    var done = function () { if (callback) { callback(null); } };
+    var done = function (ok) { if (callback) { callback(null, !!ok); } };
 
     db.getConnection(function (code, connection) {
         if (code !== '200' || !connection) { return done(); }
@@ -169,7 +172,7 @@ exports.readDataSwitches = function (callback) {
             migrate.appliedIds(ctx, function (aerr, applied) {
                 if (!aerr) { set_data_switches(applied || []); }
                 db.release(connection);
-                done();
+                done(!aerr);
             });
         });
     });

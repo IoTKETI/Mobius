@@ -21,10 +21,10 @@
 
 var os = require('os');
 
-// 프로세스 수 = 워커 + 마스터.
-// app.js 가 os.cpus().length 만큼 포크하고 마스터가 하나 더 있다.
+// 프로세스 수 = 워커 + 마스터 + 주기 작업 프로세스.
+// app.js 가 os.cpus().length 만큼 포크하고, 마스터와 그 자식(mobius/jobs_process.js)이 하나씩 더 있다.
 exports.processCount = function () {
-    return os.cpus().length + 1;
+    return os.cpus().length + 2;
 };
 
 // 앱이 요구할 수 있는 커넥션 총량. 풀은 프로세스마다 하나씩 생긴다.
@@ -37,7 +37,7 @@ exports.appDemand = function (connectionLimit, processes) {
 // 요구량에 20% 여유를 두고 100 단위로 올린다. 여유는 앱 밖의 접속(관리 콘솔,
 // mysql CLI, 모니터링) 몫이고, 100 단위 반올림은 사람이 읽기 쉬우라고 둔다.
 //
-//   지금 배포: 25 x 25 = 625 -> 750 -> 800
+//   예: 풀 25 x 프로세스 26(코어 24) = 650 -> 780 -> 800
 exports.floorFor = function (connectionLimit, processes) {
     var demand = exports.appDemand(connectionLimit, processes);
     return Math.ceil(demand * 1.2 / 100) * 100;

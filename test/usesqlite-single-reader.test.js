@@ -70,7 +70,7 @@ const KNOWN_NAME_SITES = {
     // **줄 번호는 그 파일을 손댈 때마다 밀린다.** 이 시험이 실패하면 대개
     // 결함이 아니라 이 숫자다 — 실패 메시지가 새 줄 번호를 알려 주므로
     // 그것으로 바꾸면 된다.
-    'mobius/conf_schema.js': [175]
+    'mobius/conf_schema.js': [173]
 };
 
 // 백엔드 이름이 붙은 전역(global.use_sqlite_* 등)을 코어가 직접 쓰는 자리.

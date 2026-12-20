@@ -48,7 +48,7 @@ test('임계를 넘으면 알린다 — 그리고 풀지 않는다', function ()
     assert.strictEqual(lines.length, 1);
     assert.match(lines[0], /\[latch\]/);
     assert.match(lines[0], /purge_sweep/);
-    assert.match(lines[0], /master pid=/, 'pm2 가 마스터·워커 로그를 합치므로 pid 가 있어야 한다');
+    assert.match(lines[0], /jobs pid=/, 'pm2 가 모든 프로세스의 로그를 합치므로 pid 가 있어야 한다');
     assert.match(lines[0], /\d{4}-\d\d-\d\dT/, '이 저장소 로그에는 시각이 없다 — 이 줄에는 박혀야 한다');
 
     // **핵심 방침.** 알리기만 하고 장부에서 지우지 않는다. 지우면 다음
@@ -145,7 +145,7 @@ test('커서 무진전 자기영속 사슬은 걸린다', function () {
     // 그러면 이어돌기가 같은 커서로 **영원히** 다시 돈다.
     //
     // 조각 완료를 진전으로 세면 이 상태가 영원히 건강해 보인다. 그래서
-    // app.js 는 `report.nextCursor !== reconcile_cursor` 일 때만
+    // periodic_jobs.js 는 `report.nextCursor !== reconcile_cursor` 일 때만
     // latch.progress 를 부른다 — 여기서는 progress 가 안 오는 것으로
     // 그 상태를 흉내낸다.
     fresh(STALE);
@@ -167,7 +167,7 @@ test('커서 무진전 자기영속 사슬은 걸린다', function () {
 
 test('이어돌기가 enter 를 다시 부르면 감시가 무력해진다', function () {
     // 위 시험의 반대편. enter 는 시계를 되감으므로 이어돌기마다 부르면
-    // 무진전 사슬이 영원히 안 걸린다. 그래서 app.js 는 새 바퀴에서만
+    // 무진전 사슬이 영원히 안 걸린다. 그래서 periodic_jobs.js 는 새 바퀴에서만
     // enter 를 부른다. 그 규칙이 깨지면 어떻게 되는지를 못박아 둔다.
     fresh(STALE);
     latch.enter('reconcile_counters', 0);
@@ -210,21 +210,20 @@ test('leave 하면 장부에서 빠진다', function () {
     assert.strictEqual(latch.leave('purge_sweep'), false, '두 번 놓는 것은 결함이다');
 });
 
-// ── app.js 배선 ──────────────────────────────────────────────────────────
+// ── 배선 (mobius/periodic_jobs.js · jobs_process.js) ──────────────────────────────────────────────────────────
 //
 // 모듈이 아무리 옳아도 배선이 빠지면 배포에서는 아무 일도 안 일어난다.
 // 그 상태의 증상은 "여전히 무음" 이라 고치기 전과 구분되지 않는다.
 
-test('app.js 가 감시를 걸고, 두 작업을 장부에 올린다', function () {
-    const fs = require('node:fs');
-    const path = require('node:path');
-    // 주석은 걷어낸다 — 안 그러면 설명 문장이 검사를 통과시킨다.
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8')
+// 주석은 걷어낸다 — 안 그러면 설명 문장이 검사를 통과시킨다.
+function code_of() {
+    return require('node:fs').readFileSync(require('node:path').join(__dirname, '..', ...arguments), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, ' ')
         .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+}
 
-    assert.match(src, /setInterval\(function\s*\(\)\s*\{\s*latch\.sweep\(\);\s*\}\s*,\s*60\s*\*\s*1000\)/,
-        '감시 타이머 배선이 없다 — 모듈이 통째로 죽은 코드가 된다');
+test('주기 작업 프로세스가 감시를 걸고, 두 작업을 장부에 올린다', function () {
+    const src = code_of('mobius', 'periodic_jobs.js');
 
     // **단순 부분문자열 검색으로는 부족하다.** 한 작업에서 호출을 지워도
     // 다른 작업의 같은 호출이 검사를 만족시킨다 — 실제로 settle_purge 의
@@ -269,15 +268,14 @@ test('app.js 가 감시를 걸고, 두 작업을 장부에 올린다', function 
     assert.match(src, /onProgress:\s*function\s*\(\)\s*\{\s*latch\.progress\('purge_sweep'\);\s*\}/,
         'purge 의 onProgress 배선이 끊겼다 — 정상 스윕이 오탐된다');
 
-    // 감시는 주기 작업 배선 사슬 **밖**, 마스터 블록 최상단에 있어야 한다.
-    // 그 사슬은 db.connect -> db_bootstrap.run -> getConnection -> cb.create (boot_master)
-    // 네 겹이고, 하나라도 콜백을 안 주면 주기 작업이 아예 등록되지 않는다.
-    // 감시까지 같이 잃으면 그 사고가 영영 안 보인다.
-    const watch_at = src.indexOf('latch.sweep()');
-    const install_at = src.indexOf("backstop.install('master')");
-    const connect_at = src.indexOf('db.connect(');
-    assert.ok(watch_at > install_at && watch_at < connect_at,
-        '감시 배선이 db.connect 사슬 안에 있다 — 그 사슬이 끊기면 감시도 같이 사라진다');
+    // 감시는 DB 사슬(connect -> readDataSwitches -> start) **밖**에 있어야 한다. 하나라도 콜백을 안 주면 주기
+    // 작업이 아예 등록되지 않는데, 감시까지 같이 잃으면 프로세스가 살아만 있고 아무도 모른다.
+    const proc = code_of('mobius', 'jobs_process.js');
+    const watch_at = proc.indexOf('latch.sweep()');
+    const hold_at = proc.indexOf("latch.enter('jobs_start')");
+    const connect_at = proc.indexOf('.connect(');
+    assert.ok(hold_at > 0 && hold_at < watch_at && watch_at < connect_at,
+        '감시 배선이 DB 사슬 안에 있다 — 그 사슬이 끊기면 감시도 같이 사라진다');
 
     // 주기 작업 등록도 즉시 호출보다 앞이어야 한다. 즉시 호출이 던지면
     // 그 뒤의 setInterval 이 하나도 등록되지 않는다.
@@ -299,12 +297,8 @@ test('app.js 가 감시를 걸고, 두 작업을 장부에 올린다', function 
         'latch.enter 가 취득 뒤에 있다 — 취득이 매달리는 경로를 장부가 못 본다');
 });
 
-test('app.js: 바퀴 중간에 실패하면 24시간을 기다리지 않는다', function () {
-    const fs = require('node:fs');
-    const path = require('node:path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, ' ')
-        .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+test('바퀴 중간에 실패하면 24시간을 기다리지 않는다', function () {
+    const src = code_of('mobius', 'periodic_jobs.js');
 
     // 조각 하나가 실패하면 예전에는 래치를 **정상 반납**하고 끝났다.
     // 커서는 중간에 멈춰 있는데 감시는 조용하고, 다음 재개는 24시간 뒤다 —

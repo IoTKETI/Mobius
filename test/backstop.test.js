@@ -68,6 +68,20 @@ test('워커는 예외를 받으면 종료한다', function () {
     assert.ok(lines.some((l) => /워커를 종료한다/.test(l)));
 });
 
+test('주기 작업 프로세스는 워커처럼 종료한다 — 멈춘 채 살아 있으면 아무도 모른다', function () {
+    backstop._reset();
+    const proc = fakeProc();
+    let fatal = null;
+    const lines = quiet(function (out) {
+        backstop.install('jobs', { proc: proc, onFatal: function (c) { fatal = c; } });
+        proc.emit('uncaughtException', new Error('스윕이 던졌다'), 'uncaughtException');
+        return out;
+    });
+    assert.strictEqual(fatal, 1);
+    assert.ok(lines.some((l) => /스윕이 던졌다/.test(l)));
+    assert.ok(lines.some((l) => /주기 작업 프로세스를 종료한다/.test(l)));
+});
+
 test('처리되지 않은 거부도 같은 규칙으로 다룬다', function () {
     // Node 15 부터 기본이 throw 다. 여기서 받지 않으면 uncaughtException 이 된다.
     backstop._reset();

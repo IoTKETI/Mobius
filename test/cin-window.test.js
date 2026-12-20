@@ -2,7 +2,7 @@
 // 컨테이너 한도(mni · mbs)를 넘은 cin 은 생성이 지우지 않고 **숨긴다**(mobius/cin_window.js, 2026-12-18 사용자 결정).
 //
 // 생성 요청 안에서 지우던 판(옛 cin_limit.js)은 같은 컨테이너에 몰린 요청들이 같은 "가장 오래된 행" 의 잠금을 줄지어
-// 기다려 꼬리 지연이 길었다. 생성은 넣기만 하고, 읽을 때 한도 밖 cin 을 숨기며, 실제 삭제는 마스터 스윕이 한다.
+// 기다려 꼬리 지연이 길었다. 생성은 넣기만 하고, 읽을 때 한도 밖 cin 을 숨기며, 실제 삭제는 주기 스윕이 한다.
 //
 // 이 파일이 보는 것:
 //   - 생성은 지우지 않는다
@@ -10,7 +10,7 @@
 //   - 경계를 구하는 비용 — 숨길 건수와 보이는 건수 중 작은 쪽만큼만 읽는다, 넘지 않았으면 읽지 않는다
 //   - 읽는 자리 — cin 대상 · la · ol · 컨테이너 표현 · discovery(rcn=4·5·6 포함)
 //   - 지우는 자리 — purge(경계 이하만), 한도를 높이는 PUT · 넘친 컨테이너에서 보이는 cin 을 지우는 DELETE 는 먼저 지운다
-//   - 마스터 스윕 — 한 바퀴 100건 상한 없이, 앞 바퀴 확인 없이
+//   - 주기 스윕 — 한 바퀴 100건 상한 없이, 앞 바퀴 확인 없이
 // 같은 장면을 두 모드로 돈다 — trigger(카운터를 lookup 트리거 026 이 센다) · app(트리거가 없는 DB, 앱이 센다).
 
 const test = require('node:test');
@@ -399,7 +399,7 @@ function scenarios(mode) {
         assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 2 });
     });
 
-    // ── 마스터 스윕 ───────────────────────────────────────────────────────────────────────
+    // ── 주기 스윕 ─────────────────────────────────────────────────────────────────────────
     test('스윕은 한 바퀴 100건 상한 없이, 처음 넘어 보인 컨테이너도 지운다', async () => {
         const c = await make_cnt('sweep', 1, BIG);
         const names = [];
@@ -412,6 +412,20 @@ function scenarios(mode) {
         assert.strictEqual(report.failed, 0);
         assert.deepStrictEqual(await children(c), ['s129']);
         assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 1 });
+    });
+
+    test('스윕은 컨테이너 하나를 지우는 도중에도 진전을 알린다 — 큰 컨테이너 하나에 오래 걸려도 굳은 것이 아니다', async () => {
+        const c = await make_cnt('tick', 1, BIG);
+        const names = [];
+        for (let i = 0; i < 41; i++) { names.push('t' + String(i).padStart(3, '0')); }
+        await fill(c, names);
+        const quiet = console.log; console.log = () => {};
+        const ticks = [];
+        try { await p((cb) => db_sql.purge_sweep(conn, { limit: 100, onProgress: (ri) => ticks.push(ri) }, cb)); }
+        finally { console.log = quiet; }
+        assert.deepStrictEqual(await children(c), ['t040']);
+        const mine = ticks.filter((ri) => ri === c).length;
+        assert.ok(mine >= 4, '40건을 10건씩 지우는 동안 ' + mine + '번만 알렸다 — 한 컨테이너에서 임계를 넘기면 멀쩡한 프로세스를 끝낸다');
     });
     });
 }
@@ -448,9 +462,10 @@ test('컨테이너 조회와 discovery 가 숨은 cin 을 본다 (resource.js)',
     assert.match(body, /cin_window\.filter_found\(/, 'discovery 가 숨은 cin 을 빼지 않는다');
 });
 
-test('마스터 스윕에 앞 바퀴 확인이 없다 — 요청이 지우지 않으므로 겹칠 일이 없다', () => {
-    const app = sources.code('app.js');
-    assert.doesNotMatch(app, /purge_prev_over|previous\s*:/, 'app.js 가 앞 바퀴 목록을 넘긴다');
+test('주기 스윕에 앞 바퀴 확인이 없다 — 요청이 지우지 않으므로 겹칠 일이 없다', () => {
+    const jobs = sources.code('mobius/periodic_jobs.js');
+    assert.match(jobs, /db_sql\.purge_sweep\(/, '스윕을 부르는 자리가 여기가 아니다');
+    assert.doesNotMatch(jobs, /purge_prev_over|previous\s*:/, 'periodic_jobs.js 가 앞 바퀴 목록을 넘긴다');
     const sql = sources.code('mobius/sql_action.js');
     const at = sql.indexOf('exports.purge_sweep = function');
     const body = sql.slice(at, sql.indexOf('\nexports.', at + 10));

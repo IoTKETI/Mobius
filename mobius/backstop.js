@@ -21,6 +21,9 @@
 // 그 회복 경로가 더 낫다. 그래서 워커는 **진단 정보를 남기고 종료한다** —
 // 오늘과 같은 회복, 더 나은 진단.
 //
+// 주기 작업 프로세스(mobius/jobs_process.js)는 워커와 같다 — 끝내면 마스터가
+// 새로 띄운다. 멈춘 채 살아 있는 것이 더 나쁘다.
+//
 // ── 응답은 쓰지 않는다
 //
 // 이미 응답한 요청에 두 번째 응답을 쓰면 ERR_HTTP_HEADERS_SENT 로 또 죽는다.
@@ -166,7 +169,7 @@ exports.report = function (role, err, origin, now) {
 /**
  * 프로세스에 백스톱을 건다.
  *
- * @param {string} role   'master' 또는 'worker'
+ * @param {string} role   'master' · 'worker' · 'jobs'(주기 작업 프로세스)
  * @param {object} [deps] 테스트용 주입: { proc, onFatal }
  */
 exports.install = function (role, deps) {
@@ -179,7 +182,7 @@ exports.install = function (role, deps) {
     function handle(err, origin) {
         exports.report(role, err, origin);
 
-        if (role === 'worker') {
+        if (role === 'worker' || role === 'jobs') {
             // 빌려 둔 커넥션이 무엇이었는지 남긴다. 재기동하면 소켓이 닫혀
             // 회수되지만, 어느 요청이 물고 있었는지는 여기서만 알 수 있다.
             try {
@@ -192,8 +195,10 @@ exports.install = function (role, deps) {
             }
             catch (e) { /* 장부를 못 읽어도 종료는 해야 한다 */ }
 
-            console.error('[backstop] 워커를 종료한다 — cluster 가 다시 띄운다. ' +
-                          '살려 두면 이 요청이 응답 없이 매달리고 커넥션이 풀에서 빠진다.');
+            console.error(role === 'jobs'
+                ? '[backstop] 주기 작업 프로세스를 종료한다 — 마스터가 다시 띄운다.'
+                : '[backstop] 워커를 종료한다 — cluster 가 다시 띄운다. ' +
+                  '살려 두면 이 요청이 응답 없이 매달리고 커넥션이 풀에서 빠진다.');
 
             // **곧장 exit 하면 아직 안 나간 로그가 사라진다.**
             //

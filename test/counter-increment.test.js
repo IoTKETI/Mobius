@@ -3,11 +3,11 @@
 //
 // 워커가 24개다. CIN 을 만들거나 지운 워커가 `cni = cni + 1` 이 아니라 `cni = <읽은 값 + 1>`
 // 로 덮어쓰면, 같은 컨테이너에 동시에 쓴 다른 워커의 증분이 사라진다. 절대값 덮어쓰기는
-// 경쟁자가 없는 **마스터 단독** 경로(보존 정책 스윕 · 카운터 정합)에서만 허용된다.
+// 경쟁자가 없는 **주기 작업 단독** 경로(보존 정책 스윕 · 카운터 정합)에서만 허용된다.
 //
 // 이 시험은 sql_action.js 에서 cni/cbs 를 절대값으로 쓰는 문장을 전부 찾아, 그 소속 함수가
-// 마스터 전용 목록 안인지 본다. 워커 경로 둘(update_parent_counters · update_parent_by_delete)
-// 은 raw('cni + 1') / raw('cni - 1') 꼴이어야 한다. 마스터 전용 함수가 워커 경로에서
+// 주기 작업 전용 목록 안인지 본다. 워커 경로 둘(update_parent_counters · update_parent_by_delete)
+// 은 raw('cni + 1') / raw('cni - 1') 꼴이어야 한다. 주기 작업 전용 함수가 워커 경로에서
 // 불리지 않는지(호출부의 소속)도 본다.
 
 const test = require('node:test');
@@ -32,10 +32,10 @@ function linesMatching(re) {
     return out;
 }
 
-// 절대값으로 cni/cbs 를 쓰는 곳 — 마스터 단독 경로만
+// 절대값으로 cni/cbs 를 쓰는 곳 — 주기 작업 단독 경로만
 const MASTER_ONLY = ['delete_oldest', 'update_cnt_cni', 'reconcile_cnt_counters'];
 
-test('cni/cbs 절대값 덮어쓰기는 마스터 전용 함수 안에만 있다', () => {
+test('cni/cbs 절대값 덮어쓰기는 주기 작업 전용 함수 안에만 있다', () => {
     const abs = linesMatching(/\.update\(\s*\{\s*cni\s*:/).map((n) => ({ line: n, fn: owner(n) }));
     // 둘이다 — delete_oldest 의 드리프트 보정(트리거 없을 때)과 정합의 update_cnt_cni. 정리 뒤의 절대값 대입은
     // 2026-12-18 에 없어졌다(mobius/cin_window.js 의 purge 가 지운 만큼 상대로 내린다 — 워커도 부르므로).
@@ -58,7 +58,7 @@ test('워커 경로(CIN 생성·삭제)는 raw 상대 증분이다', () => {
     });
 });
 
-test('마스터 전용 함수는 마스터 경로에서만 불린다', () => {
+test('주기 작업 전용 함수는 그 경로에서만 불린다', () => {
     // update_cnt_cni 는 reconcile 만, delete_oldest 는 purge_sweep 만 부른다.
     // app.js 나 다른 모듈이 부르면 워커 경로에 절대값 갱신이 생긴다.
     const callers = (name) => {

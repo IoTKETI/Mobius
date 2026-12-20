@@ -110,7 +110,7 @@ function apply_conf(conf) {
 
     // use_sgn_man_port(7599) / use_hit_man_port(7594) 가 여기 있었다. 읽는 코드가 0건이라 지웠다.
 
-    // 보존 정책 스윕 주기(ms). 마스터에서만 도는 타이머다.
+    // 보존 정책 스윕 주기(ms). 주기 작업 프로세스(mobius/jobs_process.js)의 타이머다.
     global.purge_sweep_ms = (typeof conf.purgeSweepMs === 'number' && conf.purgeSweepMs >= 1000)
         ? conf.purgeSweepMs : 10000;
     applied.purgeSweepMs = global.purge_sweep_ms;
@@ -121,8 +121,8 @@ function apply_conf(conf) {
     applied.latchStaleMs = global.latchStaleMs;
 
     // ── DB 커넥션 풀 ────────────────────────────────────────────────────
-    // 풀은 프로세스마다 하나다. 배포는 워커 24 + 마스터 1 = 25 이므로 총량은
-    // dbConnectionLimit x 25 다. 25 면 625 로 max_connections 800 안에 든다.
+    // 풀은 프로세스마다 하나다. 배포는 워커 24 + 마스터 1 + 주기 작업 1 = 26 이므로
+    // 총량은 dbConnectionLimit x 26 이다(mobius/pool_sizing.js).
     global.use_db_connection_limit =
         (typeof conf.dbConnectionLimit === 'number' && conf.dbConnectionLimit >= 1)
             ? conf.dbConnectionLimit : 25;
@@ -236,6 +236,10 @@ function read_conf(file, opts, callback) {
         conf = JSON.parse(fs.readFileSync(file, 'utf8'));
     }
     catch (e) {
+        // 주기 작업 프로세스는 기본값으로 진행하지 않는다 — 기본값의 db 는 sqlite 라 다른 DB 에 붙은 채 계속 돈다.
+        if (opts.strict) {
+            return callback(new Error('[conf] conf.json 을 읽지 못했다: ' + ((e && e.message) || e)));
+        }
         // 덮어쓰지 않는다. 여기서 쓰면 남의 설정을 지운다. 봉인도 안 본다 — 손편집이 아니라 깨진 것이다.
         conf = JSON.parse(JSON.stringify(DEFAULT_CONF));
         console.error('[conf] conf.json 을 읽지 못했다: ' + ((e && e.message) || e));
@@ -351,6 +355,7 @@ module.exports.resolve_opts = function (opts) {
         wizard: (opts.wizard !== undefined) ? !!opts.wizard : !opts.file,
         io: opts.io,
         isPrimary: opts.isPrimary,
+        strict: !!opts.strict,
         seal: (opts.seal !== undefined) ? !!opts.seal : !opts.file
     };
 };

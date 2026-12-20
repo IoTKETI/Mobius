@@ -357,7 +357,7 @@ function create_action(request, response, callback) {
                 // 델타가 인메모리라 재시작하면 최대 11초분이 사라졌다.
                 //
                 // 한도(mni · mbs)를 넘어도 지우지 않는다 — 한도 밖 cin 은 읽을 때 숨고(mobius/cin_window.js,
-                // TS-0004 7.4.7.2.1, ATS DMR_CRE_007 · 008) 마스터 purge 스윕이 지운다(app.js). 생성 요청 안에서
+                // TS-0004 7.4.7.2.1, ATS DMR_CRE_007 · 008) 주기 스윕이 지운다(mobius/periodic_jobs.js). 생성 요청 안에서
                 // 지우던 판(옛 cin_limit.js)은 같은 컨테이너에 몰린 요청들이 같은 행의 잠금을 줄지어 기다려 꼬리 지연이
                 // 길었다(2026-12-18 사용자 결정).
                 db_sql.update_parent_counters(request.db_connection, parent_ri, cs,
@@ -1553,7 +1553,7 @@ function update_action(request, response, callback) {
     else if (ty == '3') {
         // 한도를 **높이면** 숨어 있던 cin(옛 한도 밖)이 다시 보이게 된다 — 새 한도를 쓰기 전에 지운다(mobius/cin_window.js).
         // 정리는 DB 의 지금 한도(옛 한도)로 경계를 구하므로 그 사이 들어온 cin 까지 맞다. 낮추는 PUT 은 지우지 않는다 —
-        // 숨고, 마스터 스윕이 지운다. 정리에 예산이 없다: 끝까지 지우지 않고 한도를 올리면 남은 것이 다시 보인다.
+        // 숨고, 주기 스윕이 지운다. 정리에 예산이 없다: 끝까지 지우지 않고 한도를 올리면 남은 것이 다시 보인다.
         var before = request.targetObject && request.targetObject[rootnm];
         var raises = !!before && (parseInt(resource_Obj[rootnm].mni, 10) > parseInt(before.mni, 10) ||
                                   parseInt(resource_Obj[rootnm].mbs, 10) > parseInt(before.mbs, 10));
