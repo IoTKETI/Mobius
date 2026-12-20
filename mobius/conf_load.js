@@ -65,8 +65,8 @@ function apply_conf(conf) {
     applied.cseId = global.usecseid;
     global.usespid = conf.spId || '//keti.re.kr';
     applied.spId = global.usespid;
-    // Valid values (1/2/2a) are enforced by the table on save; a hand-edited value goes into the header as is.
-    global.uservi = conf.releaseVersion || '2a';
+    // Valid values (1/2/2a/3) are enforced by the table on save; a hand-edited value goes into the header as is. The default is 3: Release 3 rules apply to every request.
+    global.uservi = conf.releaseVersion || '3';
     applied.releaseVersion = global.uservi;
     // Falls back to 7579, the table's default, when the key is missing.
     global.usecsebaseport = port_of(conf.csebaseport, '7579');
@@ -151,8 +151,8 @@ function apply_conf(conf) {
         console.log('[acp] 관찰 모드다 — ACP 거부가 허용으로 나간다. 확인이 끝나면 반드시 끈다.');
     }
 
-    // Who may attach the first acpi to a resource that has none.
-    global.acpi_attach_policy = (conf.acpiAttachPolicy === 'creator') ? 'creator' : 'open';
+    // Who may attach the first acpi to a resource that has none. The default is creator; open applies only when conf says so, because with open another origin could attach an ACP that shuts the creator out.
+    global.acpi_attach_policy = (conf.acpiAttachPolicy === 'open') ? 'open' : 'creator';
     applied.acpiAttachPolicy = global.acpi_attach_policy;
 
     // ACP and acpi change history (acp_audit table).

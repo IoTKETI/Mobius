@@ -35,11 +35,12 @@ var SCHEMA = {
     },
     acpiAttachPolicy: {
         group: '권한',
-        type: 'enum', valid: ['open', 'creator'], dflt: 'open',
+        type: 'enum', valid: ['open', 'creator'], dflt: 'creator',
         apply: 'runtime',
         label: 'acpi 최초 부착 권한',
-        help: 'ACP 가 안 걸린 리소스에 누가 처음 acpi 를 붙일 수 있는가. ' +
-              "creator 로 바꾸면 acpi 를 붙이던 정상 요청이 거부되기 시작한다."
+        help: 'ACP 가 안 걸린 리소스에 누가 처음 acpi 를 붙일 수 있는가. creator = 생성자와 수퍼유저만. ' +
+              'open 이면 아무 Originator 나 남의 리소스에 자기 ACP 를 붙여 생성자를 내보낼 수 있다 — ' +
+              'ACP 가 걸리면 생성자도 그 ACP 에 적혀야 통과하므로, 되돌릴 수 있는 것은 수퍼유저뿐이다.'
     },
     acpAudit: {
         group: '권한',
@@ -74,8 +75,7 @@ var SCHEMA = {
         label: '보존 정책 스윕 주기(ms)',
         help: '이 값이 곧 **한도를 얼마나 넘겨도 되는가** 다. mni/mbs 를 넘긴 ' +
               '컨테이너를 찾아 오래된 자식을 지우는 주기이고, 마스터에서만 돈다. ' +
-              '찾는 질의는 배포 실측 13ms(컨테이너 30,284개 전수)라 짧게 잡아도 ' +
-              '부담이 없다.'
+              '찾는 질의는 한도를 넘긴 컨테이너만 읽는다(idx_cnt_over_limit).'
     },
     latchStaleMs: {
         group: '저장소',
@@ -153,7 +153,7 @@ var SCHEMA = {
         help: '**풀은 프로세스마다 하나씩 생긴다.** 배포는 워커 24 + 마스터 1 = 25 이므로 ' +
               '앱이 요구할 수 있는 총량은 이 값 x 25 다. ' +
               '실측 Max_used_connections 는 59 다 — 실제로는 근처도 안 간다. ' +
-              '요청 하나가 최대 3개를 쥘 수 있다(POST 의 set_hit + 본 처리 + 알림). ' +
+              '요청 하나가 최대 2개를 쥘 수 있다(본 처리 + 알림. hit 집계는 워커가 주기마다 한 번 쓴다). ' +
               '**MySQL 의 max_connections 는 이 값에서 따라온다** — 재기동 때 모자라면 ' +
               'Mobius 가 바닥까지 올린다(올리기만 한다. 이미 크면 안 건드린다).',
         // Material for the UI to show '-> max_connections at least N needed'. Only numbers are passed; the formula lives in mobius/pool_sizing.js.
@@ -309,10 +309,10 @@ var SCHEMA = {
     },
     releaseVersion: {
         group: 'CSE 신원',
-        type: 'enum', valid: ['1', '2', '2a'], dflt: '2a', apply: 'runtime',
+        type: 'enum', valid: ['1', '2', '2a', '3'], dflt: '3', apply: 'runtime',
         label: '릴리스 버전(rvi)',
-        help: '응답과 알림의 X-M2M-RVI. mobius/cb.js 가 광고하는 srv 목록과 같아야 한다 — ' +
-              'test/conf-schema.test.js 가 대조한다.'
+        help: '응답과 알림의 X-M2M-RVI — 이 CSE 가 따르는 판. 요청 rvi 를 되돌려 주지 않는다. ' +
+              'mobius/cb.js 가 광고하는 srv 목록과 같아야 한다 — test/conf-schema.test.js 가 대조한다.'
     },
 
     // Network (MQTT, TLS)
