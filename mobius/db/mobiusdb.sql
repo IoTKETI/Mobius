@@ -26,6 +26,9 @@ CREATE TABLE `acp` (
   `ri` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
   `pv` longtext NOT NULL,
   `pvs` longtext NOT NULL,
+  `adri` text,
+  `apri` text,
+  `airi` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `acp_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -77,6 +80,14 @@ CREATE TABLE `ae` (
   `nl` varchar(45) NOT NULL,
   `csz` varchar(45) DEFAULT NULL,
   `srv` varchar(45) DEFAULT NULL,
+  -- Release 3 optional attributes (migration 024), stored and returned only. Lists and complex types are JSON
+  `esi` text,
+  `mei` text,
+  `regs` varchar(45) DEFAULT NULL,
+  `trps` varchar(45) DEFAULT NULL,
+  `scp` text,
+  `tren` varchar(45) DEFAULT NULL,
+  `ape` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `path_UNIQUE` (`ri`),
   UNIQUE KEY `aei_UNIQUE` (`aei`),
@@ -100,6 +111,8 @@ CREATE TABLE `cb` (
   `nl` varchar(45) NOT NULL,
   `ncp` varchar(45) NOT NULL,
   `srv` varchar(45) DEFAULT NULL,
+  -- supportedContentSerializations, filled in by the CSE (["application/json"], mobius/cb.js, migration 024)
+  `csz` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `path_UNIQUE` (`ri`),
   CONSTRAINT `cb_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -123,6 +136,8 @@ CREATE TABLE `cin` (
   `con` longtext NOT NULL,
   -- Type letter of con (s string, n number, b boolean, j JSON). NULL for rows stored before this column, which are read as before. mobius/con_value.js, migrations/020-cin-con-type.js
   `con_type` char(1) DEFAULT NULL,
+  -- contentRef (Release 3, migration 024), JSON
+  `conr` text,
   PRIMARY KEY (`ri`,`pi`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   KEY `cin_ri_idx` (`pi`,`ri`,`cs`),
@@ -150,6 +165,7 @@ CREATE TABLE `cnt` (
   `disr` varchar(45) DEFAULT NULL,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `resourceid_UNIQUE` (`ri`),
+  KEY `idx_cnt_over_limit` (((case when ((`cni` > `mni`) or (`cbs` > `mbs`)) then 1 else 0 end))),
   CONSTRAINT `cnt_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -172,6 +188,15 @@ CREATE TABLE `csr` (
   `rr` varchar(45) NOT NULL,
   `nl` varchar(45) NOT NULL,
   `srv` varchar(45) DEFAULT NULL,
+  -- Release 3 optional attributes (migration 024), stored and returned only. Lists and complex types are JSON
+  `esi` text,
+  `trn` varchar(45) DEFAULT NULL,
+  `csz` text,
+  `dcse` text,
+  `mtcc` varchar(45) DEFAULT NULL,
+  `egid` text,
+  `tren` varchar(45) DEFAULT NULL,
+  `ape` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   KEY `csr_ri_idx` (`ri`),
@@ -238,6 +263,9 @@ CREATE TABLE `fcnt` (
   `blue` varchar(45) COLLATE utf8_bin DEFAULT NULL,
   `brigs` varchar(45) COLLATE utf8_bin DEFAULT NULL,
   `cr` varchar(45) COLLATE utf8_bin DEFAULT NULL,
+  -- ontologyRef and nodeLink (Release 3, migration 024)
+  `or` text,
+  `nl` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `fcnt_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -262,6 +290,9 @@ CREATE TABLE `grp` (
   `mtv` varchar(45) NOT NULL,
   `csy` varchar(45) NOT NULL,
   `gn` varchar(45) NOT NULL,
+  -- specializationType and notifyAggregation (Release 3, migration 024), JSON
+  `spty` text,
+  `nar` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `grp_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -302,6 +333,13 @@ CREATE TABLE `lcp` (
   `lon` varchar(45) NOT NULL,
   `lost` varchar(45) NOT NULL,
   `cr` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  -- Release 3 optional attributes (migration 024); gta is JSON
+  `lit` varchar(45) DEFAULT NULL,
+  `gta` text,
+  `gec` varchar(45) DEFAULT NULL,
+  `aid` text,
+  `rlkl` varchar(45) DEFAULT NULL,
+  `luec` varchar(45) DEFAULT NULL,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `lcp_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -343,6 +381,8 @@ CREATE TABLE `lookup` (
   `cnf` varchar(45) DEFAULT NULL,
   -- For the discovery skeleton recursion: lets 'not a CIN (ty=4)' be asked as an equality. Inside a MySQL recursive CTE only ref (equality) access uses an index; a plain ty <> 4 would use the index up to pi and filter the rest. VIRTUAL, so it takes no row space. INVISIBLE is required so `select *` resource reads do not return not_cin in the response.
   `not_cin` tinyint unsigned GENERATED ALWAYS AS (`ty` <> 4) VIRTUAL INVISIBLE,
+  -- dynamicAuthorizationConsultationIDs (Release 3, migration 024) for every type that has acpi. JSON, stored and returned only (no dynamic authorization)
+  `daci` text,
   PRIMARY KEY (`pi`,`ri`,`ty`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   KEY `idx_lookup_ty` (`ty`) USING BTREE,
@@ -401,17 +441,17 @@ CREATE TABLE `mgo` (
 --
 -- Table structure for table `mms`
 --
+-- multimediaSession: resource type 46 of Release 3 (TS-0004 7.4.56). osd and asd hold a list of SDP strings as JSON.
+--
 
 DROP TABLE IF EXISTS `mms`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `mms` (
   `ri` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
-  `sid` varchar(45) DEFAULT NULL,
-  `soid` varchar(45) DEFAULT NULL,
-  `stid` varchar(45) DEFAULT NULL,
-  `asd` varchar(45) DEFAULT NULL,
-  `osd` varchar(45) DEFAULT NULL,
+  `soi` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL,
+  `asd` text,
+  `osd` text,
   `sst` varchar(45) DEFAULT NULL,
   `cr` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL,
   PRIMARY KEY (`ri`),
@@ -433,6 +473,9 @@ CREATE TABLE `nod` (
   `hcl` varchar(45) DEFAULT NULL,
   `mgca` varchar(45) DEFAULT NULL,
   `cr` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin DEFAULT NULL,
+  -- hostedAELinks and hostedServiceLinks (Release 3, migration 024), JSON
+  `hael` text,
+  `hsl` text,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `nod_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -487,7 +530,12 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('019-lookup-sri-unique', '20260906T000000', NULL),
 ('020-cin-con-type', '20261210T000000', NULL),
 ('021-acp-audit-origin-text', '20261210T000000', NULL),
-('022-mgo-rename-dbl-dlb', '20261210T000000', NULL);
+('022-mgo-rename-dbl-dlb', '20261210T000000', NULL),
+('023-mms-release3', '20261215T000000', NULL),
+('024-release3-attrs', '20261215T000000', NULL),
+('025-sub-nct-all-attributes', '20261216T000000', NULL),
+('026-cnt-counter-triggers', '20261217T000000', NULL),
+('027-cnt-over-limit-index', '20261219T000000', NULL);
 
 --
 -- Table structure for table `smd`
@@ -504,6 +552,8 @@ CREATE TABLE `smd` (
   `soe` varchar(200) DEFAULT NULL,
   `rels` varchar(400) DEFAULT NULL,
   `dcrp` longtext,
+  -- validationEnable (Release 3, migration 024)
+  `vlde` varchar(45) DEFAULT NULL,
   PRIMARY KEY (`ri`),
   UNIQUE KEY `ri_UNIQUE` (`ri`),
   CONSTRAINT `sd_ri` FOREIGN KEY (`ri`) REFERENCES `lookup` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -625,5 +675,20 @@ CREATE TABLE `sub` (
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
+
+--
+-- Container counter triggers (migrations/026-cnt-counter-triggers.js)
+--
+-- They change cnt.cni and cnt.cbs in the same statement that adds or removes a cin row in lookup, so the counters are right whichever path deletes the row. When 026 is recorded the application does not count (global.cnt_counter_trigger). Each body is a single statement, so the mysql client needs no DELIMITER. They come after SQL_MODE is restored because a trigger runs with the sql_mode it was created under. The DEFINER is the account that imports this file.
+--
+
+CREATE TRIGGER `lookup_cin_counter_ins` AFTER INSERT ON `lookup` FOR EACH ROW
+  UPDATE `cnt` SET `cni` = `cni` + 1, `cbs` = `cbs` + COALESCE(NEW.`cs`, 0)
+   WHERE `ri` = NEW.`pi` AND NEW.`ty` = 4;
+
+CREATE TRIGGER `lookup_cin_counter_del` AFTER DELETE ON `lookup` FOR EACH ROW
+  UPDATE `cnt` SET `cni` = CASE WHEN `cni` > 0 THEN `cni` - 1 ELSE 0 END,
+                   `cbs` = CASE WHEN `cbs` > COALESCE(OLD.`cs`, 0) THEN `cbs` - COALESCE(OLD.`cs`, 0) ELSE 0 END
+   WHERE `ri` = OLD.`pi` AND OLD.`ty` = 4;
 
 -- Dump completed on 2020-11-05  0:01:36

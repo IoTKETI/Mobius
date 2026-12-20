@@ -28,7 +28,11 @@ CREATE TABLE IF NOT EXISTS lookup (
   --
   -- MySQL uses int / varchar(45). SQLite is type-affine, so INTEGER / TEXT, and the facade wraps comparisons in a CAST via numericExpr (mobius/db/sqlite.js).
   cs INTEGER,
-  cnf TEXT
+  cnf TEXT,
+  -- dynamicAuthorizationConsultationIDs (Release 3 and migration 024) stored as JSON and returned only
+  -- Keep this comment free of commas: when the last column is dropped SQLite searches backwards for the preceding
+  -- comma and would stop at one inside the comment which breaks the table definition
+  daci TEXT
 );
 
 -- acp (Access Control Policy)
@@ -36,6 +40,9 @@ CREATE TABLE IF NOT EXISTS acp (
   ri TEXT PRIMARY KEY,
   pv TEXT NOT NULL,
   pvs TEXT NOT NULL,
+  adri TEXT,
+  apri TEXT,
+  airi TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -64,6 +71,8 @@ CREATE TABLE IF NOT EXISTS cb (
   nl TEXT NOT NULL,
   ncp TEXT NOT NULL,
   srv TEXT,
+  -- supportedContentSerializations, filled in by the CSE (mobius/cb.js, migration 024)
+  csz TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -79,6 +88,14 @@ CREATE TABLE IF NOT EXISTS ae (
   nl TEXT NOT NULL,
   csz TEXT DEFAULT NULL,
   srv TEXT DEFAULT NULL,
+  -- Release 3 optional attributes (migration 024), stored and returned only. Lists and complex types are JSON
+  esi TEXT,
+  mei TEXT,
+  regs TEXT,
+  trps TEXT,
+  scp TEXT,
+  tren TEXT,
+  ape TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -108,6 +125,8 @@ CREATE TABLE IF NOT EXISTS cin (
   con TEXT NOT NULL,
   -- Type letter of con (s, n, b, j). NULL for rows stored before this column. mobius/con_value.js
   con_type TEXT,
+  -- contentRef (Release 3, migration 024), JSON
+  conr TEXT,
   CONSTRAINT cin_ri FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE,
   CONSTRAINT cin_pi FOREIGN KEY (pi) REFERENCES cnt(ri) ON DELETE CASCADE
 );
@@ -154,6 +173,8 @@ CREATE TABLE IF NOT EXISTS grp (
   mtv TEXT NOT NULL,
   csy TEXT NOT NULL,
   gn TEXT NOT NULL,
+  spty TEXT,
+  nar TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -168,6 +189,12 @@ CREATE TABLE IF NOT EXISTS lcp (
   lon TEXT NOT NULL,
   lost TEXT NOT NULL,
   cr TEXT NOT NULL,
+  lit TEXT,
+  gta TEXT,
+  gec TEXT,
+  aid TEXT,
+  rlkl TEXT,
+  luec TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -211,6 +238,8 @@ CREATE TABLE IF NOT EXISTS nod (
   hcl TEXT DEFAULT NULL,
   mgca TEXT DEFAULT NULL,
   cr TEXT DEFAULT NULL,
+  hael TEXT,
+  hsl TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -226,6 +255,14 @@ CREATE TABLE IF NOT EXISTS csr (
   rr TEXT NOT NULL,
   nl TEXT NOT NULL,
   srv TEXT DEFAULT NULL,
+  esi TEXT,
+  trn TEXT,
+  csz TEXT,
+  dcse TEXT,
+  mtcc TEXT,
+  egid TEXT,
+  tren TEXT,
+  ape TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -238,15 +275,14 @@ CREATE TABLE IF NOT EXISTS smd (
   soe TEXT DEFAULT NULL,
   rels TEXT DEFAULT NULL,
   dcrp TEXT,
+  vlde TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
--- mms (multimediaSession, ty 27)
+-- mms (multimediaSession, ty 46 in Release 3). migrations/023 converts a table of the older shape; this statement cannot change an existing table.
 CREATE TABLE IF NOT EXISTS mms (
   ri TEXT PRIMARY KEY,
-  sid TEXT DEFAULT NULL,
-  soid TEXT DEFAULT NULL,
-  stid TEXT DEFAULT NULL,
+  soi TEXT DEFAULT NULL,
   asd TEXT DEFAULT NULL,
   osd TEXT DEFAULT NULL,
   sst TEXT DEFAULT NULL,
@@ -269,6 +305,8 @@ CREATE TABLE IF NOT EXISTS fcnt (
   blue TEXT DEFAULT NULL,
   brigs TEXT DEFAULT NULL,
   cr TEXT DEFAULT NULL,
+  "or" TEXT,
+  nl TEXT,
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
@@ -293,6 +331,34 @@ CREATE INDEX IF NOT EXISTS idx_cin_pi ON cin (pi, ri, cs);
 
 -- Source of notification routing: sgn.check reads `sub where pi = ?` on every write (MySQL: migrations/013-sub-pi-index.js).
 CREATE INDEX IF NOT EXISTS idx_sub_pi ON sub (pi);
+
+-- The retention sweep reads only the containers over their limits (MySQL: migrations/027-cnt-over-limit-index.js).
+-- The columns are TEXT, so they are cast to numbers. The expression must equal the one in the query (sql_action.select_over_limit) for the index to be used.
+CREATE INDEX IF NOT EXISTS idx_cnt_over_limit ON cnt (
+  (case when CAST(cni AS INTEGER) > CAST(mni AS INTEGER) or CAST(cbs AS INTEGER) > CAST(mbs AS INTEGER) then 1 else 0 end)
+);
+
+-- ============================================================================
+-- Container counter triggers (migrations/026-cnt-counter-triggers.js)
+--
+-- They change cnt.cni and cnt.cbs in the same statement that adds or removes a cin row in lookup, so the counters are
+-- right whichever path deletes the row. When 026 is recorded the application does not count
+-- (global.cnt_counter_trigger). Both columns are TEXT, so they are cast to numbers. This file runs at every boot, so an
+-- existing DB gets the triggers here as well; drift it already had is corrected by the reconcile at boot.
+-- ============================================================================
+CREATE TRIGGER IF NOT EXISTS lookup_cin_counter_ins AFTER INSERT ON lookup FOR EACH ROW WHEN NEW.ty = 4
+BEGIN
+  UPDATE cnt SET cni = CAST(cni AS INTEGER) + 1,
+                 cbs = CAST(cbs AS INTEGER) + COALESCE(NEW.cs, 0)
+   WHERE ri = NEW.pi;
+END;
+
+CREATE TRIGGER IF NOT EXISTS lookup_cin_counter_del AFTER DELETE ON lookup FOR EACH ROW WHEN OLD.ty = 4
+BEGIN
+  UPDATE cnt SET cni = CASE WHEN CAST(cni AS INTEGER) > 0 THEN CAST(cni AS INTEGER) - 1 ELSE 0 END,
+                 cbs = CASE WHEN CAST(cbs AS INTEGER) > COALESCE(OLD.cs, 0) THEN CAST(cbs AS INTEGER) - COALESCE(OLD.cs, 0) ELSE 0 END
+   WHERE ri = OLD.pi;
+END;
 
 -- ============================================================================
 -- Migration ledger (schema_migrations)
@@ -339,6 +405,45 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '022-mgo-rename-dbl-dlb', '20261210T000000', NULL
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '022-mgo-rename-dbl-dlb')
     AND EXISTS (SELECT 1 FROM pragma_table_info('mgo') WHERE name = 'dlb');
+
+-- 023: mms in its Release 3 shape, recorded only when soid, sid and stid are gone and no ty 27 row is left (the same
+-- condition as inspect in migrations/023). An older DB uses `node tools/migrate.js --apply sqlite --only 023-mms-release3`.
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '023-mms-release3', '20261215T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '023-mms-release3')
+    AND NOT EXISTS (SELECT 1 FROM pragma_table_info('mms') WHERE name IN ('soid', 'sid', 'stid'))
+    AND NOT EXISTS (SELECT 1 FROM lookup WHERE ty = 27);
+
+-- 024: Release 3 attribute columns, recorded only when every table has its columns (CREATE TABLE IF NOT EXISTS above
+-- cannot add a column to an existing table).
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '024-release3-attrs', '20261215T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '024-release3-attrs')
+    AND (SELECT count(*) FROM pragma_table_info('lookup') WHERE name = 'daci') = 1
+    AND (SELECT count(*) FROM pragma_table_info('cb') WHERE name = 'csz') = 1
+    AND (SELECT count(*) FROM pragma_table_info('acp') WHERE name IN ('adri', 'apri', 'airi')) = 3
+    AND (SELECT count(*) FROM pragma_table_info('ae') WHERE name IN ('esi', 'mei', 'regs', 'trps', 'scp', 'tren', 'ape')) = 7
+    AND (SELECT count(*) FROM pragma_table_info('csr') WHERE name IN ('esi', 'trn', 'csz', 'dcse', 'mtcc', 'egid', 'tren', 'ape')) = 8
+    AND (SELECT count(*) FROM pragma_table_info('cin') WHERE name = 'conr') = 1
+    AND (SELECT count(*) FROM pragma_table_info('lcp') WHERE name IN ('lit', 'gta', 'gec', 'aid', 'rlkl', 'luec')) = 6
+    AND (SELECT count(*) FROM pragma_table_info('grp') WHERE name IN ('spty', 'nar')) = 2
+    AND (SELECT count(*) FROM pragma_table_info('nod') WHERE name IN ('hael', 'hsl')) = 2
+    AND (SELECT count(*) FROM pragma_table_info('smd') WHERE name = 'vlde') = 1
+    AND (SELECT count(*) FROM pragma_table_info('fcnt') WHERE name IN ('or', 'nl')) = 2;
+
+-- 025: sub.nct 2 to 1, recorded only when no subscription has nct 2 (the same condition as inspect in migrations/025).
+-- Once recorded, subscriptions created with 2 later are not looked at again (OR IGNORE).
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '025-sub-nct-all-attributes', '20261216T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '025-sub-nct-all-attributes')
+    AND NOT EXISTS (SELECT 1 FROM sub WHERE nct = '2');
+
+-- 026: container counter triggers, recorded only when both exist (created above), so the switch read from this record can be trusted.
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '026-cnt-counter-triggers', '20261217T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '026-cnt-counter-triggers')
+    AND (SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
+          AND name IN ('lookup_cin_counter_ins', 'lookup_cin_counter_del')) = 2;
 
 -- ============================================================================
 -- Uniqueness: the same two constraints as MySQL
