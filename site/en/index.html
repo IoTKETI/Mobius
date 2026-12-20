@@ -32,7 +32,7 @@
           <path d="M26.48 26.48 12.62 12.62" stroke="#fd790d"/>
         </g>
       </svg>
-      Mobius <span>4.0.0</span>
+      Mobius <span>4.0.1</span>
     </a>
     <nav class="topnav">
       <a href="../">한국어</a>
@@ -57,7 +57,7 @@
       install and start it, and how to work with it in a real service.
     </p>
     <div class="hero__meta">
-      <span>Version <b>4.0.0</b></span>
+      <span>Version <b>4.0.1</b></span>
       <span>Database <b>MySQL · SQLite</b></span>
       <span>Runtime <b>Node.js</b></span>
       <span>License <b>BSD 3-Clause</b></span>
@@ -720,14 +720,15 @@
 
   <div class="note note--warn" id="run-upgrade-4">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
-    <b>Upgrading from 3.2.1 to 4.0.0</b>
-    <p>4.0.0 follows oneM2M Release 3. Its migrations have to be applied to the store while the server is
+    <b>Upgrading from 3.2 to 4.0</b>
+    <p>4.0 follows oneM2M Release 3. Its migrations have to be applied to the store while the server is
     stopped; the steps are under
     <a href="https://github.com/IoTKETI/Mobius#upgrading-from-32">Upgrading from 3.2</a> in the README
     on GitHub. If you use access policies, check the <code>pv</code> of each one before upgrading: from
     this release on, the AE that created a resource has to be named in the policy as well to work with
     it. Some response codes and the shape of notifications change too, so check whether your devices and
-    applications depend on them.</p>
+    applications depend on them. Going from 4.0.0 to 4.0.1 leaves the store unchanged: fetch the code and
+    restart.</p>
   </div>
 
   <div class="note">
