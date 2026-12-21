@@ -395,7 +395,6 @@ exports.install = function (app, ctx) {
                 // 500 으로 만들지 않되, **실패를 0건으로 보여 주지도 않는다.**
                 // "그룹 참조 0건" 은 ACP 를 지워도 된다는 신호로 읽히므로, 확인하지
                 // 못한 것을 확인해서 없는 것처럼 말하면 안 된다.
-                // (SQLite 백엔드에는 grp 테이블 자체가 없어 실제로 자주 실패한다.)
                 scan_refs_all(conn, ri, function (err2, refs) {
                     var refsErr = err2 ? String((refs && refs.message) || err2) : null;
                     db_sql.scan_macp_refs(conn, { acpRi: ri }, function (err3, macp) {
@@ -516,8 +515,7 @@ exports.install = function (app, ctx) {
      * 정적이라 **어느 값이 문제인지** 담지 못하고, path 는 validate_privileges 만
      * 준다. 두 번 검사하는 것이 아니라, 화면이 고칠 자리를 짚어 주기 위해서다.
      *
-     * 쓰기는 oneM2M PUT 을 지난다. 그래야 워커 캐시가 무효화되고 acp_audit 에
-     * 이력이 남는다.
+     * 쓰기는 oneM2M PUT 을 지난다. 그래야 acp_audit 에 이력이 남는다.
      */
     app.post('/api/acp/save', function (req, res) {
         if (!require_write(res)) { return; }

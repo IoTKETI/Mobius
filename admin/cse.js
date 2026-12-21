@@ -4,12 +4,15 @@
  *
  * 콘솔의 **쓰기는 전부 이 파일을 지난다.** DB 를 직접 고치지 않는 이유:
  *
- *   - 워커 캐시. Mobius 는 워커마다 리소스 행을 캐시하고 삭제 시 cluster IPC 로
- *     무효화를 브로드캐스트한다. 콘솔은 별도 프로세스라 그 IPC 에 낄 수 없다.
- *     DB 를 직접 지우면 워커들이 지워진 리소스를 계속 200 으로 돌려준다.
- *   - 구독 알림. 삭제는 sgn.check(..., 4, ...) 로 구독자에게 알린다.
- *   - 부모 카운터. CIN 삭제는 부모 CNT 의 cni/cbs 를 되돌려야 한다.
- *   - 하위 트리. 자손 삭제가 배경 작업으로 이어진다.
+ *   - 구독 알림. 삭제는 부모에 걸린 구독(sgn.check 4)과 지운 리소스·자손에 걸린
+ *     구독(sgn.check_deleted)에 알리고, 구독을 지우면 그 구독에 sud 가 나간다(128).
+ *   - 하위 트리. 루트 행을 지운 뒤 자손 삭제가 배경 작업으로 이어진다
+ *     (resource.js 의 delete_descendants_background).
+ *   - 부모 카운터. CIN 삭제는 부모 CNT 의 st 를 올리고, 카운터 트리거(026)가 없는
+ *     서버에서는 cni/cbs 도 앱이 되돌린다. 보이는 CIN 을 지우기 전에 한도 밖 CIN 을
+ *     먼저 지운다(cin_window.purge).
+ *   - 입구 검사와 이력. et 형식과 ACP pv/pvs 를 검사하고, ACP·acpi 변경을
+ *     acp_audit 에 남긴다(resource.js 의 record_acp_change).
  *
  * 이 전부가 앱 레이어에 있다. 재구현하지 않고 그대로 쓴다.
  */
@@ -146,7 +149,7 @@ Client.prototype.request = function (method, path, body, callback, opts) {
         // 그 대가가 큰 이유는 jobs.js 다. 작업 엔진은 콜백이 **두 번** 오는
         // 것은 막지만 **안 오는 것**은 막지 못한다. running 이 안 줄어
         // pump() 가 다시 돌지 않고 작업이 영영 'running' 으로 남는다.
-        // 그러면 guard_busy 가 Mobius 정지·재기동을 영구히 막는다.
+        // 작업은 한 번에 하나라 그 뒤의 일괄 작업이 전부 409 로 막힌다.
         function cut(reason) {
             // 타임아웃과 같은 성격이다 — "실패" 가 아니라 **모름**이다.
             // 서버가 삭제를 끝냈는지는 여기서 알 수 없다. 다만 상태줄은
