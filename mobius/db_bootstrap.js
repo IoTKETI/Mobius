@@ -147,6 +147,15 @@ function set_data_switches(applied) {
     if (global.cnt_counter_trigger) {
         console.log('[db_bootstrap] 컨테이너 카운터 트리거 있음 — 앱은 cni · cbs 를 세지 않는다');
     }
+
+    // cin 삽입 트리거가 부모 cni · cbs · st 를 올리는가(028, MySQL, autoApply). 켜지면 cin 생성은 lookup · cin 두 insert 를
+    // 트랜잭션 하나로 보내고 st 문장을 보내지 않는다(mobius/resource.js). 026 위에 얹으므로 둘 다 있어야 켠다 — 028 은
+    // 삭제 트리거(026)가 없으면 적용을 거절하지만, 이력을 손으로 고친 DB 도 있다. SQLite 는 028 이 없어 늘 꺼진다.
+    global.cin_insert_trigger = global.cnt_counter_trigger && has('028-cin-counter-trigger');
+
+    if (global.cin_insert_trigger) {
+        console.log('[db_bootstrap] cin 삽입 트리거 있음 — cin 생성은 트랜잭션 하나, 부모 st 는 트리거가 올린다');
+    }
 }
 
 // 데이터 상태 스위치만 읽는다. **워커가 부른다.**

@@ -344,6 +344,30 @@ function create_action(request, response, callback) {
         resource_Obj[rootnm].st = parseInt(request.targetObject[parent_rootnm].st, 10) + 1;
         request.targetObject[parent_rootnm].st = resource_Obj[rootnm].st;
 
+        var cin_failed = function (results) {
+            if (db_errors.isDuplicateKey(results)) {
+                callback('409-5');
+            }
+            else {
+                console.log('[create_action] create resource error ======== ' + (results && results.code));
+                callback('500-4');
+            }
+        };
+
+        // cin 삽입 트리거(028, MySQL)가 있으면 부모 cni · cbs · st 를 그 트리거가 cin insert 와 같은 문장에서 올린다.
+        // 앱은 lookup · cin 두 insert 만 트랜잭션 하나로 보낸다 — 커밋(디스크 동기화)이 한 번이고, 부모 행 잠금은 마지막
+        // 문장(cin insert)에서 잡혀 바로 커밋에서 풀린다. **묶어야 한다** — cin 삽입이 실패해 lookup 을 지우면 lookup 삭제
+        // 트리거(026)가 삽입 트리거가 세지 않은 행을 뺀다. 트랜잭션이면 그 삭제째 되돌린다(migrations/028 머리말).
+        if (global.cin_insert_trigger) {
+            db_facade.transaction(request.db_connection, function (conn, finish) {
+                db_sql.insert_cin(conn, resource_Obj[rootnm], finish);
+            }, function (err, results) {
+                if (err) { return cin_failed(results); }
+                callback('200');
+            });
+            return;
+        }
+
         db_sql.insert_cin(request.db_connection, resource_Obj[rootnm], (err, results) => {
             if (!err) {
                 var cs = parseInt(resource_Obj[rootnm].cs, 10);
@@ -367,13 +391,7 @@ function create_action(request, response, callback) {
                     });
             }
             else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
+                cin_failed(results);
             }
         });
     }

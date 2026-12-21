@@ -111,7 +111,10 @@ test('스키마 파일의 트리거 문장은 마이그레이션 026 의 문장�
     const sqlite = fs.readFileSync(M('db/mobiusdb_sqlite.sql'), 'utf8');
     const mysql = fs.readFileSync(M('db/mobiusdb.sql'), 'utf8');
     mig.statements('sqlite').forEach((s) => assert.ok(norm(sqlite).indexOf(norm(s)) >= 0, 'mobiusdb_sqlite.sql 에 없다: ' + s));
-    mig.statements('mysql').forEach((s) => assert.ok(norm(mysql).indexOf(norm(s)) >= 0, 'mobiusdb.sql 에 없다: ' + s));
+    // MySQL 의 삽입 트리거는 028 이 cin 삽입 트리거로 바꿨다 — 삭제 트리거만 026 그대로다(삽입은 test/cin-insert-trigger)
+    mig.statements('mysql').filter((s) => /lookup_cin_counter_del/.test(s))
+        .forEach((s) => assert.ok(norm(mysql).indexOf(norm(s)) >= 0, 'mobiusdb.sql 에 없다: ' + s));
+    assert.ok(norm(mysql).indexOf('CREATE TRIGGER `lookup_cin_counter_ins`') < 0, 'mobiusdb.sql 에 026 의 삽입 트리거가 남았다');
 });
 
 // ── 트리거가 하는 일 ──────────────────────────────────────────────────────────

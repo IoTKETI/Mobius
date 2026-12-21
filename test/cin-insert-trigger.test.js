@@ -1,0 +1,293 @@
+'use strict';
+// cin 을 넣을 때 부모 cnt 의 cni · cbs 와 부모 st 를 cin 삽입 트리거가 올린다 (마이그레이션 028, MySQL, 2026-12-21).
+//
+// 026 의 삽입 트리거는 lookup 에 걸려 있어 생성의 **첫 문장**에서 부모 컨테이너 행을 잠갔다. 생성을 트랜잭션으로
+// 묶으면 그 잠금을 cin insert · st 갱신 · 커밋까지 쥐어서, 같은 컨테이너에 동시에 들어온 생성이 줄을 섰다(로컬 실측
+// 동시 24 에서 p50 +5ms). 028 은 증가를 cin 삽입 트리거 **한 문장**으로 옮긴다 — 부모 행 잠금은 생성의 마지막 문장에서
+// 잡히고 커밋에서 풀린다. 앱은 lookup · cin 두 insert 만 한 트랜잭션으로 보내고 st 문장을 보내지 않는다.
+// 삭제 트리거는 lookup 에 그대로 둔다 — MySQL 은 FK CASCADE 로 지운 cin 행에서 트리거를 부르지 않는다(026 머리말).
+//
+// SQLite 는 대상이 아니다 — 어댑터가 트랜잭션을 쓰지 않고(핸들 하나를 공유) 행 잠금도 없어 얻는 것이 없다. 그리고 트랜잭션
+// 없이 cin 삽입이 실패해 lookup 을 되돌리면 삭제 트리거가 세지 않은 행을 뺀다. 그래서 SQLite 는 026 그대로다.
+// 실제 MySQL 동작은 test/mysql/cin-insert-trigger.test.js 가 본다. 여기서는 모양과 앱이 보내는 문장을 본다.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const ROOT = path.join(__dirname, '..');
+const M = (n) => path.join(ROOT, 'mobius', n);
+const MIG28 = path.join(ROOT, 'migrations', '028-cin-counter-trigger.js');
+const MIG26 = path.join(ROOT, 'migrations', '026-cnt-counter-triggers.js');
+
+const FILE = path.join(os.tmpdir(), 'mobius-cininstrig-' + process.pid + '.db');
+process.env.MOBIUS_SQLITE_PATH = FILE;
+global.NOPRINT = 'true';
+global.usecsebase = 'Mobius'; global.usecseid = '/Mobius'; global.usespid = '//sp.test'; global.uservi = '3';
+global.usecsebaseport = 7579; global.usedb = 'sqlite';
+
+const smPath = require.resolve(M('sgn_man.js'));
+require.cache[smPath] = { id: smPath, filename: smPath, loaded: true, exports: { post: function () {} } };
+
+function wipe() {
+    [FILE, FILE + '-wal', FILE + '-shm', FILE + '-journal'].forEach((f) => { try { fs.unlinkSync(f); } catch (e) { /* 없으면 그만 */ } });
+}
+
+const norm = (s) => s.replace(/\s+/g, ' ').trim();
+// 주석 줄을 빼고 세미콜론으로 나눈 CREATE TRIGGER 문장들 — mysql 클라이언트가 나누는 방식이다
+function schemaTriggers(file) {
+    return fs.readFileSync(file, 'utf8').split('\n').filter((l) => !/^\s*--/.test(l)).join('\n')
+        .split(';').map((s) => s.trim()).filter((s) => /^CREATE TRIGGER/i.test(s)).map(norm);
+}
+
+// ── 마이그레이션 028 의 모양 ─────────────────────────────────────────────────────
+
+test('028 은 MySQL 전용이고 기동이 적용한다', () => {
+    const mig = require(MIG28);
+    assert.strictEqual(mig.id, '028-cin-counter-trigger');
+    assert.deepStrictEqual(mig.backends, ['mysql']);
+    assert.strictEqual(mig.autoApply, true, '기동이 적용해야 한다 — 손으로 치면 재기동까지 앱과 트리거가 st 를 함께 올린다');
+});
+
+test('028 의 트리거는 한 문장이다 — cin 삽입 하나로 cni · cbs · 부모 st 를 올린다', () => {
+    const s = require(MIG28).statements('mysql');
+    assert.strictEqual(s.length, 1);
+    const t = norm(s[0]);
+    assert.match(t, /^CREATE TRIGGER `cin_counter_ins` AFTER INSERT ON `cin` FOR EACH ROW UPDATE /);
+    assert.doesNotMatch(t, /\bBEGIN\b/, 'BEGIN ... END 면 mysql 클라이언트로 넣을 때 DELIMITER 가 필요하다');
+    assert.match(t, /`cnt`\.`cni` = `cnt`\.`cni` \+ 1/);
+    assert.match(t, /`cnt`\.`cbs` = `cnt`\.`cbs` \+ NEW\.`cs`/);
+    assert.match(t, /`lookup`\.`st` = `lookup`\.`st` \+ 1/);
+    assert.match(t, /WHERE `cnt`\.`ri` = NEW\.`pi`$/);
+});
+
+test('mobiusdb.sql 의 트리거는 028 의 삽입 트리거와 026 의 삭제 트리거다 — lookup 삽입 트리거는 없다', () => {
+    const want = require(MIG28).statements('mysql').concat(
+        require(MIG26).statements('mysql').filter((s) => /lookup_cin_counter_del/.test(s))).map(norm);
+    assert.deepStrictEqual(schemaTriggers(M('db/mobiusdb.sql')), want);
+});
+
+test('mobiusdb.sql 의 이력에 028 이 있다 — 새 설치는 import 만으로 스위치가 켜진다', () => {
+    assert.match(fs.readFileSync(M('db/mobiusdb.sql'), 'utf8'), /\('028-cin-counter-trigger',/);
+});
+
+test('mobiusdb_sqlite.sql 은 026 의 lookup 트리거 둘 그대로다', () => {
+    const sqlite = fs.readFileSync(M('db/mobiusdb_sqlite.sql'), 'utf8');
+    require(MIG26).statements('sqlite').forEach((s) => assert.ok(norm(sqlite).indexOf(norm(s)) >= 0, '없다: ' + s));
+    // \b — lookup_cin_counter_ins 안의 글자에 걸리지 않게
+    assert.doesNotMatch(sqlite, /\bcin_counter_ins\b|028-cin-counter-trigger/);
+});
+
+// ── 028 의 up() — 순서와 되돌리기 (가짜 ctx) ────────────────────────────────────
+
+// have: 처음에 있는 트리거 이름. failOn: 이 글자가 든 문장을 실패시킨다.
+function fakeCtx(have, failOn) {
+    const sqls = [];
+    const now = new Set(have);
+    return {
+        sqls, now,
+        ctx: {
+            backend: 'mysql', conn: {},
+            db: {
+                raw: (s) => s,
+                run: (s, conn, cb) => {
+                    s = String(s);
+                    sqls.push(s);
+                    if (failOn && s.indexOf(failOn) >= 0) { return cb(true, { message: 'fail: ' + failOn }); }
+                    if (/information_schema\.triggers/i.test(s)) { return cb(null, Array.from(now).map((n) => ({ name: n }))); }
+                    let m = /^CREATE TRIGGER `?(\w+)`?/i.exec(s);
+                    if (m) { now.add(m[1]); }
+                    m = /^DROP TRIGGER (?:IF EXISTS )?`?(\w+)`?/i.exec(s);
+                    if (m) { now.delete(m[1]); }
+                    cb(null, { affectedRows: 0 });
+                }
+            }
+        }
+    };
+}
+const up = (ctx) => new Promise((res) => require(MIG28).up(ctx, (e, r) => res({ err: e, res: r })));
+const ddl = (sqls) => sqls.filter((s) => /^(CREATE|DROP) TRIGGER/i.test(s)).map((s) => s.split('\n')[0].replace(/ AFTER.*$/, ''));
+const quietly = async (fn) => { const q = [console.log, console.error]; console.log = () => {}; console.error = () => {}; try { return await fn(); } finally { [console.log, console.error] = q; } };
+
+test('028 up: 새 트리거를 먼저 만들고 옛 삽입 트리거를 지운다 — 잠금 대기는 10초', async () => {
+    const f = fakeCtx(['lookup_cin_counter_ins', 'lookup_cin_counter_del']);
+    const r = await quietly(() => up(f.ctx));
+    assert.strictEqual(r.err, null);
+    assert.ok(f.sqls.some((s) => /SET SESSION lock_wait_timeout = 10/.test(s)));
+    assert.deepStrictEqual(ddl(f.sqls), ['CREATE TRIGGER `cin_counter_ins`', 'DROP TRIGGER IF EXISTS lookup_cin_counter_ins']);
+    assert.deepStrictEqual(Array.from(f.now).sort(), ['cin_counter_ins', 'lookup_cin_counter_del']);
+});
+
+test('028 up: 이미 바뀐 DB 는 건드리지 않는다', async () => {
+    const f = fakeCtx(['cin_counter_ins', 'lookup_cin_counter_del']);
+    const r = await quietly(() => up(f.ctx));
+    assert.strictEqual(r.err, null);
+    assert.deepStrictEqual(ddl(f.sqls), []);
+});
+
+test('028 up: 둘 다 있으면(지난번 지우기 실패) 옛 것만 지운다', async () => {
+    const f = fakeCtx(['cin_counter_ins', 'lookup_cin_counter_ins', 'lookup_cin_counter_del']);
+    const r = await quietly(() => up(f.ctx));
+    assert.strictEqual(r.err, null);
+    assert.deepStrictEqual(ddl(f.sqls), ['DROP TRIGGER IF EXISTS lookup_cin_counter_ins']);
+});
+
+test('028 up: 026 의 삭제 트리거가 없으면 거절한다 — 그 위에 얹는 마이그레이션이다', async () => {
+    const f = fakeCtx([]);
+    const r = await quietly(() => up(f.ctx));
+    assert.ok(r.err);
+    assert.deepStrictEqual(ddl(f.sqls), []);
+});
+
+test('028 up: 새 트리거를 못 만들면 옛 것을 지우지 않는다', async () => {
+    const f = fakeCtx(['lookup_cin_counter_ins', 'lookup_cin_counter_del'], 'CREATE TRIGGER `cin_counter_ins`');
+    const r = await quietly(() => up(f.ctx));
+    assert.ok(r.err);
+    assert.deepStrictEqual(Array.from(f.now).sort(), ['lookup_cin_counter_del', 'lookup_cin_counter_ins']);
+});
+
+test('028 up: 옛 트리거를 못 지우면 만든 새 트리거를 지우고 실패한다 — 둘이 함께 세면 두 번 센다', async () => {
+    const f = fakeCtx(['lookup_cin_counter_ins', 'lookup_cin_counter_del'], 'DROP TRIGGER IF EXISTS lookup_cin_counter_ins');
+    const r = await quietly(() => up(f.ctx));
+    assert.ok(r.err);
+    assert.deepStrictEqual(Array.from(f.now).sort(), ['lookup_cin_counter_del', 'lookup_cin_counter_ins']);
+    assert.ok(f.sqls.some((s) => /^DROP TRIGGER IF EXISTS cin_counter_ins/.test(s)), f.sqls.join(' | '));
+});
+
+test('026 은 028 이 바꾼 DB 에 옛 삽입 트리거를 다시 만들지 않는다 — 두 삽입 트리거가 함께 있으면 두 번 센다', async () => {
+    const mig26 = require(MIG26);
+    const f = fakeCtx(['cin_counter_ins', 'lookup_cin_counter_del']);
+    const msg = await new Promise((res) => mig26.inspect(f.ctx, (e, m) => res(m)));
+    assert.match(msg, /이미/, msg);
+    const r = await quietly(() => new Promise((res) => mig26.up(f.ctx, (e, x) => res({ err: e, res: x }))));
+    assert.strictEqual(r.err, null);
+    assert.deepStrictEqual(ddl(f.sqls), []);
+    // 삭제 트리거만 없으면 그것만 만든다
+    const g = fakeCtx(['cin_counter_ins']);
+    await quietly(() => new Promise((res) => mig26.up(g.ctx, () => res())));
+    assert.deepStrictEqual(ddl(g.sqls), ['CREATE TRIGGER `lookup_cin_counter_del`']);
+});
+
+// ── 스위치와 앱이 보내는 문장 (SQLite 로 — 트리거는 026 그대로, 앱의 갈래만 본다) ───────────────
+
+let db = null, conn = null, resource = null, db_sql = null, boot = null;
+const p = (fn) => new Promise((res, rej) => fn((e, r) => (e ? rej(r instanceof Error ? r : new Error(JSON.stringify(r))) : res(r))));
+const raw = (s, a) => p((cb) => db.run(db.raw(s, a || []), conn, cb));
+
+test.before(async () => {
+    wipe();
+    resource = require(M('resource.js'));
+    db_sql = require(M('sql_action.js'));
+    db = require(M('db'));
+    boot = require(M('db_bootstrap.js'));
+    await quietly(async () => {
+        conn = await new Promise((resolve, reject) => {
+            db.connect((r) => {
+                if (r !== '1') { return reject(new Error('connect ' + r)); }
+                db.getConnection((code, c) => (code === '200' ? resolve(c) : reject(new Error('getConnection ' + code))));
+            });
+        });
+    });
+});
+
+test.after(async () => {
+    try { db.release(conn); } catch (e) { /* */ }
+    await new Promise((r) => require(M('db/sqlite.js')).end(r));
+    wipe();
+});
+
+const readSwitches = () => quietly(() => new Promise((r) => boot.readDataSwitches(r)));
+
+test('스위치 cin_insert_trigger 는 이력에 026 과 028 이 다 있을 때만 켜진다', async () => {
+    global.cin_insert_trigger = undefined;
+    await readSwitches();
+    assert.strictEqual(global.cin_insert_trigger, false, 'SQLite 새 DB 에는 028 이 없다');
+    await raw("insert into schema_migrations (id, applied_at, duration_ms) values ('028-cin-counter-trigger', '20261221T000000', null)");
+    try {
+        await readSwitches();
+        assert.strictEqual(global.cin_insert_trigger, true);
+        await raw("delete from schema_migrations where id = '026-cnt-counter-triggers'");
+        await readSwitches();
+        assert.strictEqual(global.cin_insert_trigger, false, '026 없이 028 만으로 켜졌다');
+    } finally {
+        await raw("delete from schema_migrations where id = '028-cin-counter-trigger'");
+        await raw("insert or ignore into schema_migrations (id, applied_at, duration_ms) values ('026-cnt-counter-triggers', '20261217T000000', null)");
+        await readSwitches();
+    }
+});
+
+let seq = 0;
+async function make_cnt(rn) {
+    const ri = '/Mobius/' + rn;
+    await p((cb) => db_sql.insert_cnt(conn, {
+        pi: '/Mobius', ri: ri, ty: 3, ct: '20261221T000000', st: 0, rn: rn,
+        lt: '20261221T000000', et: '20991231T235959', acpi: [], lbl: [], at: [], aa: [],
+        sri: 'cnt-' + rn, spi: 'cb', cr: 'Ctest', mni: '3153600000', mbs: '3153600000', mia: '0',
+        cni: 0, cbs: 0, li: '', or: '', disr: 'false'
+    }, cb));
+    return ri;
+}
+
+// resource._create_action 으로 cin 하나를 만든다. 나간 문장과 트랜잭션 호출 수를 모은다.
+async function create(c, rn) {
+    seq++;
+    const par = (await raw('select l.ri, l.pi, l.ty, l.st, c.cni, c.cbs, c.mni, c.mbs from lookup l join cnt c on c.ri = l.ri where l.ri = ?', [c]))[0];
+    const request = {
+        headers: { rootnm: 'cin' }, ty: '4', db_connection: conn, targetObject: { cnt: par },
+        resourceObj: { cin: {
+            pi: c, ri: c + '/' + rn, ty: 4, ct: '20261221T000001', st: 0, rn: rn, lt: '20261221T000001', et: '20991231T235959',
+            acpi: [], lbl: [], at: [], aa: [], sri: '4-i' + String(seq).padStart(6, '0'), spi: 'cnt', cr: 'Ctest', cnf: '', cs: 3, or: '', con: 'abc'
+        } }
+    };
+    const seen = [];
+    let txns = 0;
+    const run = db.run, tx = db.transaction;
+    db.run = function (qb, c2, cb, opts) { seen.push(String(qb.toString ? qb.toString() : qb)); return run.call(db, qb, c2, cb, opts); };
+    db.transaction = function () { txns++; return tx.apply(db, arguments); };
+    try {
+        const code = await new Promise((resolve) => resource._create_action(request, {}, resolve));
+        return { code, seen, txns };
+    } finally { db.run = run; db.transaction = tx; }
+}
+const kinds = (seen) => seen.map((s) => {
+    const m = /^\s*(insert into|update|delete from|select)\s+`?(\w+)`?/i.exec(s);
+    return m ? m[1].toLowerCase() + ' ' + m[2] : s.slice(0, 30);
+});
+
+test('스위치가 켜지면 cin 생성은 트랜잭션 하나로 lookup · cin 두 문장만 보낸다 — st 문장이 없다', async () => {
+    const c = await make_cnt('on');
+    global.cin_insert_trigger = true;
+    try {
+        const r = await create(c, 'a');
+        assert.strictEqual(r.code, '200');
+        assert.strictEqual(r.txns, 1, '트랜잭션으로 묶지 않았다');
+        assert.deepStrictEqual(kinds(r.seen), ['insert into lookup', 'insert into cin']);
+    } finally { global.cin_insert_trigger = false; }
+});
+
+test('스위치가 켜졌을 때 같은 ri 면 409-5, cin 삽입이 실패하면 실패로 답하고 lookup 행을 남기지 않는다', async () => {
+    const c = await make_cnt('onfail');
+    global.cin_insert_trigger = true;
+    try {
+        assert.strictEqual((await create(c, 'dup')).code, '200');
+        assert.strictEqual((await create(c, 'dup')).code, '409-5');
+        // SQLite 의 RAISE(ABORT) 는 제약 위반 코드라 지금 분류로는 409-5 다(스위치와 무관) — 실패로 답하는지만 본다
+        await raw("create trigger cin_fail_once before insert on cin when new.ri like '%/boom' begin select raise(abort, 'boom'); end");
+        try {
+            assert.notStrictEqual(await quietly(async () => (await create(c, 'boom')).code), '200');
+        } finally { await raw('drop trigger if exists cin_fail_once'); }
+        assert.strictEqual((await raw('select count(*) n from lookup where ri = ?', [c + '/boom']))[0].n * 1, 0, 'lookup 행이 남았다');
+    } finally { global.cin_insert_trigger = false; }
+});
+
+test('스위치가 꺼지면 지금처럼 트랜잭션 없이 보내고 부모 st 를 앱이 올린다', async () => {
+    const c = await make_cnt('off');
+    global.cin_insert_trigger = false;
+    const r = await create(c, 'a');
+    assert.strictEqual(r.code, '200');
+    assert.strictEqual(r.txns, 0);
+    assert.deepStrictEqual(kinds(r.seen), ['insert into lookup', 'insert into cin', 'update lookup']);
+    assert.strictEqual(parseInt((await raw('select st from lookup where ri = ?', [c]))[0].st, 10), 1);
+});

@@ -36,8 +36,17 @@
 // ── 되돌리려면 ──────────────────────────────────────────────────────────
 //   DROP TRIGGER lookup_cin_counter_ins;  DROP TRIGGER lookup_cin_counter_del;   그리고 이력 행을 지우고 재기동.
 // 이력을 지우기 전에 재기동하면 아무도 세지 않는다(스위치가 켜진 채 트리거가 없다).
+// MySQL 은 028 이 삽입 트리거를 cin_counter_ins 로 바꿨다 — 그 DB 에서는 028 을 먼저 되돌린다(migrations/028 머리말).
 
 var NAMES = ['lookup_cin_counter_ins', 'lookup_cin_counter_del'];
+
+// 028(MySQL)이 lookup_cin_counter_ins 를 cin 삽입 트리거로 바꾼다. 그 트리거가 있으면 옛 삽입 트리거는 할 일이 아니다 —
+// 다시 만들면 cin 하나에 두 트리거가 cni · cbs 를 함께 올린다. 새 설치(mobiusdb.sql)는 처음부터 그 모양이다.
+var SUPERSEDED_BY = { lookup_cin_counter_ins: 'cin_counter_ins' };
+
+function todo_of(have) {
+    return NAMES.filter(function (n) { return !have[n] && !(SUPERSEDED_BY[n] && have[SUPERSEDED_BY[n]]); });
+}
 
 // 백엔드마다의 문장. 스키마 파일 두 곳(mobius/db/mobiusdb.sql · mobiusdb_sqlite.sql)에 같은 글자로 들어 있다 —
 // test/cnt-counter-trigger 가 대조한다.
@@ -69,12 +78,13 @@ function statements(backend) {
     ];
 }
 
-// 이미 있는 트리거 이름
+// 이미 있는 트리거 이름 — 대신하는 트리거(028)도 같이 본다
 function existing(ctx, cb) {
+    var names = NAMES.concat(Object.keys(SUPERSEDED_BY).map(function (k) { return SUPERSEDED_BY[k]; }));
     var sql = (ctx.backend === 'sqlite')
-        ? "select name from sqlite_master where type = 'trigger' and name in ('" + NAMES.join("', '") + "')"
+        ? "select name from sqlite_master where type = 'trigger' and name in ('" + names.join("', '") + "')"
         : "select trigger_name as name from information_schema.triggers where trigger_schema = database()" +
-          " and trigger_name in ('" + NAMES.join("', '") + "')";
+          " and trigger_name in ('" + names.join("', '") + "')";
     ctx.db.run(ctx.db.raw(sql), ctx.conn, function (err, rows) {
         if (err) { return cb(err, rows); }
         var have = {};
@@ -97,7 +107,7 @@ module.exports = {
     inspect: function (ctx, cb) {
         existing(ctx, function (err, have) {
             if (err) { return cb(err, null); }
-            var todo = NAMES.filter(function (n) { return !have[n]; });
+            var todo = todo_of(have);
             if (todo.length === 0) { return cb(null, '트리거가 이미 있다 — 적용하면 이력만 남긴다'); }
             cb(null, '트리거 ' + todo.join(', ') + ' 를 만든다 (메타데이터만, 즉시). 적용 뒤 재기동해야 앱이 자기 증감을 멈춘다');
         });
@@ -107,8 +117,9 @@ module.exports = {
         existing(ctx, function (err, have) {
             if (err) { return cb(err, have); }
             var all = statements(ctx.backend);
+            var need = todo_of(have);
             var todo = [];
-            NAMES.forEach(function (n, i) { if (!have[n]) { todo.push({ name: n, sql: all[i] }); } });
+            NAMES.forEach(function (n, i) { if (need.indexOf(n) >= 0) { todo.push({ name: n, sql: all[i] }); } });
             if (todo.length === 0) {
                 console.log('    (트리거가 이미 있다 — 이력만 남긴다)');
                 return cb(null, { affectedRows: 0 });

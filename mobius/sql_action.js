@@ -3746,6 +3746,7 @@ exports.select_over_limit = function (connection, limit, callback) {
 //
 // 카운터 트리거(026)가 있으면 cni · cbs 는 lookup 에 cin 행이 들어간 그 문장이 이미 올렸다 — 여기서는 st 만 올린다
 // (한 문장이라 트랜잭션이 필요 없다). 또 올리면 두 번 센다(test/cnt-counter-trigger).
+// cin 삽입 트리거(028, MySQL)가 있으면 이 함수를 부르지 않는다 — st 까지 그 트리거가 올린다(resource.js 의 cin 생성).
 exports.update_parent_counters = function (connection, pi, cs, callback) {
     var n = (typeof cs === 'number' && isFinite(cs)) ? cs : 0;
 
@@ -3887,9 +3888,13 @@ exports.read_cnt_counters = function (connection, ri, with_lookup, capMs, callba
 //
 // 먼저 lookup 없이 잰다. 저장값과 맞으면 고칠 것이 없으니 거기서 끝이다 — 정합이 보는 컨테이너는 거의 모두 이 길이다.
 // 어긋났을 때만 lookup 까지 **새 문장 하나로** 다시 재고, 판단은 그 문장의 값으로만 한다(앞 문장의 값과 섞지 않는다).
-// 트리거는 lookup 행과 같은 문장에서 돌므로 한 스냅숏에서 cni 와 nl 은 함께 움직인다. 그래서 차이(nc - cni)는 그 사이의
-// 생성·삭제가 아니라 진짜 어긋남이다 — 단 nl 과 nc 가 같을 때만. cin 생성은 lookup 과 cin 을 두 문장으로 넣으므로,
-// 그 사이에 찍힌 스냅숏은 nl 이 nc 보다 크다(그때는 고치지 않는다).
+// 트리거는 cin 행이 들어오고 나가는 문장 안에서 돌므로 한 스냅숏에서 cni 는 행과 함께 움직인다. 그래서 차이(nc - cni)는
+// 그 사이의 생성·삭제가 아니라 진짜 어긋남이다 — 단 nl 과 nc 가 같을 때만.
+//   - 026 만 있으면 삽입 트리거가 lookup 에 있고 cin 생성은 lookup 과 cin 을 따로 커밋한다. 그 사이에 찍힌 스냅숏은 nl 이
+//     nc 보다 크고 cni 는 nl 을 따른다(그때는 고치지 않는다).
+//   - 028 이 있으면(MySQL) 넣을 때는 cin 삽입 트리거가, 뺄 때는 lookup 삭제 트리거가 센다. 생성은 두 insert 를 한
+//     트랜잭션으로 커밋하므로 둘 사이를 보는 스냅숏이 없다. nl 과 nc 가 다르면 cin 없는 lookup 행이 있는 것이다
+//     — 그것은 고치지 않는다(지금까지와 같다).
 //
 // capMs 는 서버 측 상한이고 두 문장을 **합친** 시간이다(0 이면 없음). 다 썼으면 뒤 문장에 1ms 를 건다 —
 // 0 을 넘기면 상한이 없다는 뜻이 된다.

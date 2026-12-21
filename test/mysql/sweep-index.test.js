@@ -4,7 +4,7 @@
 // 글자만 보는 시험이 못 보는 것:
 //   - 옵티마이저가 정말 그 인덱스로 넘은 행만 읽는가 — lookup 과 조인한 채로, 통계가 있는 크기에서
 //   - 함수 인덱스의 숨은 컬럼이 `select *` 에 새지 않는가(생성 컬럼은 샜다 — migrations/004)
-//   - 카운터 트리거(026)와 FK CASCADE 가 인덱스를 같이 바꾸는가
+//   - 카운터 트리거(026 · 028)와 FK CASCADE 가 인덱스를 같이 바꾸는가
 //   - ALTER 를 서버가 받아들이는가 — LOCK=NONE 은 거절한다(함수 인덱스는 숨은 컬럼을 같이 더한다)
 
 const test = require('node:test');
@@ -71,7 +71,9 @@ test('트리거가 올린 카운터와 FK CASCADE 삭제가 인덱스에 반영�
     assert.strictEqual(await has(), false);
     await raw("insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, `at`, aa, sri, spi, cs) values " +
         "(?, ?, 4, '20261219T000001', 0, 'x', '20261219T000001', '20991231T000000', '[]', '[]', '[]', '[]', '4-x', '', 1)", [ri, ri + '/x']);
-    assert.strictEqual(await has(), true, '026 트리거가 cni 를 101 로 올렸는데 스윕이 못 찾는다');
+    // cni 는 cin 행이 들어갈 때 오른다(028 의 cin 삽입 트리거)
+    await raw("insert into cin (ri, pi, cr, cnf, cs, `or`, con) values (?, ?, 'C', '', 1, '', 'v')", [ri + '/x', ri]);
+    assert.strictEqual(await has(), true, '트리거가 cni 를 101 로 올렸는데 스윕이 못 찾는다');
     await raw('delete from lookup where ri = ?', [ri]);   // cnt 행은 FK 가 지운다
     assert.strictEqual(await has(), false);
     const chk = await raw('check table cnt extended');
