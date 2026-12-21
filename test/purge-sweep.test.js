@@ -47,9 +47,13 @@ test('스윕: 준비 — 빈 SQLite 에 실제 스키마를 올린다', function
                 // 걷어 낸다 — 스위치(global.cnt_counter_trigger)는 꺼진 채 트리거가 있으면 둘이 같이 세어 두 번 센다.
                 // 트리거가 있는 모드의 스윕은 test/cin-window · test/cnt-counter-trigger 가 본다.
                 global.cnt_counter_trigger = false;
-                db.execRaw('drop trigger if exists lookup_cin_counter_ins', conn, function () {
-                    db.execRaw('drop trigger if exists lookup_cin_counter_del', conn, function () { done(); });
-                });
+                global.cin_insert_trigger = false;
+                // 026 의 이름과 029 의 이름 모두
+                const names = ['lookup_cin_counter_ins', 'lookup_cin_counter_del', 'cin_counter_ins', 'cin_counter_del'];
+                (function drop(i) {
+                    if (i >= names.length) { return done(); }
+                    db.execRaw('drop trigger if exists ' + names[i], conn, function () { drop(i + 1); });
+                })(0);
             });
         } catch (e) { done(e); }
     });

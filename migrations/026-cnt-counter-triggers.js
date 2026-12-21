@@ -36,13 +36,14 @@
 // ── 되돌리려면 ──────────────────────────────────────────────────────────
 //   DROP TRIGGER lookup_cin_counter_ins;  DROP TRIGGER lookup_cin_counter_del;   그리고 이력 행을 지우고 재기동.
 // 이력을 지우기 전에 재기동하면 아무도 세지 않는다(스위치가 켜진 채 트리거가 없다).
-// MySQL 은 028 이 삽입 트리거를 cin_counter_ins 로 바꿨다 — 그 DB 에서는 028 을 먼저 되돌린다(migrations/028 머리말).
+// 029 가 두 트리거를 cin_counter_ins · cin_counter_del 로 바꿨다(MySQL 은 028 이 삽입 트리거를 먼저) — 그 DB 에서는 029 ·
+// 028 을 먼저 되돌린다(migrations/029 · 028 머리말).
 
 var NAMES = ['lookup_cin_counter_ins', 'lookup_cin_counter_del'];
 
-// 028(MySQL)이 lookup_cin_counter_ins 를 cin 삽입 트리거로 바꾼다. 그 트리거가 있으면 옛 삽입 트리거는 할 일이 아니다 —
-// 다시 만들면 cin 하나에 두 트리거가 cni · cbs 를 함께 올린다. 새 설치(mobiusdb.sql)는 처음부터 그 모양이다.
-var SUPERSEDED_BY = { lookup_cin_counter_ins: 'cin_counter_ins' };
+// 028(MySQL) · 029(두 백엔드)가 이 둘을 cin 삽입 트리거(cin_counter_ins)와 BEFORE 삭제 트리거(cin_counter_del)로 바꾼다.
+// 그 트리거가 있으면 옛 것은 할 일이 아니다 — 다시 만들면 cin 하나를 두 트리거가 함께 센다. 새 설치는 처음부터 그 모양이다.
+var SUPERSEDED_BY = { lookup_cin_counter_ins: 'cin_counter_ins', lookup_cin_counter_del: 'cin_counter_del' };
 
 function todo_of(have) {
     return NAMES.filter(function (n) { return !have[n] && !(SUPERSEDED_BY[n] && have[SUPERSEDED_BY[n]]); });

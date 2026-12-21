@@ -257,6 +257,99 @@ test('transaction: finish 를 두 번 불러도 한 번만 정산한다 (양쪽 
     }, 20);
 });
 
+// --- 중첩 ------------------------------------------------------------------
+// MySQL 은 열린 트랜잭션 안에서 START TRANSACTION 을 받으면 바깥 것을 **조용히 커밋한다.** 생성이 트랜잭션 하나로
+// 묶인 뒤로 그 안에서 부르는 함수(update_parent_counters)가 자기 트랜잭션을 또 연다. 같은 커넥션에 이미 열려 있으면
+// 본문만 돌리고, 시작·커밋·되돌리기는 바깥 것이 한다.
+
+test('transaction(capable): 안쪽 트랜잭션은 begin · commit 없이 본문만 돈다', function (t, done) {
+    const { db, ops } = capableDb({});
+    const conn = {};
+    db.transaction(conn, function (c, finish) {
+        db.transaction(c, function (c2, finish2) {
+            ops.push('inner-body');
+            finish2(null, 'in');
+        }, function (err, r) {
+            ops.push('inner-done:' + r);
+            finish(err, 'out');
+        });
+    }, function (err, result) {
+        assert.strictEqual(err, null);
+        assert.strictEqual(result, 'out');
+        assert.deepStrictEqual(ops, ['begin', 'inner-body', 'inner-done:in', 'commit']);
+        done();
+    });
+});
+
+test('transaction(capable): 안쪽 실패는 되돌리지 않고 올린다 — 바깥이 되돌린다', function (t, done) {
+    const { db, ops } = capableDb({});
+    const conn = {};
+    const boom = { code: 'X' };
+    db.transaction(conn, function (c, finish) {
+        db.transaction(c, function (c2, finish2) { finish2(true, boom); }, function (err, r) {
+            ops.push('inner-err:' + (r === boom));
+            finish(err, r);
+        });
+    }, function (err, result) {
+        assert.strictEqual(err, true);
+        assert.strictEqual(result, boom);
+        assert.deepStrictEqual(ops, ['begin', 'inner-err:true', 'rollback']);
+        done();
+    });
+});
+
+test('transaction(capable): 안쪽 본문의 동기 예외도 바깥으로 올라간다', function (t, done) {
+    const { db, ops } = capableDb({});
+    const conn = {};
+    db.transaction(conn, function (c, finish) {
+        db.transaction(c, function () { throw new Error('inner sync'); }, function (err, e) { finish(err, e); });
+    }, function (err, e) {
+        assert.strictEqual(err, true);
+        assert.match(e.message, /inner sync/);
+        assert.deepStrictEqual(ops, ['begin', 'rollback']);
+        done();
+    });
+});
+
+test('transaction(capable): 끝난 뒤 같은 커넥션의 다음 트랜잭션은 다시 begin 한다 — 커밋 · 되돌리기 · begin 실패 모두', function (t, done) {
+    const { db, ops } = capableDb({});
+    const conn = {};
+    db.transaction(conn, function (c, finish) { finish(null); }, function () {
+        db.transaction(conn, function (c, finish) { finish(true, {}); }, function () {
+            db.transaction(conn, function (c, finish) { finish(null); }, function () {
+                assert.deepStrictEqual(ops, ['begin', 'commit', 'begin', 'rollback', 'begin', 'commit']);
+                done();
+            });
+        });
+    });
+});
+
+test('transaction(capable): begin 이 실패하면 열린 것으로 치지 않는다', function (t, done) {
+    const stubs = { beginErr: new Error('begin-fail') };
+    const { db, ops } = capableDb(stubs);
+    const conn = {};
+    db.transaction(conn, function () {}, function (err) {
+        assert.strictEqual(err, true);
+        stubs.beginErr = null;
+        db.transaction(conn, function (c, finish) { finish(null); }, function (err2) {
+            assert.strictEqual(err2, null);
+            assert.deepStrictEqual(ops, ['begin', 'begin', 'commit']);
+            done();
+        });
+    });
+});
+
+test('transaction(capable): 다른 커넥션은 서로의 트랜잭션에 끼지 않는다', function (t, done) {
+    const { db, ops } = capableDb({});
+    const a = {}, b = {};
+    db.transaction(a, function (c, finish) {
+        db.transaction(b, function (c2, finish2) { finish2(null); }, function () { finish(null); });
+    }, function () {
+        assert.deepStrictEqual(ops, ['begin', 'begin', 'commit', 'commit']);
+        done();
+    });
+});
+
 // --- 미연결 상태 방어 --------------------------------------------------------
 // 호출부는 facade.run(facade.k('t')..., conn, cb) 형태다. k() 는 인자로 먼저
 // 평가되므로 run() 의 try 밖에서 실행된다. 여기서 동기 throw 가 나면 예외가

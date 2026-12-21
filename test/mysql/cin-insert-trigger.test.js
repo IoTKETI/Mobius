@@ -1,6 +1,7 @@
 'use strict';
 // cin 삽입 트리거(마이그레이션 028)와 트랜잭션 하나로 묶은 cin 생성을 실제 MySQL 에서 돌린다 (2026-12-21 —
-// test/cin-insert-trigger.test.js 의 짝).
+// test/cin-insert-trigger.test.js 의 짝). 트리거는 029 가 다시 만든 것이다 — 부모 lookup 을 먼저 잠그고, 삭제 트리거는 cin 행이
+// 있는 lookup 행만 뺀다. 컨테이너 삭제와의 교착은 test/mysql/counter-triggers-unify.test.js 가 본다.
 //
 // 스텁과 SQLite 가 못 보는 것:
 //   - 다중 표 UPDATE 트리거가 cin insert 안에서 cnt 와 부모 lookup 을 같이 바꾸는가(같은 문장이 쓰는 표를 트리거가

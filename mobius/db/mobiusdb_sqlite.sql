@@ -383,27 +383,37 @@ CREATE INDEX IF NOT EXISTS idx_cnt_over_limit ON cnt (
 );
 
 -- ============================================================================
--- 컨테이너 카운터 트리거 (migrations/026-cnt-counter-triggers.js)
+-- 컨테이너 카운터 트리거 (migrations/026-cnt-counter-triggers.js · 029-counter-triggers-unify.js)
 --
--- cnt.cni · cbs 를 lookup 의 cin 행이 들어오고 나가는 그 문장 안에서 바꾼다 — 어느 경로로 지워도 맞는다.
--- 앱은 이력(026)이 있으면 자기 증감을 하지 않는다(global.cnt_counter_trigger). 두 컬럼이 TEXT 라 CAST 해서
--- 수로 비교한다. 이 파일은 기동마다 돌므로 옛 DB 에도 여기서 선다 — 그래서 아래 이력 행의 조건도 옛 DB 에서 참이다.
+-- cnt.cni · cbs 를 cin 행이 들어오고 나가는 그 문장 안에서 바꾼다 — 어느 경로로 지워도 맞는다. MySQL 과 같은
+-- 모양이다: 넣을 때는 cin 삽입 트리거가 부모 lookup 의 st 와 cni · cbs 를 올리고, 뺄 때는 lookup 삭제 트리거가
+-- 지우는 cin 행이 **있을 때만** 내린다(BEFORE 라 FK CASCADE 전에 돈다). cin 없이 lookup 만 들어간 행은 넣을 때
+-- 세지 않았으므로 지울 때도 빼지 않는다 — 그래서 트랜잭션 없이도 카운터가 cin 행 수와 같다.
+-- 앱은 이력(026 · 029)이 있으면 자기 증감과 st 문장을 하지 않는다(global.cnt_counter_trigger · global.cin_insert_trigger).
+-- 두 컬럼과 cin.cs 가 TEXT 라 CAST 해서 수로 셈한다.
+--
+-- 이 파일은 기동마다 돈다. 옛 DB(026 의 lookup 트리거 둘)는 여기서 바뀐다 — 새 것을 만든 **뒤에** 옛 것을 지운다.
+-- 마스터가 워커를 포크하기 전이라 그 사이에 쓰는 주체가 없다. 그 뒤 기동에서는 둘 다 아무 일도 하지 않는다.
 -- 옛 DB 에 쌓여 있던 어긋남은 기동 때 정합(reconcile)이 실측으로 맞춘다.
--- 글자는 migrations/026 의 statements('sqlite') 와 같아야 한다(test/cnt-counter-trigger).
+-- 글자는 migrations/029 의 statements('sqlite') 와 같아야 한다(test/counter-triggers-unify).
 -- ============================================================================
-CREATE TRIGGER IF NOT EXISTS lookup_cin_counter_ins AFTER INSERT ON lookup FOR EACH ROW WHEN NEW.ty = 4
+CREATE TRIGGER IF NOT EXISTS cin_counter_ins AFTER INSERT ON cin FOR EACH ROW
 BEGIN
+  UPDATE lookup SET st = st + 1
+   WHERE ri = NEW.pi AND EXISTS (SELECT 1 FROM cnt WHERE cnt.ri = NEW.pi);
   UPDATE cnt SET cni = CAST(cni AS INTEGER) + 1,
-                 cbs = CAST(cbs AS INTEGER) + COALESCE(NEW.cs, 0)
+                 cbs = CAST(cbs AS INTEGER) + CAST(NEW.cs AS INTEGER)
    WHERE ri = NEW.pi;
 END;
+DROP TRIGGER IF EXISTS lookup_cin_counter_ins;
 
-CREATE TRIGGER IF NOT EXISTS lookup_cin_counter_del AFTER DELETE ON lookup FOR EACH ROW WHEN OLD.ty = 4
+CREATE TRIGGER IF NOT EXISTS cin_counter_del BEFORE DELETE ON lookup FOR EACH ROW WHEN OLD.ty = 4
 BEGIN
   UPDATE cnt SET cni = CASE WHEN CAST(cni AS INTEGER) > 0 THEN CAST(cni AS INTEGER) - 1 ELSE 0 END,
                  cbs = CASE WHEN CAST(cbs AS INTEGER) > COALESCE(OLD.cs, 0) THEN CAST(cbs AS INTEGER) - COALESCE(OLD.cs, 0) ELSE 0 END
-   WHERE ri = OLD.pi;
+   WHERE ri = OLD.pi AND EXISTS (SELECT 1 FROM cin WHERE cin.ri = OLD.ri);
 END;
+DROP TRIGGER IF EXISTS lookup_cin_counter_del;
 
 -- ============================================================================
 -- 마이그레이션 이력 (schema_migrations)
@@ -490,12 +500,25 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '025-sub-nct-all-attributes')
     AND NOT EXISTS (SELECT 1 FROM sub WHERE nct = '2');
 
--- 026: 컨테이너 카운터 트리거 — 둘 다 있을 때만(위 절이 만든다. 이력이 이 조건으로만 서야 스위치를 믿을 수 있다).
+-- 026: 컨테이너 카운터 트리거 — 삽입 · 삭제 트리거가 다 있을 때만(위 절이 만든다. 이력이 이 조건으로만 서야 스위치를
+-- 믿을 수 있다). 029 가 이름을 바꿨으므로 026 의 이름 둘이나 029 의 이름 둘 중 한 벌이면 된다.
 INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '026-cnt-counter-triggers', '20261217T000000', NULL
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '026-cnt-counter-triggers')
+    AND ((SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
+           AND name IN ('lookup_cin_counter_ins', 'lookup_cin_counter_del')) = 2
+      OR (SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
+           AND name IN ('cin_counter_ins', 'cin_counter_del')) = 2);
+
+-- 029: 카운터 트리거를 MySQL 과 같은 모양으로 — 029 의 둘이 있고 026 의 둘이 없을 때만(migrations/029 의 inspect 와
+-- 같은 조건. 위 절이 바꾼다).
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '029-counter-triggers-unify', '20261221T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '029-counter-triggers-unify')
     AND (SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
-          AND name IN ('lookup_cin_counter_ins', 'lookup_cin_counter_del')) = 2;
+          AND name IN ('cin_counter_ins', 'cin_counter_del')) = 2
+    AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger'
+          AND name IN ('lookup_cin_counter_ins', 'lookup_cin_counter_del'));
 
 -- ============================================================================
 -- 유일성 — MySQL 과 같은 두 제약 (2026-12-08)

@@ -85,7 +85,7 @@ test('isSriDuplicate: ri 중복(같은 rn)과 aei 는 sri 가 아니다', functi
 // 사유 코드(403-7 · rn 이 같으면 409-5)는 ae_duplicate_code 가 정한다 — test/release3-codes 가 실물로 본다
 test('AE 생성 분기는 sri 중복도 AE-ID 중복으로 본다', function () {
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'mobius', 'resource.js'), 'utf8');
-    assert.match(src, /isAeiDuplicate\(results\)\s*\|\|\s*db_errors\.isSriDuplicate\(results\)\)\s*\{\s*ae_duplicate_code\(/,
+    assert.match(src, /isAeiDuplicate\(results\)\s*\|\|\s*db_errors\.isSriDuplicate\(results\)\)+\s*\{\s*ae_duplicate_code\(/,
         '같은 AE-ID 재등록이 409-5(resource already exists)로 샌다');
 });
 

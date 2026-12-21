@@ -269,244 +269,80 @@ function create_action(request, response, callback) {
         return;
     }
 
+    // 쓰기는 트랜잭션 하나로 보낸다(2026-12-21). 갈래마다 write(conn, done) 를 정하고 아래에서 한 번 연다.
+    // lookup 행과 타입 표의 행(cnt · cin 이면 부모 st · 카운터까지)이 함께 들어가거나 함께 빠진다 — 문장마다 커밋하면
+    // 그 사이에 죽었을 때 반쪽 리소스가 남고, 디스크 동기화도 문장 수만큼 했다. MySQL 은 실제 BEGIN/COMMIT, SQLite 는
+    // 어댑터에 능력이 없어 본문만 돈다(파사드의 계약). **안의 실패는 모두 올린다** — MySQL 은 교착이면 트랜잭션 전체를 이미
+    // 되돌렸으므로, 무시하고 커밋하면 앞서 넣은 행까지 사라진 채 201 을 답한다. 그래서 부모 st 갱신의 실패도 500-4 다.
+    // 안에서 부르는 함수가 다시 트랜잭션을 열면 파사드가 본문만 돌린다(중첩).
+    // 쓰지 않는 갈래(모르는 타입)는 트랜잭션을 열지 않고 바로 답한다.
+    var obj = resource_Obj[rootnm];
+    var write = null;
+
     if (ty == '1') {
-        db_sql.insert_acp(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_acp(conn, obj, done); };
     }
     else if (ty == '2') {
         //resource_Obj[rootnm].sri = resource_Obj[rootnm].aei;
-        db_sql.insert_ae(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    // AE 의 sri 는 aei 다 — sri UNIQUE(019)가 ae.aei 보다 먼저 막는다
-                    if(db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results)) {
-                        ae_duplicate_code(request.db_connection, resource_Obj[rootnm].ri, callback);
-                    }
-                    else {
-                        callback('409-5');
-                    }
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_ae(conn, obj, done); };
     }
     else if (ty == '3') {
-        db_sql.insert_cnt(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                var cnt_parent_rootnm = Object.keys(request.targetObject)[0];
+        var cnt_parent_rootnm = Object.keys(request.targetObject)[0];
 
-                // 자식이 생겼으니 부모 stateTag 를 올린다.
-                // 이 호출은 원래 useCert=='enable' 뒤에 있어 한 번도 실행되지 않았다
-                // (mobius.js 가 'disable' 로 하드코딩). 플래그를 걷어내며 되살렸다.
-                // 부모 st 갱신이 **끝난 뒤** 응답한다. 예전에는 빈 콜백을 주고 곧바로
-                // callback('200') 을 불렀다 — 응답 뒤 정산기가 커넥션을 반납하는데 그
-                // 위에서 이 UPDATE 가 아직 돌고 있었다(남은 일 §4.1, sgn.js 의 D17 과
-                // 같은 유형). :455 의 update_parent_counters 가 옳은 모양이다.
-                // 갱신 실패는 예전처럼 응답을 바꾸지 않는다 — 로그만 남긴다.
-                db_sql.update_parent_st(request.db_connection,
-                    request.targetObject[cnt_parent_rootnm], function (err) {
-                        if (err) { console.log('[create_action] update_parent_st failed: ' + err); }
-                        callback('200');
-                    });
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        // 자식이 생겼으니 부모 stateTag 를 올린다 — 같은 트랜잭션 안에서. 부모 lookup 행을 먼저 잠그고(st) cnt 는 읽기만
+        // 한다(update_parent_st 의 EXISTS) — 컨테이너 삭제와 같은 순서다(migrations/029 머리말의 규칙).
+        // 이 호출은 원래 useCert=='enable' 뒤에 있어 한 번도 실행되지 않았다(mobius.js 가 'disable' 로 하드코딩).
+        // 플래그를 걷어내며 되살렸다. 갱신이 **끝난 뒤** 응답한다(남은 일 §4.1).
+        write = function (conn, done) {
+            db_sql.insert_cnt(conn, obj, function (err, results) {
+                if (err) { return done(err, results); }
+                db_sql.update_parent_st(conn, request.targetObject[cnt_parent_rootnm], done);
+            });
+        };
     }
     else if (ty == '4') {
         // 20180322 removed <-- update stateTag for every resources
         var parent_rootnm = Object.keys(request.targetObject)[0];
-        resource_Obj[rootnm].st = parseInt(request.targetObject[parent_rootnm].st, 10) + 1;
-        request.targetObject[parent_rootnm].st = resource_Obj[rootnm].st;
+        obj.st = parseInt(request.targetObject[parent_rootnm].st, 10) + 1;
+        request.targetObject[parent_rootnm].st = obj.st;
 
-        var cin_failed = function (results) {
-            if (db_errors.isDuplicateKey(results)) {
-                callback('409-5');
-            }
-            else {
-                console.log('[create_action] create resource error ======== ' + (results && results.code));
-                callback('500-4');
-            }
-        };
-
-        // cin 삽입 트리거(028, MySQL)가 있으면 부모 cni · cbs · st 를 그 트리거가 cin insert 와 같은 문장에서 올린다.
-        // 앱은 lookup · cin 두 insert 만 트랜잭션 하나로 보낸다 — 커밋(디스크 동기화)이 한 번이고, 부모 행 잠금은 마지막
-        // 문장(cin insert)에서 잡혀 바로 커밋에서 풀린다. **묶어야 한다** — cin 삽입이 실패해 lookup 을 지우면 lookup 삭제
-        // 트리거(026)가 삽입 트리거가 세지 않은 행을 뺀다. 트랜잭션이면 그 삭제째 되돌린다(migrations/028 머리말).
-        if (global.cin_insert_trigger) {
-            db_facade.transaction(request.db_connection, function (conn, finish) {
-                db_sql.insert_cin(conn, resource_Obj[rootnm], finish);
-            }, function (err, results) {
-                if (err) { return cin_failed(results); }
-                callback('200');
+        // cin 삽입 트리거(MySQL 028 · 029, SQLite 029)가 있으면 부모 cni · cbs · st 를 그 트리거가 cin insert 와 같은 문장에서
+        // 올린다 — 앱은 lookup · cin 두 insert 만 보낸다. 부모 행 잠금이 마지막 문장(cin insert)에서 잡혀 바로 커밋에서
+        // 풀린다(migrations/028 머리말의 실측).
+        // 트리거가 없으면 앱이 부모 카운터와 st 를 올린다(update_parent_counters, 같은 트랜잭션 안).
+        //
+        // 한도(mni · mbs)를 넘어도 지우지 않는다 — 한도 밖 cin 은 읽을 때 숨고(mobius/cin_window.js,
+        // TS-0004 7.4.7.2.1, ATS DMR_CRE_007 · 008) 주기 스윕이 지운다(mobius/periodic_jobs.js). 생성 요청 안에서
+        // 지우던 판(옛 cin_limit.js)은 같은 컨테이너에 몰린 요청들이 같은 행의 잠금을 줄지어 기다려 꼬리 지연이
+        // 길었다(2026-12-18 사용자 결정).
+        write = function (conn, done) {
+            db_sql.insert_cin(conn, obj, function (err, results) {
+                if (err || global.cin_insert_trigger) { return done(err, results); }
+                db_sql.update_parent_counters(conn, request.targetObject[parent_rootnm].ri, parseInt(obj.cs, 10), done);
             });
-            return;
-        }
-
-        db_sql.insert_cin(request.db_connection, resource_Obj[rootnm], (err, results) => {
-            if (!err) {
-                var cs = parseInt(resource_Obj[rootnm].cs, 10);
-                var parent_ri = request.targetObject[parent_rootnm].ri;
-
-                // 부모 카운터를 그 자리에서 올린다. 문장 두 개, 둘 다 PK 인덱스다.
-                //
-                // 예전에는 cnt_man 이 pi 별 델타를 메모리에 모아 1초 debounce 로
-                // flush 했다. 배포 실측이 그 전제를 무너뜨렸다 — 전체 요청이
-                // 초당 3.6건이고 컨테이너가 30,284개라 묶을 것이 없었다. 대신
-                // 델타가 인메모리라 재시작하면 최대 11초분이 사라졌다.
-                //
-                // 한도(mni · mbs)를 넘어도 지우지 않는다 — 한도 밖 cin 은 읽을 때 숨고(mobius/cin_window.js,
-                // TS-0004 7.4.7.2.1, ATS DMR_CRE_007 · 008) 주기 스윕이 지운다(mobius/periodic_jobs.js). 생성 요청 안에서
-                // 지우던 판(옛 cin_limit.js)은 같은 컨테이너에 몰린 요청들이 같은 행의 잠금을 줄지어 기다려 꼬리 지연이
-                // 길었다(2026-12-18 사용자 결정).
-                db_sql.update_parent_counters(request.db_connection, parent_ri, cs,
-                    function () {
-                        results = null;
-                        callback('200');
-                    });
-            }
-            else {
-                cin_failed(results);
-            }
-        });
+        };
     }
     else if (ty == '9') {
-        db_sql.insert_grp(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_grp(conn, obj, done); };
     }
     else if (ty == '10') {
-        db_sql.insert_lcp(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_lcp(conn, obj, done); };
     }
     else if (ty == '13') {
-        if (resource_Obj[rootnm].mgd == 1001) {
-            db_sql.insert_fwr(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        if (obj.mgd == 1001) {
+            write = function (conn, done) { db_sql.insert_fwr(conn, obj, done); };
         }
-        else if (resource_Obj[rootnm].mgd == 1006) {
-            db_sql.insert_bat(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        else if (obj.mgd == 1006) {
+            write = function (conn, done) { db_sql.insert_bat(conn, obj, done); };
         }
-        else if (resource_Obj[rootnm].mgd == 1007) {
-            db_sql.insert_dvi(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        else if (obj.mgd == 1007) {
+            write = function (conn, done) { db_sql.insert_dvi(conn, obj, done); };
         }
-        else if (resource_Obj[rootnm].mgd == 1008) {
-            db_sql.insert_dvc(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        else if (obj.mgd == 1008) {
+            write = function (conn, done) { db_sql.insert_dvc(conn, obj, done); };
         }
-        else if (resource_Obj[rootnm].mgd == 1009) {
-            db_sql.insert_rbo(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        else if (obj.mgd == 1009) {
+            write = function (conn, done) { db_sql.insert_rbo(conn, obj, done); };
         }
         else {
             // 다섯(1001 fwr · 1006 bat · 1007 dvi · 1008 dvc · 1009 rbo) 중
@@ -544,139 +380,69 @@ function create_action(request, response, callback) {
             // 문구는 그대로다 — 카탈로그의 400-53 이 글자까지 같고, mgmtObj
             // update 경로 두 곳이 이미 그 코드를 쓴다.
             callback('400-53');
+            return;
         }
     }
     else if (ty == '28' || ty == '98' || ty == '97' || ty == '96' || ty == '95' || ty == '94' || ty == '93' || ty == '92' || ty == '91') {
         // moduleclass 약칭. 디바이스(fcnt)가 아니면서 null 이면 모르는 짝이다.
-        var hd = shape.hd_short(rootnm, resource_Obj[rootnm].cnd);
-        if (rootnm == 'fcnt' && resource_Obj[rootnm].cnd.includes('org.onem2m.home.device.')) {
-            db_sql.insert_fcnt(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        var hd = shape.hd_short(rootnm, obj.cnd);
+        if (rootnm == 'fcnt' && obj.cnd.includes('org.onem2m.home.device.')) {
+            write = function (conn, done) { db_sql.insert_fcnt(conn, obj, done); };
         }
         else if (hd !== null) {
             // 여덟 갈래 (rootnm == 'hd_X' && cnd == '...Y') -> insert_hd_X 가 여기
             // 있었다. 콜백 본문은 여덟이 글자까지 같았다. 짝 판정은 shape.hd_short,
             // 함수 선택은 HD_INSERT 이름 표다. 1단계 5번(2026-09-05).
-            db_sql[HD_INSERT[hd]](request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+            write = function (conn, done) { db_sql[HD_INSERT[hd]](conn, obj, done); };
         }
         else {
             callback('405-15');
+            return;
         }
     }
     else if (ty == '14') {
-        db_sql.insert_nod(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_nod(conn, obj, done); };
     }
     else if (ty == '16') {
-        db_sql.insert_csr(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_csr(conn, obj, done); };
     }
     else if (ty == '23') {
-        db_sql.insert_sub(request.db_connection, resource_Obj[rootnm], (err, results) => {
-            if (!err) {
-                // 부모 lookup 행의 subl 사본을 여기서 갱신하던 자리다(update_subl —
-                // 트랜잭션 + 행 잠금). 알림 라우팅의 원천이 sub 테이블로 옮겨진 뒤로
-                // (2026-09-05) 사본은 아무도 읽지 않으므로 갱신도 하지 않는다. 방금
-                // 들어간 sub 행이 곧 발송 목록이다.
-                // 스펙: docs/superpowers/specs/2026-09-05-notification-routing-source-design.md
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        // 부모 lookup 행의 subl 사본을 여기서 갱신하던 자리다(update_subl —
+        // 트랜잭션 + 행 잠금). 알림 라우팅의 원천이 sub 테이블로 옮겨진 뒤로
+        // (2026-09-05) 사본은 아무도 읽지 않으므로 갱신도 하지 않는다. 방금
+        // 들어간 sub 행이 곧 발송 목록이다.
+        // 스펙: docs/superpowers/specs/2026-09-05-notification-routing-source-design.md
+        write = function (conn, done) { db_sql.insert_sub(conn, obj, done); };
     }
     else if (ty == '24') {
-        db_sql.insert_smd(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_smd(conn, obj, done); };
     }
     else if (ty == '46') {
         // multimediaSession(Release 3). 옛 sid(sessionID)는 규격에 없어 뺐다(migrations/023).
-        db_sql.insert_mms(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_mms(conn, obj, done); };
     }
     else {
         callback('400-36');
+        return;
     }
+
+    db_facade.transaction(request.db_connection, write, function (err, results) {
+        if (!err) {
+            callback('200');
+            return;
+        }
+        if (db_errors.isDuplicateKey(results)) {
+            // AE 의 sri 는 aei 다 — sri UNIQUE(019)가 ae.aei 보다 먼저 막는다. 판정 조회는 되돌린 뒤 트랜잭션 밖에서 한다.
+            if (ty == '2' && (db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results))) {
+                ae_duplicate_code(request.db_connection, obj.ri, callback);
+                return;
+            }
+            callback('409-5');
+            return;
+        }
+        console.log('[create_action] create resource error ======== ' + (results && results.code));
+        callback('500-4');
+    });
 }
 
 
@@ -2546,13 +2312,17 @@ function delete_resource_row(request, response, callback) {
                                         //
                                         // cs(지워진 CIN 의 contentSize)를 빠뜨리면 부모 cbs 가
                                         // 엉뚱한 값으로 줄거나 쿼리가 통째로 실패한다.
+                                        //
+                                        // 갱신이 끝난 뒤 응답한다 — 위아래 두 분기와 같다(§4.1). 빈 콜백을 주고 바로 응답하면 응답 뒤에도
+                                        // 이 커넥션 위에서 UPDATE 가 돌고, 트리거가 없는 서버는 응답을 받은 클라이언트가 줄지 않은 cni 를 본다.
+                                        // cin 은 이미 지워졌으므로 갱신이 실패해도 200 이다.
                                         db_sql.update_parent_by_delete(request.db_connection,
                                             request.targetObject[parent_rootnm],
                                             parseInt(resource_Obj[rootnm].cs, 10) || 0,
-                                            function () {
+                                            function (err, results) {
+                                                if (err) { console.log('[delete_action] update_parent_by_delete failed: ' + db_errors.text(results)); }
+                                                callback('200');
                                             });
-
-                                        callback('200');
                                     }
                                     else {
                                         // CIN 외의 자식이 지워져도 부모 stateTag 는 올라가야 한다.

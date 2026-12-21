@@ -7,8 +7,10 @@
 // 잡히고 커밋에서 풀린다. 앱은 lookup · cin 두 insert 만 한 트랜잭션으로 보내고 st 문장을 보내지 않는다.
 // 삭제 트리거는 lookup 에 그대로 둔다 — MySQL 은 FK CASCADE 로 지운 cin 행에서 트리거를 부르지 않는다(026 머리말).
 //
-// SQLite 는 대상이 아니다 — 어댑터가 트랜잭션을 쓰지 않고(핸들 하나를 공유) 행 잠금도 없어 얻는 것이 없다. 그리고 트랜잭션
-// 없이 cin 삽입이 실패해 lookup 을 되돌리면 삭제 트리거가 세지 않은 행을 뺀다. 그래서 SQLite 는 026 그대로다.
+// 028 은 MySQL 만이었다 — SQLite 는 트랜잭션 없이 cin 삽입이 실패해 lookup 을 되돌리면 026 의 삭제 트리거가 세지 않은 행을
+// 뺐다. **029 가 두 트리거를 다시 만든다**(test/counter-triggers-unify) — 삽입 트리거는 lookup 행을 먼저 잠그고(028 의 문장은
+// 컨테이너 삭제와 교착했다), 삭제 트리거는 cin 행이 있을 때만 빼서 SQLite 도 같은 모양이 되었다. 그래서 스키마 파일에는
+// 028 의 문장이 없고, 스위치는 028 이나 029 중 하나로 켜진다. 028 의 up 은 029 가 고장 났을 때 되돌리는 문장으로 남아 본다.
 // 실제 MySQL 동작은 test/mysql/cin-insert-trigger.test.js 가 본다. 여기서는 모양과 앱이 보내는 문장을 본다.
 
 const test = require('node:test');
@@ -63,21 +65,14 @@ test('028 의 트리거는 한 문장이다 — cin 삽입 하나로 cni · cbs 
     assert.match(t, /WHERE `cnt`\.`ri` = NEW\.`pi`$/);
 });
 
-test('mobiusdb.sql 의 트리거는 028 의 삽입 트리거와 026 의 삭제 트리거다 — lookup 삽입 트리거는 없다', () => {
-    const want = require(MIG28).statements('mysql').concat(
-        require(MIG26).statements('mysql').filter((s) => /lookup_cin_counter_del/.test(s))).map(norm);
-    assert.deepStrictEqual(schemaTriggers(M('db/mobiusdb.sql')), want);
-});
-
-test('mobiusdb.sql 의 이력에 028 이 있다 — 새 설치는 import 만으로 스위치가 켜진다', () => {
+test('mobiusdb.sql 에는 028 의 문장이 없고(029 가 대신한다) 이력에는 028 이 있다 — 새 설치는 import 만으로 스위치가 켜진다', () => {
+    const t = schemaTriggers(M('db/mobiusdb.sql'));
+    assert.strictEqual(t.indexOf(norm(require(MIG28).statements('mysql')[0])), -1, 'cnt 를 먼저 잠그는 028 의 문장이 남았다');
     assert.match(fs.readFileSync(M('db/mobiusdb.sql'), 'utf8'), /\('028-cin-counter-trigger',/);
 });
 
-test('mobiusdb_sqlite.sql 은 026 의 lookup 트리거 둘 그대로다', () => {
-    const sqlite = fs.readFileSync(M('db/mobiusdb_sqlite.sql'), 'utf8');
-    require(MIG26).statements('sqlite').forEach((s) => assert.ok(norm(sqlite).indexOf(norm(s)) >= 0, '없다: ' + s));
-    // \b — lookup_cin_counter_ins 안의 글자에 걸리지 않게
-    assert.doesNotMatch(sqlite, /\bcin_counter_ins\b|028-cin-counter-trigger/);
+test('mobiusdb_sqlite.sql 에는 028 이력이 없다 — 028 은 MySQL 만이다', () => {
+    assert.doesNotMatch(fs.readFileSync(M('db/mobiusdb_sqlite.sql'), 'utf8'), /028-cin-counter-trigger/);
 });
 
 // ── 028 의 up() — 순서와 되돌리기 (가짜 ctx) ────────────────────────────────────
@@ -200,20 +195,24 @@ test.after(async () => {
 
 const readSwitches = () => quietly(() => new Promise((r) => boot.readDataSwitches(r)));
 
-test('스위치 cin_insert_trigger 는 이력에 026 과 028 이 다 있을 때만 켜진다', async () => {
+test('스위치 cin_insert_trigger 는 이력에 026 이 있고 028 · 029 중 하나가 있을 때만 켜진다', async () => {
     global.cin_insert_trigger = undefined;
     await readSwitches();
-    assert.strictEqual(global.cin_insert_trigger, false, 'SQLite 새 DB 에는 028 이 없다');
-    await raw("insert into schema_migrations (id, applied_at, duration_ms) values ('028-cin-counter-trigger', '20261221T000000', null)");
+    assert.strictEqual(global.cin_insert_trigger, true, 'SQLite 새 DB 에는 029 가 있다');
+    await raw("delete from schema_migrations where id = '029-counter-triggers-unify'");
     try {
         await readSwitches();
-        assert.strictEqual(global.cin_insert_trigger, true);
+        assert.strictEqual(global.cin_insert_trigger, false, '028 · 029 없이 켜졌다');
+        await raw("insert into schema_migrations (id, applied_at, duration_ms) values ('028-cin-counter-trigger', '20261221T000000', null)");
+        await readSwitches();
+        assert.strictEqual(global.cin_insert_trigger, true, '028 로 켜지지 않았다(MySQL)');
         await raw("delete from schema_migrations where id = '026-cnt-counter-triggers'");
         await readSwitches();
         assert.strictEqual(global.cin_insert_trigger, false, '026 없이 028 만으로 켜졌다');
     } finally {
         await raw("delete from schema_migrations where id = '028-cin-counter-trigger'");
         await raw("insert or ignore into schema_migrations (id, applied_at, duration_ms) values ('026-cnt-counter-triggers', '20261217T000000', null)");
+        await raw("insert or ignore into schema_migrations (id, applied_at, duration_ms) values ('029-counter-triggers-unify', '20261221T000000', null)");
         await readSwitches();
     }
 });
@@ -282,12 +281,20 @@ test('스위치가 켜졌을 때 같은 ri 면 409-5, cin 삽입이 실패하면
     } finally { global.cin_insert_trigger = false; }
 });
 
-test('스위치가 꺼지면 지금처럼 트랜잭션 없이 보내고 부모 st 를 앱이 올린다', async () => {
-    const c = await make_cnt('off');
-    global.cin_insert_trigger = false;
-    const r = await create(c, 'a');
-    assert.strictEqual(r.code, '200');
-    assert.strictEqual(r.txns, 0);
-    assert.deepStrictEqual(kinds(r.seen), ['insert into lookup', 'insert into cin', 'update lookup']);
-    assert.strictEqual(parseInt((await raw('select st from lookup where ri = ?', [c]))[0].st, 10), 1);
+test('스위치가 꺼지면(026 의 트리거만 있는 DB) 부모 st 를 앱이 올린다', async () => {
+    // 028 · 029 전의 DB — 삽입은 lookup 이 세고 st 는 앱이 올린다
+    const NEW = ['cin_counter_ins', 'cin_counter_del'];
+    for (const t of NEW) { await raw('drop trigger if exists ' + t); }
+    for (const s of require(MIG26).statements('sqlite')) { await raw(s); }
+    try {
+        const c = await make_cnt('off');
+        global.cin_insert_trigger = false;
+        const r = await create(c, 'a');
+        assert.strictEqual(r.code, '200');
+        assert.deepStrictEqual(kinds(r.seen), ['insert into lookup', 'insert into cin', 'update lookup']);
+        assert.strictEqual(parseInt((await raw('select st from lookup where ri = ?', [c]))[0].st, 10), 1);
+    } finally {
+        for (const t of ['lookup_cin_counter_ins', 'lookup_cin_counter_del']) { await raw('drop trigger if exists ' + t); }
+        for (const s of require(path.join(ROOT, 'migrations', '029-counter-triggers-unify.js')).statements('sqlite')) { await raw(s); }
+    }
 });

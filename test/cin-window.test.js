@@ -149,10 +149,14 @@ function scenarios(mode) {
     before(async () => {
         MODE = mode;
         if (mode === 'app') {
-            await raw('drop trigger if exists lookup_cin_counter_ins');
-            await raw('drop trigger if exists lookup_cin_counter_del');
+            // 카운터 트리거(026 의 이름 · 029 의 이름) — 앱이 세는 모드라 걷어 낸다
+            for (const t of ['lookup_cin_counter_ins', 'lookup_cin_counter_del', 'cin_counter_ins', 'cin_counter_del']) {
+                await raw('drop trigger if exists ' + t);
+            }
         }
         global.cnt_counter_trigger = (mode === 'trigger');
+        // 트리거 모드의 SQLite 는 cin 삽입 트리거(029)가 부모 st 도 올린다 — 앱이 st 문장을 같이 보내면 두 번 오른다
+        global.cin_insert_trigger = (mode === 'trigger');
     });
 
     // ── 생성 ──────────────────────────────────────────────────────────────────────────────

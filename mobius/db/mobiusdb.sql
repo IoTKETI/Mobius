@@ -581,7 +581,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('025-sub-nct-all-attributes', '20261216T000000', NULL),
 ('026-cnt-counter-triggers', '20261217T000000', NULL),
 ('027-cnt-over-limit-index', '20261219T000000', NULL),
-('028-cin-counter-trigger', '20261221T000000', NULL);
+('028-cin-counter-trigger', '20261221T000000', NULL),
+('029-counter-triggers-unify', '20261221T000000', NULL);
 
 --
 -- Table structure for table `smd`
@@ -736,26 +737,29 @@ CREATE TABLE `sub` (
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
 --
--- 컨테이너 카운터 트리거 (migrations/026-cnt-counter-triggers.js 2026-12-17 · 028-cin-counter-trigger.js 2026-12-21)
+-- 컨테이너 카운터 트리거 (migrations/026-cnt-counter-triggers.js 2026-12-17 · 028-cin-counter-trigger.js ·
+-- 029-counter-triggers-unify.js 2026-12-21)
 --
 -- cnt.cni · cbs 를 cin 행이 들어오고 나가는 그 문장 안에서 바꾼다 — 어느 경로로 지워도 맞는다.
--- 넣을 때는 cin 삽입 트리거(028)가 cni · cbs 와 부모 lookup 의 st 를 한 문장으로 올리고, 뺄 때는 lookup 삭제
--- 트리거(026)가 내린다(MySQL 은 FK CASCADE 로 지운 cin 행에서 트리거를 부르지 않는다). 앱은 이력(026 · 028)이
--- 있으면 자기 증감과 st 문장을 하지 않고 cin 생성을 트랜잭션 하나로 보낸다(global.cnt_counter_trigger ·
+-- 넣을 때는 cin 삽입 트리거가 부모 lookup 의 st 와 cni · cbs 를 한 문장으로 올린다. 부모 lookup 행을 **먼저** 잠근다
+-- (STRAIGHT_JOIN) — 컨테이너 삭제가 lookup 행 → cnt 행 순서로 잠그므로 같은 순서여야 교착이 없다. 뺄 때는 lookup
+-- 삭제 트리거가 내린다(MySQL 은 FK CASCADE 로 지운 cin 행에서 트리거를 부르지 않는다). BEFORE 라 CASCADE 전에 돌고,
+-- 지우는 cin 행이 있을 때만 뺀다 — cin 없이 lookup 만 들어간 행은 넣을 때 세지 않았다.
+-- 앱은 이력(026 · 028/029)이 있으면 자기 증감과 st 문장을 하지 않는다(global.cnt_counter_trigger ·
 -- global.cin_insert_trigger). 본문이 한 문장이라 mysql 클라이언트로 넣어도 DELIMITER 가 필요 없다. SQL_MODE 를
 -- 되돌린 **뒤에** 둔다 — 트리거는 만들 때의 sql_mode 로 돌므로, 마이그레이션이 앱 커넥션으로 만든 것과 같은 모드여야
 -- 한다. DEFINER 는 넣는 계정이다.
--- 글자는 migrations/028 의 statements('mysql') 와 026 의 삭제 문장과 같아야 한다(test/cin-insert-trigger).
+-- 글자는 migrations/029 의 statements('mysql') 와 같아야 한다(test/counter-triggers-unify).
 --
 
 CREATE TRIGGER `cin_counter_ins` AFTER INSERT ON `cin` FOR EACH ROW
-  UPDATE `cnt` JOIN `lookup` ON `lookup`.`ri` = `cnt`.`ri`
-     SET `cnt`.`cni` = `cnt`.`cni` + 1, `cnt`.`cbs` = `cnt`.`cbs` + NEW.`cs`, `lookup`.`st` = `lookup`.`st` + 1
-   WHERE `cnt`.`ri` = NEW.`pi`;
+  UPDATE `lookup` STRAIGHT_JOIN `cnt` ON `cnt`.`ri` = `lookup`.`ri`
+     SET `lookup`.`st` = `lookup`.`st` + 1, `cnt`.`cni` = `cnt`.`cni` + 1, `cnt`.`cbs` = `cnt`.`cbs` + NEW.`cs`
+   WHERE `lookup`.`ri` = NEW.`pi`;
 
-CREATE TRIGGER `lookup_cin_counter_del` AFTER DELETE ON `lookup` FOR EACH ROW
+CREATE TRIGGER `cin_counter_del` BEFORE DELETE ON `lookup` FOR EACH ROW
   UPDATE `cnt` SET `cni` = CASE WHEN `cni` > 0 THEN `cni` - 1 ELSE 0 END,
                    `cbs` = CASE WHEN `cbs` > COALESCE(OLD.`cs`, 0) THEN `cbs` - COALESCE(OLD.`cs`, 0) ELSE 0 END
-   WHERE `ri` = OLD.`pi` AND OLD.`ty` = 4;
+   WHERE `ri` = OLD.`pi` AND OLD.`ty` = 4 AND EXISTS (SELECT 1 FROM `cin` WHERE `cin`.`ri` = OLD.`ri`);
 
 -- Dump completed on 2020-11-05  0:01:36

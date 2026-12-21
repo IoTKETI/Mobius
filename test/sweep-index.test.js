@@ -78,7 +78,9 @@ test('카운터가 바뀌면 인덱스도 따라간다 — 트리거가 올린 �
     assert.strictEqual(await has(), false);
     await raw("insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, at, aa, sri, spi, cs) values " +
         "(?, ?, 4, '20261219T000001', 0, 'x', '20261219T000001', '20991231T000000', '', '', '', '', '4-950', '', 1)", [ri, ri + '/x']);
-    assert.strictEqual(await has(), true, 'lookup 트리거(026)가 cni 를 11 로 올렸는데 스윕이 못 찾는다');
+    // cin 행이 들어갈 때 센다(029 의 cin_counter_ins) — lookup 행만으로는 세지 않는다
+    await raw("insert into cin (ri, pi, cr, cnf, cs, \"or\", con) values (?, ?, '', '', '1', '', 'v')", [ri + '/x', ri]);
+    assert.strictEqual(await has(), true, 'cin 트리거(029)가 cni 를 11 로 올렸는데 스윕이 못 찾는다');
     await raw('update cnt set mni = ? where ri = ?', ['11', ri]);
     assert.strictEqual(await has(), false);
 });

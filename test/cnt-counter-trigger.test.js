@@ -8,6 +8,9 @@
 //
 // 정합(reconcile)과 스윕의 드리프트 보정은 절대값을 쓰지 않는다 — 저장값과 실측을 **한 문장**(같은 스냅숏)으로 읽고
 // 그 차이만 상대로 더한다. 그 사이 다른 요청이 카운터를 바꿔도 덮지 않는다.
+//
+// 트리거의 이름과 모양은 029 가 바꿨다(test/counter-triggers-unify) — 넣을 때는 cin 삽입 트리거가 부모 st 까지 올리고,
+// 뺄 때는 lookup 의 BEFORE 삭제 트리거가 cin 행이 있을 때만 내린다. 그래서 cin 없이 lookup 만 들어간 행은 세지 않는다.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -98,23 +101,22 @@ async function triggers() {
 
 // ── 스키마 · 이력 · 스위치 ─────────────────────────────────────────────────────
 
-test('새 DB 에는 트리거 둘과 이력 026 이 있고, 기동이 스위치를 켠다', async () => {
-    assert.deepStrictEqual(await triggers(), ['lookup_cin_counter_del', 'lookup_cin_counter_ins']);
+test('새 DB 에는 029 의 트리거 둘과 이력 026 · 029 가 있고, 기동이 스위치를 켠다', async () => {
+    assert.deepStrictEqual(await triggers(), ['cin_counter_del', 'cin_counter_ins']);
     const ids = (await raw('select id from schema_migrations')).map((r) => r.id);
     assert.ok(ids.indexOf('026-cnt-counter-triggers') >= 0, '이력에 026 이 없다');
+    assert.ok(ids.indexOf('029-counter-triggers-unify') >= 0, '이력에 029 가 없다');
     assert.strictEqual(global.cnt_counter_trigger, true, 'readDataSwitches 가 스위치를 켜지 않았다');
+    assert.strictEqual(global.cin_insert_trigger, true);
 });
 
-test('스키마 파일의 트리거 문장은 마이그레이션 026 의 문장과 같다 — 두 백엔드 모두', () => {
+test('스키마 파일에는 026 의 트리거 문장이 없다 — 029 가 대신한다(두 백엔드)', () => {
     const mig = require(MIG);
     const norm = (s) => s.replace(/\s+/g, ' ').trim();
-    const sqlite = fs.readFileSync(M('db/mobiusdb_sqlite.sql'), 'utf8');
-    const mysql = fs.readFileSync(M('db/mobiusdb.sql'), 'utf8');
-    mig.statements('sqlite').forEach((s) => assert.ok(norm(sqlite).indexOf(norm(s)) >= 0, 'mobiusdb_sqlite.sql 에 없다: ' + s));
-    // MySQL 의 삽입 트리거는 028 이 cin 삽입 트리거로 바꿨다 — 삭제 트리거만 026 그대로다(삽입은 test/cin-insert-trigger)
-    mig.statements('mysql').filter((s) => /lookup_cin_counter_del/.test(s))
-        .forEach((s) => assert.ok(norm(mysql).indexOf(norm(s)) >= 0, 'mobiusdb.sql 에 없다: ' + s));
-    assert.ok(norm(mysql).indexOf('CREATE TRIGGER `lookup_cin_counter_ins`') < 0, 'mobiusdb.sql 에 026 의 삽입 트리거가 남았다');
+    const sqlite = norm(fs.readFileSync(M('db/mobiusdb_sqlite.sql'), 'utf8'));
+    const mysql = norm(fs.readFileSync(M('db/mobiusdb.sql'), 'utf8'));
+    mig.statements('sqlite').forEach((s) => assert.ok(sqlite.indexOf(norm(s)) < 0, 'mobiusdb_sqlite.sql 이 026 의 트리거를 만든다: ' + s));
+    mig.statements('mysql').forEach((s) => assert.ok(mysql.indexOf(norm(s)) < 0, 'mobiusdb.sql 이 026 의 트리거를 만든다: ' + s));
 });
 
 // ── 트리거가 하는 일 ──────────────────────────────────────────────────────────
@@ -201,19 +203,21 @@ test('스위치가 켜지면 생성은 카운터를 한 번만 올리고 부모 
 test('스위치가 켜지면 update_parent_counters 는 st 만 올린다', async () => {
     const c = await make_cnt('upc');
     await put_cin(c, 'a', 4);
+    const st = await st_of(c);           // 029 의 cin 삽입 트리거가 이미 하나 올렸다
     await p((cb) => db_sql.update_parent_counters(conn, c, 4, cb));
     assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 4 });
-    assert.strictEqual(await st_of(c), 1);
+    assert.strictEqual(await st_of(c), st + 1);
 });
 
 test('스위치가 켜지면 사용자 삭제의 부모 갱신(update_parent_by_delete)은 st 만 올린다', async () => {
     const c = await make_cnt('upd');
     await put_cin(c, 'a', 4);
     await put_cin(c, 'b', 6);
+    const st = await st_of(c);
     await p((cb) => db_sql.delete_ri_lookup(conn, c + '/a', cb));
     await p((cb) => db_sql.update_parent_by_delete(conn, { ri: c, ty: 3 }, 4, cb));
     assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 6 });
-    assert.strictEqual(await st_of(c), 1);
+    assert.strictEqual(await st_of(c), st + 1);
 });
 
 test('컨테이너 갱신(update_cnt)은 cni·cbs 를 쓰지 않는다 — 요청 시작 때 읽은 값으로 덮지 않는다', async () => {
@@ -277,13 +281,15 @@ test('정합: 잰 뒤 고치기 전에 다른 요청이 cin 을 더해도 그 �
 test('정합: lookup 과 cin 개수가 다르면(생성이 두 문장 사이에 있다) 고치지 않고 다음으로 미룬다', async () => {
     const c = await make_cnt('rec-busy');
     await put_cin(c, 'a', 2);
-    // insert_cin 의 첫 문장만 끝난 순간 — lookup 은 있고 cin 은 아직 없다. 트리거는 이미 셌다.
+    // insert_cin 의 첫 문장만 끝난 순간 — lookup 은 있고 cin 은 아직 없다. 029 의 트리거는 cin 행을 세므로 아직 안 셌다.
     await raw("insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, at, aa, sri, spi, cs) values (?, ?, 4, '20261217T000009', 0, 'half', '20261217T000009', '20991231T235959', '[]', '[]', '[]', '[]', 'sri-rec-half', 'cnt', 3)", [c, c + '/half']);
-    assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 5 });
+    assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 2 });
+    await raw("update cnt set cni = '5' where ri = ?", [c]);
     const rep = await quietly(() => p((cb) => db_sql.reconcile_cnt_counters(conn, REC, cb)));
-    assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 5 }, '진행 중인 생성을 드리프트로 보고 깎았다');
+    assert.deepStrictEqual(await counters(c), { cni: 5, cbs: 2 }, '진행 중인 생성이 있는데 고쳤다');
     assert.ok(rep.busy >= 1, '미룬 것을 보고하지 않았다');
     await raw('delete from lookup where ri = ?', [c + '/half']);
+    assert.deepStrictEqual(await counters(c), { cni: 5, cbs: 2 }, 'cin 없는 lookup 행을 지우며 뺐다');
 });
 
 // ── 실측의 비용 — 맞는 컨테이너는 cin 을 한 번만 훑고 lookup 을 읽지 않는다 ─────────────
@@ -399,11 +405,11 @@ test('스윕: 한도 안이어도 생성이 두 문장 사이에 있으면(busy)
     const c = await make_cnt('sweep-busy', 5);
     for (const rn of ['d1', 'd2']) { await put_cin(c, rn, 1); }
     await raw("update cnt set cni = '40' where ri = ?", [c]);
-    // insert_cin 의 첫 문장만 끝난 순간 — 트리거는 이미 셌고 cin 본문은 아직 없다
+    // insert_cin 의 첫 문장만 끝난 순간 — cin 본문은 아직 없다(029 의 트리거는 아직 세지 않았다)
     await raw("insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, at, aa, sri, spi, cs) values (?, ?, 4, '20261217T000009', 0, 'half', '20261217T000009', '20991231T235959', '[]', '[]', '[]', '[]', 'sri-sweep-half', 'cnt', 3)", [c, c + '/half']);
-    assert.deepStrictEqual(await counters(c), { cni: 41, cbs: 5 });
+    assert.deepStrictEqual(await counters(c), { cni: 40, cbs: 2 });
     await quietly(() => p((cb) => db_sql.purge_sweep(conn, { limit: 100 }, cb)));
-    assert.deepStrictEqual(await counters(c), { cni: 41, cbs: 5 }, '진행 중인 생성의 몫을 드리프트로 보고 깎았다');
+    assert.deepStrictEqual(await counters(c), { cni: 40, cbs: 2 }, '진행 중인 생성이 있는데 고쳤다');
     await raw('delete from lookup where ri = ?', [c + '/half']);
 });
 
@@ -419,17 +425,21 @@ test('상대 보정(adjust_cnt_counters)은 빼는 몫이 저장값보다 커도
 
 // ── 마이그레이션 026 ──────────────────────────────────────────────────────────
 
-test('026: 트리거가 없는 DB 에 만들고, 이미 있으면 그대로 둔다', async () => {
+test('026 → 029: 트리거가 없는 DB 에 026 이 만들고 029 가 바꾼다 — 이미 있으면 그대로 둔다', async () => {
     const mig = require(MIG);
+    const mig29 = require(path.join(ROOT, 'migrations', '029-counter-triggers-unify.js'));
     assert.strictEqual(mig.autoApply, true, '기동이 적용해야 한다 — 손으로 치면 그 사이 두 번 센다');
     const ctx = { db: db, conn: conn, backend: 'sqlite' };
-    await raw('drop trigger lookup_cin_counter_ins');
-    await raw('drop trigger lookup_cin_counter_del');
+    await raw('drop trigger cin_counter_ins');
+    await raw('drop trigger cin_counter_del');
     assert.match(await p((cb) => mig.inspect(ctx, cb)), /만든다/);
     await quietly(() => p((cb) => mig.up(ctx, cb)));
     assert.deepStrictEqual(await triggers(), ['lookup_cin_counter_del', 'lookup_cin_counter_ins']);
     assert.match(await p((cb) => mig.inspect(ctx, cb)), /이미/);
     await quietly(() => p((cb) => mig.up(ctx, cb)));
+    await quietly(() => p((cb) => mig29.up(ctx, cb)));
+    assert.deepStrictEqual(await triggers(), ['cin_counter_del', 'cin_counter_ins']);
+    assert.match(await p((cb) => mig.inspect(ctx, cb)), /이미/, '029 뒤에 026 이 옛 트리거를 다시 만들려 한다');
     const c = await make_cnt('mig');
     await put_cin(c, 'a', 3);
     assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 3 }, '다시 만든 트리거가 한 번만 세지 않는다');

@@ -112,11 +112,12 @@ test('update_parent_by_delete: SQLite 에서 두 UPDATE 가 파사드로 나간�
         assertNoLegacy(seen);
         const updates = seen.filter(function (s) { return /^update/i.test(s.sql); });
         assert.strictEqual(updates.length, 2, 'cnt 와 lookup 각각 1개씩이어야 한다');
-        assert.match(updates[0].sql, /update `cnt` set/i);
-        assert.match(updates[0].sql, /`cni`[\s\S]*`cbs`|`cbs`[\s\S]*`cni`/i);
-        assert.match(updates[1].sql, /update `lookup` set `st`/i);
+        // 부모 lookup 행을 먼저 잠근다 — 컨테이너 삭제(lookup → FK 로 cnt)와 같은 순서라야 교착이 없다(029)
+        assert.match(updates[0].sql, /update `lookup` set `st`/i);
+        assert.match(updates[1].sql, /update `cnt` set/i);
+        assert.match(updates[1].sql, /`cni`[\s\S]*`cbs`|`cbs`[\s\S]*`cni`/i);
         // cs 는 바인딩으로 나가야 한다.
-        assert.ok(updates[0].bindings.indexOf(4) !== -1, 'cs 는 바인딩이어야 한다');
+        assert.ok(updates[1].bindings.indexOf(4) !== -1, 'cs 는 바인딩이어야 한다');
         done();
     }));
 });

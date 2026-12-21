@@ -1,6 +1,10 @@
 'use strict';
 // cin 을 넣을 때 부모 컨테이너의 cni · cbs 와 부모 st 를 cin 삽입 트리거 한 문장이 올린다 (2026-12-21, MySQL).
 //
+// **029 가 이 트리거를 고쳐 다시 만든다.** 아래 문장은 cnt 행을 먼저, lookup 행을 나중에 잠가서 lookup 을 먼저 잠그는
+// 컨테이너 삭제와 교착했다. 029 는 lookup 을 먼저 잠그는 문장으로 바꾸고, 삭제 트리거도 cin_counter_del 로 바꾼다
+// (migrations/029 머리말). 이 파일의 문장은 적용한 그대로 둔다 — 029 가 실패해 되돌릴 때 쓴다.
+//
 // ── 왜 필요한가 ──────────────────────────────────────────────────────────
 // cin 생성은 세 문장이었다 — lookup insert(026 의 삽입 트리거가 부모 cnt 행을 잠그고 cni · cbs 를 올린다) → cin insert →
 // 부모 lookup 의 st + 1. 문장마다 따로 커밋해서 디스크 동기화가 세 번이었고, 셋 사이에 죽으면 st 가 빠졌다.
@@ -57,7 +61,8 @@
 var NEW_INS = 'cin_counter_ins';
 var OLD_INS = 'lookup_cin_counter_ins';
 var DEL = 'lookup_cin_counter_del';
-var NAMES = [NEW_INS, OLD_INS, DEL];
+var NEW_DEL = 'cin_counter_del';            // 029 가 DEL 을 이것으로 바꾼다 — 있으면 삭제 트리거가 있는 것이다
+var NAMES = [NEW_INS, OLD_INS, DEL, NEW_DEL];
 
 // mobius/db/mobiusdb.sql 에 같은 글자로 들어 있다 — test/cin-insert-trigger 가 대조한다.
 function statements(backend) {
@@ -95,7 +100,7 @@ module.exports = {
     inspect: function (ctx, cb) {
         existing(ctx, function (err, have) {
             if (err) { return cb(err, null); }
-            if (!have[DEL]) { return cb(null, '026 의 삭제 트리거가 없다 — 026 을 먼저 적용해야 한다'); }
+            if (!have[DEL] && !have[NEW_DEL]) { return cb(null, '026 의 삭제 트리거가 없다 — 026 을 먼저 적용해야 한다'); }
             if (have[NEW_INS] && !have[OLD_INS]) { return cb(null, '이미 바뀌었다 — 적용하면 이력만 남긴다'); }
             var todo = [];
             if (!have[NEW_INS]) { todo.push('트리거 ' + NEW_INS + ' 를 만들고'); }
@@ -126,7 +131,7 @@ module.exports = {
             if (serr) { return fail(serr, sres, 'SET SESSION lock_wait_timeout = 10', false); }
             existing(ctx, function (err, have) {
                 if (err) { return cb(err, have); }
-                if (!have[DEL]) {
+                if (!have[DEL] && !have[NEW_DEL]) {
                     console.error('    026 의 삭제 트리거(' + DEL + ')가 없다 — 그 위에 얹는 마이그레이션이라 적용하지 않는다');
                     return cb(true, { message: '026-cnt-counter-triggers 가 먼저다' });
                 }

@@ -3765,27 +3765,28 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
         return;
     }
 
+    // **부모 lookup 행을 먼저 잠근다** — 컨테이너 삭제(lookup 행 → FK 로 cnt 행)와 같은 순서여야 교착이 없다
+    // (migrations/029 머리말의 규칙). cin 생성은 이 함수를 자기 트랜잭션 안에서 부른다(resource.js) — 그때 이
+    // 트랜잭션은 본문만 돈다(파사드의 중첩).
     facade.transaction(connection, function (conn, finish) {
-        facade.run(facade.k('cnt').update({
-            cni: facade.raw('cni + 1'),
-            cbs: facade.raw('cbs + ?', [n])
-        }).where({ ri: pi }), conn, function (err, results) {
+        // 자식이 생겼으니 부모 stateTag 를 올린다. cnt 행이 있을 때만 —
+        // 아래 UPDATE 와 같은 조건이어야 둘이 갈라지지 않는다.
+        facade.run(facade.k('lookup')
+            .update({ st: facade.raw('st + 1') })
+            .where({ ri: pi })
+            .whereExists(facade.k('cnt').select('*').whereRaw('cnt.ri = ?', [pi])),
+            conn, function (err, results) {
             if (err) { return finish(err, results); }
 
-            // 자식이 생겼으니 부모 stateTag 를 올린다. cnt 행이 있을 때만 —
-            // 위 UPDATE 와 같은 조건이어야 둘이 갈라지지 않는다.
-            facade.run(facade.k('lookup')
-                .update({ st: facade.raw('st + 1') })
-                .where({ ri: pi })
-                .whereExists(facade.k('cnt').select('*').whereRaw('cnt.ri = ?', [pi])),
-                conn, function (err2, r2) {
-                finish(err2, err2 ? r2 : results);
+            facade.run(facade.k('cnt').update({
+                cni: facade.raw('cni + 1'),
+                cbs: facade.raw('cbs + ?', [n])
+            }).where({ ri: pi }), conn, function (err2, r2) {
+                finish(err2, r2);
             });
         });
     }, function (err, results) {
         if (err) {
-            // 카운터가 어긋나도 CIN 은 이미 저장됐다. 요청을 실패시키지 않는다 —
-            // reconcile 이 하루 안에 실측으로 바로잡는다.
             console.error('[update_parent_counters] 부모 갱신 실패 pi=' + pi +
                           ' : ' + ((results && results.message) || results));
         }
@@ -3990,23 +3991,24 @@ exports.update_parent_by_delete = function (connection, obj, cs, callback) {
         return;
     }
 
+    // 부모 lookup 행을 먼저 잠근다 — update_parent_counters 와 같은 까닭(컨테이너 삭제와 같은 순서).
     facade.transaction(connection, function (conn, finish) {
-        var q1 = facade.k(tableName)
-            .update({
-                cni: facade.raw('cni - 1'),
-                cbs: facade.raw('cbs - ?', [cs])
-            })
+        var q1 = facade.k('lookup')
+            .update({ st: facade.raw('st + 1') })
             .where({ ri: obj.ri });
 
         facade.run(q1, conn, function (err1, r1) {
             if (err1) { return finish(err1, r1); }
 
-            var q2 = facade.k('lookup')
-                .update({ st: facade.raw('st + 1') })
+            var q2 = facade.k(tableName)
+                .update({
+                    cni: facade.raw('cni - 1'),
+                    cbs: facade.raw('cbs - ?', [cs])
+                })
                 .where({ ri: obj.ri });
 
             facade.run(q2, conn, function (err2, r2) {
-                finish(err2, err2 ? r2 : r1);
+                finish(err2, r2);
             });
         });
     }, function (err, results) {

@@ -75,13 +75,12 @@ test.before(async () => {
 });
 test.after(async () => { if (tap) { tap.restore(); } if (f) { await f.close(); } });
 
-// MySQL 의 트리거 문장 — 넣을 때는 028 의 cin 삽입 트리거, 뺄 때는 026 의 lookup 삭제 트리거
-const mysqlTriggers = () => require(path.join(lane.ROOT, 'migrations', '028-cin-counter-trigger.js')).statements('mysql')
-    .concat(mig.statements('mysql').filter((s) => /lookup_cin_counter_del/.test(s)));
+// MySQL 의 트리거 문장 — 029 의 둘(cin 삽입 · lookup 삭제 전). 026 · 028 의 문장은 스키마 파일에 없다
+const mysqlTriggers = () => require(path.join(lane.ROOT, 'migrations', '029-counter-triggers-unify.js')).statements('mysql');
 
 test('mobiusdb.sql 을 넣으면 트리거 둘이 서고, 이력이 스위치를 켠다', async () => {
     const t = await raw("select trigger_name n from information_schema.triggers where trigger_schema = database() order by 1");
-    assert.deepStrictEqual(t.map((r) => r.n || r.N), ['cin_counter_ins', 'lookup_cin_counter_del']);
+    assert.deepStrictEqual(t.map((r) => r.n || r.N), ['cin_counter_del', 'cin_counter_ins']);
     assert.strictEqual(global.cnt_counter_trigger, true);
     assert.strictEqual(global.cin_insert_trigger, true);
 });
@@ -263,13 +262,15 @@ test('unsigned — 상대 보정이 빼는 몫이 저장값보다 커도 문장�
     assert.deepStrictEqual(await counters('/Mobius/adj'), [0, 0]);
 });
 
-test('026 → 028: 트리거가 없는 DB 에 차례로 만든다 — 파일이 만든 것과 같은 sql_mode 로', async () => {
+test('026 → 028 → 029: 트리거가 없는 DB 에 차례로 만든다 — 파일이 만든 것과 같은 sql_mode 로', async () => {
     const before = await raw("select trigger_name n, sql_mode m from information_schema.triggers where trigger_schema = database() order by 1");
     await raw('drop trigger if exists cin_counter_ins');
     await raw('drop trigger if exists lookup_cin_counter_ins');
     await raw('drop trigger if exists lookup_cin_counter_del');
+    await raw('drop trigger if exists cin_counter_del');
     const ctx = { db: f.db, conn: f.conn, backend: 'mysql' };
     const mig28 = require(path.join(lane.ROOT, 'migrations', '028-cin-counter-trigger.js'));
+    const mig29 = require(path.join(lane.ROOT, 'migrations', '029-counter-triggers-unify.js'));
     assert.match(await p((cb) => mig.inspect(ctx, cb)), /만든다/);
     await quietly(() => p((cb) => mig.up(ctx, cb)));
     await p((cb) => f.db.resetSession(f.conn, cb));
@@ -278,16 +279,26 @@ test('026 → 028: 트리거가 없는 DB 에 차례로 만든다 — 파일이 
     assert.match(await p((cb) => mig28.inspect(ctx, cb)), /만들고 lookup_cin_counter_ins 를 지운다/);
     await quietly(() => p((cb) => mig28.up(ctx, cb)));
     await p((cb) => f.db.resetSession(f.conn, cb));
-    const after = await raw("select trigger_name n, sql_mode m from information_schema.triggers where trigger_schema = database() order by 1");
-    assert.deepStrictEqual(after.map((r) => r.n || r.N), ['cin_counter_ins', 'lookup_cin_counter_del']);
+    const mid2 = await raw("select trigger_name n from information_schema.triggers where trigger_schema = database() order by 1");
+    assert.deepStrictEqual(mid2.map((r) => r.n || r.N), ['cin_counter_ins', 'lookup_cin_counter_del']);
+    assert.doesNotMatch(await p((cb) => mig29.inspect(ctx, cb)), /이미/);
+    await quietly(() => p((cb) => mig29.up(ctx, cb)));
+    await p((cb) => f.db.resetSession(f.conn, cb));
+    const after = await raw("select trigger_name n, sql_mode m, action_timing t, action_statement a from information_schema.triggers where trigger_schema = database() order by 1");
+    assert.deepStrictEqual(after.map((r) => r.n || r.N), ['cin_counter_del', 'cin_counter_ins']);
+    assert.deepStrictEqual(after.map((r) => r.t || r.T), ['BEFORE', 'AFTER']);
+    assert.match(String(after[1].a || after[1].A), /STRAIGHT_JOIN/i, '삽입 트리거가 부모 lookup 을 먼저 잠그지 않는다');
     assert.deepStrictEqual(after.map((r) => r.m || r.M), before.map((r) => r.m || r.M),
         '파일이 만든 트리거와 마이그레이션이 만든 트리거의 sql_mode 가 다르다');
     await p((cb) => sql.insert_cnt(f.conn, base('/Mobius/mig', 3, CNT), cb));
     await put_cin('/Mobius/mig', 'a', 3);
     assert.deepStrictEqual(await counters('/Mobius/mig'), [1, 3]);
-    // 다시 돌려도 그대로다
-    await quietly(() => p((cb) => mig28.up(ctx, cb)));
+    // 다시 돌려도 그대로다 — 026 · 028 은 029 가 바꾼 것을 할 일로 보지 않는다
+    assert.match(await p((cb) => mig.inspect(ctx, cb)), /이미/);
+    assert.match(await p((cb) => mig28.inspect(ctx, cb)), /이미/);
+    assert.match(await p((cb) => mig29.inspect(ctx, cb)), /이미/);
+    await quietly(() => p((cb) => mig29.up(ctx, cb)));
     await p((cb) => f.db.resetSession(f.conn, cb));
     const again = await raw("select trigger_name n from information_schema.triggers where trigger_schema = database() order by 1");
-    assert.deepStrictEqual(again.map((r) => r.n || r.N), ['cin_counter_ins', 'lookup_cin_counter_del']);
+    assert.deepStrictEqual(again.map((r) => r.n || r.N), ['cin_counter_del', 'cin_counter_ins']);
 });

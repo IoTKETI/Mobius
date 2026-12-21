@@ -8,6 +8,10 @@
  *
  * 규칙: `db_sql.update_parent_*(…, function (…) { … })` 의 콜백 본문 안에서
  * 상위 callback 을 불러야 한다. 빈 콜백 뒤에 바깥에서 부르는 모양이 되살아나면 실패한다.
+ *
+ * 생성(create_action)은 쓰기를 트랜잭션 하나로 묶는다(2026-12-21) — 그 안의 부모 갱신은 트랜잭션의 finisher
+ * `done` 을 마지막 인자로 넘기고, 응답은 트랜잭션의 콜백(커밋 뒤)에서 한다. 그 모양도 통과다.
+ * cin 삭제의 update_parent_by_delete 도 같은 규칙이다 — 빈 콜백을 주고 바로 응답하던 자리였다(2026-12-21 고침).
  */
 'use strict';
 const test = require('node:test');
@@ -30,7 +34,7 @@ function callText(at) {
 }
 
 test('부모 st/카운터 갱신의 콜백 안에서 응답한다 — 빈 콜백 뒤 즉시 응답 금지', () => {
-    const re = /db_sql\.update_parent_(st|counters)\(/g;
+    const re = /db_sql\.update_parent_(st|counters|by_delete)\(/g;
     let m, n = 0;
     const bad = [];
     while ((m = re.exec(src)) !== null) {
@@ -38,7 +42,8 @@ test('부모 st/카운터 갱신의 콜백 안에서 응답한다 — 빈 콜백
         const call = callText(m.index);
         const line = src.slice(0, m.index).split('\n').length;
         // 콜백 본문(마지막 인자)에 상위 callback 호출이 있어야 한다
-        if (!/function\s*\([^)]*\)\s*\{[\s\S]*callback\(/.test(call)) {
+        // 트랜잭션 안의 쓰기는 finisher done 을 그대로 넘긴다 — 응답은 트랜잭션 콜백(커밋 뒤)이 한다
+        if (!/function\s*\([^)]*\)\s*\{[\s\S]*callback\(/.test(call) && !/,\s*done\s*\)$/.test(call)) {
             bad.push('resource.js:' + line + ' ' + m[0] + ' 콜백 안에서 callback 을 부르지 않는다');
         }
         // 빈 콜백(function () { }) 은 그 자체로 금지

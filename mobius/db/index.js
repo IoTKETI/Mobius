@@ -234,7 +234,15 @@ exports.execRaw = function (sql, conn, callback, opts) {
 //
 // 콜백 규약은 이 레이어의 나머지와 같다: 성공 cb(null, result), 실패 cb(true, err).
 // 본문은 finish(err, result) 로 2인자를 넘겨야 에러 객체가 보존된다.
-// finish 는 몇 번 불러도 한 번만 정산된다 — 두 경로 모두 그렇다.
+// finish 는 몇 번 불러도 한 번만 정산된다 — 세 경로 모두 그렇다.
+//
+// **중첩되면 안쪽은 본문만 돈다.** 같은 커넥션에 이 함수가 연 트랜잭션이 아직 열려 있으면 begin · commit ·
+// rollback 을 하지 않고, 본문의 결과를 그대로 올린다 — 되돌릴지는 바깥 본문이 정한다. MySQL 은 열린 트랜잭션
+// 안에서 START TRANSACTION 을 받으면 바깥 것을 **조용히 커밋한다.** 생성이 트랜잭션 하나로 묶인 뒤로(resource.js 의
+// create_action) 그 안에서 부르는 함수(update_parent_counters)가 자기 트랜잭션을 또 연다.
+// 열려 있는지는 커넥션 객체로 기억한다(WeakSet — 커넥션에 속성을 붙이지 않는다). 커밋이나 되돌리기가 끝나면 뺀다.
+var open_txns = new WeakSet();
+
 exports.transaction = function (conn, body, callback) {
     assertReady();
 
@@ -254,7 +262,11 @@ exports.transaction = function (conn, body, callback) {
         console.error('[db] transaction body threw after settling: ' + ((e && e.message) || e));
     }
 
-    if (!capable) {
+    var nested = capable && conn !== null && typeof conn === 'object' && open_txns.has(conn);
+
+    if (!capable || nested) {
+        // 본문만 돈다 — 능력이 없는 백엔드이거나, 바깥 트랜잭션이 이미 열려 있다(위 머리말).
+        //
         // **사용자 콜백은 try 밖에서 부른다.**
         //
         // 예전에는 body(conn, cb) 를 통째로 try 로 감쌌다. 그런데 body 가
@@ -298,6 +310,10 @@ exports.transaction = function (conn, body, callback) {
     adapter.begin(conn, function (beginErr) {
         if (beginErr) { return settle(true, adapter.normalizeError(beginErr)); }
 
+        var track = conn !== null && typeof conn === 'object';
+        if (track) { open_txns.add(conn); }
+        function closed() { if (track) { open_txns.delete(conn); } }
+
         var finishing = false;
 
         function finish(err, result) {
@@ -307,16 +323,18 @@ exports.transaction = function (conn, body, callback) {
             if (err) {
                 adapter.rollback(conn, function (rbErr) {
                     if (rbErr) { console.error('[db] rollback failed: ' + ((rbErr.message) || rbErr)); }
+                    closed();
                     settle(err, result);
                 });
                 return true;
             }
 
             adapter.commit(conn, function (commitErr) {
-                if (!commitErr) { return settle(null, result); }
+                if (!commitErr) { closed(); return settle(null, result); }
                 // commit 실패 시에도 커넥션을 깨끗한 상태로 돌려놓아야 한다.
                 adapter.rollback(conn, function (rbErr) {
                     if (rbErr) { console.error('[db] rollback after failed commit also failed: ' + ((rbErr.message) || rbErr)); }
+                    closed();
                     settle(true, adapter.normalizeError(commitErr));
                 });
             });
