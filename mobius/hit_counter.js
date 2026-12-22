@@ -21,10 +21,13 @@
  *   배포 요청률(초당 약 5건)로 재기동 한 번에 수백 건, 하루의 0.1% 미만이다. 종료 때
  *   비우지 않는 것은 의도다 — 마지막 쓰기를 기다리면 종료 경로가 DB 에 묶인다.
  *
- * ── 경계
- *   DB 를 직접 모른다. flush 가 받는 deps({ getConnection, release, write })로 쓴다 —
- *   app.js 가 db·sql_action 을 넘기고 시험이 대역을 넘긴다. 타이머는 워커(와 클러스터를
- *   끈 단일 프로세스)에서만 건다. 마스터는 요청을 처리하지 않아 셀 것이 없다.
+ * ── 경계 (콘솔 포털 §6.7)
+ *   워커는 세고 보내기만 한다 — DB 에 쓰지 않는다. start_relay 가 60초마다 모인 몫을 떼어
+ *   process.send 로 마스터에 보내고, 마스터가 add_rows 로 모아 start_relay 로 관리 프로세스에 넘기며,
+ *   관리 프로세스(mobius/manage/hit_sink.js)가 받자마자 flush 로 set_hit_n 을 쓴다. 보내기가 실패하면
+ *   (관리 프로세스가 다시 뜨는 중 등) 떼어 낸 몫을 되돌려 다음 주기에 다시 보낸다.
+ *   flush 는 DB 접점을 deps({ getConnection, release, write })로 받는다 — DB 를 직접 모른다.
+ *   클러스터를 끈 단일 프로세스만 start 로 자기가 직접 쓴다. 마스터는 요청을 처리하지 않아 셀 것이 없다.
  */
 
 var FLUSH_MS = 60 * 1000;
@@ -114,6 +117,56 @@ exports.flush = function (deps, done) {
         })(0);
     });
 };
+
+// 워커 → 마스터 → 관리 프로세스로 가는 IPC 메시지 종류
+var HIT_MSG = 'mobius:hit';
+
+function is_count(n) {
+    return typeof n === 'number' && isFinite(n) && n >= 0 && Math.floor(n) === n;
+}
+
+// 다른 프로세스에서 온 행을 메모리에 더한다. ct 가 8자리 숫자가 아니거나 수가 0 이상 정수가 아닌 행은 버린다.
+exports.add_rows = function (rows) {
+    if (!Array.isArray(rows)) {
+        return;
+    }
+    put_back(rows.filter(function (r) {
+        return r && typeof r.ct === 'string' && /^\d{8}$/.test(r.ct) &&
+            is_count(r.http) && is_count(r.mqtt) && is_count(r.coap) && is_count(r.ws);
+    }));
+};
+
+/**
+ * 모인 것을 떼어 send(rows, cb(err)) 로 넘긴다. err 면 되돌린다. 셀 것이 없으면 send 를 부르지 않는다.
+ * @param done  (선택) 보낸 행 수 · 되돌린 행 수 — 시험용
+ */
+exports.relay = function (send, done) {
+    done = done || function () {};
+    var rows = take();
+    if (rows.length === 0) {
+        done(0, 0);
+        return;
+    }
+    var once = false;
+    send(rows, function (err) {
+        if (once) { return; }
+        once = true;
+        if (err) {
+            put_back(rows);
+            done(0, rows.length);
+            return;
+        }
+        done(rows.length, 0);
+    });
+};
+
+exports.start_relay = function (send) {
+    var timer = setInterval(function () { exports.relay(send); }, FLUSH_MS);
+    if (timer.unref) { timer.unref(); }
+    return timer;
+};
+
+exports.HIT_MSG = HIT_MSG;
 
 exports.start = function (deps) {
     var timer = setInterval(function () { exports.flush(deps); }, FLUSH_MS);

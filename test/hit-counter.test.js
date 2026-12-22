@@ -119,16 +119,29 @@ const APP = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .split(/\r?\n/).map((l) => l.replace(/^\s*\/\/.*$/, '')).join('\n');
 
-test('app.js 는 워커와 단일 프로세스에서만 hit_counter.start 를 부른다', () => {
+test('app.js — 워커는 세어 보내기만(start_relay), DB 에 쓰는 start 는 클러스터를 끈 갈래 한 곳', () => {
     const master = APP.indexOf('if (cluster.isMaster) {');
     const worker = APP.indexOf("backstop.install('worker');");
     assert.ok(master > 0 && worker > master, '마스터·워커 갈래를 찾지 못했다');
-    const calls = [];
-    for (let at = APP.indexOf('hit_counter.start('); at >= 0; at = APP.indexOf('hit_counter.start(', at + 1)) {
-        calls.push(at);
-    }
-    assert.strictEqual(calls.length, 2, 'hit_counter.start 호출이 ' + calls.length + '곳이다 — 워커 하나, 단일 프로세스 하나');
-    assert.ok(calls.every((at) => at > worker), '마스터 블록에서 hit_counter.start 를 부른다');
+    const find = (needle) => {
+        const out = [];
+        for (let at = APP.indexOf(needle); at >= 0; at = APP.indexOf(needle, at + 1)) { out.push(at); }
+        return out;
+    };
+    const starts = find('hit_counter.start(');
+    assert.strictEqual(starts.length, 1, 'hit_counter.start 호출이 ' + starts.length + '곳이다 — 클러스터를 끈 갈래 하나');
+    assert.ok(starts[0] > worker, '마스터 블록에서 hit_counter.start 를 부른다');
+    const relays = find('hit_counter.start_relay(');
+    assert.strictEqual(relays.length, 2, 'start_relay 가 ' + relays.length + '곳이다 — 마스터 하나, 워커 하나');
+    assert.ok(relays[0] > master && relays[0] < worker, '마스터 블록에 start_relay 가 없다');
+    assert.ok(relays[1] > worker && relays[1] < starts[0], "워커 블록(backstop.install('worker') 뒤)에 start_relay 가 없다");
+    // 워커 블록은 hit_deps 를 부르지 않는다 — DB 에 쓰지 않는다
+    const worker_block = APP.slice(worker, starts[0]);
+    assert.ok(worker_block.indexOf('hit_deps(') < 0, '워커가 hit_deps 를 부른다');
+    // 마스터는 워커의 메시지를 받아 모은다
+    const master_block = APP.slice(master, worker);
+    assert.ok(master_block.indexOf("cluster.on('message'") > 0, "마스터에 cluster.on('message' 가 없다");
+    assert.ok(master_block.indexOf('HIT_MSG') > 0, '마스터에 HIT_MSG 가 없다');
     // 클러스터 갈래가 모듈을 읽는 도중에 부르므로 접점은 호이스팅되는 함수 선언이어야 한다
     assert.ok(/^function hit_deps\(\)/m.test(APP), 'hit_deps 가 함수 선언이 아니다 — 부르는 시점에 undefined 일 수 있다');
     assert.ok(/write:\s*db_sql\.set_hit_n/.test(APP), 'hit_deps 의 write 가 set_hit_n(상대 증분)이 아니다');

@@ -92,6 +92,7 @@ function start(conf_file) {
 
     var jobs = require('./jobs');
     var cse_client = require('./cse');
+    var hit_sink = require('./hit_sink');
 
     var SUPER_USER = global.usesuperuser;
 
@@ -172,6 +173,10 @@ function start(conf_file) {
             console.error('[admin] DB 연결 실패 (' + rsc + ')');
             process.exit(1);
         }
+        // hit 쓰기는 이 프로세스가 한다 — 워커가 세어 마스터 → 여기로 보낸다(mobius/hit_counter.js 머리말).
+        hit_sink.install(process, {
+            getConnection: db.getConnection, release: db.release, write: db_sql.set_hit_n
+        });
         app.listen(PORT, HOST, function () {
             console.log('[admin] 관리 콘솔 ' + HOST + ':' + PORT +
                         ' (backend=' + db.backendName() + ')');

@@ -476,6 +476,19 @@ if (use_clustering) {
             setTimeout(() => { cluster.fork(); }, RESPAWN_DELAY_MS);
         });
 
+        // 워커가 보낸 hit 몫을 모아 주기마다 관리 프로세스에 넘긴다. 관리 프로세스가 아직 없거나
+        // 다시 뜨는 중이면 보내기가 실패해 몫이 마스터 메모리에 남고 다음 주기에 다시 간다.
+        // 포크 전에 건다 — 워커의 첫 메시지를 놓치지 않는다.
+        cluster.on('message', function (w, msg) {
+            if (msg && msg.type === hit_counter.HIT_MSG) {
+                hit_counter.add_rows(msg.rows);
+            }
+        });
+        hit_counter.start_relay(function (rows, cb) {
+            if (!manage) { return cb(new Error('관리 프로세스 없음')); }
+            manage.send({ type: hit_counter.HIT_MSG, rows: rows }, cb);
+        });
+
         db.connect((rsc) => {
             if (rsc == '1') {
                 // set_tuning 이 여기 있었다. 기동할 때마다 MySQL 인스턴스의
@@ -610,8 +623,15 @@ if (use_clustering) {
         // 않는다 — sgn_man.js 의 start_mqtt 설명 참고.
         sgn_man.start_mqtt();
 
-        // hit 집계를 주기마다 쓴다. 세는 것은 요청이라 워커만 — mobius/hit_counter.js.
-        hit_counter.start(hit_deps());
+        // hit 집계는 워커가 세어 주기마다 마스터에 **보내기만** 한다 — 쓰는 곳은 관리 프로세스다
+        // (mobius/hit_counter.js 머리말). 보내기가 실패하면 몫을 되돌려 다음 주기에 다시 보낸다.
+        hit_counter.start_relay(function (rows, cb) {
+            try {
+                process.send({ type: hit_counter.HIT_MSG, rows: rows }, cb);
+            } catch (e) {
+                cb(e);
+            }
+        });
 
         db.connect((rsc) => {
             if (rsc === '1') {
