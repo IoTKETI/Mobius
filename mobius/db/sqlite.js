@@ -1,7 +1,22 @@
 'use strict';
-// SQLite adapter. No pool; one handle per worker is shared.
+// SQLite adapter. No pool; one connection (sqlite3.Database) per worker is shared.
 //
-// capabilities.transaction is false: with a single handle, overlapping asynchronous calls would interleave different logical transactions. capabilities.rowLock is false: SQLite is a single-writer file database without row locks; knex omits forUpdate() silently but noWait() throws, so callers check db.can('rowLock').
+// ── Transactions: a gate on the single connection ───
+// getConnection gives a different handle on every borrow (Handle, an empty object that can be released). Every statement goes to the same connection, but while one handle holds a transaction (begin to commit or rollback) the statements of other handles wait in a queue: mixed into the same connection they would read uncommitted rows, or have their writes rolled back with someone else's. So the facade's transaction runs the same code as on MySQL (capabilities.transaction is true).
+//   begin     BEGIN IMMEDIATE once the statements already sent by others have finished (the driver hands statements to the thread pool in no fixed order, so one still running could end up inside the transaction)
+//   commit    once the handle's statements have finished. On failure the transaction stays held and the facade rolls it back
+//   rollback  always opens the gate. A handle that never held a transaction has nothing to do (someone else's is not rolled back)
+//   release   releasing a handle that holds a transaction rolls it back and logs it
+// A queued statement that waits longer than the lock wait limit (sqliteBusyTimeoutMs) ends with SQLITE_BUSY (LOCK_CONFLICT), the counterpart of innodb_lock_wait_timeout on MySQL. Statements sent without a handle (null) count as one handle.
+//
+// Cost: while a transaction is open, the other requests of that worker wait, reads included. A transaction is the few statements of one create, so it is short.
+// A second connection per transaction is not used: node-sqlite3 hands statements to the libuv thread pool (4 threads by default) and those threads wait on the connection mutex, so four connections waiting on a lock would stall the worker's other asynchronous work.
+// Other processes (workers, the periodic jobs) are separated by SQLite's file lock: BEGIN IMMEDIATE waits for the write lock up to busyTimeout.
+//
+// capabilities.rowLock is false:
+//   SQLite is a single-writer file database without row locks.
+//   knex omits forUpdate() on its own but noWait() throws,
+//   so callers must check db.can('rowLock').
 
 var fs = require('fs');
 var path = require('path');
@@ -31,7 +46,7 @@ exports.knexClient = 'sqlite3';
 exports.schemaPath = path.join(__dirname, 'mobiusdb_sqlite.sql');
 
 exports.capabilities = {
-    transaction: false,
+    transaction: true,
     rowLock: false,
 
     // SQLite has no hint to cut a single statement by time (sqlite3_progress_handler is not exposed by node-sqlite3, and the embedded scale does not need it).
@@ -129,8 +144,8 @@ exports.confSchema = {
         validHint: '0 ~ 600000 (ms)',
         apply: 'restart',
         label: 'SQLite 잠금 대기 한도(ms)',
-        help: '다른 프로세스가 쓰는 중이면 얼마나 기다릴 것인가. ' +
-              'MySQL 의 커넥션 대기에 해당한다.'
+        help: '다른 프로세스가 쓰는 중이거나 같은 워커의 다른 요청이 트랜잭션을 연 동안 얼마나 기다릴 것인가. ' +
+              '넘으면 그 문장은 잠금 충돌로 실패한다. MySQL 의 잠금 대기(innodb_lock_wait_timeout)에 해당한다.'
     }
 };
 
@@ -149,7 +164,7 @@ function synchronous() {
     return pick_mode(conf.sqliteSynchronous, SYNC_MODES, 'FULL');
 }
 
-// How long to wait while the file is locked; the counterpart of MySQL's connection wait.
+// How long to wait while locked, both for another process's write lock (the driver's busyTimeout) and for a transaction of the same worker (the gate's queue). With 0 the gate's queue waits without limit.
 function busy_timeout_ms() {
     var v = conf.sqliteBusyTimeoutMs;
     return (typeof v === 'number' && v >= 0) ? v : 50000;
@@ -168,6 +183,7 @@ exports.connect = function (callback) {
         return;
     }
 
+    gate = new_gate();
     db = new sqlite3.Database(DB_PATH, function (err) {
         if (err) {
             console.error('[db/sqlite] ' + err.message);
@@ -243,13 +259,92 @@ exports.connect = function (callback) {
     });
 };
 
+// ── Gate ───
+// owner     the handle that opened the transaction (null if none). Set when BEGIN is sent: a statement of another handle arriving before BEGIN finishes would not be ordered
+// inflight  statements sent to the driver whose callback has not come yet. While a transaction is open they are the owner's only
+// queue     waiting statements and begins, released in arrival order
+// idle      what to call when inflight reaches 0 (the handle's commit or rollback)
+// Reopening the connection uses a new gate. Callbacks of the old connection touch only their own gate (dispatch captures it).
+var ANON = { anon: true };
+var gate = new_gate();
+
+function new_gate() { return { owner: null, inflight: 0, queue: [], idle: [] }; }
+
+function key_of(handle) { return handle == null ? ANON : handle; }
+
+// A borrowed connection. It holds nothing; it tells who sent a statement. lease.track wraps release (as with mysql).
+function Handle() { }
+Handle.prototype.release = function () { release_handle(this); };
+
 exports.getConnection = function (callback) {
-    if (db) { callback('200', db); }
+    if (db) { callback('200', new Handle()); }
     else { callback('500-5'); }
 };
 
-// No pool, so nothing to release.
-exports.release = function () { };
+exports.release = function (handle) {
+    if (handle && typeof handle.release === 'function') { handle.release(); }
+};
+
+// Released while holding a transaction: the body never called finish. Left alone, every request of that worker would wait up to the limit.
+function release_handle(h) {
+    if (gate.owner !== h) { return; }
+    console.error('[db/sqlite] 트랜잭션을 연 채 커넥션을 반납했다 — 되돌린다 (본문이 끝을 알리지 않았다)');
+    exports.rollback(h, function (err) {
+        if (err) { console.error('[db/sqlite] 반납 때의 되돌리기 실패: ' + ((err && err.message) || err)); }
+    });
+}
+
+function when_idle(g, fn) {
+    if (g.inflight === 0) { return fn(); }
+    g.idle.push(fn);
+}
+
+function drain(g) {
+    while (g.owner === null && g.queue.length) {
+        var it = g.queue[0];
+        if (it.kind === 'begin' && g.inflight > 0) { return; }   // settle calls this again when the earlier statements finish
+        g.queue.shift();
+        if (it.timer) { clearTimeout(it.timer); }
+        if (it.kind === 'begin') { start_begin(g, it.key, it.callback); }
+        else { dispatch(g, it.sql, it.bindings, it.callback); }
+    }
+}
+
+function settle(g) {
+    if (g.inflight !== 0) { return; }
+    var waiters = g.idle;
+    g.idle = [];
+    waiters.forEach(function (fn) { fn(); });
+    drain(g);
+}
+
+function enqueue(g, it) {
+    var ms = busy_timeout_ms();
+    if (ms > 0) {
+        it.timer = setTimeout(function () {
+            var i = g.queue.indexOf(it);
+            if (i < 0) { return; }
+            g.queue.splice(i, 1);
+            drain(g);   // if the begin at the head was taken out, the rest can go
+            var e = new Error('[db/sqlite] 같은 워커의 트랜잭션이 끝나기를 ' + ms + 'ms 기다렸다 — 포기한다');
+            e.code = 'SQLITE_BUSY';
+            it.callback(e, null);
+        }, ms);
+    }
+    g.queue.push(it);
+}
+
+function start_begin(g, key, callback) {
+    g.owner = key;
+    db.exec('BEGIN IMMEDIATE', function (err) {
+        if (err) {
+            if (g.owner === key) { g.owner = null; }
+            drain(g);
+            return callback(err);
+        }
+        callback(null);
+    });
+}
 
 // Whether the statement returns rows. sqlite3 needs the caller to choose db.all (rows) or db.run (change counts); the wrong choice returns the wrong shape without an error.
 function isRowReturning(sql) {
@@ -273,26 +368,36 @@ function isRowReturning(sql) {
 }
 
 exports.execute = function (handle, sql, bindings, callback) {
-    // This adapter ignores the handle argument and uses the module-owned db handle only (there is no pool; one handle per worker).
+    // Statements always go to the connection the module opened (db). The handle only says who sent them, which the gate uses (see the header). A statement of the transaction's owner goes at once, as does one when nobody holds a transaction and nothing is waiting; anything else waits in the queue.
 
-    // A null db (connection failed) must be caught here; otherwise the TypeError would escape the facade's try and kill the worker.
+    // A null db (connection failed) must be caught here; otherwise the TypeError would escape the try in index.js and kill the worker.
     if (db == null) {
         return callback(new Error('[db/sqlite] not connected'), null);
     }
-    var h = db;
+    var g = gate;
+    var key = key_of(handle);
+    if (g.owner === key || (g.owner === null && g.queue.length === 0)) {
+        return dispatch(g, sql, bindings, callback);
+    }
+    enqueue(g, { kind: 'stmt', key: key, sql: sql, bindings: bindings, callback: callback });
+};
 
+function dispatch(g, sql, bindings, callback) {
+    var h = db;
+    g.inflight++;
+    function done(err, result) {
+        g.inflight--;
+        settle(g);
+        callback(err || null, err ? null : result);
+    }
     if (isRowReturning(sql)) {
-        h.all(sql, bindings, function (err, rows) {
-            if (err) { return callback(err, null); }
-            callback(null, rows);
-        });
+        h.all(sql, bindings, function (err, rows) { done(err, rows); });
     } else {
         h.run(sql, bindings, function (err) {
-            if (err) { return callback(err, null); }
-            callback(null, { affectedRows: this.changes, insertId: this.lastID });
+            done(err, err ? null : { affectedRows: this.changes, insertId: this.lastID });
         });
     }
-};
+}
 
 exports.normalizeResult = function (raw) {
     if (Array.isArray(raw)) { return raw; }
@@ -333,17 +438,59 @@ exports.normalizeError = function (err) {
     return err;
 };
 
-// capabilities.transaction is false, so the facade never calls these. They exist to complete the contract and report an error if called by mistake.
-function unsupported(handle, callback) {
-    callback(new Error('[db/sqlite] transactions are not supported on this backend'));
-}
-exports.begin = unsupported;
-exports.commit = unsupported;
-exports.rollback = unsupported;
+// Transactions: the gate described in the header. The facade (transaction in index.js) calls begin, then the body, then commit (rollback on failure).
+exports.begin = function (handle, callback) {
+    if (db == null) { return callback(new Error('[db/sqlite] not connected')); }
+    var g = gate;
+    var key = key_of(handle);
+    if (g.owner === key) {
+        // The facade runs an inner transaction of the same handle as body only. Reaching this point means a call that bypassed that ledger; the gate is left untouched.
+        return callback(new Error('[db/sqlite] 이 핸들은 이미 트랜잭션을 열었다'));
+    }
+    if (g.owner === null && g.queue.length === 0 && g.inflight === 0) { return start_begin(g, key, callback); }
+    enqueue(g, { kind: 'begin', key: key, callback: callback });
+};
 
-// Closes the handle. Production code never calls it; it exists so the adapter surface matches mysql (test/db-adapter-contract) and tests can end the process. A connect() after end() reopens.
+exports.commit = function (handle, callback) {
+    var g = gate;
+    var key = key_of(handle);
+    if (db == null || g.owner !== key) {
+        return callback(new Error('[db/sqlite] 이 핸들에 열린 트랜잭션이 없다'));
+    }
+    when_idle(g, function () {
+        db.exec('COMMIT', function (err) {
+            if (err) { return callback(err); }   // the transaction is still held; the facade rolls it back
+            if (g.owner === key) { g.owner = null; }
+            drain(g);
+            callback(null);
+        });
+    });
+};
+
+exports.rollback = function (handle, callback) {
+    var g = gate;
+    var key = key_of(handle);
+    if (db == null || g.owner !== key) { return callback(null); }   // this handle holds no transaction; someone else's is not rolled back
+    when_idle(g, function () {
+        db.exec('ROLLBACK', function (err) {
+            if (g.owner === key) { g.owner = null; }
+            drain(g);
+            // When SQLite has already rolled back on an error (SQLITE_FULL etc.) the message is "no transaction is active"; the work is done.
+            if (err && !/no transaction is active/i.test(err.message || '')) { return callback(err); }
+            callback(null);
+        });
+    });
+};
+
+// Closes the connection. Production code never calls it; it keeps the adapter surface the same as mysql (test/db-adapter-contract), and tests use it to end the process. A connect() after end() reopens. Queued statements end with an error.
 exports.end = function (callback) {
     var h = db; db = null;
+    var g = gate; gate = new_gate();
+    g.queue.forEach(function (it) {
+        if (it.timer) { clearTimeout(it.timer); }
+        it.callback(new Error('[db/sqlite] 연결을 닫았다'), null);
+    });
+    g.queue = [];
     if (!h || typeof h.close !== 'function') { return callback && callback(null); }
     h.close(function (err) { if (callback) { callback(err || null); } });
 };

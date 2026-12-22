@@ -362,7 +362,7 @@ function with_connection(body, on_giveup) {
         body(connection, function () {
             if (released) { return; }
             released = true;
-            // Release through the facade, not the handle: a backend's handle may have no release() of its own.
+            // Release through the facade, not the handle: the handle may come from any backend, and the facade leaves the release to the adapter.
             db.release(connection);
         });
     });

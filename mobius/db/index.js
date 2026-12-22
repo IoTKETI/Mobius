@@ -102,7 +102,7 @@ exports.getConnection = function (callback) {
                 callback('500-5');
                 return;
             }
-            // The ledger only observes: release is wrapped to remove the entry and then calls the original release. A handle without release (the SQLite singleton) is skipped by lease.
+            // The ledger only observes: release is wrapped to remove the entry and then calls the original release. Both adapters give handles with release (SQLite gives a new handle on every borrow, which tells transaction owners apart). A handle without release is skipped by lease. See mobius/lease.js.
             callback('200', lease.track(connection));
         });
     } catch (e) {
@@ -159,9 +159,14 @@ exports.execRaw = function (sql, conn, callback, opts) {
     }, opts);
 };
 
-// Runs a transaction body. On a backend without transactions the body runs without one (connect() logged a warning).
+// Runs a transaction body. Both adapters (mysql, sqlite) support transactions; SQLite puts a gate on its single connection (header of mobius/db/sqlite.js). On a backend without transactions the body runs without one (connect() logged a warning).
 //
-// Callback contract as elsewhere in this layer: success cb(null, result), failure cb(true, err). The body calls finish(err, result) with two arguments so the error object is preserved; finish settles once no matter how often it is called.
+// Callback contract as elsewhere in this layer: success cb(null, result), failure cb(true, err). The body calls finish(err, result) with two arguments so the error object is preserved; finish settles once no matter how often it is called, on all three paths.
+//
+// A nested call runs only the body. When a transaction opened by this function is still open on the same connection, begin, commit and rollback are skipped and the body's result is passed up; the outer body decides whether to roll back. MySQL silently commits the outer transaction when it receives START TRANSACTION inside one, and a create calls functions (update_parent_counters) that open their own transaction.
+// Open transactions are remembered per connection object (a WeakSet, so nothing is attached to the connection) and removed after the commit or rollback.
+var open_txns = new WeakSet();
+
 exports.transaction = function (conn, body, callback) {
     assertReady();
 
@@ -180,8 +185,12 @@ exports.transaction = function (conn, body, callback) {
         console.error('[db] transaction body threw after settling: ' + ((e && e.message) || e));
     }
 
-    if (!capable) {
-        // The user callback is called outside the try. When the body settles synchronously, an exception thrown by the user's callback must not be caught here as if it were the body's; the result is kept in pending and delivered after the try.
+    var nested = capable && conn !== null && typeof conn === 'object' && open_txns.has(conn);
+
+    if (!capable || nested) {
+        // Only the body runs: the backend has no transactions, or an outer transaction is already open (see above).
+        //
+        // The user callback is called outside the try. When the body settles synchronously (run() calls back synchronously when assertReady or toSQL fails), an exception thrown by the user's callback must not be caught here as if it were the body's; the result is kept in pending and delivered after leaving the try. When the body settles asynchronously the call is already outside the try.
         var inBody = true;
         var pending = null;
 
@@ -210,6 +219,10 @@ exports.transaction = function (conn, body, callback) {
     adapter.begin(conn, function (beginErr) {
         if (beginErr) { return settle(true, adapter.normalizeError(beginErr)); }
 
+        var track = conn !== null && typeof conn === 'object';
+        if (track) { open_txns.add(conn); }
+        function closed() { if (track) { open_txns.delete(conn); } }
+
         var finishing = false;
 
         function finish(err, result) {
@@ -219,16 +232,18 @@ exports.transaction = function (conn, body, callback) {
             if (err) {
                 adapter.rollback(conn, function (rbErr) {
                     if (rbErr) { console.error('[db] rollback failed: ' + ((rbErr.message) || rbErr)); }
+                    closed();
                     settle(err, result);
                 });
                 return true;
             }
 
             adapter.commit(conn, function (commitErr) {
-                if (!commitErr) { return settle(null, result); }
+                if (!commitErr) { closed(); return settle(null, result); }
                 // After a failed commit the connection must still be returned in a clean state.
                 adapter.rollback(conn, function (rbErr) {
                     if (rbErr) { console.error('[db] rollback after failed commit also failed: ' + ((rbErr.message) || rbErr)); }
+                    closed();
                     settle(true, adapter.normalizeError(commitErr));
                 });
             });
