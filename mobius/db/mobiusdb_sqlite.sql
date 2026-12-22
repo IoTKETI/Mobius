@@ -443,6 +443,14 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '007-acp-audit-table', '20260906T000000', NULL;
 
+-- 012: lookup.cs · cnf 가 채워졌다 — 채울 수 있는 cin(cin 행이 있는 lookup ty 4)이 다 채워졌을 때만(migrations/012 의
+-- firstUnfilled 와 같은 조건 — cin 없는 고아는 채울 원본이 없어 막지 않는다). 이 이력이 discovery 크기 필터의 스위치다
+-- (global.lookup_has_cin_attrs) — MySQL 과 같은 질의를 낸다. 지금 코드로 만든 DB 는 insert_lookup 이 늘 채운다.
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '012-lookup-cin-attrs-filled', '20261222T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '012-lookup-cin-attrs-filled')
+    AND NOT EXISTS (SELECT 1 FROM lookup r JOIN cin c ON c.ri = r.ri WHERE r.ty = 4 AND r.cs IS NULL);
+
 -- 015: lookup.subl 제거 — 그 컬럼이 없을 때만.
 INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '015-drop-lookup-subl', '20260906T000000', NULL

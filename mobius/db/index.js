@@ -159,8 +159,9 @@ exports.getConnection = function (callback) {
             }
             // 반납되지 않는 커넥션을 드러내기 위한 장부다. 동작은 바꾸지
             // 않는다 — release 를 감싸 장부만 지우고 원래 release 를 그대로
-            // 부른다. 핸들에 release 가 없으면(SQLite 싱글턴) lease 가 알아서
-            // 비켜간다. 그쪽은 풀이 없어 고갈될 것도 없다. mobius/lease.js 참고.
+            // 부른다. 두 어댑터 모두 release 가 있는 핸들을 준다(SQLite 는 빌릴 때마다
+            // 새 핸들 — 트랜잭션의 주인을 가른다). 핸들에 release 가 없으면 lease 가
+            // 알아서 비켜간다. mobius/lease.js 참고.
             callback('200', lease.track(connection));
         });
     } catch (e) {
@@ -229,7 +230,8 @@ exports.execRaw = function (sql, conn, callback, opts) {
     }, opts);
 };
 
-// 트랜잭션 본문을 실행한다. 능력이 없는 백엔드에서는 트랜잭션 없이 본문만 돈다
+// 트랜잭션 본문을 실행한다. 지금 두 어댑터(mysql · sqlite)는 모두 능력이 있다 — SQLite 는 연결 하나에 관문을
+// 둔다(mobius/db/sqlite.js 머리말, 2026-12-22). 능력이 없는 새 백엔드에서는 트랜잭션 없이 본문만 돈다
 // (조용한 no-op 이 아니라 connect() 에서 이미 경고를 남겼다).
 //
 // 콜백 규약은 이 레이어의 나머지와 같다: 성공 cb(null, result), 실패 cb(true, err).

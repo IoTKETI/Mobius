@@ -5,7 +5,7 @@
 //                    MySQL 은 **lookup 행을 먼저 잠근다**(STRAIGHT_JOIN). 028 의 문장은 cnt 를 먼저 잠가, lookup 을 먼저 잠그는
 //                    컨테이너 삭제와 교착했다(로컬 실측: 컨테이너 40개 × 생성 8연결에서 280건 → 0건).
 //   cin_counter_del  BEFORE DELETE ON lookup — 지우는 cin 행이 **있을 때만** 뺀다. cin 없이 lookup 만 들어간 행은 넣을 때
-//                    세지 않았으므로 지울 때도 빼지 않는다. 그래서 트랜잭션이 없는 SQLite 도 cin 삽입 트리거를 쓸 수 있다.
+//                    세지 않았으므로 지울 때도 빼지 않는다. 그래서 트랜잭션이 있든 없든 카운터가 cin 행 수와 같다.
 //
 // 실제 MySQL 동작(잠금 순서 · 교착 · 옛 028 에서 올리기)은 test/mysql/counter-triggers-unify.test.js 가 본다.
 // 여기서는 모양, 가짜 ctx 로 MySQL up 의 순서와 되돌리기, 실물 SQLite 로 새 DB · 옛 DB · 셈을 본다.

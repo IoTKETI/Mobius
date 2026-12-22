@@ -142,21 +142,18 @@ async function explainMatching(re, label, tables, goodKeys) {
         if (dbad) { problems.push('숨긴 cin 정리 삭제 (한 문장, 026)'); }
 
         // 정합·스윕의 실측 — 실제 컨테이너로 돌리면 자식 전부를 센다(운영에서 무거울 수 있다). 없는 ri 로 한 번 돌려
-        // 문장 모양만 얻고, 바인딩을 가장 큰 컨테이너로 바꿔 EXPLAIN 한다. 첫째는 모든 컨테이너가 지나는 문장이고(cin 만),
-        // 둘째는 어긋난 컨테이너만 지나는 문장이다(lookup 까지 — 인덱스를 강제한다).
-        for (const [label, withLookup, tables] of [
-            ['카운터 실측 (026)', false, ['cnt', 'cin']],
-            ['카운터 실측 · 어긋났을 때 (026)', true, ['cnt', 'cin', 'lookup']]]) {
+        // 문장 모양만 얻고, 바인딩을 가장 큰 컨테이너로 바꿔 EXPLAIN 한다. 모든 컨테이너가 지나는 문장 하나다(cnt 와 cin 만).
+        {
+            const label = '카운터 실측 (026)';
             seen.length = 0;
-            await p((cb) => sql.read_cnt_counters(conn, '/explain-check/none', withLookup, 0, cb));
+            await p((cb) => sql.measure_cnt_counters(conn, '/explain-check/none', 0, cb));
             const mh = seen.filter((s) => /from `cnt`/.test(s.sql)).pop();
             if (mh) {
                 const mp = await raw('explain ' + mh.sql, mh.bindings.map((b) => (b === '/explain-check/none' ? epi : b)));
-                check(label, mp.map((r) => ({ table: r.table, type: r.type, key: r.key })), tables,
-                    ['PRIMARY', 'cin_ri_idx', 'idx_lookup_pi_ty_ct']);
-                const lk = mp.filter((r) => r.table === 'lookup' && r.key !== 'idx_lookup_pi_ty_ct');
+                check(label, mp.map((r) => ({ table: r.table, type: r.type, key: r.key })), ['cnt', 'cin'],
+                    ['PRIMARY', 'cin_ri_idx']);
                 const cn = mp.filter((r) => r.table === 'cin' && r.key !== 'cin_ri_idx');
-                if (lk.length || cn.length) { console.log('BAD   ' + label + ' — 커버링 인덱스를 타지 않는다'); problems.push(label); }
+                if (cn.length) { console.log('BAD   ' + label + ' — 커버링 인덱스를 타지 않는다'); problems.push(label); }
             } else { console.log('??  ' + label + ' — 기록된 문장이 없다'); problems.push(label + ' (문장 없음)'); }
         }
 

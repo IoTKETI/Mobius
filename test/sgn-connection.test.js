@@ -28,7 +28,7 @@ test('sgn 이 자기 커넥션을 빌리고 반납한다', function () {
     // 핸들에 직접 부르는 형태(connection.release())와 파사드에 맡기는 형태
     // (db.release(connection)) 둘 다 받는다. 뒤쪽이 지금 형태다 — 핸들에 직접
     // 부르는 것은 "MySQL 풀 커넥션" 이라는 가정이고, 커넥션 원천이 파사드로
-    // 옮겨진 뒤로는 다른 백엔드의 핸들이 올 수 있다(SQLite 싱글턴에는 release 가 없다).
+    // 옮겨진 뒤로는 다른 백엔드의 핸들이 올 수 있다. 반납 방법은 어댑터가 정한다.
     assert.ok(/connection\.release\(\)|db\.release\(connection\)/.test(SGN),
         'sgn 이 커넥션을 반납하지 않는다');
 

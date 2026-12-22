@@ -1,6 +1,6 @@
 'use strict';
 // 생성을 트랜잭션 하나로 (resource.js 의 create_action, 2026-12-21) — 실제 MySQL 에서 돌린다.
-// test/create-transaction.test.js 의 짝이다. SQLite 어댑터는 트랜잭션 능력이 없어 되돌리기를 거기서 볼 수 없다.
+// test/create-transaction.test.js(SQLite — 되돌리기까지 본다)의 짝이다. MySQL 의 잠금 · 교착 · 풀 커넥션은 여기서만 보인다.
 //
 // 스텁과 SQLite 가 못 보는 것:
 //   - 부모 st 갱신이 실패하면 앞서 넣은 lookup · cnt 행까지 되돌리는가(반쪽 컨테이너가 남지 않는다)

@@ -1,11 +1,23 @@
 'use strict';
-// SQLite 어댑터. 풀이 없고 워커당 핸들 하나를 공유한다.
+// SQLite 어댑터. 풀이 없고 워커당 연결(sqlite3.Database) 하나를 공유한다.
 //
-// capabilities.transaction 이 false 인 이유:
-//   핸들이 하나뿐이라 비동기 호출이 겹치면 서로 다른 논리적 트랜잭션이
-//   같은 핸들에서 뒤섞인다. 현재 코드도 SQLite 경로에서는 트랜잭션을
-//   쓰지 않으므로 false 선언이 곧 기존 동작 보존이다.
-//   제대로 지원하려면 핸들 풀이나 직렬화 큐가 필요하다 — 후속 작업.
+// ── 트랜잭션: 연결 하나에 관문을 둔다 (2026-12-22) ─────────────────────────
+// getConnection 은 빌릴 때마다 **다른 핸들**을 준다(Handle — 반납할 수 있는 빈 객체). 문장은 모두 같은 연결로
+// 가지만, 핸들 하나가 트랜잭션을 연 동안(begin ~ commit · rollback) **다른 핸들의 문장은 줄을 선다** — 같은 연결에
+// 남의 문장이 섞이면 커밋되지 않은 행을 읽거나 남의 쓰기가 같이 되돌려진다. 그래서 파사드의 transaction 이 MySQL 과
+// 같은 코드로 돈다(capabilities.transaction 이 참이다).
+//   begin     먼저 보낸 남의 문장이 다 끝난 뒤 BEGIN IMMEDIATE (드라이버가 문장을 스레드 풀에 순서 없이 던져,
+//             끝나기 전에 BEGIN 을 보내면 그 문장이 트랜잭션 안에서 돌 수 있다)
+//   commit    그 핸들의 문장이 다 끝난 뒤. 실패하면 트랜잭션을 쥔 채 돌려준다 — 파사드가 rollback 한다
+//   rollback  언제나 관문을 연다. 트랜잭션을 가진 적 없는 핸들이면 할 일이 없다(남의 것을 되돌리지 않는다)
+//   release   트랜잭션을 쥔 채 반납하면 되돌리고 로그를 남긴다
+// 줄 선 문장은 잠금 대기 한도(sqliteBusyTimeoutMs)를 넘으면 SQLITE_BUSY(→ LOCK_CONFLICT)로 끝난다 — MySQL 의
+// innodb_lock_wait_timeout 과 같은 자리다. 핸들 없이 온 문장(null)은 핸들 하나로 친다.
+//
+// 값: 트랜잭션이 열린 동안 그 워커의 다른 요청은 기다린다(읽기도). 트랜잭션은 생성 한 건의 문장 몇 개라 짧다.
+// 연결을 트랜잭션마다 하나 더 여는 방법은 쓰지 않았다 — node-sqlite3 는 문장을 libuv 스레드 풀(기본 4개)에 던지고
+// 그 스레드가 연결의 뮤텍스를 기다리며 서 있어, 잠금을 기다리는 연결이 넷이면 워커의 다른 비동기 일까지 멈춘다.
+// 다른 프로세스(워커 · 주기 작업)와는 SQLite 의 파일 잠금이 가른다 — BEGIN IMMEDIATE 가 쓰기 잠금을 busyTimeout 만큼 기다린다.
 //
 // capabilities.rowLock 이 false 인 이유:
 //   SQLite 는 파일 단위 단일 라이터라 행 잠금 개념이 없다.
@@ -77,7 +89,7 @@ exports.knexClient = 'sqlite3';
 exports.schemaPath = path.join(__dirname, 'mobiusdb_sqlite.sql');
 
 exports.capabilities = {
-    transaction: false,
+    transaction: true,
     rowLock: false,
 
     // SQLite 에는 문장 단위 시간 상한을 거는 힌트가 없다.
@@ -231,8 +243,8 @@ exports.confSchema = {
         validHint: '0 ~ 600000 (ms)',
         apply: 'restart',
         label: 'SQLite 잠금 대기 한도(ms)',
-        help: '다른 프로세스가 쓰는 중이면 얼마나 기다릴 것인가. ' +
-              'MySQL 의 커넥션 대기에 해당한다.'
+        help: '다른 프로세스가 쓰는 중이거나 같은 워커의 다른 요청이 트랜잭션을 연 동안 얼마나 기다릴 것인가. ' +
+              '넘으면 그 문장은 잠금 충돌로 실패한다. MySQL 의 잠금 대기(innodb_lock_wait_timeout)에 해당한다.'
     }
 };
 
@@ -255,7 +267,8 @@ function synchronous() {
     return pick_mode(conf.sqliteSynchronous, SYNC_MODES, 'FULL');
 }
 
-// 잠긴 동안 얼마나 기다릴 것인가. MySQL 의 커넥션 대기에 해당한다.
+// 잠긴 동안 얼마나 기다릴 것인가 — 다른 프로세스의 쓰기 잠금(드라이버의 busyTimeout)과 같은 워커의 트랜잭션(관문의 줄)
+// 둘 다 이 값이다. 0 이면 관문의 줄은 한도 없이 기다린다.
 function busy_timeout_ms() {
     var v = conf.sqliteBusyTimeoutMs;
     return (typeof v === 'number' && v >= 0) ? v : 50000;
@@ -288,6 +301,7 @@ exports.connect = function (callback) {
         return;
     }
 
+    gate = new_gate();
     db = new sqlite3.Database(DB_PATH, function (err) {
         if (err) {
             console.error('[db/sqlite] ' + err.message);
@@ -400,13 +414,93 @@ exports.connect = function (callback) {
     });
 };
 
+// ── 관문 ────────────────────────────────────────────────────────────────
+// owner     트랜잭션을 연 핸들(없으면 null). begin 을 **보낼 때** 정한다 — BEGIN 이 끝나기 전에 남의 문장이 들어오면
+//           순서가 보장되지 않는다
+// inflight  드라이버에 보내고 아직 콜백이 오지 않은 문장 수. 트랜잭션이 열린 동안에는 그 핸들의 것뿐이다
+// queue     기다리는 문장과 begin — 들어온 순서대로 나간다
+// idle      inflight 가 0 이 되면 부를 것(그 핸들의 commit · rollback)
+// 연결을 다시 열면 새 관문을 쓴다. 옛 연결의 콜백은 자기 관문만 만진다(dispatch 가 붙잡는다).
+var ANON = { anon: true };
+var gate = new_gate();
+
+function new_gate() { return { owner: null, inflight: 0, queue: [], idle: [] }; }
+
+function key_of(handle) { return handle == null ? ANON : handle; }
+
+// 빌린 커넥션. 담는 것이 없다 — 누가 보낸 문장인지 가르는 표다. lease.track 이 release 를 감싼다(mysql 과 같다).
+function Handle() { }
+Handle.prototype.release = function () { release_handle(this); };
+
 exports.getConnection = function (callback) {
-    if (db) { callback('200', db); }
+    if (db) { callback('200', new Handle()); }
     else { callback('500-5'); }
 };
 
-// 풀이 없으므로 반납할 것이 없다.
-exports.release = function () { };
+exports.release = function (handle) {
+    if (handle && typeof handle.release === 'function') { handle.release(); }
+};
+
+// 트랜잭션을 쥔 채 반납했다 — 본문이 finish 를 부르지 않은 결함이다. 그대로 두면 그 워커의 모든 요청이 한도까지 기다린다.
+function release_handle(h) {
+    if (gate.owner !== h) { return; }
+    console.error('[db/sqlite] 트랜잭션을 연 채 커넥션을 반납했다 — 되돌린다 (본문이 끝을 알리지 않았다)');
+    exports.rollback(h, function (err) {
+        if (err) { console.error('[db/sqlite] 반납 때의 되돌리기 실패: ' + ((err && err.message) || err)); }
+    });
+}
+
+function when_idle(g, fn) {
+    if (g.inflight === 0) { return fn(); }
+    g.idle.push(fn);
+}
+
+function drain(g) {
+    while (g.owner === null && g.queue.length) {
+        var it = g.queue[0];
+        if (it.kind === 'begin' && g.inflight > 0) { return; }   // 앞 문장이 끝나면 settle 이 다시 부른다
+        g.queue.shift();
+        if (it.timer) { clearTimeout(it.timer); }
+        if (it.kind === 'begin') { start_begin(g, it.key, it.callback); }
+        else { dispatch(g, it.sql, it.bindings, it.callback); }
+    }
+}
+
+function settle(g) {
+    if (g.inflight !== 0) { return; }
+    var waiters = g.idle;
+    g.idle = [];
+    waiters.forEach(function (fn) { fn(); });
+    drain(g);
+}
+
+function enqueue(g, it) {
+    var ms = busy_timeout_ms();
+    if (ms > 0) {
+        it.timer = setTimeout(function () {
+            var i = g.queue.indexOf(it);
+            if (i < 0) { return; }
+            g.queue.splice(i, 1);
+            drain(g);   // 머리의 begin 이 빠졌으면 뒤가 나갈 수 있다
+            var e = new Error('[db/sqlite] 같은 워커의 트랜잭션이 끝나기를 ' + ms + 'ms 기다렸다 — 포기한다');
+            e.code = 'SQLITE_BUSY';
+            it.callback(e, null);
+        }, ms);
+    }
+    g.queue.push(it);
+}
+
+function start_begin(g, key, callback) {
+    g.owner = key;
+    db.exec('BEGIN IMMEDIATE', function (err) {
+        if (err) {
+            if (g.owner === key) { g.owner = null; }
+            drain(g);
+            return callback(err);
+        }
+        callback(null);
+    });
+}
 
 // 행을 돌려주는 문장인지 판별한다.
 // sqlite3 는 db.all(행 반환)과 db.run(변경 건수)을 호출자가 골라야 하는데,
@@ -433,34 +527,38 @@ function isRowReturning(sql) {
 }
 
 exports.execute = function (handle, sql, bindings, callback) {
-    // 이 어댑터는 넘어온 handle 을 쓰지 않고 모듈이 소유한 db 핸들만 쓴다.
-    //
-    // 이유: app.js 는 usesqlite 와 무관하게 항상 MySQL 풀 커넥션을 sql_action 에
-    // 넘긴다. 그 핸들은 truthy 이므로 `handle || db` 로는 MySQL 커넥션이 선택되어
-    // h.all()/h.run() 이 깨진다. 기존 db_sqlite.getResult 도 connection 인자를
-    // 무시하고 모듈 핸들만 쓴다 — 여기서 그 동작을 그대로 따른다.
-    // (SQLite 는 풀이 없고 워커당 핸들 하나를 공유한다.)
+    // 문장은 언제나 모듈이 연 연결(db)로 간다. handle 은 **누가 보냈는지**만 말한다 — 관문이 그것으로 가른다
+    // (머리말). 트랜잭션을 연 핸들이면 바로, 아무도 열지 않았고 기다리는 것이 없으면 바로, 그 밖은 줄을 선다.
 
     // db 가 null 이면(연결 실패) 여기서 잡아야 한다. 안 그러면 TypeError 가
-    // index.js 의 try 바깥에서 터져 워커가 죽는다. 구 db_sqlite.getResult 도
-    // 같은 검사를 했다.
+    // index.js 의 try 바깥에서 터져 워커가 죽는다.
     if (db == null) {
         return callback(new Error('[db/sqlite] not connected'), null);
     }
-    var h = db;
+    var g = gate;
+    var key = key_of(handle);
+    if (g.owner === key || (g.owner === null && g.queue.length === 0)) {
+        return dispatch(g, sql, bindings, callback);
+    }
+    enqueue(g, { kind: 'stmt', key: key, sql: sql, bindings: bindings, callback: callback });
+};
 
+function dispatch(g, sql, bindings, callback) {
+    var h = db;
+    g.inflight++;
+    function done(err, result) {
+        g.inflight--;
+        settle(g);
+        callback(err || null, err ? null : result);
+    }
     if (isRowReturning(sql)) {
-        h.all(sql, bindings, function (err, rows) {
-            if (err) { return callback(err, null); }
-            callback(null, rows);
-        });
+        h.all(sql, bindings, function (err, rows) { done(err, rows); });
     } else {
         h.run(sql, bindings, function (err) {
-            if (err) { return callback(err, null); }
-            callback(null, { affectedRows: this.changes, insertId: this.lastID });
+            done(err, err ? null : { affectedRows: this.changes, insertId: this.lastID });
         });
     }
-};
+}
 
 exports.normalizeResult = function (raw) {
     if (Array.isArray(raw)) { return raw; }
@@ -504,19 +602,60 @@ exports.normalizeError = function (err) {
     return err;
 };
 
-// capabilities.transaction 이 false 이므로 파사드가 이 함수들을 부르지 않는다.
-// 계약을 채우기 위해 두되, 실수로 호출되면 즉시 드러나도록 에러를 넘긴다.
-function unsupported(handle, callback) {
-    callback(new Error('[db/sqlite] transactions are not supported on this backend'));
-}
-exports.begin = unsupported;
-exports.commit = unsupported;
-exports.rollback = unsupported;
+// 트랜잭션 — 머리말의 관문. 파사드(index.js 의 transaction)가 begin → 본문 → commit(실패면 rollback) 순서로 부른다.
+exports.begin = function (handle, callback) {
+    if (db == null) { return callback(new Error('[db/sqlite] not connected')); }
+    var g = gate;
+    var key = key_of(handle);
+    if (g.owner === key) {
+        // 파사드는 같은 핸들의 안쪽 트랜잭션을 본문만 돌린다. 여기 오면 그 장부를 거치지 않은 호출이다 — 관문을 건드리지 않는다
+        return callback(new Error('[db/sqlite] 이 핸들은 이미 트랜잭션을 열었다'));
+    }
+    if (g.owner === null && g.queue.length === 0 && g.inflight === 0) { return start_begin(g, key, callback); }
+    enqueue(g, { kind: 'begin', key: key, callback: callback });
+};
 
-// 핸들을 닫는다. 운영 코드는 부르지 않는다 — 어댑터 표면을 mysql 과 같게 두려고 있고(test/db-adapter-contract),
-// 시험이 프로세스를 끝낼 때 쓴다. 닫은 뒤 다시 connect 하면 새로 연다.
+exports.commit = function (handle, callback) {
+    var g = gate;
+    var key = key_of(handle);
+    if (db == null || g.owner !== key) {
+        return callback(new Error('[db/sqlite] 이 핸들에 열린 트랜잭션이 없다'));
+    }
+    when_idle(g, function () {
+        db.exec('COMMIT', function (err) {
+            if (err) { return callback(err); }   // 트랜잭션을 쥔 채 — 파사드가 rollback 한다
+            if (g.owner === key) { g.owner = null; }
+            drain(g);
+            callback(null);
+        });
+    });
+};
+
+exports.rollback = function (handle, callback) {
+    var g = gate;
+    var key = key_of(handle);
+    if (db == null || g.owner !== key) { return callback(null); }   // 이 핸들의 트랜잭션이 없다 — 남의 것을 되돌리지 않는다
+    when_idle(g, function () {
+        db.exec('ROLLBACK', function (err) {
+            if (g.owner === key) { g.owner = null; }
+            drain(g);
+            // SQLite 가 오류(SQLITE_FULL 등)로 이미 되돌렸으면 "no transaction is active" 다 — 할 일을 다 한 것이다
+            if (err && !/no transaction is active/i.test(err.message || '')) { return callback(err); }
+            callback(null);
+        });
+    });
+};
+
+// 연결을 닫는다. 운영 코드는 부르지 않는다 — 어댑터 표면을 mysql 과 같게 두려고 있고(test/db-adapter-contract),
+// 시험이 프로세스를 끝낼 때 쓴다. 닫은 뒤 다시 connect 하면 새로 연다. 줄 선 것은 실패로 끝낸다.
 exports.end = function (callback) {
     var h = db; db = null;
+    var g = gate; gate = new_gate();
+    g.queue.forEach(function (it) {
+        if (it.timer) { clearTimeout(it.timer); }
+        it.callback(new Error('[db/sqlite] 연결을 닫았다'), null);
+    });
+    g.queue = [];
     if (!h || typeof h.close !== 'function') { return callback && callback(null); }
     h.close(function (err) { if (callback) { callback(err || null); } });
 };

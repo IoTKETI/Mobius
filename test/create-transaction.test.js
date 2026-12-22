@@ -3,11 +3,11 @@
 //
 // 생성은 lookup 행과 타입 표의 행(과 cnt · cin 이면 부모 st · 카운터)을 따로 쓴다. 문장마다 커밋하면 그 사이에 죽었을 때
 // 반쪽 리소스가 남고, 디스크 동기화도 문장 수만큼 한다. 그래서 create_action 이 쓰기를 db.transaction 한 번으로 감싼다.
-// MySQL 은 실제 BEGIN/COMMIT 이고, SQLite 는 어댑터에 트랜잭션 능력이 없어 본문만 돈다(파사드의 계약).
+// 두 백엔드 모두 실제 BEGIN/COMMIT 이다 — SQLite 는 연결 하나에 관문을 둔다(2026-12-22, mobius/db/sqlite.js 머리말).
 //
 // 트랜잭션 안의 문장이 실패하면 그 실패를 올리고 되돌린다 — MySQL 은 교착이 나면 그 트랜잭션 전체를 이미 되돌렸으므로,
 // 무시하고 커밋하면 앞서 넣은 행까지 사라진 채 201 을 답한다. 그래서 부모 st 갱신의 실패도 생성의 실패(500-4)다.
-// 실제 MySQL 의 되돌리기는 test/mysql/create-transaction.test.js 가 본다.
+// 여기서는 SQLite 로 되돌리기까지 보고, 실제 MySQL 의 되돌리기는 test/mysql/create-transaction.test.js 가 본다.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -137,6 +137,11 @@ test('cnt 생성: 부모 st 갱신이 실패하면 생성도 실패다(500-4) �
         assert.strictEqual(r.code, '500-4');
         assert.strictEqual(r.outer, 1);
     } finally { db_sql.update_parent_st = orig; }
+    // 앞서 넣은 lookup · cnt 행이 함께 사라진다 — 반쪽 리소스가 남지 않는다
+    const left = await raw("select (select count(*) from lookup where ri = ?) l, (select count(*) from cnt where ri = ?) c",
+        [par.ri + '/child2', par.ri + '/child2']);
+    assert.deepStrictEqual([left[0].l, left[0].c], [0, 0], '실패한 생성의 행이 남았다 — 되돌리지 않았다');
+    assert.strictEqual(await st_of(par.ri), 0);
 });
 
 test('ae 생성: lookup · ae 두 문장을 트랜잭션 하나로', async () => {
@@ -178,6 +183,9 @@ test('cin 생성(카운터 트리거 없는 DB): 부모 카운터 갱신까지 �
             const f = await quietly(() => create('cin', 4, base(par.ri, 'i2', 4, { cnf: '', cs: 3, or: '', con: 'abc', sri: 'tx-i2' }), { cnt: par }));
             assert.strictEqual(f, '500-4', '부모 카운터 갱신의 실패를 삼켰다');
         } finally { db_sql.update_parent_counters = orig; }
+        const left = await raw("select (select count(*) from lookup where ri = ?) l, (select count(*) from cin where ri = ?) c",
+            [par.ri + '/i2', par.ri + '/i2']);
+        assert.deepStrictEqual([left[0].l, left[0].c], [0, 0], '실패한 cin 생성의 행이 남았다');
     } finally {
         [global.cnt_counter_trigger, global.cin_insert_trigger] = sw;
         for (const s of require(path.join(ROOT, 'migrations', '029-counter-triggers-unify.js')).statements('sqlite')) { await raw(s); }

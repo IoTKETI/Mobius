@@ -2644,8 +2644,7 @@ function delete_oldest(connection, obj, budgetMs, onProgress, callback) {
     // 2) 저장값이 어긋나 있으면 실측으로 고친다 — 드리프트 자가 치유.
     function fix(actual_cni, actual_cbs, snap, cb) {
         if (by_trigger) {
-            // 생성이 두 문장 사이에 있으면(busy) 차이가 진짜 어긋남이 아니다 — 고치지 않고 다음 바퀴(또는 정합)에 맡긴다.
-            if (snap.busy || (snap.d_cni === 0 && snap.d_cbs === 0)) { return cb(); }
+            if (snap.d_cni === 0 && snap.d_cbs === 0) { return cb(); }
             _this.adjust_cnt_counters(connection, obj.ri, snap.d_cni, snap.d_cbs, function (eh, rh) {
                 if (eh) {
                     console.error('[delete_oldest] 드리프트 보정 실패 ri=' + obj.ri + ' : ' + ((rh && rh.message) || rh));
@@ -3289,7 +3288,6 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
         var fixed = 0;
         var failed = [];      // 집계가 실패한 컨테이너 (타임아웃 등)
         var deferred = [];    // maxCni 를 넘어 집계를 건너뛴 컨테이너
-        var busy = [];        // 트리거 모드에서 생성이 두 문장 사이에 있어 미룬 컨테이너 (다음 바퀴가 본다)
         var lastRi = cursor;
 
         // finish 는 **콜백을 부르지 않는다.** 결과만 여기 놓고, 부르는 것은
@@ -3301,11 +3299,10 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
             // console.timeEnd 는 여기서 부르지 않는다 — 트램펄린의 단일
             // 출구에서만 부른다. 양쪽에서 부르면 thrown 갈래에서 라벨이
             // 이미 소비돼 Node 가 "No such label" 경고를 낸다.
-            if (fixed > 0 || failed.length > 0 || deferred.length > 0 || busy.length > 0) {
+            if (fixed > 0 || failed.length > 0 || deferred.length > 0) {
                 console.log('[reconcile_cnt_counters] ' + idx + '건 확인, ' + fixed + '건 교정' +
                             (failed.length ? ', ' + failed.length + '건 실패' : '') +
-                            (deferred.length ? ', ' + deferred.length + '건 유예(대형)' : '') +
-                            (busy.length ? ', ' + busy.length + '건 생성 중이라 미룸' : ''));
+                            (deferred.length ? ', ' + deferred.length + '건 유예(대형)' : ''));
             }
             result = {
                 checked: idx,
@@ -3314,8 +3311,6 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
                 failedRis: failed,
                 deferred: deferred.length,
                 deferredRis: deferred,
-                busy: busy.length,
-                busyRis: busy,
                 nextCursor: lastRi,
                 // 배치를 다 채웠거나 예산이 끊겼으면 아직 남았다.
                 done: !outOfBudget && rows.length < limit
@@ -3436,7 +3431,6 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
 
             // 카운터 트리거(026)가 있으면 절대값을 쓰지 않는다. 저장값과 실측을 한 문장(같은 스냅숏)으로 읽어
             // 차이만 상대로 더한다 — 잰 뒤 고치기 전에 들어오고 나간 cin 은 트리거가 이미 셌으므로 덮으면 안 된다.
-            // lookup 과 cin 의 개수가 다르면 생성이 두 문장 사이에 있는 것이라 다음 바퀴로 미룬다(busy).
             if (global.cnt_counter_trigger) {
                 _this.measure_cnt_counters(connection, row.ri, capMs, function (merr, mrows) {
                     if (merr) {
@@ -3447,7 +3441,6 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
                     }
                     var m = _this.counter_drift(mrows);
                     if (!m) { return next(); }   // 그 사이 컨테이너가 지워졌다
-                    if (m.busy) { busy.push(row.ri); return next(); }
                     if (m.d_cni === 0 && m.d_cbs === 0) { return next(); }
 
                     console.log('[reconcile_cnt_counters] drift ri=' + row.ri +
@@ -3741,12 +3734,12 @@ exports.select_over_limit = function (connection, limit, callback) {
 //
 // 삭제 쪽(update_parent_by_delete)은 같은 두 문장을 transaction 으로 감싸는데
 // 이쪽만 감싸지 않았다(남은 일 §4.3). 첫 문장이 성공하고 둘째가 실패하면
-// cni 는 올라갔는데 st 는 안 올라간 채 남았다. 같은 모양으로 맞춘다 — MySQL 은
-// 실제 BEGIN/COMMIT, SQLite 는 능력이 없어 본문만 돈다(기존과 같다).
+// cni 는 올라갔는데 st 는 안 올라간 채 남았다. 같은 모양으로 맞춘다 — 두 백엔드 모두
+// 실제 BEGIN/COMMIT 이다(SQLite 는 2026-12-22 부터 — db/sqlite.js 머리말).
 //
 // 카운터 트리거(026)가 있으면 cni · cbs 는 lookup 에 cin 행이 들어간 그 문장이 이미 올렸다 — 여기서는 st 만 올린다
 // (한 문장이라 트랜잭션이 필요 없다). 또 올리면 두 번 센다(test/cnt-counter-trigger).
-// cin 삽입 트리거(028, MySQL)가 있으면 이 함수를 부르지 않는다 — st 까지 그 트리거가 올린다(resource.js 의 cin 생성).
+// cin 삽입 트리거(028 · 029)가 있으면 이 함수를 부르지 않는다 — st 까지 그 트리거가 올린다(resource.js 의 cin 생성).
 exports.update_parent_counters = function (connection, pi, cs, callback) {
     var n = (typeof cs === 'number' && isFinite(cs)) ? cs : 0;
 
@@ -3866,58 +3859,35 @@ exports.delete_cin_one = function (connection, ri, callback) {
     });
 };
 
-// 저장된 cni · cbs 와 실측을 **한 문장으로** 읽는다 — 같은 스냅숏이다.
+// 저장된 cni · cbs 와 실측을 **한 문장으로** 잰다 — 같은 스냅숏이다. 카운터 트리거(026 · 029)가 있을 때 정합과 스윕이
+// 쓰고, 결과는 counter_drift 로 읽는다.
 //   nc  cin 행 수 · sc  cin 의 cs 합 — cin_ri_idx(pi, ri, cs) 커버링 인덱스를 한 번만 훑는다
-//   nl  lookup 의 cin 행 수 — 트리거가 세는 것과 같은 것. with_lookup 일 때만 읽는다
-// lookup 은 (pi, ty, ct) 인덱스를 강제한다. 두면 배포의 옵티마이저가 PRIMARY 를 골라 행 전체가 든 페이지를 읽는다.
-// 배포 실측(2026-12-20, 35만~52만 건 컨테이너 넷): lookup 없이 104~150ms, lookup 까지 209~296ms(캐시가 비었을 때
-// 1.0~1.5초). cin 을 개수와 합으로 두 번 훑고 lookup 을 PRIMARY 로 읽던 문장은 326~623ms 였고, 캐시가 비면 5초 상한에 걸렸다.
-exports.read_cnt_counters = function (connection, ri, with_lookup, capMs, callback) {
+//
+// 트리거는 cin 행이 들어오고 나가는 그 문장 안에서 카운터를 바꾸고(029 — 넣을 때는 cin 삽입 트리거, 뺄 때는 cin 행이
+// 있는 lookup 행만), 한 문장은 한 스냅숏을 본다. 그래서 차이(nc - cni)는 그 사이의 생성·삭제가 아니라 진짜 어긋남이다.
+// cin 없이 lookup 행만 있는 ty 4(고아)는 트리거가 세지 않으므로 이 값에도 들지 않는다.
+//
+// lookup 의 cin 행 수를 같이 읽던 판이 있었다 — lookup 과 cin 의 개수가 다르면 "생성이 두 문장 사이에 있다" 로 보고
+// 교정을 미뤘다(026 은 lookup 행을 셌다). 고아가 하나라도 있는 컨테이너는 그 개수가 영영 달라 한 번도 교정되지 않았고,
+// 029 로 카운터가 cin 행 수와 같아진 뒤로는 그 판단이 쓸 데가 없어 2026-12-22 에 걷었다.
+//
+// 배포 실측(2026-12-20, 35만~52만 건 컨테이너 넷): 104~150ms. cin 을 개수와 합으로 두 번 훑고 lookup 을 PRIMARY 로 읽던
+// 문장은 326~623ms 였고, 캐시가 비면 5초 상한에 걸렸다. capMs 는 서버 측 상한이다(0 이면 없음).
+exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
     var qb = facade.k('cnt')
         .crossJoin(facade.k('cin').count('* as nc').sum('cs as sc').where({ pi: ri }).as('m'))
         .select('cnt.cni', 'cnt.cbs', 'm.nc', 'm.sc')
         .where('cnt.ri', ri);
-    if (with_lookup) {
-        qb = qb.select(facade.k(facade.raw('lookup' + facade.indexHint('idx_lookup_pi_ty_ct')))
-            .count('*').where({ pi: ri, ty: '4' }).as('nl'));
-    }
     if (capMs) { qb = facade.withStatementTimeout(qb, capMs); }
     facade.run(qb, connection, callback);
 };
 
-// 저장값과 실측을 잰다 — 카운터 트리거(026)가 있을 때 정합과 스윕이 쓴다. 결과는 counter_drift 로 읽는다.
-//
-// 먼저 lookup 없이 잰다. 저장값과 맞으면 고칠 것이 없으니 거기서 끝이다 — 정합이 보는 컨테이너는 거의 모두 이 길이다.
-// 어긋났을 때만 lookup 까지 **새 문장 하나로** 다시 재고, 판단은 그 문장의 값으로만 한다(앞 문장의 값과 섞지 않는다).
-// 트리거는 cin 행이 들어오고 나가는 문장 안에서 돌므로 한 스냅숏에서 cni 는 행과 함께 움직인다. 그래서 차이(nc - cni)는
-// 그 사이의 생성·삭제가 아니라 진짜 어긋남이다 — 단 nl 과 nc 가 같을 때만.
-//   - 026 만 있으면 삽입 트리거가 lookup 에 있고 cin 생성은 lookup 과 cin 을 따로 커밋한다. 그 사이에 찍힌 스냅숏은 nl 이
-//     nc 보다 크고 cni 는 nl 을 따른다(그때는 고치지 않는다).
-//   - 028 이 있으면(MySQL) 넣을 때는 cin 삽입 트리거가, 뺄 때는 lookup 삭제 트리거가 센다. 생성은 두 insert 를 한
-//     트랜잭션으로 커밋하므로 둘 사이를 보는 스냅숏이 없다. nl 과 nc 가 다르면 cin 없는 lookup 행이 있는 것이다
-//     — 그것은 고치지 않는다(지금까지와 같다).
-//
-// capMs 는 서버 측 상한이고 두 문장을 **합친** 시간이다(0 이면 없음). 다 썼으면 뒤 문장에 1ms 를 건다 —
-// 0 을 넘기면 상한이 없다는 뜻이 된다.
-exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
-    var started = Date.now();
-    _this.read_cnt_counters(connection, ri, false, capMs, function (err, rows) {
-        if (err) { return callback(err, rows); }
-        var m = _this.counter_drift(rows);
-        if (!m || (m.d_cni === 0 && m.d_cbs === 0)) { return callback(null, rows); }
-        var left = capMs ? Math.max(1, capMs - (Date.now() - started)) : 0;
-        _this.read_cnt_counters(connection, ri, true, left, callback);
-    });
-};
-
-// 위의 한 행을 수로 — { cni, cbs, nl, nc, sc, busy, d_cni, d_cbs }. 행이 없으면 null.
-// nl 은 lookup 까지 읽은 문장에만 있다. 없으면 null 이고 busy 는 false 다 — 저장값과 실측이 맞을 때다.
+// 위의 한 행을 수로 — { cni, cbs, nc, sc, d_cni, d_cbs }. 행이 없으면(그 사이 컨테이너가 지워졌다) null.
 exports.counter_drift = function (rows) {
     var r = Array.isArray(rows) ? rows[0] : null;
     if (!r) { return null; }
     var n = function (v) { var x = parseInt(v, 10); return isFinite(x) ? x : 0; };
-    var m = { cni: n(r.cni), cbs: n(r.cbs), nl: (r.nl === undefined) ? null : n(r.nl), nc: n(r.nc), sc: n(r.sc) };
-    m.busy = (m.nl !== null && m.nl !== m.nc);
+    var m = { cni: n(r.cni), cbs: n(r.cbs), nc: n(r.nc), sc: n(r.sc) };
     m.d_cni = m.nc - m.cni;
     m.d_cbs = m.sc - m.cbs;
     return m;
@@ -3977,8 +3947,7 @@ exports.update_parent_st = function (connection, obj, callback) {
 // (실측: cin 은 지워지는데 cnt.cni 는 그대로).
 //
 // 한 문장을 두 문장으로 쪼개면 원자성을 잃으므로 transaction 으로 감싼다.
-// MySQL 은 실제 BEGIN/COMMIT 이 돌고, SQLite 는 능력이 없어 본문만 돈다
-// (기존 SQLite 경로도 이미 비원자적이었으므로 회귀는 아니다).
+// 두 백엔드 모두 실제 BEGIN/COMMIT 이 돈다(SQLite 는 2026-12-22 부터 — db/sqlite.js 머리말).
 //
 // console.time 라벨이 'update_parent_by_insert' 였던 것은 복사 실수다.
 //

@@ -36,6 +36,17 @@
 
 var TIMEOUT_HINT = '\n  * 몇 분 걸린다. 다 채워졌으면 끝까지 훑고 나서야 없다는 것을 안다.';
 
+// 채우는 방법 — 백필 도구는 MySQL 전용이다. SQLite 는 insert_lookup 이 늘 채워 빈 행이 생길 길이 없고, 손으로 넣은
+// 행이면 cin 의 값으로 한 문장에 채운다(행 수가 작다).
+function fillHint(ctx) {
+    if (ctx && ctx.backend === 'sqlite') {
+        return 'update lookup set cs = (select cast(c.cs as integer) from cin c where c.ri = lookup.ri),' +
+               ' cnf = (select c.cnf from cin c where c.ri = lookup.ri)' +
+               ' where ty = 4 and cs is null and exists (select 1 from cin c where c.ri = lookup.ri) 로 채울 것';
+    }
+    return 'node tools/backfill-lookup-cin-attrs.js --run 으로 마저 채울 것';
+}
+
 // 아직 안 채워진 CIN 이 있는지 본다. **하나만 찾으면 된다** — limit 1 이라
 // 남은 것이 있으면 금방 끝나고, 없을 때만 오래 걸린다.
 //
@@ -75,7 +86,9 @@ function firstUnfilled(ctx, cb) {
 module.exports = {
     id: '012-lookup-cin-attrs-filled',
     description: 'lookup.cs / cnf 백필 완료 확인 — 이 기록이 읽기 경로의 스위치다',
-    backends: ['mysql'],
+    // SQLite 도 같은 스위치로 같은 질의를 낸다(2026-12-22). SQLite 는 lookup.cs · cnf 컬럼과 그것을 채우는 쓰기가
+    // 같은 커밋(fe7d9b4)에 들어와 백필할 옛 행이 없다 — 새 DB 는 스키마 파일이 같은 조건으로 이력을 적는다.
+    backends: ['mysql', 'sqlite'],
 
     // **절대 autoApply 를 붙이지 마라.** 확인 자체가 몇 분짜리 스캔이다.
     // (그리고 이것이 참이 되면 discovery 의 동작이 바뀐다 — 사람이 알고
@@ -89,7 +102,7 @@ module.exports = {
                                 '\n  (지금은 cin 을 조인한다. 적용 후 재기동해야 바뀐다)');
             }
             cb(null, '\n  **아직 안 끝났다.** 안 채워진 CIN 이 있다: ' + ri +
-                     '\n  node tools/backfill-lookup-cin-attrs.js --run 으로 마저 채울 것' +
+                     '\n  ' + fillHint(ctx) +
                      TIMEOUT_HINT);
         });
     },
@@ -102,7 +115,7 @@ module.exports = {
                 // **적용을 거부한다.** 여기서 기록을 남기면 읽기 경로가 바뀌고,
                 // 안 채워진 CIN 이 discovery 결과에서 조용히 사라진다.
                 console.error('    백필이 안 끝났다. 안 채워진 CIN: ' + ri);
-                console.error('    node tools/backfill-lookup-cin-attrs.js --run 을 먼저 끝낼 것');
+                console.error('    ' + fillHint(ctx));
                 return cb(true, {
                     code: 'UNKNOWN',
                     message: '백필 미완료 — lookup.cs 가 null 인 CIN 이 남아 있다 (' + ri + ')'

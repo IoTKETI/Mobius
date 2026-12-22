@@ -69,12 +69,73 @@ test('새 SQLite DB 는 첫 기동만으로 남은 마이그레이션이 0 이�
     const r = await boot();
     assert.deepStrictEqual(r.pending, [], '첫 기동 뒤에도 남은 것이 있다 — mobiusdb_sqlite.sql 이 이력을 안 적는다');
     assert.deepStrictEqual(r.applied.slice().sort(), sqliteIds());
+    // 012 는 discovery 의 크기 필터(sza · szb)가 lookup.cs 를 보는 스위치다(global.lookup_has_cin_attrs). 두 백엔드가
+    // 같은 질의를 내야 한다 — 없으면 SQLite 만 cin 을 조인하는 옛 경로로 간다.
+    assert.ok(r.applied.indexOf('012-lookup-cin-attrs-filled') !== -1, '새 SQLite DB 에 012 이력이 없다 — 크기 필터가 MySQL 과 다른 질의로 간다');
 });
 
 test('두 번째 기동도 같다 — 이력이 중복되거나 지워지지 않는다', async () => {
     const r = await boot();
     assert.deepStrictEqual(r.pending, []);
     assert.deepStrictEqual(r.applied.slice().sort(), sqliteIds());
+});
+
+// 012 — "채울 수 있는 cin 이 다 채워졌다"(migrations/012 의 firstUnfilled 와 같은 조건)일 때만 이력이다.
+// lookup.cs 를 쓰는 코드(insert_lookup)와 컬럼이 같은 커밋에 들어와 지금 코드로 만든 DB 는 늘 참이지만,
+// 다른 길로 넣은 행이 비어 있으면 스위치를 켜지 않는다 — 켜면 그 cin 이 크기 필터 결과에서 조용히 빠진다.
+test('lookup.cs 가 빈 cin 이 있는 옛 DB 에서는 012 를 적지 않는다 — cin 없는 lookup 행(고아)은 막지 않는다', async () => {
+    wipe();
+    await boot();
+    await direct((d) => {
+        d.run("DELETE FROM schema_migrations WHERE id = '012-lookup-cin-attrs-filled'");
+        d.run("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri) VALUES ('/M', '/M/c', 3, '1', 0, 'c', '1', '1', 'c1')");
+        // 고아 — cin 행이 없어 채울 원본이 없다. 막으면 스위치가 영영 안 켜진다
+        d.run("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri, cs) VALUES ('/M/c', '/M/c/o', 4, '1', 0, 'o', '1', '1', 'o1', NULL)");
+    });
+    let r = await boot();
+    assert.deepStrictEqual(r.pending, [], '고아가 012 를 막았다 — firstUnfilled 와 조건이 다르다');
+
+    await direct((d) => {
+        d.run("DELETE FROM schema_migrations WHERE id = '012-lookup-cin-attrs-filled'");
+        d.run("INSERT INTO lookup (pi, ri, ty, ct, st, rn, lt, et, sri, cs) VALUES ('/M/c', '/M/c/i', 4, '1', 0, 'i', '1', '1', 'i1', NULL)");
+        d.run("INSERT INTO cin (ri, pi, cr, cnf, cs, \"or\", con) VALUES ('/M/c/i', '/M/c', 'C', '', '3', '', 'abc')");
+    });
+    r = await boot();
+    assert.deepStrictEqual(r.pending, ['012-lookup-cin-attrs-filled'], 'cs 가 빈 cin 이 있는데 이력이 섰다 — 그 cin 이 sza·szb 결과에서 빠진다');
+
+    // 012 의 up 을 SQLite 에서 돌린다 — 빈 것이 있으면 거절하고, 채우면 통과한다. 러너(migrate.apply)를 쓰지 않는 것은
+    // 어댑터가 연결할 때 스키마 파일이 먼저 돌아, 채운 뒤에는 이력이 이미 서 있기 때문이다(러너는 남은 것만 돌린다).
+    const upOnce = () => {
+        delete require.cache[require.resolve(DB)];
+        delete require.cache[require.resolve(path.join(DB, 'sqlite.js'))];
+        const db = require(DB);
+        const adapter = require(path.join(DB, 'sqlite.js'));
+        return new Promise((resolve, reject) => {
+            db.connect((rsc) => {
+                if (rsc !== '1') { return reject(new Error('connect ' + rsc)); }
+                db.getConnection((code, conn) => {
+                    if (code !== '200') { return reject(new Error('getConnection ' + code)); }
+                    const m = migrate.loadMigrations().filter((x) => x.id === '012-lookup-cin-attrs-filled')[0];
+                    m.up({ db, conn, backend: 'sqlite' }, (e) => {
+                        try { db.release(conn); } catch (x) { /* */ }
+                        adapter.end(() => resolve(e || null));
+                    });
+                });
+            });
+        });
+    };
+    const quiet = [console.log, console.error];
+    console.log = () => {}; console.error = () => {};
+    let refused, ok;
+    try {
+        refused = await upOnce();
+        await direct((d) => d.run("UPDATE lookup SET cs = 3, cnf = '' WHERE ri = '/M/c/i'"));
+        ok = await upOnce();
+    } finally { console.log = quiet[0]; console.error = quiet[1]; }
+    assert.ok(refused, '빈 cin 이 있는데 012 가 통과했다');
+    assert.strictEqual(ok, null, '다 채운 뒤에도 012 가 거절한다');
+    r = await boot();
+    assert.deepStrictEqual(r.pending, []);
 });
 
 test('subl 컬럼이 남은 옛 DB 에서는 015 를 적지 않는다 — 컬럼이 진짜로 없을 때만 이력이다', async () => {

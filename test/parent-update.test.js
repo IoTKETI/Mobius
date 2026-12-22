@@ -122,25 +122,19 @@ test('update_parent_by_delete: SQLite 에서 두 UPDATE 가 파사드로 나간�
     }));
 });
 
-test('update_parent_by_delete: SQLite 는 트랜잭션 없이 본문만 돈다', function (t, done) {
-    const { sql_action, seen } = tapAdapter(true);
-    sql_action.update_parent_by_delete({}, { ri: '/M/c1', ty: '3' }, 4, guard(done, function () {
-        assert.strictEqual(seen.filter(function (s) { return s.sql === 'BEGIN'; }).length, 0,
-            'SQLite 는 transaction 능력이 없다');
-        done();
-    }));
-});
-
-test('update_parent_by_delete: MySQL 은 BEGIN/COMMIT 으로 감싼다', function (t, done) {
-    const { sql_action, seen } = tapAdapter(false);
-    sql_action.update_parent_by_delete({}, { ri: '/M/c1', ty: '3' }, 4, guard(done, function (err) {
-        assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
-        assertNoLegacy(seen);
-        const order = seen.map(function (s) { return /^update/i.test(s.sql) ? 'UPDATE' : s.sql; });
-        assert.deepStrictEqual(order, ['BEGIN', 'UPDATE', 'UPDATE', 'COMMIT'],
-            '두 UPDATE 가 한 트랜잭션 안에 있어야 한다');
-        done();
-    }));
+// 두 백엔드 모두 트랜잭션 능력이 있다(SQLite 는 2026-12-22 부터 — test/sqlite-transaction) — 같은 코드가 같은 순서로 돈다.
+[false, true].forEach(function (useSqlite) {
+    test('update_parent_by_delete: ' + (useSqlite ? 'SQLite' : 'MySQL') + ' 도 BEGIN/COMMIT 으로 감싼다', function (t, done) {
+        const { sql_action, seen } = tapAdapter(useSqlite);
+        sql_action.update_parent_by_delete({}, { ri: '/M/c1', ty: '3' }, 4, guard(done, function (err) {
+            assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
+            assertNoLegacy(seen);
+            const order = seen.map(function (s) { return /^update/i.test(s.sql) ? 'UPDATE' : s.sql; });
+            assert.deepStrictEqual(order, ['BEGIN', 'UPDATE', 'UPDATE', 'COMMIT'],
+                '두 UPDATE 가 한 트랜잭션 안에 있어야 한다');
+            done();
+        }));
+    });
 });
 
 // update_cnt_cni 의 테스트는 여기 있었으나 test/counter-reconcile.test.js 로 옮겼다.

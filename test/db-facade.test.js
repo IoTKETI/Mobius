@@ -55,7 +55,9 @@ test('upsert 가 백엔드별로 갈린다', function () {
     assert.match(sql, /on conflict/i);
 });
 
-test('rowLock 능력이 백엔드별로 다르다', function () {
+// 트랜잭션은 두 백엔드 모두 있다 — SQLite 는 연결 하나에 관문을 둔다(2026-12-22, test/sqlite-transaction).
+// 행 잠금은 SQLite 에 없다(파일 단위 잠금).
+test('rowLock 능력은 백엔드별로 다르고, 트랜잭션 능력은 둘 다 있다', function () {
     let db = freshDb(false);
     db.connect(function () {});
     assert.strictEqual(db.can('rowLock'), true);
@@ -64,7 +66,7 @@ test('rowLock 능력이 백엔드별로 다르다', function () {
     db = freshDb(true);
     db.connect(function () {});
     assert.strictEqual(db.can('rowLock'), false);
-    assert.strictEqual(db.can('transaction'), false);
+    assert.strictEqual(db.can('transaction'), true);
 });
 
 test('SQLite 에서 SELECT 는 배열, 쓰기는 객체를 돌려준다', function (t, done) {
@@ -115,46 +117,51 @@ test('제약 위반 에러가 중립 코드로 정규화된다', function (t, do
     });
 });
 
+// 능력이 없는 백엔드의 경로 — 지금 두 어댑터는 모두 능력이 있다. 파사드는 새 어댑터를 위해 이 경로를 두고, 같은 커넥션의
+// 안쪽 트랜잭션도 이 경로로 돈다. mysql 어댑터의 능력을 끄고 begin · commit · rollback 이 불리면 실패하게 해서 본다.
+function incapableDb() {
+    const db = freshDb(false);
+    const mysql = require(path.join(DB, 'mysql.js'));
+    mysql.capabilities = { transaction: false, rowLock: false };
+    mysql.begin = mysql.commit = mysql.rollback = function () { throw new Error('능력이 없는데 불렸다'); };
+    db.connect(function () {});
+    return db;
+}
+
 test('transaction: 능력이 없으면 트랜잭션 없이 본문을 실행한다', function (t, done) {
-    const db = freshDb(true);
-    db.connect(function () {
-        let ran = false;
-        db.transaction(null, function (conn, finish) {
-            ran = true;
-            finish(null, 'ok');
-        }, function (err, result) {
-            assert.strictEqual(err, null);
-            assert.strictEqual(result, 'ok');
-            assert.strictEqual(ran, true);
-            done();
-        });
+    const db = incapableDb();
+    let ran = false;
+    db.transaction(null, function (conn, finish) {
+        ran = true;
+        finish(null, 'ok');
+    }, function (err, result) {
+        assert.strictEqual(err, null);
+        assert.strictEqual(result, 'ok');
+        assert.strictEqual(ran, true);
+        done();
     });
 });
 
 test('transaction: 본문의 에러 객체가 보존된다', function (t, done) {
-    const db = freshDb(true);
-    db.connect(function () {
-        const boom = { code: 'DUPLICATE_KEY', message: 'boom' };
-        db.transaction(null, function (conn, finish) {
-            finish(true, boom);
-        }, function (err, result) {
-            assert.strictEqual(err, true, '실패 시 첫 인자는 true');
-            assert.strictEqual(result, boom, '에러 객체가 소멸하면 안 된다');
-            done();
-        });
+    const db = incapableDb();
+    const boom = { code: 'DUPLICATE_KEY', message: 'boom' };
+    db.transaction(null, function (conn, finish) {
+        finish(true, boom);
+    }, function (err, result) {
+        assert.strictEqual(err, true, '실패 시 첫 인자는 true');
+        assert.strictEqual(result, boom, '에러 객체가 소멸하면 안 된다');
+        done();
     });
 });
 
 test('transaction: 본문의 동기 예외를 잡아 콜백으로 넘긴다', function (t, done) {
-    const db = freshDb(true);
-    db.connect(function () {
-        db.transaction(null, function () {
-            throw new Error('sync boom');
-        }, function (err, e) {
-            assert.strictEqual(err, true);
-            assert.match(e.message, /sync boom/);
-            done();
-        });
+    const db = incapableDb();
+    db.transaction(null, function () {
+        throw new Error('sync boom');
+    }, function (err, e) {
+        assert.strictEqual(err, true);
+        assert.match(e.message, /sync boom/);
+        done();
     });
 });
 
@@ -241,19 +248,17 @@ test('transaction: finish 를 두 번 불러도 한 번만 정산한다 (양쪽 
         assert.strictEqual(capableCalls, 1, 'capable 경로 정산은 1회여야 한다');
         assert.deepStrictEqual(ops, ['begin', 'commit'], 'commit 도 1회여야 한다');
 
-        const sdb = freshDb(true);                    // sqlite = 무능력 경로
-        sdb.connect(function () {
-            let n = 0;
-            sdb.transaction(null, function (conn, finish) {
-                finish(null, 'a');
-                finish(null, 'b');
-                throw new Error('late throw');        // 정산 후 예외도 재정산하면 안 된다
-            }, function () { n++; });
-            setTimeout(function () {
-                assert.strictEqual(n, 1, '무능력 경로 정산도 1회여야 한다');
-                done();
-            }, 10);
-        });
+        const sdb = incapableDb();                    // 무능력 경로
+        let n = 0;
+        sdb.transaction(null, function (conn, finish) {
+            finish(null, 'a');
+            finish(null, 'b');
+            throw new Error('late throw');            // 정산 후 예외도 재정산하면 안 된다
+        }, function () { n++; });
+        setTimeout(function () {
+            assert.strictEqual(n, 1, '무능력 경로 정산도 1회여야 한다');
+            done();
+        }, 10);
     }, 20);
 });
 

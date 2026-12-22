@@ -453,7 +453,7 @@ function with_connection(body, on_giveup) {
             released = true;
             // 핸들에 직접 부르지 않는다 — 그건 "MySQL 풀 커넥션" 이라는 가정이다.
             // 커넥션 원천이 파사드로 옮겨진 뒤로 여기에 다른 백엔드의 핸들이
-            // 올 수 있다(SQLite 싱글턴에는 release 가 없다).
+            // 올 수 있다. 반납은 파사드가 어댑터에 맡긴다.
             db.release(connection);
         });
     });

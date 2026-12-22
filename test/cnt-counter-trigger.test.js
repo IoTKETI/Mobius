@@ -278,24 +278,32 @@ test('정합: 잰 뒤 고치기 전에 다른 요청이 cin 을 더해도 그 �
     assert.deepStrictEqual(await counters(c), { cni: 3, cbs: 9 }, '정합이 그 사이 들어온 cin 을 덮었다');
 });
 
-test('정합: lookup 과 cin 개수가 다르면(생성이 두 문장 사이에 있다) 고치지 않고 다음으로 미룬다', async () => {
-    const c = await make_cnt('rec-busy');
+// cin 없이 lookup 행만 있는 ty 4(고아) — 029 의 트리거는 넣을 때 세지 않았고 지울 때 빼지 않는다. 그래서 카운터는
+// 언제나 cin 행 수와 같아야 하고, 고아가 있다고 교정을 미룰 까닭이 없다. 예전에는 lookup 과 cin 의 개수가 다르면
+// "생성이 두 문장 사이에 있다" 로 보고 미뤘는데, 고아는 사라지지 않으므로 그 컨테이너는 영영 교정되지 않았다.
+async function put_orphan(pri, rn) {
+    await raw("insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, at, aa, sri, spi, cs) values (?, ?, 4, '20261217T000009', 0, ?, '20261217T000009', '20991231T235959', '[]', '[]', '[]', '[]', ?, 'cnt', 3)",
+        [pri, pri + '/' + rn, rn, 'sri-' + pri.replace(/\W/g, '') + '-' + rn]);
+}
+
+test('정합: cin 없는 lookup 행(고아)이 있어도 어긋난 카운터를 고친다 — 고아는 세지 않는다', async () => {
+    const c = await make_cnt('rec-orphan');
     await put_cin(c, 'a', 2);
-    // insert_cin 의 첫 문장만 끝난 순간 — lookup 은 있고 cin 은 아직 없다. 029 의 트리거는 cin 행을 세므로 아직 안 셌다.
-    await raw("insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, at, aa, sri, spi, cs) values (?, ?, 4, '20261217T000009', 0, 'half', '20261217T000009', '20991231T235959', '[]', '[]', '[]', '[]', 'sri-rec-half', 'cnt', 3)", [c, c + '/half']);
-    assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 2 });
+    await put_orphan(c, 'half');
+    assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 2 }, '고아를 넣으며 셌다');
     await raw("update cnt set cni = '5' where ri = ?", [c]);
     const rep = await quietly(() => p((cb) => db_sql.reconcile_cnt_counters(conn, REC, cb)));
-    assert.deepStrictEqual(await counters(c), { cni: 5, cbs: 2 }, '진행 중인 생성이 있는데 고쳤다');
-    assert.ok(rep.busy >= 1, '미룬 것을 보고하지 않았다');
+    assert.ok(rep.fixed >= 1, '고치지 않았다');
+    assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 2 }, '고아가 있어 교정을 미뤘다');
     await raw('delete from lookup where ri = ?', [c + '/half']);
-    assert.deepStrictEqual(await counters(c), { cni: 5, cbs: 2 }, 'cin 없는 lookup 행을 지우며 뺐다');
+    assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 2 }, 'cin 없는 lookup 행을 지우며 뺐다');
 });
 
-// ── 실측의 비용 — 맞는 컨테이너는 cin 을 한 번만 훑고 lookup 을 읽지 않는다 ─────────────
+// ── 실측의 비용 — 문장 하나, cin 을 한 번만 훑고 lookup 은 읽지 않는다 ─────────────────
 //
-// 저장값과 실측이 맞으면 고칠 것이 없으므로 생성이 진행 중인지(lookup 의 개수)를 볼 까닭이 없다. 배포는 거의 모든
-// 컨테이너가 맞는데 세 값을 늘 같이 읽어서 정합 한 바퀴가 42분 걸리고 큰 컨테이너 8개가 5초 상한에 걸렸다(2026-12-20).
+// 카운터는 cin 행 수와 같아야 하므로(029) 실측은 저장값과 cin 집계뿐이다. lookup 의 개수를 같이 읽던 판은 배포에서
+// 정합 한 바퀴가 42분 걸리고 큰 컨테이너 8개가 5초 상한에 걸렸다(2026-12-20). 그 뒤 어긋났을 때만 lookup 까지 다시
+// 쟀는데, 그 값은 교정을 미룰지 정하는 데만 썼고 029 뒤로는 쓸 데가 없다.
 
 // 이 컨테이너를 재는 동안 나간 문장을 모은다. onStmt(i) 가 있으면 i 번째 문장의 답이 온 뒤, 넘기기 전에 부른다.
 async function measured(ri, ms, onStmt) {
@@ -324,39 +332,32 @@ test('실측: 저장값과 맞으면 문장 하나로 끝낸다 — cin 은 한 
     assert.strictEqual(m.seen.length, 1, m.seen.join(' | '));
     assert.strictEqual(reads(m.seen[0], 'cin'), 1, m.seen[0]);
     assert.strictEqual(reads(m.seen[0], 'lookup'), 0, m.seen[0]);
-    assert.deepStrictEqual([m.drift.nc, m.drift.sc, m.drift.d_cni, m.drift.d_cbs, m.drift.busy], [3, 6, 0, 0, false]);
+    assert.deepStrictEqual([m.drift.nc, m.drift.sc, m.drift.d_cni, m.drift.d_cbs], [3, 6, 0, 0]);
 });
 
 test('실측: cin 이 없는 컨테이너도 문장 하나로 맞다고 본다', async () => {
     const c = await make_cnt('m-empty');
     const m = await measured(c, 0);
     assert.strictEqual(m.seen.length, 1, m.seen.join(' | '));
-    assert.deepStrictEqual([m.drift.nc, m.drift.sc, m.drift.d_cni, m.drift.d_cbs, m.drift.busy], [0, 0, 0, 0, false]);
+    assert.deepStrictEqual([m.drift.nc, m.drift.sc, m.drift.d_cni, m.drift.d_cbs], [0, 0, 0, 0]);
 });
 
-test('실측: 개수나 바이트 하나라도 어긋나면 lookup 까지 한 문장으로 다시 잰다 — cin 은 거기서도 한 번만', async () => {
+test('실측: 개수나 바이트가 어긋나도 문장 하나로 끝낸다 — lookup 은 읽지 않고, 고아도 세지 않는다', async () => {
     const c = await make_cnt('m-drift');
     for (const rn of ['a', 'b']) { await put_cin(c, rn, 2); }
+    await put_orphan(c, 'orphan');
     for (const [cni, cbs, want] of [['9', '4', [-7, 0]], ['2', '1', [0, 3]]]) {
         await raw('update cnt set cni = ?, cbs = ? where ri = ?', [cni, cbs, c]);
         const m = await measured(c, 0);
-        assert.strictEqual(m.seen.length, 2, m.seen.join(' | '));
-        assert.strictEqual(reads(m.seen[1], 'lookup'), 1, m.seen[1]);
-        assert.strictEqual(reads(m.seen[1], 'cin'), 1, m.seen[1]);
-        assert.deepStrictEqual([m.drift.nl, m.drift.nc, m.drift.d_cni, m.drift.d_cbs, m.drift.busy], [2, 2, want[0], want[1], false]);
+        assert.strictEqual(m.seen.length, 1, m.seen.join(' | '));
+        assert.strictEqual(reads(m.seen[0], 'lookup'), 0, m.seen[0]);
+        assert.strictEqual(reads(m.seen[0], 'cin'), 1, m.seen[0]);
+        assert.deepStrictEqual([m.drift.nc, m.drift.sc, m.drift.d_cni, m.drift.d_cbs], [2, 4, want[0], want[1]]);
+        assert.ok(!('busy' in m.drift) && !('nl' in m.drift), '미루는 판단의 값이 남았다: ' + JSON.stringify(m.drift));
     }
 });
 
-test('실측: 두 문장 사이에 cin 이 들어와도 판단은 뒤 문장 하나의 값으로만 한다', async () => {
-    const c = await make_cnt('m-between');
-    for (const rn of ['a', 'b']) { await put_cin(c, rn, 2); }
-    await raw("update cnt set cni = '7', cbs = '7' where ri = ?", [c]);
-    const m = await measured(c, 0, async (i) => { if (i === 0) { await put_cin(c, 'late', 5); } });
-    // 트리거가 8 · 12 로 올렸고 실제는 3 · 9 다
-    assert.deepStrictEqual([m.drift.cni, m.drift.cbs, m.drift.nc, m.drift.sc, m.drift.d_cni, m.drift.d_cbs], [8, 12, 3, 9, -5, -3]);
-});
-
-test('실측: 앞 문장이 실패하면 그 에러를 올리고 뒤 문장을 보내지 않는다', async () => {
+test('실측: 실패하면 그 에러를 올린다', async () => {
     const c = await make_cnt('m-fail');
     const m = await measured(c, 0, async (i) => (i === 0 ? [true, { code: 'ER_QUERY_TIMEOUT' }] : null));
     assert.strictEqual(m.err, true);
@@ -401,15 +402,14 @@ test('스윕: 한도 안인데 저장값만 넘어 보이면 차이만 고치고
     assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 2 });
 });
 
-test('스윕: 한도 안이어도 생성이 두 문장 사이에 있으면(busy) 드리프트 보정을 미룬다', async () => {
-    const c = await make_cnt('sweep-busy', 5);
+test('스윕: 고아 lookup 행이 있어도 드리프트를 고친다 — 고아는 지우지 않는다', async () => {
+    const c = await make_cnt('sweep-orphan', 5);
     for (const rn of ['d1', 'd2']) { await put_cin(c, rn, 1); }
+    await put_orphan(c, 'half');
     await raw("update cnt set cni = '40' where ri = ?", [c]);
-    // insert_cin 의 첫 문장만 끝난 순간 — cin 본문은 아직 없다(029 의 트리거는 아직 세지 않았다)
-    await raw("insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, at, aa, sri, spi, cs) values (?, ?, 4, '20261217T000009', 0, 'half', '20261217T000009', '20991231T235959', '[]', '[]', '[]', '[]', 'sri-sweep-half', 'cnt', 3)", [c, c + '/half']);
-    assert.deepStrictEqual(await counters(c), { cni: 40, cbs: 2 });
     await quietly(() => p((cb) => db_sql.purge_sweep(conn, { limit: 100 }, cb)));
-    assert.deepStrictEqual(await counters(c), { cni: 40, cbs: 2 }, '진행 중인 생성이 있는데 고쳤다');
+    assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 2 }, '고아가 있어 교정을 미뤘다');
+    assert.deepStrictEqual(await children(c), ['d1', 'd2', 'half']);
     await raw('delete from lookup where ri = ?', [c + '/half']);
 });
 

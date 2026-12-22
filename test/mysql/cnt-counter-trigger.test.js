@@ -196,8 +196,8 @@ test('cin_window.purge 는 스위치가 켜지면 숨은 것만 한 문장으로
     assert.ok(!tap.seen.some((s) => /update `cnt`/.test(s.sql)), '카운터를 따로 내렸다: ' + tap.seen.map((s) => s.sql).join(' | '));
 });
 
-// 실측 문장의 계획. 맞는 컨테이너는 cin 커버링 인덱스를 한 번만 훑고, 어긋난 것만 lookup 까지 같은 스냅숏으로 다시 잰다.
-// lookup 은 (pi, ty, ct) 를 강제한다 — 두면 옵티마이저가 PRIMARY 를 골라 행 전체가 든 페이지를 읽는다(배포 실측).
+// 실측 문장의 계획 — 맞든 어긋났든 문장 하나이고, cin 커버링 인덱스를 한 번만 훑고 lookup 은 읽지 않는다.
+// 카운터가 cin 행 수와 같아야 하므로(029) lookup 의 개수는 볼 까닭이 없다(그 값으로 교정을 미루던 판은 2026-12-22 에 걷었다).
 const measure = async (ri, ms) => {
     tap.seen.length = 0;
     const m = sql.counter_drift(await p((cb) => sql.measure_cnt_counters(f.conn, ri, ms, cb)));
@@ -210,43 +210,23 @@ const keys = (plan, table) => plan.filter((r) => r.table === table).map((r) => r
 
 test('실측: 맞는 컨테이너는 문장 하나 — cin 커버링 인덱스를 한 번만 훑는다', async () => {
     const r = await measure('/Mobius/big', 5000);
-    assert.deepStrictEqual([r.m.nc, r.m.sc, r.m.cni, r.m.cbs, r.m.d_cni, r.m.d_cbs, r.m.busy], [2997, 5994, 2997, 5994, 0, 0, false]);
+    assert.deepStrictEqual([r.m.nc, r.m.sc, r.m.cni, r.m.cbs, r.m.d_cni, r.m.d_cbs], [2997, 5994, 2997, 5994, 0, 0]);
     assert.strictEqual(r.stmts.length, 1, r.stmts.map((s) => s.sql).join(' | '));
     assert.deepStrictEqual(keys(r.plans[0], 'cin'), ['cin_ri_idx']);
     assert.deepStrictEqual(keys(r.plans[0], 'lookup'), []);
 });
 
-test('실측: 어긋난 컨테이너는 lookup 을 (pi, ty, ct) 인덱스로만 세고 cin 은 한 번만 훑는다', async () => {
+test('실측: 어긋난 컨테이너도 문장 하나 — 고아 lookup 행이 있어도 cin 만 세고 상한을 그대로 건다', async () => {
+    await raw("insert into lookup (pi, ri, ty, ct, st, rn, lt, et, acpi, lbl, at, aa, sri, spi, cs) values ('/Mobius/big', '/Mobius/big/orphan', 4, '20261217T000009', 0, 'orphan', '20261217T000009', '20991231T235959', '[]', '[]', '[]', '[]', 'sri-big-orphan', 'cnt', 3)");
     await raw("update cnt set cni = 10, cbs = 1 where ri = '/Mobius/big'");
-    const r = await measure('/Mobius/big', 5000);
-    assert.deepStrictEqual([r.m.nl, r.m.nc, r.m.d_cni, r.m.d_cbs, r.m.busy], [2997, 2997, 2987, 5993, false]);
-    assert.strictEqual(r.stmts.length, 2, r.stmts.map((s) => s.sql).join(' | '));
-    assert.deepStrictEqual(keys(r.plans[1], 'cin'), ['cin_ri_idx']);
-    assert.deepStrictEqual(keys(r.plans[1], 'lookup'), ['idx_lookup_pi_ty_ct']);
-    // 이 규모(3,000건)에서는 옵티마이저가 스스로 이 인덱스를 고른다. PRIMARY 로 뒤집히는 것은 배포 규모라 문장을 본다.
-    assert.match(r.stmts[1].sql, /lookup force index \(idx_lookup_pi_ty_ct\)/);
-});
-
-test('실측: 상한은 두 문장을 합친 것이다 — 뒤 문장은 남은 시간만, 다 썼어도 상한 없이 나가지 않는다', async () => {
-    // 앞 테스트가 /Mobius/big 을 어긋난 채로 두었다
-    const orig = f.db.run;
-    const caps = async (cap, wait) => {
-        const seen = [];
-        f.db.run = function (qb, c, cb, opts) {
-            const m = /MAX_EXECUTION_TIME\((\d+)\)/.exec(qb.toString());
-            seen.push(m ? Number(m[1]) : null);
-            return orig.call(f.db, qb, c, (e, r) => setTimeout(() => cb(e, r), wait), opts);
-        };
-        try { await new Promise((res) => sql.measure_cnt_counters(f.conn, '/Mobius/big', cap, () => res())); }
-        finally { f.db.run = orig; }
-        return seen;
-    };
-    const some = await caps(5000, 60);
-    assert.strictEqual(some.length, 2);
-    assert.strictEqual(some[0], 5000);
-    assert.ok(some[1] > 0 && some[1] <= 4945, '뒤 문장의 상한이 ' + some[1] + 'ms 다');
-    const none = await caps(400, 450);
-    assert.deepStrictEqual(none, [400, 1], 'MAX_EXECUTION_TIME(0) 은 상한이 없다는 뜻이다');
+    try {
+        const r = await measure('/Mobius/big', 5000);
+        assert.deepStrictEqual([r.m.nc, r.m.d_cni, r.m.d_cbs], [2997, 2987, 5993]);
+        assert.strictEqual(r.stmts.length, 1, r.stmts.map((s) => s.sql).join(' | '));
+        assert.deepStrictEqual(keys(r.plans[0], 'cin'), ['cin_ri_idx']);
+        assert.deepStrictEqual(keys(r.plans[0], 'lookup'), []);
+        assert.match(r.stmts[0].sql, /MAX_EXECUTION_TIME\(5000\)/);
+    } finally { await raw("delete from lookup where ri = '/Mobius/big/orphan'"); }
 });
 
 test('정합은 어긋난 만큼만 상대로 고친다 — 실제 MySQL', async () => {
