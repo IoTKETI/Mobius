@@ -21,10 +21,11 @@
 
 var os = require('os');
 
-// 프로세스 수 = 워커 + 마스터 + 주기 작업 프로세스.
-// app.js 가 os.cpus().length 만큼 포크하고, 마스터와 그 자식(mobius/jobs_process.js)이 하나씩 더 있다.
+// 프로세스 수 = 워커 + 마스터 + 주기 작업 프로세스 + 관리 프로세스.
+// app.js 가 os.cpus().length 만큼 포크하고, 마스터와 그 자식 둘(mobius/jobs_process.js ·
+// mobius/manage/server.js)이 하나씩 더 있다.
 exports.processCount = function () {
-    return os.cpus().length + 2;
+    return os.cpus().length + 3;
 };
 
 // 앱이 요구할 수 있는 커넥션 총량. 풀은 프로세스마다 하나씩 생긴다.

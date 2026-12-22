@@ -50,6 +50,8 @@ const INVARIANTS = [
       re: /select_child_et_later|'400-81'/ },
     { name: '생성자 ACP 통과 (creator_bypasses · decided_by: \'creator\') — ACP 가 걸리면 ACP 만 본다 (사용자 결정 2026-12-18, test/acp-field-policy)',
       re: /creator_bypasses|decided_by\s*:\s*'creator'/, scope: 'runtime' },
+    { name: '콘솔 자동 기동 스위치(adminAutoStart) — 관리 프로세스는 늘 뜬다',
+      re: /admin_child|admin_auto_start|adminAutoStart/, scope: 'runtime' },
 
     // ── 값이 오면 안 되는 곳 (보안·계약) ─────────────────────────────────
     { name: '생성자(cr)를 요청 본문에서 받음 — test/creator-assignment · body-insert-table',

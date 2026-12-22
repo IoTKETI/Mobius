@@ -57,8 +57,9 @@ var type_resolver = require('./mobius/type_resolver');
 // 잡히지 않은 예외의 마지막 방어선. 마스터는 살리고 워커는 종료한다.
 var backstop = require('./mobius/backstop');
 var EXIT = require('./mobius/exit_codes');
-var admin_child = require('./mobius/admin_child');
+var manage_child = require('./mobius/manage_child');
 var jobs_child = require('./mobius/jobs_child');
+var manage = null;   // 관리 프로세스 핸들(마스터에서만 채워진다) — manage.send(msg, cb)
 var port_guard = require('./mobius/port_guard');
 
 // 아웃바운드 요청 타임아웃 (D16)
@@ -526,19 +527,15 @@ if (use_clustering) {
                             worker[i] = cluster.fork();
                         }
 
-                        // 관리 콘솔을 한몸으로 — adminAutoStart 가 on 이면 마스터가 mobius/manage/server.js 를
-                        // **자식 프로세스**로 띄운다(같은 프로세스가 아니다 — 마스터는 accept 루프라
-                        // 콘솔의 느린 요청이 새 연결 수락을 막는다). 죽으면 다시 띄우고, 마스터가
-                        // 사라지면 IPC 채널이 닫혀 콘솔이 따라 죽는다(mobius/manage/server.js 의 disconnect).
-                        // 기동 직후 죽으면(adminPassword 없음 · 포트 사용 중) 다시 띄우지 않고
-                        // Mobius 는 계속 돈다. 정책과 근거는 mobius/admin_child.js.
-                        if (global.admin_auto_start === 'on') {
-                            // 백엔드는 넘기지 않는다 — 콘솔도 같은 conf.json 의 db 로 고른다
-                            // (실행 인자로 고르는 길은 없다, test/admin-autostart).
-                            admin_child.start({
-                                script: require('path').join(__dirname, 'mobius', 'manage', 'server.js')
-                            });
-                        }
+                        // 관리 프로세스는 **늘** 띄운다 — 마스터가 mobius/manage/server.js 를 **자식 프로세스**로
+                        // 띄운다(같은 프로세스가 아니다 — 마스터는 accept 루프라 느린 요청이 새 연결 수락을 막는다).
+                        // 주기 작업 프로세스와 같은 정책이다: 죽으면 기동 직후라도 언제나 다시 띄우고(간격을 늘려 가며),
+                        // 뜨지 못해도 Mobius 는 계속 돈다. 마스터가 사라지면 IPC 채널이 닫혀 따라 죽는다
+                        // (mobius/manage/server.js 의 disconnect). 백엔드는 넘기지 않는다 — 같은 conf.json 의 db 로 고른다.
+                        // 정책과 근거는 mobius/keep_child.js. `manage.send(msg, cb)` 로 IPC 를 보낸다.
+                        manage = manage_child.start({
+                            script: require('path').join(__dirname, 'mobius', 'manage', 'server.js')
+                        });
 
                         // 주기 작업 둘(보존 정책 스윕 · 카운터 정합)은 **자식 프로세스 하나**가 한다 —
                         // 마스터도 워커도 돌리지 않는다. 굳으면 그 프로세스가 스스로 끝나고 여기서 새로

@@ -121,8 +121,8 @@ function apply_conf(conf) {
     applied.latchStaleMs = global.latchStaleMs;
 
     // ── DB 커넥션 풀 ────────────────────────────────────────────────────
-    // 풀은 프로세스마다 하나다. 배포는 워커 24 + 마스터 1 + 주기 작업 1 = 26 이므로
-    // 총량은 dbConnectionLimit x 26 이다(mobius/pool_sizing.js).
+    // 풀은 프로세스마다 하나다. 배포는 워커 24 + 마스터 1 + 주기 작업 1 + 관리 프로세스 1 = 27 이므로
+    // 총량은 dbConnectionLimit x 27 이다(mobius/pool_sizing.js).
     global.use_db_connection_limit =
         (typeof conf.dbConnectionLimit === 'number' && conf.dbConnectionLimit >= 1)
             ? conf.dbConnectionLimit : 25;
@@ -194,13 +194,6 @@ function apply_conf(conf) {
     applied.allowedAeIds = global.allowed_ae_ids;
     global.allowed_app_ids = Array.isArray(conf.allowedAppIds) ? conf.allowedAppIds : [];
     applied.allowedAppIds = global.allowed_app_ids;
-
-    // ── 콘솔 ─────────────────────────────────────────────────────────────
-    // 콘솔 키 중 코어가 읽는 유일한 것. on 이면 마스터가 mobius/manage/server.js 를 자식
-    // 프로세스로 같이 띄운다(app.js · mobius/admin_child.js). 나머지 admin* 키는
-    // 콘솔 자신이 읽는다.
-    global.admin_auto_start = (conf.adminAutoStart === 'on') ? 'on' : 'off';
-    applied.adminAutoStart = global.admin_auto_start;
 
     return applied;
 }

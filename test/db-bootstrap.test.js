@@ -304,8 +304,8 @@ test('바닥은 풀 크기와 프로세스 수에서 계산된다', function () 
     // MySQL 기본값 151 은 어떤 현실적인 설정에서도 바닥에 못 미친다.
     assert.ok(ps.floorFor(25, 25) > 151);
 
-    // 프로세스 수는 워커 + 마스터 + 주기 작업이다. 하나를 빼면 풀 하나만큼 모자란다.
-    assert.strictEqual(ps.processCount(), require('node:os').cpus().length + 2);
+    // 프로세스 수는 워커 + 마스터 + 주기 작업 + 관리 프로세스다. 하나를 빼면 풀 하나만큼 모자란다.
+    assert.strictEqual(ps.processCount(), require('node:os').cpus().length + 3);
 });
 
 // db_bootstrap 을 가짜 파사드 위에서 실제로 돌린다.
