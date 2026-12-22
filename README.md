@@ -229,7 +229,7 @@ DELETE FROM schema_migrations WHERE id = '026-cnt-counter-triggers';
 ## What's New in 3.1.1
 
 ### Configuration
-- The database backend is chosen by the `db` key in `conf.json` only. A backend argument (`node mobius.js sqlite`, `node mobius.js mysql`) no longer overrides it, and the admin console (`node admin/server.js`) follows the same key. To switch, run `npm run conf -- set db sqlite` (or `mysql`) and start Mobius again.
+- The database backend is chosen by the `db` key in `conf.json` only. A backend argument (`node mobius.js sqlite`, `node mobius.js mysql`) no longer overrides it, and the admin console (`node mobius/manage/server.js`) follows the same key. To switch, run `npm run conf -- set db sqlite` (or `mysql`) and start Mobius again.
 - The first-start wizard always asks for the database, whatever arguments are given.
 
 ### Upgrading from 3.1.0
@@ -239,7 +239,7 @@ DELETE FROM schema_migrations WHERE id = '026-cnt-counter-triggers';
 ## What's New in 3.1
 
 ### Admin console
-- The console can run together with Mobius. With `adminAutoStart` set to `on`, `node mobius.js` starts `admin/server.js` as a child process of the master, starts it again when it dies and stops it when Mobius stops. A console that fails right after starting (no `adminPassword`, port in use) is not restarted, and Mobius keeps running.
+- The console can run together with Mobius. With `adminAutoStart` set to `on`, `node mobius.js` starts `mobius/manage/server.js` as a child process of the master, starts it again when it dies and stops it when Mobius stops. A console that fails right after starting (no `adminPassword`, port in use) is not restarted, and Mobius keeps running.
 - The screens are reorganised under one navigation: status, resource management, access control, subscriptions and verification.
 - Access control: create an ACP under an AE and attach or detach `acpi` by picking from a list, with the verdict matrix previewed before saving.
 - Subscriptions are grouped by notification endpoint with the core's reachability verdict; broken subscriptions can be deleted as a batch.
@@ -304,7 +304,7 @@ The SQLite backend accepts the same resource types as MySQL and answers the same
 - A boot record (`log/mobius-boot.jsonl`) shows which configuration the running server actually applied.
 
 ### Admin console
-- `admin/` is an operator console that runs as a separate process (`node admin/server.js`): expired resources, orphan rows, access control policy review and simulation, batch deletion. It uses the core database facade and the core policy tables. Configuration and process control are deliberately not part of the web UI.
+- `admin/` is an operator console that runs as a separate process (`node mobius/manage/server.js`): expired resources, orphan rows, access control policy review and simulation, batch deletion. It uses the core database facade and the core policy tables. Configuration and process control are deliberately not part of the web UI.
 
 ### Removed
 - The MQTT, CoAP and WebSocket request bindings (the protocol proxies). HTTP is the only request binding; three years of traffic showed http 124,988,941 / mqtt 32 / coap 0 / ws 0.

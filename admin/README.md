@@ -28,7 +28,7 @@ CSEBase 는 트리의 뿌리라 지울 수 없어(405-9) 목록에서 고를 수
 
 > **화면 말은 "미연결", 코드 이름은 `orphan` 이다**(사용자 결정 2026-09-07). 라우트
 > (`judge-orphans` · `#/judge/orphans`), API(`/api/orphans/*` · `/api/jobs/orphan-*`),
-> 파일(`admin/orphan_scan.js` · `admin/data/orphans/`), SQL(`select_orphan_page`)은
+> 파일(`mobius/manage/orphan_scan.js` · `admin/data/orphans/`), SQL(`select_orphan_page`)은
 > 그대로다 — 주소와 문서 링크가 그 이름을 가리킨다.
 
 미연결은 이 서버의 **정상 실패 모드**다. `DELETE` 는 루트 행만 지우고 `200` 을
@@ -213,7 +213,7 @@ pm2·터미널의 것이다. 콘솔은 리소스만 다룬다.
 | `adminOrigin` | `superUser` | 콘솔이 쓰는 `X-M2M-Origin` |
 | `adminAutoStart` | `off` | `on` 이면 `node mobius.js` 가 콘솔을 **자식 프로세스**로 같이 띄운다 (아래) |
 
-**Mobius 와 한몸으로 띄우기** — `adminAutoStart` 를 `on` 으로 두면 따로 `node admin/server.js`
+**Mobius 와 한몸으로 띄우기** — `adminAutoStart` 를 `on` 으로 두면 따로 `node mobius/manage/server.js`
 를 칠 필요가 없다. 마스터가 워커를 띄운 뒤 콘솔을 자식 프로세스로 띄우고(콘솔도 같은
 `conf.json` 의 `db` 로 백엔드를 고른다), 죽으면 1초 뒤 다시 띄우며, Mobius 가 끝나면(pm2 stop 포함) IPC 채널이 닫혀
 콘솔이 따라 끝난다. **기동 직후**(5초 안에) 죽으면 — `adminPassword` 없음 · 포트 사용 중 ·
@@ -244,7 +244,7 @@ DB 연결 실패 — 다시 띄우지 않고 로그만 남기며, Mobius 는 그
 cd admin/web && npm install && npm run build
 
 # 콘솔 실행 (백엔드는 Mobius 와 같이 conf.json 의 db 를 따른다)
-node admin/server.js
+node mobius/manage/server.js
 ```
 
 개발 중에는 Vite dev server 를 쓴다. `/api` 는 콘솔 서버(7580)로 프록시된다.
@@ -258,7 +258,7 @@ cd admin/web && npm run dev     # http://localhost:5173
 - **코어 정책을 화면이 상수로 베끼지 않는다.** 만료 화면의 "et 를 늘릴 수 있는 타입",
   "만료 시 자동 삭제되는 타입" 은 `GET /api/expired/policy` 가 `mobius/expiry_policy.js`
   에서 받아 준다. 예전에 화면 상수로 두었다가 코어와 어긋났다(2026-09-01 §0층).
-- **라우트는 `admin/api.js`** 의 `install(app, ctx)` 에 있다. `server.js` 는 conf 를 읽고
+- **라우트는 `mobius/manage/api.js`** 의 `install(app, ctx)` 에 있다. `server.js` 는 conf 를 읽고
   `ctx` 를 만들어 넘긴다. 시험(`test/admin_app_helper.js`)이 같은 `install` 을 임시
   포트·어댑터 대역·가짜 CSE 로 띄운다.
 - **결과 파일은 `admin/data/`** (gitignore). 미연결 탐지 결과와 종합 테스트 이력.
@@ -268,7 +268,7 @@ cd admin/web && npm run dev     # http://localhost:5173
 같은 질의를 표현할 수 없다. `mobius/db` 파사드를 그대로 쓰므로 MySQL/SQLite 를
 콘솔이 따로 알 필요가 없다.
 
-**쓰기는 oneM2M HTTP API 를 지난다**(`admin/cse.js`). 인수인계 문서는 만료 삭제에
+**쓰기는 oneM2M HTTP API 를 지난다**(`mobius/manage/cse.js`). 인수인계 문서는 만료 삭제에
 `delete_lookup_et`(DB 직접)를 권했지만, 구독 알림 · 하위 트리 삭제 · 부모 카운터
 되돌리기 · 입구 검사 · `acp_audit` 기록이 모두 워커의 요청 경로에 있어 DB 를 직접
 지우면 그것들이 빠진다. 대가는 요청 N회지만 배치 크기는 관리자가 정한다.

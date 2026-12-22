@@ -7,7 +7,7 @@
  * 검사한다(test/admin_app_helper.js). ctx 의 모양은 계획 문서 Task 5 에 있다.
  *
  * **conf.json 의 콘솔 키(admin*)는 server.js 가 읽는다.** 여기서는 ctx 로 받는다.
- * test/conf-schema.test.js 가 admin/server.js 에서 리더를 찾기 때문이다.
+ * test/conf-schema.test.js 가 mobius/manage/server.js 에서 리더를 찾기 때문이다.
  */
 var crypto = require('crypto');
 var express = require('express');
@@ -235,7 +235,7 @@ exports.install = function (app, ctx) {
     // ── 미연결 (배치 결과) — 화면 말은 "미연결", 코드 이름은 orphan ──────────
     //
     // 라이브 스캔은 없다. 탐지는 POST /api/jobs/orphan-scan 이 작업으로 돌리고,
-    // 화면은 마지막 결과 파일(admin/data/orphans/)만 본다. admin/orphan_scan.js.
+    // 화면은 마지막 결과 파일(admin/data/orphans/)만 본다. mobius/manage/orphan_scan.js.
     var orphan_scan = require('./orphan_scan');
     var data_dir = require('./data_dir');
 

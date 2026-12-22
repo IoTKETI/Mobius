@@ -526,17 +526,17 @@ if (use_clustering) {
                             worker[i] = cluster.fork();
                         }
 
-                        // 관리 콘솔을 한몸으로 — adminAutoStart 가 on 이면 마스터가 admin/server.js 를
+                        // 관리 콘솔을 한몸으로 — adminAutoStart 가 on 이면 마스터가 mobius/manage/server.js 를
                         // **자식 프로세스**로 띄운다(같은 프로세스가 아니다 — 마스터는 accept 루프라
                         // 콘솔의 느린 요청이 새 연결 수락을 막는다). 죽으면 다시 띄우고, 마스터가
-                        // 사라지면 IPC 채널이 닫혀 콘솔이 따라 죽는다(admin/server.js 의 disconnect).
+                        // 사라지면 IPC 채널이 닫혀 콘솔이 따라 죽는다(mobius/manage/server.js 의 disconnect).
                         // 기동 직후 죽으면(adminPassword 없음 · 포트 사용 중) 다시 띄우지 않고
                         // Mobius 는 계속 돈다. 정책과 근거는 mobius/admin_child.js.
                         if (global.admin_auto_start === 'on') {
                             // 백엔드는 넘기지 않는다 — 콘솔도 같은 conf.json 의 db 로 고른다
                             // (실행 인자로 고르는 길은 없다, test/admin-autostart).
                             admin_child.start({
-                                script: require('path').join(__dirname, 'admin', 'server.js')
+                                script: require('path').join(__dirname, 'mobius', 'manage', 'server.js')
                             });
                         }
 

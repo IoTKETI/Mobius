@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
 
-const jobs = require(path.join(__dirname, '..', 'admin', 'jobs.js'));
+const jobs = require(path.join(__dirname, '..', 'mobius', 'manage', 'jobs.js'));
 
 /** 작업이 끝날 때까지 기다린다. state 는 running 에서만 벗어난다. */
 function settled(job) {

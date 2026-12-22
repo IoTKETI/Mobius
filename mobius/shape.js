@@ -43,7 +43,7 @@
  *
  * `typeRsrc`·`mgoType` 은 "무엇을 보낼지" 를 정하는 데이터지 전송과는 상관이
  * 없다. responder.js 는 이것을 그대로 다시 export 해서 기존 호출부
- * (app.js · admin/server.js · resource.js · sql_action.js 의
+ * (app.js · mobius/manage/server.js · resource.js · sql_action.js 의
  * `responder.typeRsrc`)를 한 줄도 안 건드린다.
  *
  * ── 옛 동작을 글자 그대로 보존한다

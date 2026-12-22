@@ -17,7 +17,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
 
-const jobs = require(path.join(__dirname, '..', 'admin', 'jobs.js'));
+const jobs = require(path.join(__dirname, '..', 'mobius', 'manage', 'jobs.js'));
 
 function settled(job) {
     return new Promise(function (resolve) {

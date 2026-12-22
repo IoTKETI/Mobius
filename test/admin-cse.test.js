@@ -7,7 +7,7 @@ const assert = require('node:assert');
 const http = require('http');
 const path = require('path');
 
-const { Client } = require(path.join(__dirname, '..', 'admin', 'cse.js'));
+const { Client } = require(path.join(__dirname, '..', 'mobius', 'manage', 'cse.js'));
 
 function serve(handler) {
     return new Promise((resolve) => {

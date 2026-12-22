@@ -14,7 +14,7 @@ var test = require('node:test');
 var assert = require('node:assert');
 var http = require('http');
 
-var cse = require('../admin/cse.js');
+var cse = require('../mobius/manage/cse.js');
 
 /** 서버를 하나 띄우고 클라이언트로 한 번 찔러 결과를 돌려준다. */
 function probe(handler, callback) {
@@ -137,7 +137,7 @@ test('상한을 넘는 응답은 끊고 콜백을 준다', function (t, done) {
 test('끊긴 응답이 와도 일괄 작업이 끝난다', function (t, done) {
     // 이 결함이 비쌌던 진짜 이유. cse 가 콜백을 안 부르면 jobs 의 running 이
     // 안 줄고 pump() 가 다시 돌지 않는다 — 작업이 영영 'running' 이다.
-    var jobs = require('../admin/jobs.js');
+    var jobs = require('../mobius/manage/jobs.js');
     var srv = http.createServer(function (req, res) {
         res.writeHead(200, { 'Content-Length': '999', 'X-M2M-RSC': '2002' });
         res.write('{"cut"');

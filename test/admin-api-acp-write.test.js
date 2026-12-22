@@ -145,12 +145,13 @@ test('attach: 점검이 실패하면 저장하지 않는다 — 확인하지 못
     } finally { await h.close(); }
 });
 
-// 콘솔은 코어의 conf_load 를 지나지 않는다 — 기본 정책 전역을 스스로 세우지 않으면 시뮬레이터가
-// defaultAccessPolicy 'enable' 인 설치에서도 'disable' 로 답한다.
-test('콘솔 기동이 기본 정책 전역을 conf 에서 세운다', function () {
-    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'admin', 'server.js'), 'utf8')
+// 콘솔은 CSE 신원 · 기본 정책 전역을 직접 세우지 않고 코어의 conf_load 로 세운다 — 그래야 시뮬레이터가
+// defaultAccessPolicy 'enable' 인 설치에서도 코어와 같은 답을 한다(conf_load 가 useaccesscontrolpolicy 를 세운다).
+test('콘솔 기동이 기본 정책 전역을 conf_load 에 맡긴다', function () {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'mobius', 'manage', 'server.js'), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
-    assert.match(src, /global\.useaccesscontrolpolicy\s*=\s*conf_or_dflt\('defaultAccessPolicy'\)/);
+    assert.match(src, /require\('\.\.\/conf_load'\)/);
+    assert.ok(!/global\.useaccesscontrolpolicy\s*=/.test(src));
 });
 
 test('CSE 가 거절하면 그 rsc 를 그대로 전한다', async function () {

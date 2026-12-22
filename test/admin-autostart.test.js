@@ -1,5 +1,5 @@
 'use strict';
-// 관리 콘솔을 Mobius 와 한몸으로 — conf.adminAutoStart = 'on' 이면 마스터가 admin/server.js 를
+// 관리 콘솔을 Mobius 와 한몸으로 — conf.adminAutoStart = 'on' 이면 마스터가 mobius/manage/server.js 를
 // 자식 프로세스로 띄우고, 죽으면 다시 띄우고, 마스터가 사라지면 같이 죽는다(사용자 결정 2026-09-07).
 //
 // 같은 프로세스에 넣지 않는 이유: 마스터는 accept 루프다(SCHED_RR). 콘솔의 느린 요청(고아 스캔
@@ -83,12 +83,12 @@ function quietLog() {
     return { lines, log: (s) => lines.push('L ' + s), error: (s) => lines.push('E ' + s) };
 }
 
-test('start — admin/server.js 를 실행 인자 없이, 출력을 물려받게 띄운다 — 콘솔도 conf.json 의 db 로 고른다', function () {
+test('start — mobius/manage/server.js 를 실행 인자 없이, 출력을 물려받게 띄운다 — 콘솔도 conf.json 의 db 로 고른다', function () {
     const fk = fakeFork();
-    const h = admin_child.start({ script: '/x/admin/server.js', fork: fk, log: quietLog() });
+    const h = admin_child.start({ script: '/x/mobius/manage/server.js', fork: fk, log: quietLog() });
     try {
         assert.strictEqual(fk.calls.length, 1);
-        assert.strictEqual(fk.calls[0].script, '/x/admin/server.js');
+        assert.strictEqual(fk.calls[0].script, '/x/mobius/manage/server.js');
         assert.deepStrictEqual(fk.calls[0].args, []);
         assert.strictEqual(fk.calls[0].opts.stdio, 'inherit', '콘솔 로그는 마스터의 stdout(pm2 로그)으로 나가야 한다');
         assert.strictEqual(fk.calls[0].opts.windowsHide, true);
@@ -146,7 +146,7 @@ test('fork 자체가 실패하면(error) 사유를 찍고 다시 띄우지 않�
 });
 
 // ── 실물: 부모의 IPC 채널이 닫히면 자식이 스스로 끝난다 ─────────────────────
-// admin/server.js 가 거는 것과 같은 한 줄이다. pm2 stop 이 SIGINT 를 보내면 마스터는
+// mobius/manage/server.js 가 거는 것과 같은 한 줄이다. pm2 stop 이 SIGINT 를 보내면 마스터는
 // 'exit' 핸들러 없이 죽는다(신호 기본 동작) — 그래도 채널은 닫히므로 이 길이 유일한 정리다.
 test('실물 — IPC disconnect 를 받은 자식은 리스너가 있어도 끝난다', async function () {
     const script = "if (process.send) { process.on('disconnect', function () { process.exit(0); }); }\n" +
@@ -175,7 +175,7 @@ test('app.js — 워커를 띄운 뒤, adminAutoStart 가 on 일 때만 콘솔�
         '콘솔에 실행 인자를 넘긴다 — 콘솔도 같은 conf.json 의 db 로 고른다(사용자 결정 2026-11-30)');
 });
 
-test('admin/server.js — 마스터의 채널이 닫히면 따라 죽는다 (고아 콘솔 금지)', function () {
-    const src = code('admin/server.js');
+test('mobius/manage/server.js — 마스터의 채널이 닫히면 따라 죽는다 (고아 콘솔 금지)', function () {
+    const src = code('mobius/manage/server.js');
     assert.ok(/process\.send[\s\S]{0,120}process\.on\('disconnect'/.test(src), 'process.send 가 있을 때(자식으로 떴을 때)만 disconnect 를 듣는다');
 });

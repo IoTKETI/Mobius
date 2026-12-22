@@ -282,7 +282,7 @@ var SCHEMA = {
     // 죽은 키였다. 2026-09-05 에 conf_load 의 대입과 원자적으로 지웠다.
 
     // ── 콘솔 ─────────────────────────────────────────────────────────────
-    // 관리 콘솔(admin/server.js)만 읽는 키. 코어는 전역을 세우지 않으므로 부팅
+    // 관리 콘솔(mobius/manage/server.js)만 읽는 키. 코어는 전역을 세우지 않으므로 부팅
     // 기록에 안 실리고 CLI 가 "대조 대상 아님" 으로 보인다.
     // 예외 하나 — adminAutoStart 는 **코어(conf_load)** 가 읽는다. 콘솔을 띄울지는
     // 마스터가 정하는 일이라서다(app.js · mobius/admin_child.js).
@@ -329,10 +329,10 @@ var SCHEMA = {
         group: '콘솔',
         type: 'enum', valid: ['on', 'off'], dflt: 'off', apply: 'restart',
         label: '콘솔을 Mobius 와 같이 띄운다',
-        help: 'on 이면 node mobius.js 가 관리 콘솔(admin/server.js)을 자식 프로세스로 같이 띄우고, 죽으면 다시 띄우며, Mobius 가 끝나면 같이 끝난다. adminPassword 가 없으면 콘솔은 곧바로 죽고 다시 띄우지 않는다 — Mobius 는 그대로 돈다.'
+        help: 'on 이면 node mobius.js 가 관리 콘솔(mobius/manage/server.js)을 자식 프로세스로 같이 띄우고, 죽으면 다시 띄우며, Mobius 가 끝나면 같이 끝난다. adminPassword 가 없으면 콘솔은 곧바로 죽고 다시 띄우지 않는다 — Mobius 는 그대로 돈다.'
     },
     // adminPm2Name 은 올리지 않는다. 우리 도구는 pm2 를 다루지 않는다 — 그 키를 읽던
-    // admin/server.js 의 한 줄은 이 커밋에서 같이 지웠다.
+    // mobius/manage/server.js 의 한 줄은 이 커밋에서 같이 지웠다.
 
     // ── CSE 신원 ─────────────────────────────────────────────────────────
     // 예전에는 mobius.js 상단(usecsebase·usecseid·uservi)과 app.js(usespid)에

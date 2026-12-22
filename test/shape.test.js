@@ -148,7 +148,7 @@ test('responder.js 는 본문 조립을 shape 에 위임한다', function () {
         assert.strictEqual(src.split(c).length - 1, 1, c + ' 호출은 정확히 하나');
     });
     // 리소스 타입 표의 본체는 shape 에만 있다. responder 는 재export 한다 —
-    // app.js·admin/server.js·resource.js·sql_action.js 가 responder.typeRsrc 로 부른다.
+    // app.js·mobius/manage/server.js·resource.js·sql_action.js 가 responder.typeRsrc 로 부른다.
     assert.strictEqual(/var typeRsrc = \{/.test(src), false, '표 본체가 responder 에 되살아났다');
     assert.match(src, /var typeRsrc = shape\.typeRsrc;/);
     assert.match(src, /exports\.typeRsrc = typeRsrc;/);

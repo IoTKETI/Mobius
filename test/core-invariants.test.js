@@ -80,8 +80,8 @@ const INVARIANTS = [
       re: /shortid'\)\.generate\(\)/, allow: ['mobius/grp.js', 'mobius/sgn.js', 'mobius/sql_action.js'] },
     { name: 'MQTT 연결(mqtt.connect)은 sgn_man.js 의 start_mqtt 에만 — 마스터가 브로커에 붙지 않게 (test/sgn-mqtt-worker-only)',
       re: /mqtt\.connect\(/, allow: ['mobius/sgn_man.js'] },
-    { name: 'process.exit 는 진입점(app.js · mobius.js · 자식 프로세스의 jobs_process.js)에만 — 모듈이 exit 하면 시험 러너가 죽는다 (test/conf-load)',
-      re: /process\.exit\(/, allow: ['app.js', 'mobius.js', 'mobius/jobs_process.js'] },
+    { name: 'process.exit 는 진입점(app.js · mobius.js · 자식 프로세스의 jobs_process.js · manage/server.js)에만 — 모듈이 exit 하면 시험 러너가 죽는다 (test/conf-load)',
+      re: /process\.exit\(/, allow: ['app.js', 'mobius.js', 'mobius/jobs_process.js', 'mobius/manage/server.js'] },
     { name: 'ACP 평가기를 따로 뺀 파일 (acp_eval) 없음 — test/acp-field-policy',
       re: /acp_eval/, scope: 'runtime' }
 ];

@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { boot } = require('./admin_app_helper');
-const orphan_scan = require('../admin/orphan_scan');
+const orphan_scan = require('../mobius/manage/orphan_scan');
 
 function settled(h, id) {
     return (async function poll() {

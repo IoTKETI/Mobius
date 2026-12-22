@@ -9,7 +9,7 @@
  * 계약
  *   conf_load(opts, callback)     opts 는 생략할 수 있다
  *     opts.file    읽을 conf.json 경로. 기본은 **저장소 루트**의 conf.json 이다 —
- *                  cwd 가 아니다. admin/server.js 와 CLI 가 루트 기준이므로
+ *                  cwd 가 아니다. mobius/manage/server.js 와 CLI 가 루트 기준이므로
  *                  셋을 같게 맞춘다.
  *   callback(err, applied)
  *     applied      conf 키 → 방금 전역에 심은 값. 부팅 기록이 쓴다.
@@ -196,7 +196,7 @@ function apply_conf(conf) {
     applied.allowedAppIds = global.allowed_app_ids;
 
     // ── 콘솔 ─────────────────────────────────────────────────────────────
-    // 콘솔 키 중 코어가 읽는 유일한 것. on 이면 마스터가 admin/server.js 를 자식
+    // 콘솔 키 중 코어가 읽는 유일한 것. on 이면 마스터가 mobius/manage/server.js 를 자식
     // 프로세스로 같이 띄운다(app.js · mobius/admin_child.js). 나머지 admin* 키는
     // 콘솔 자신이 읽는다.
     global.admin_auto_start = (conf.adminAutoStart === 'on') ? 'on' : 'off';

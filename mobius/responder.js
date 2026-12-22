@@ -41,7 +41,7 @@ var shape = require('./shape');
 var attr_lists = require('./attr_lists');
 
 // 리소스 타입 표는 shape.js 로 갔다. 여기서 그대로 다시 export 한다 —
-// app.js·admin/server.js·resource.js·sql_action.js 가 `responder.typeRsrc`
+// app.js·mobius/manage/server.js·resource.js·sql_action.js 가 `responder.typeRsrc`
 // 로 부르고 있어서, 그 호출부를 한 줄도 안 고치기 위해서다.
 var typeRsrc = shape.typeRsrc;
 var mgoType = shape.mgoType;

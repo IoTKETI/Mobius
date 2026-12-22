@@ -64,7 +64,7 @@ async function boot(opts) {
     global.useaccesscontrolpolicy = (opts.conf && opts.conf.defaultAccessPolicy) || 'disable';
 
     ['mobius/db/index.js', 'mobius/db/mysql.js', 'mobius/db/sqlite.js', 'mobius/sql_action.js',
-     'mobius/acp_lint.js', 'mobius/acp_simulate.js', 'admin/jobs.js', 'admin/api.js']
+     'mobius/acp_lint.js', 'mobius/acp_simulate.js', 'mobius/manage/jobs.js', 'mobius/manage/api.js']
         .forEach((p) => { delete require.cache[require.resolve(path.join(ROOT, p))]; });
 
     const db = require(DB);
@@ -83,7 +83,7 @@ async function boot(opts) {
     };
     db.connect(function () {});
 
-    const jobs = require(path.join(ROOT, 'admin', 'jobs.js'));
+    const jobs = require(path.join(ROOT, 'mobius', 'manage', 'jobs.js'));
     jobs._reset();
 
     const conf = Object.assign({ adminPassword: 'pw' }, opts.conf || {});
@@ -91,7 +91,7 @@ async function boot(opts) {
     if (opts.cse !== null) {
         fc = fakeCse(opts.cse);
         csePort = await listen(fc.srv);
-        const { Client } = require(path.join(ROOT, 'admin', 'cse.js'));
+        const { Client } = require(path.join(ROOT, 'mobius', 'manage', 'cse.js'));
         cse = new Client({ host: '127.0.0.1', port: csePort, origin: conf.adminOrigin || 'Sponde', timeoutMs: 2000 });
     }
     const dataDir = opts.dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'admin-data-'));
@@ -113,7 +113,7 @@ async function boot(opts) {
     };
 
     const app = express();
-    require(path.join(ROOT, 'admin', 'api.js')).install(app, ctx);
+    require(path.join(ROOT, 'mobius', 'manage', 'api.js')).install(app, ctx);
     const srv = http.createServer(app);
     const port = await listen(srv);
 

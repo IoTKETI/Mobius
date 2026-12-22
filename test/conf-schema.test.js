@@ -66,11 +66,11 @@ function keysOwnedByAdapter() {
     return keys.sort();
 }
 
-// 콘솔 자신의 키. admin/server.js 만 읽으므로 코어 소스에도 어댑터 표에도 안
+// 콘솔 자신의 키. mobius/manage/server.js 만 읽으므로 코어 소스에도 어댑터 표에도 안
 // 잡힌다 — 표에 올리는 순간 "표에만 있고 아무도 안 읽는 키" 검사가 잡는다.
 // 그래서 세 번째 리더로 더한다. 주석 제거(keysReadIn)를 같이 지나므로
 // adminOrigin 이 주석에 나오는 것으로는 통과하지 않는다.
-function keysReadByAdmin() { return keysReadIn(readSrc('admin/server.js')); }
+function keysReadByAdmin() { return keysReadIn(readSrc('mobius/manage/server.js')); }
 
 function keysReadBySomeone() {
     return [...new Set(keysReadByCore().concat(keysOwnedByAdapter(), keysReadByAdmin()))].sort();
@@ -523,11 +523,11 @@ test('C6 secret 과 exposed 가 어긋난 키가 0건이다 — 전수', functio
 });
 
 test('C5 콘솔 키의 리더가 스캐너에 잡힌다 — 실행 코드에서 지우면 빠지고, 주석의 언급은 리더가 아니다', function () {
-    const src = readSrc('admin/server.js');
-    assert.ok(keysReadByAdmin().indexOf('adminPassword') >= 0, 'admin/server.js 가 adminPassword 를 읽는다고 안 나온다');
+    const src = readSrc('mobius/manage/server.js');
+    assert.ok(keysReadByAdmin().indexOf('adminPassword') >= 0, 'mobius/manage/server.js 가 adminPassword 를 읽는다고 안 나온다');
 
     // conf.adminPassword 를 읽는 **코드 줄**을 지우고, 그 자리에 같은 이름을 **주석으로** 심는다.
-    // admin/server.js 자체에는 그런 주석이 없어서(2026-09-05 리뷰에서 잡힘) 파일 내용만으로는
+    // mobius/manage/server.js 자체에는 그런 주석이 없어서(2026-09-05 리뷰에서 잡힘) 파일 내용만으로는
     // 주석 제거가 도는지 증명되지 않는다 — 그래서 직접 심는다.
     const code = src.split('\n')
         .map((l) => (/conf\.adminPassword/.test(l) && !/^\s*(\/\/|\*|\/\*)/.test(l))

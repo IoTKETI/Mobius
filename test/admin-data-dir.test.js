@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const dd = require(path.join(__dirname, '..', 'admin', 'data_dir.js'));
+const dd = require(path.join(__dirname, '..', 'mobius', 'manage', 'data_dir.js'));
 
 test('writeJson 은 원자적으로 쓰고 listJson 은 최신순·깨진 파일 표시', function () {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-dd-'));

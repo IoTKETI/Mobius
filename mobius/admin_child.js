@@ -13,7 +13,7 @@
  *   - **기동 직후** 죽으면 다시 띄우지 않는다. adminPassword 없음 · 포트 사용 중 · DB 연결
  *     실패는 다시 띄워도 같은 이유로 죽는다 — 재포크 루프가 곧 좀비다. Mobius 는 계속 돈다.
  *   - 마스터가 사라지면 IPC 채널이 닫히고, 콘솔은 자기 'disconnect' 핸들러로 끝난다
- *     (admin/server.js). pm2 stop 의 SIGINT 는 마스터의 'exit' 핸들러를 거치지 않으므로
+ *     (mobius/manage/server.js). pm2 stop 의 SIGINT 는 마스터의 'exit' 핸들러를 거치지 않으므로
  *     채널이 유일하게 믿을 수 있는 신호다. 여기의 'exit' 핸들러는 process.exit() 경로
  *     (포트 충돌·conf 소실로 마스터가 스스로 종료할 때)를 덮는다.
  *
