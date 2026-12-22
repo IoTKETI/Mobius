@@ -36,7 +36,7 @@ A single page per language covering the whole path from first install to daily u
 2. With MySQL, stop Mobius, get the new code and apply the migrations while it is stopped. On `lite` the next start applies them instead. A fresh install needs none of this, because the schema files already include them.
    ```bash
    git fetch origin lite
-   git restore --source=origin/lite -- migrations   # only on master
+   git restore --source=FETCH_HEAD -- migrations    # only on master
    node tools/migrate.js --check                    # lists what is pending, changes nothing
    node tools/migrate.js --apply
    ```
@@ -136,7 +136,7 @@ Mobius 4.0.0 follows oneM2M Release 3 (TS-0001 V3, TS-0004 V3, TS-0009 V3). Resp
 4. Stop Mobius, get the new code, run `npm install`, and apply the migrations while it is stopped. The `migrations/` folder is kept on the `lite` branch; on `master`, fetch it from there first. A fresh install needs none of this, because both schema files already include them.
    ```bash
    git fetch origin lite
-   git restore --source=origin/lite -- migrations   # only on master
+   git restore --source=FETCH_HEAD -- migrations    # only on master
    node tools/migrate.js --check                    # lists what is pending, changes nothing
    node tools/migrate.js --apply
    ```
