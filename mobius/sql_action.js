@@ -1739,8 +1739,7 @@ function delete_oldest(connection, obj, budgetMs, onProgress, callback) {
     // 2) If the stored values disagree, fix them from the measurement (drift self-healing).
     function fix(actual_cni, actual_cbs, snap, cb) {
         if (by_trigger) {
-            // A create between its two statements (busy) is not real drift; leave it to the next round or the reconcile.
-            if (snap.busy || (snap.d_cni === 0 && snap.d_cbs === 0)) { return cb(); }
+            if (snap.d_cni === 0 && snap.d_cbs === 0) { return cb(); }
             _this.adjust_cnt_counters(connection, obj.ri, snap.d_cni, snap.d_cbs, function (eh, rh) {
                 if (eh) {
                     console.error('[delete_oldest] 드리프트 보정 실패 ri=' + obj.ri + ' : ' + ((rh && rh.message) || rh));
@@ -2289,7 +2288,6 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
         var fixed = 0;
         var failed = [];      // containers whose aggregate failed (timeout etc.)
         var deferred = [];    // containers skipped because they exceed maxCni
-        var busy = [];        // containers postponed because a create was between its two statements (trigger mode); the next round looks at them
         var lastRi = cursor;
 
         // finish does not call the callback; it only stores the result. The callback is called outside the trampoline (see pump below), so an exception thrown by the caller is not recorded as this loop's fault.
@@ -2297,11 +2295,10 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
 
         function finish(outOfBudget) {
             // console.timeEnd is called only at the trampoline's single exit; calling it here too would consume the label twice.
-            if (fixed > 0 || failed.length > 0 || deferred.length > 0 || busy.length > 0) {
+            if (fixed > 0 || failed.length > 0 || deferred.length > 0) {
                 console.log('[reconcile_cnt_counters] ' + idx + '건 확인, ' + fixed + '건 교정' +
                             (failed.length ? ', ' + failed.length + '건 실패' : '') +
-                            (deferred.length ? ', ' + deferred.length + '건 유예(대형)' : '') +
-                            (busy.length ? ', ' + busy.length + '건 생성 중이라 미룸' : ''));
+                            (deferred.length ? ', ' + deferred.length + '건 유예(대형)' : ''));
             }
             result = {
                 checked: idx,
@@ -2310,8 +2307,6 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
                 failedRis: failed,
                 deferred: deferred.length,
                 deferredRis: deferred,
-                busy: busy.length,
-                busyRis: busy,
                 nextCursor: lastRi,
                 // A full batch or an exhausted budget means more remains.
                 done: !outOfBudget && rows.length < limit
@@ -2382,7 +2377,7 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
                 capMs = (left > 0 && left < aggTimeoutMs) ? left : aggTimeoutMs;
             }
 
-            // With the counter triggers (026) absolute values are not written. The stored value and the measurement are read in one statement (one snapshot) and only the difference is added, because the triggers have already counted cin that came and went in between. When the number of rows in lookup and cin differ, a create is between its two statements and the container is postponed to the next round (busy).
+            // With the counter triggers (026) absolute values are not written. The stored value and the measurement are read in one statement (one snapshot) and only the difference is added, because cin created or deleted between the measurement and the fix have already been counted by the triggers.
             if (global.cnt_counter_trigger) {
                 _this.measure_cnt_counters(connection, row.ri, capMs, function (merr, mrows) {
                     if (merr) {
@@ -2393,7 +2388,6 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
                     }
                     var m = _this.counter_drift(mrows);
                     if (!m) { return next(); }   // the container was deleted meanwhile
-                    if (m.busy) { busy.push(row.ri); return next(); }
                     if (m.d_cni === 0 && m.d_cbs === 0) { return next(); }
 
                     console.log('[reconcile_cnt_counters] drift ri=' + row.ri +
@@ -2592,9 +2586,10 @@ exports.select_over_limit = function (connection, limit, callback) {
         .limit(n), connection, callback);
 };
 
-// After a CIN is created: increments the parent cnt's cni / cbs and the lookup st, two statements in one transaction so a failure between them cannot leave cni raised and st unchanged. MySQL runs BEGIN/COMMIT; SQLite runs the body without one.
+// After a CIN is created: raises the parent cnt's cni / cbs and the lookup st, two statements in one transaction so a failure between them cannot leave cni raised and st unchanged. Both backends run BEGIN/COMMIT.
 //
 // With the counter triggers (026) cni and cbs were already raised by the statement that inserted the lookup row, so only st is raised here (one statement, no transaction). Raising them again would count twice.
+// With the cin insert trigger (028, 029) this function is not called: that trigger raises st too (cin create in resource.js).
 exports.update_parent_counters = function (connection, pi, cs, callback) {
     var n = (typeof cs === 'number' && isFinite(cs)) ? cs : 0;
 
@@ -2613,29 +2608,40 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
         return;
     }
 
+    // The parent lookup row is locked first: a container delete locks the lookup row and then, by FK, the cnt row, and the same order avoids deadlocks (the rule in the header of migrations/029). A cin create calls this function inside its own transaction (create_cin); this transaction then runs as body only (the facade's nesting).
     facade.transaction(connection, function (conn, finish) {
-        facade.run(facade.k('cnt').update({
-            cni: facade.raw('cni + 1'),
-            cbs: facade.raw('cbs + ?', [n])
-        }).where({ ri: pi }), conn, function (err, results) {
+        // A child was created, so the parent's stateTag goes up, only when the cnt row exists: the same condition as the UPDATE below, so the two cannot diverge.
+        facade.run(facade.k('lookup')
+            .update({ st: facade.raw('st + 1') })
+            .where({ ri: pi })
+            .whereExists(facade.k('cnt').select('*').whereRaw('cnt.ri = ?', [pi])),
+            conn, function (err, results) {
             if (err) { return finish(err, results); }
 
-            // A child was created, so the parent's stateTag goes up, only when the cnt row exists (the same condition as the UPDATE above, so the two cannot diverge).
-            facade.run(facade.k('lookup')
-                .update({ st: facade.raw('st + 1') })
-                .where({ ri: pi })
-                .whereExists(facade.k('cnt').select('*').whereRaw('cnt.ri = ?', [pi])),
-                conn, function (err2, r2) {
-                finish(err2, err2 ? r2 : results);
+            facade.run(facade.k('cnt').update({
+                cni: facade.raw('cni + 1'),
+                cbs: facade.raw('cbs + ?', [n])
+            }).where({ ri: pi }), conn, function (err2, r2) {
+                finish(err2, r2);
             });
         });
     }, function (err, results) {
         if (err) {
-            // The CIN is already stored even if the counters are off; the request is not failed. reconcile corrects the counters from a measurement.
             console.error('[update_parent_counters] 부모 갱신 실패 pi=' + pi +
                           ' : ' + ((results && results.message) || results));
         }
         callback(err, results);
+    });
+};
+
+// The writes of a cin create. create_action in resource.js calls it inside one transaction (connection belongs to that transaction).
+// With the cin insert trigger (MySQL 028 or 029, SQLite 029) only the two inserts, lookup and cin, are sent; the trigger raises the parent's cni, cbs and st in the same statement as the cin insert.
+// Without it the application raises the parent counters and st before the two inserts (update_parent_counters, parent lookup and then cnt). On a server with only the insert trigger of 026 (MySQL without 028 and 029) the lookup insert locks the parent cnt, so locking the parent lookup after the inserts would reverse the order of a container delete (lookup, then cnt by FK) and deadlock. It is one transaction, so a failed insert also undoes what was raised first.
+exports.create_cin = function (connection, obj, pi, callback) {
+    if (global.cin_insert_trigger) { return exports.insert_cin(connection, obj, callback); }
+    exports.update_parent_counters(connection, pi, parseInt(obj.cs, 10), function (err, results) {
+        if (err) { return callback(err, results); }
+        exports.insert_cin(connection, obj, callback);
     });
 };
 
@@ -2703,48 +2709,27 @@ exports.delete_cin_one = function (connection, ri, callback) {
     });
 };
 
-// Reads the stored cni / cbs and the measurement in one statement, so from one snapshot.
+// Reads the stored cni / cbs and the measurement in one statement, so from one snapshot. The reconcile and the sweep use it when the counter triggers (026, 029) exist; counter_drift reads the result.
 //   nc  cin rows, sc  sum of cs over cin; one pass over the cin_ri_idx(pi, ri, cs) covering index
-//   nl  cin rows in lookup, the same thing the triggers count; read only when with_lookup is set
-// The lookup part forces the (pi, ty, ct) index: the optimizer may otherwise pick PRIMARY and read the pages that hold the whole rows.
-exports.read_cnt_counters = function (connection, ri, with_lookup, capMs, callback) {
+//
+// The triggers change the counters in the same statement that adds or removes a cin row (029: on insert the cin insert trigger, on delete only lookup rows that have a cin row), and one statement sees one snapshot. So the difference (nc - cni) is real drift, not a create or delete in between. A ty 4 lookup row without a cin row (an orphan) is not counted by the triggers and is not in this value either.
+//
+// capMs is the server-side cap (0 for none).
+exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
     var qb = facade.k('cnt')
         .crossJoin(facade.k('cin').count('* as nc').sum('cs as sc').where({ pi: ri }).as('m'))
         .select('cnt.cni', 'cnt.cbs', 'm.nc', 'm.sc')
         .where('cnt.ri', ri);
-    if (with_lookup) {
-        qb = qb.select(facade.k(facade.raw('lookup' + facade.indexHint('idx_lookup_pi_ty_ct')))
-            .count('*').where({ pi: ri, ty: '4' }).as('nl'));
-    }
     if (capMs) { qb = facade.withStatementTimeout(qb, capMs); }
     facade.run(qb, connection, callback);
 };
 
-// Measures the stored values against the rows. Used by the reconcile and the sweep when the counter triggers (026) exist; counter_drift reads the result.
-//
-// The first measurement leaves lookup out. When the stored values match there is nothing to correct and it ends there, which is the case for almost every container. Only a mismatch is measured again, with lookup, in one new statement, and the decision uses the values of that statement alone.
-//
-// The triggers run in the same statement as the lookup row, so cni and nl move together in one snapshot and the difference (nc - cni) is real drift, not a create or delete in between, as long as nl equals nc. A cin create inserts lookup and cin in two statements, so a snapshot taken between them has nl above nc (nothing is corrected then).
-//
-// capMs is the server-side cap for both statements together (0 for none). When it is used up the second statement gets 1 ms, because 0 would mean no cap.
-exports.measure_cnt_counters = function (connection, ri, capMs, callback) {
-    var started = Date.now();
-    _this.read_cnt_counters(connection, ri, false, capMs, function (err, rows) {
-        if (err) { return callback(err, rows); }
-        var m = _this.counter_drift(rows);
-        if (!m || (m.d_cni === 0 && m.d_cbs === 0)) { return callback(null, rows); }
-        var left = capMs ? Math.max(1, capMs - (Date.now() - started)) : 0;
-        _this.read_cnt_counters(connection, ri, true, left, callback);
-    });
-};
-
-// That row as numbers: { cni, cbs, nl, nc, sc, busy, d_cni, d_cbs }. null when there is no row. nl exists only in the statement that read lookup; otherwise it is null and busy is false, which is the case when the stored values match the rows.
+// That row as numbers: { cni, cbs, nc, sc, d_cni, d_cbs }. null when there is no row (the container was deleted meanwhile).
 exports.counter_drift = function (rows) {
     var r = Array.isArray(rows) ? rows[0] : null;
     if (!r) { return null; }
     var n = function (v) { var x = parseInt(v, 10); return isFinite(x) ? x : 0; };
-    var m = { cni: n(r.cni), cbs: n(r.cbs), nl: (r.nl === undefined) ? null : n(r.nl), nc: n(r.nc), sc: n(r.sc) };
-    m.busy = (m.nl !== null && m.nl !== m.nc);
+    var m = { cni: n(r.cni), cbs: n(r.cbs), nc: n(r.nc), sc: n(r.sc) };
     m.d_cni = m.nc - m.cni;
     m.d_cbs = m.sc - m.cbs;
     return m;
@@ -2790,7 +2775,7 @@ exports.update_parent_st = function (connection, obj, callback) {
     });
 };
 
-// Decrements the parent's cni / cbs and raises its st, two statements in one transaction. MySQL runs BEGIN/COMMIT; SQLite runs the body without one.
+// Lowers the parent's cni / cbs and raises its st, two statements in one transaction. Both backends run BEGIN/COMMIT.
 //
 // With the counter triggers (026) cni and cbs were already lowered by the statement that deleted the lookup row, so only st is raised here.
 exports.update_parent_by_delete = function (connection, obj, cs, callback) {
@@ -2801,23 +2786,24 @@ exports.update_parent_by_delete = function (connection, obj, cs, callback) {
         return;
     }
 
+    // The parent lookup row is locked first, for the same reason as update_parent_counters (the order of a container delete).
     facade.transaction(connection, function (conn, finish) {
-        var q1 = facade.k(tableName)
-            .update({
-                cni: facade.raw('cni - 1'),
-                cbs: facade.raw('cbs - ?', [cs])
-            })
+        var q1 = facade.k('lookup')
+            .update({ st: facade.raw('st + 1') })
             .where({ ri: obj.ri });
 
         facade.run(q1, conn, function (err1, r1) {
             if (err1) { return finish(err1, r1); }
 
-            var q2 = facade.k('lookup')
-                .update({ st: facade.raw('st + 1') })
+            var q2 = facade.k(tableName)
+                .update({
+                    cni: facade.raw('cni - 1'),
+                    cbs: facade.raw('cbs - ?', [cs])
+                })
                 .where({ ri: obj.ri });
 
             facade.run(q2, conn, function (err2, r2) {
-                finish(err2, err2 ? r2 : r1);
+                finish(err2, r2);
             });
         });
     }, function (err, results) {
