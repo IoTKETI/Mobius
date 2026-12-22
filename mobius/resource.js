@@ -225,338 +225,126 @@ function create_action(request, response, callback) {
         return;
     }
 
+    // The writes go in one transaction. Each branch sets write(conn, done) and the transaction is opened once below. The lookup row and the type table row (for cnt and cin also the parent's st and counters) land together or not at all. Both backends run a real BEGIN/COMMIT (SQLite puts a gate on its connection; header of db/sqlite.js).
+    // Every failure inside is passed up: on a deadlock MySQL has already rolled back the whole transaction, so committing anyway would answer 201 for rows that are gone. A failed parent st update is therefore 500-4 too.
+    // A function called inside that opens its own transaction runs as body only (the facade's nesting).
+    // A branch that writes nothing (unknown type) answers without opening a transaction.
+    var obj = resource_Obj[rootnm];
+    var write = null;
+
     if (ty == '1') {
-        db_sql.insert_acp(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_acp(conn, obj, done); };
     }
     else if (ty == '2') {
-        db_sql.insert_ae(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    // An AE's sri is its aei, so the sri UNIQUE index may reject it before ae.aei
-                    if(db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results)) {
-                        ae_duplicate_code(request.db_connection, resource_Obj[rootnm].ri, callback);
-                    }
-                    else {
-                        callback('409-5');
-                    }
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        //resource_Obj[rootnm].sri = resource_Obj[rootnm].aei;
+        write = function (conn, done) { db_sql.insert_ae(conn, obj, done); };
     }
     else if (ty == '3') {
-        db_sql.insert_cnt(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                var cnt_parent_rootnm = Object.keys(request.targetObject)[0];
+        var cnt_parent_rootnm = Object.keys(request.targetObject)[0];
 
-                // A child was created, so the parent's stateTag goes up. The response is sent after the update completes; a failed update is logged and does not change the response.
-                db_sql.update_parent_st(request.db_connection,
-                    request.targetObject[cnt_parent_rootnm], function (err) {
-                        if (err) { console.log('[create_action] update_parent_st failed: ' + err); }
-                        callback('200');
-                    });
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        // A child was created, so the parent's stateTag goes up inside the same transaction. The parent lookup row is locked first (st) and cnt is only read (the EXISTS of update_parent_st), the same order as a container delete (the rule in the header of migrations/029). The response is sent after the update completes.
+        write = function (conn, done) {
+            db_sql.insert_cnt(conn, obj, function (err, results) {
+                if (err) { return done(err, results); }
+                db_sql.update_parent_st(conn, request.targetObject[cnt_parent_rootnm], done);
+            });
+        };
     }
     else if (ty == '4') {
         var parent_rootnm = Object.keys(request.targetObject)[0];
-        resource_Obj[rootnm].st = parseInt(request.targetObject[parent_rootnm].st, 10) + 1;
-        request.targetObject[parent_rootnm].st = resource_Obj[rootnm].st;
+        obj.st = parseInt(request.targetObject[parent_rootnm].st, 10) + 1;
+        request.targetObject[parent_rootnm].st = obj.st;
 
-        db_sql.insert_cin(request.db_connection, resource_Obj[rootnm], (err, results) => {
-            if (!err) {
-                var cs = parseInt(resource_Obj[rootnm].cs, 10);
-                var parent_ri = request.targetObject[parent_rootnm].ri;
-
-                // The parent counters are updated in place with two statements, both on the primary key. cin over the limits (mni, mbs) are not deleted here: they are hidden when read (mobius/cin_window.js, TS-0004 7.4.7.2.1) and removed by the periodic purge sweep (mobius/periodic_jobs.js).
-                db_sql.update_parent_counters(request.db_connection, parent_ri, cs,
-                    function () {
-                        results = null;
-                        callback('200');
-                    });
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        // With the cin insert trigger (MySQL 028 or 029, SQLite 029) the parent's cni, cbs and st are raised by that trigger in the same statement as the cin insert; the application sends only the two inserts, lookup and cin. The parent row lock is taken by the last statement (the cin insert) and released at the commit right after.
+        // Without the trigger the application raises the parent counters and st before the two inserts, inside the same transaction (sql_action.create_cin).
+        //
+        // cin over the limits (mni, mbs) are not deleted here: they are hidden when read (mobius/cin_window.js, TS-0004 7.4.7.2.1) and removed by the periodic sweep (mobius/periodic_jobs.js).
+        write = function (conn, done) {
+            db_sql.create_cin(conn, obj, request.targetObject[parent_rootnm].ri, done);
+        };
     }
     else if (ty == '9') {
-        db_sql.insert_grp(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_grp(conn, obj, done); };
     }
     else if (ty == '10') {
-        db_sql.insert_lcp(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_lcp(conn, obj, done); };
     }
     else if (ty == '13') {
-        if (resource_Obj[rootnm].mgd == 1001) {
-            db_sql.insert_fwr(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        if (obj.mgd == 1001) {
+            write = function (conn, done) { db_sql.insert_fwr(conn, obj, done); };
         }
-        else if (resource_Obj[rootnm].mgd == 1006) {
-            db_sql.insert_bat(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        else if (obj.mgd == 1006) {
+            write = function (conn, done) { db_sql.insert_bat(conn, obj, done); };
         }
-        else if (resource_Obj[rootnm].mgd == 1007) {
-            db_sql.insert_dvi(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        else if (obj.mgd == 1007) {
+            write = function (conn, done) { db_sql.insert_dvi(conn, obj, done); };
         }
-        else if (resource_Obj[rootnm].mgd == 1008) {
-            db_sql.insert_dvc(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        else if (obj.mgd == 1008) {
+            write = function (conn, done) { db_sql.insert_dvc(conn, obj, done); };
         }
-        else if (resource_Obj[rootnm].mgd == 1009) {
-            db_sql.insert_rbo(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        else if (obj.mgd == 1009) {
+            write = function (conn, done) { db_sql.insert_rbo(conn, obj, done); };
         }
         else {
             // An mgd that is none of the five (1001 fwr, 1006 bat, 1007 dvi, 1008 dvc, 1009 rbo): return the code like the sibling branches. Currently unreachable because type_resolver rejects concrete mgmtObj types with 400-3 first.
             callback('400-53');
+            return;
         }
     }
     else if (ty == '28' || ty == '98' || ty == '97' || ty == '96' || ty == '95' || ty == '94' || ty == '93' || ty == '92' || ty == '91') {
         // moduleclass short name; null with a non-device fcnt means an unknown pair.
-        var hd = shape.hd_short(rootnm, resource_Obj[rootnm].cnd);
-        if (rootnm == 'fcnt' && resource_Obj[rootnm].cnd.includes('org.onem2m.home.device.')) {
-            db_sql.insert_fcnt(request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+        var hd = shape.hd_short(rootnm, obj.cnd);
+        if (rootnm == 'fcnt' && obj.cnd.includes('org.onem2m.home.device.')) {
+            write = function (conn, done) { db_sql.insert_fcnt(conn, obj, done); };
         }
         else if (hd !== null) {
             // The pair is decided by shape.hd_short and the function by the HD_INSERT name table.
-            db_sql[HD_INSERT[hd]](request.db_connection, resource_Obj[rootnm], function (err, results) {
-                if (!err) {
-                    callback('200');
-                }
-                else {
-                    if (db_errors.isDuplicateKey(results)) {
-                        callback('409-5');
-                    }
-                    else {
-                        console.log('[create_action] create resource error ======== ' + results.code);
-                        callback('500-4');
-                    }
-                }
-            });
+            write = function (conn, done) { db_sql[HD_INSERT[hd]](conn, obj, done); };
         }
         else {
             callback('405-15');
+            return;
         }
     }
     else if (ty == '14') {
-        db_sql.insert_nod(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_nod(conn, obj, done); };
     }
     else if (ty == '16') {
-        db_sql.insert_csr(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_csr(conn, obj, done); };
     }
     else if (ty == '23') {
-        db_sql.insert_sub(request.db_connection, resource_Obj[rootnm], (err, results) => {
-            if (!err) {
-                // Nothing else to do: the sub row just inserted is the delivery list (notification routing reads the sub table).
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        // Nothing else to do: the sub row just inserted is the delivery list (notification routing reads the sub table).
+        write = function (conn, done) { db_sql.insert_sub(conn, obj, done); };
     }
     else if (ty == '24') {
-        db_sql.insert_smd(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_smd(conn, obj, done); };
     }
     else if (ty == '46') {
         // multimediaSession (Release 3).
-        db_sql.insert_mms(request.db_connection, resource_Obj[rootnm], function (err, results) {
-            if (!err) {
-                callback('200');
-            }
-            else {
-                if (db_errors.isDuplicateKey(results)) {
-                    callback('409-5');
-                }
-                else {
-                    console.log('[create_action] create resource error ======== ' + results.code);
-                    callback('500-4');
-                }
-            }
-        });
+        write = function (conn, done) { db_sql.insert_mms(conn, obj, done); };
     }
     else {
         callback('400-36');
+        return;
     }
+
+    db_facade.transaction(request.db_connection, write, function (err, results) {
+        if (!err) {
+            callback('200');
+            return;
+        }
+        if (db_errors.isDuplicateKey(results)) {
+            // An AE's sri is its aei, so the sri UNIQUE index (019) may reject it before ae.aei. The lookup that decides the result code runs outside the transaction, after the rollback.
+            if (ty == '2' && (db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results))) {
+                ae_duplicate_code(request.db_connection, obj.ri, callback);
+                return;
+            }
+            callback('409-5');
+            return;
+        }
+        console.log('[create_action] create resource error ======== ' + (results && results.code));
+        callback('500-4');
+    });
 }
 
 
@@ -2110,13 +1898,15 @@ function delete_resource_row(request, response, callback) {
                                     }
                                     else if (resource_Obj[rootnm].ty == '4') {
                                         // The parent was already read by select_lookup above. cs (the deleted CIN's contentSize) is passed so the parent's cbs is decremented correctly.
+                                        //
+                                        // The response waits for the update, as in the two branches around it: answering at once would leave the UPDATE running on this connection after the response, and on a server without the triggers the client could still see the old cni. The cin is already deleted, so a failed update still answers 200.
                                         db_sql.update_parent_by_delete(request.db_connection,
                                             request.targetObject[parent_rootnm],
                                             parseInt(resource_Obj[rootnm].cs, 10) || 0,
-                                            function () {
+                                            function (err, results) {
+                                                if (err) { console.log('[delete_action] update_parent_by_delete failed: ' + db_errors.text(results)); }
+                                                callback('200');
                                             });
-
-                                        callback('200');
                                     }
                                     else {
                                         // Any deleted child raises the parent's stateTag; the response is sent after the update.
