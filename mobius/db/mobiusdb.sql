@@ -535,7 +535,9 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('024-release3-attrs', '20261215T000000', NULL),
 ('025-sub-nct-all-attributes', '20261216T000000', NULL),
 ('026-cnt-counter-triggers', '20261217T000000', NULL),
-('027-cnt-over-limit-index', '20261219T000000', NULL);
+('027-cnt-over-limit-index', '20261219T000000', NULL),
+('028-cin-counter-trigger', '20261221T000000', NULL),
+('029-counter-triggers-unify', '20261221T000000', NULL);
 
 --
 -- Table structure for table `smd`
@@ -676,19 +678,21 @@ CREATE TABLE `sub` (
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
+-- Container counter triggers (migrations/026-cnt-counter-triggers.js, 028-cin-counter-trigger.js, 029-counter-triggers-unify.js)
 --
--- Container counter triggers (migrations/026-cnt-counter-triggers.js)
---
--- They change cnt.cni and cnt.cbs in the same statement that adds or removes a cin row in lookup, so the counters are right whichever path deletes the row. When 026 is recorded the application does not count (global.cnt_counter_trigger). Each body is a single statement, so the mysql client needs no DELIMITER. They come after SQL_MODE is restored because a trigger runs with the sql_mode it was created under. The DEFINER is the account that imports this file.
---
+-- cnt.cni and cnt.cbs change in the same statement that adds or removes a cin row, so the counters are right whichever path deletes the row.
+-- On insert, the cin insert trigger raises the parent lookup's st and the cni and cbs in one statement. It locks the parent lookup row first (STRAIGHT_JOIN): a container delete locks the lookup row and then the cnt row, and the same order avoids deadlocks. On delete, the lookup delete trigger lowers them (MySQL does not fire triggers for cin rows removed by FK CASCADE). It runs BEFORE the delete, so before the CASCADE, and subtracts only when the cin row exists: a lookup row inserted without a cin row was not counted.
+-- When 026 and 028/029 are recorded the application neither counts nor sends the st statement (global.cnt_counter_trigger, global.cin_insert_trigger). Each body is one statement, so the mysql client needs no DELIMITER. They come after SQL_MODE is restored: a trigger runs with the sql_mode it was created with, which must match the mode of the application connection the migrations use. DEFINER is the importing account.
+-- The text must match statements('mysql') of migrations/029.
 
-CREATE TRIGGER `lookup_cin_counter_ins` AFTER INSERT ON `lookup` FOR EACH ROW
-  UPDATE `cnt` SET `cni` = `cni` + 1, `cbs` = `cbs` + COALESCE(NEW.`cs`, 0)
-   WHERE `ri` = NEW.`pi` AND NEW.`ty` = 4;
+CREATE TRIGGER `cin_counter_ins` AFTER INSERT ON `cin` FOR EACH ROW
+  UPDATE `lookup` STRAIGHT_JOIN `cnt` ON `cnt`.`ri` = `lookup`.`ri`
+     SET `lookup`.`st` = `lookup`.`st` + 1, `cnt`.`cni` = `cnt`.`cni` + 1, `cnt`.`cbs` = `cnt`.`cbs` + NEW.`cs`
+   WHERE `lookup`.`ri` = NEW.`pi`;
 
-CREATE TRIGGER `lookup_cin_counter_del` AFTER DELETE ON `lookup` FOR EACH ROW
+CREATE TRIGGER `cin_counter_del` BEFORE DELETE ON `lookup` FOR EACH ROW
   UPDATE `cnt` SET `cni` = CASE WHEN `cni` > 0 THEN `cni` - 1 ELSE 0 END,
                    `cbs` = CASE WHEN `cbs` > COALESCE(OLD.`cs`, 0) THEN `cbs` - COALESCE(OLD.`cs`, 0) ELSE 0 END
-   WHERE `ri` = OLD.`pi` AND OLD.`ty` = 4;
+   WHERE `ri` = OLD.`pi` AND OLD.`ty` = 4 AND EXISTS (SELECT 1 FROM `cin` WHERE `cin`.`ri` = OLD.`ri`);
 
 -- Dump completed on 2020-11-05  0:01:36

@@ -58,6 +58,14 @@ function set_data_switches(applied) {
     if (global.cnt_counter_trigger) {
         console.log('[db_bootstrap] 컨테이너 카운터 트리거 있음 — 앱은 cni · cbs 를 세지 않는다');
     }
+
+    // Does the cin insert trigger raise the parent's cni, cbs and st (MySQL 028 or 029, SQLite 029, all autoApply)? When on, a cin create sends no st statement (mobius/resource.js). It sits on top of 026, so 026 is required too: 028 and 029 refuse to apply without the triggers of 026, but a ledger may have been edited by hand.
+    global.cin_insert_trigger = global.cnt_counter_trigger &&
+        (has('028-cin-counter-trigger') || has('029-counter-triggers-unify'));
+
+    if (global.cin_insert_trigger) {
+        console.log('[db_bootstrap] cin 삽입 트리거 있음 — cin 생성은 트랜잭션 하나, 부모 st 는 트리거가 올린다');
+    }
 }
 
 // Reads only the data-state switches; called by workers and by the periodic job process. A single select, safe to run concurrently. Never blocks the boot: a failed read leaves the switches false.

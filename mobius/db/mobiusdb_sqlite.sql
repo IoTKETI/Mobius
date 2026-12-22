@@ -339,26 +339,31 @@ CREATE INDEX IF NOT EXISTS idx_cnt_over_limit ON cnt (
 );
 
 -- ============================================================================
--- Container counter triggers (migrations/026-cnt-counter-triggers.js)
+-- Container counter triggers (migrations/026-cnt-counter-triggers.js, 029-counter-triggers-unify.js)
 --
--- They change cnt.cni and cnt.cbs in the same statement that adds or removes a cin row in lookup, so the counters are
--- right whichever path deletes the row. When 026 is recorded the application does not count
--- (global.cnt_counter_trigger). Both columns are TEXT, so they are cast to numbers. This file runs at every boot, so an
--- existing DB gets the triggers here as well; drift it already had is corrected by the reconcile at boot.
+-- cnt.cni and cnt.cbs change in the same statement that adds or removes a cin row, so the counters are right whichever path deletes the row. The shape is the same as on MySQL: on insert the cin insert trigger raises the parent lookup's st, cni and cbs; on delete the lookup delete trigger lowers them only when the cin row exists (BEFORE, so it runs before the FK CASCADE). A lookup row inserted without a cin row was not counted, so it is not subtracted either, and the counters equal the cin row count with or without transactions.
+-- When 026 and 029 are recorded the application neither counts nor sends the st statement (global.cnt_counter_trigger, global.cin_insert_trigger). Both columns and cin.cs are TEXT, so they are cast to numbers.
+--
+-- This file runs at every boot. An existing DB (the two lookup triggers of 026) is converted here: the new triggers are created before the old ones are dropped. The master has not forked the workers yet, so nothing writes in between, and later boots change nothing. Drift the DB already had is corrected by the reconcile at boot.
+-- The text must match statements('sqlite') of migrations/029.
 -- ============================================================================
-CREATE TRIGGER IF NOT EXISTS lookup_cin_counter_ins AFTER INSERT ON lookup FOR EACH ROW WHEN NEW.ty = 4
+CREATE TRIGGER IF NOT EXISTS cin_counter_ins AFTER INSERT ON cin FOR EACH ROW
 BEGIN
+  UPDATE lookup SET st = st + 1
+   WHERE ri = NEW.pi AND EXISTS (SELECT 1 FROM cnt WHERE cnt.ri = NEW.pi);
   UPDATE cnt SET cni = CAST(cni AS INTEGER) + 1,
-                 cbs = CAST(cbs AS INTEGER) + COALESCE(NEW.cs, 0)
+                 cbs = CAST(cbs AS INTEGER) + CAST(NEW.cs AS INTEGER)
    WHERE ri = NEW.pi;
 END;
+DROP TRIGGER IF EXISTS lookup_cin_counter_ins;
 
-CREATE TRIGGER IF NOT EXISTS lookup_cin_counter_del AFTER DELETE ON lookup FOR EACH ROW WHEN OLD.ty = 4
+CREATE TRIGGER IF NOT EXISTS cin_counter_del BEFORE DELETE ON lookup FOR EACH ROW WHEN OLD.ty = 4
 BEGIN
   UPDATE cnt SET cni = CASE WHEN CAST(cni AS INTEGER) > 0 THEN CAST(cni AS INTEGER) - 1 ELSE 0 END,
                  cbs = CASE WHEN CAST(cbs AS INTEGER) > COALESCE(OLD.cs, 0) THEN CAST(cbs AS INTEGER) - COALESCE(OLD.cs, 0) ELSE 0 END
-   WHERE ri = OLD.pi;
+   WHERE ri = OLD.pi AND EXISTS (SELECT 1 FROM cin WHERE cin.ri = OLD.ri);
 END;
+DROP TRIGGER IF EXISTS lookup_cin_counter_del;
 
 -- ============================================================================
 -- Migration ledger (schema_migrations)
@@ -381,6 +386,12 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 -- 007: acp_audit table, created above in this file. No condition.
 INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '007-acp-audit-table', '20260906T000000', NULL;
+
+-- 012: lookup.cs and cnf are filled. Recorded only when every cin that can be filled (lookup ty 4 rows with a cin row) is filled, the same condition as firstUnfilled in migrations/012; an orphan without a cin row has no source and does not block it. This record is the switch of the discovery size filters (global.lookup_has_cin_attrs), so the query is the same as on MySQL. A DB made by the current code is always filled by insert_lookup.
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '012-lookup-cin-attrs-filled', '20261222T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '012-lookup-cin-attrs-filled')
+    AND NOT EXISTS (SELECT 1 FROM lookup r JOIN cin c ON c.ri = r.ri WHERE r.ty = 4 AND r.cs IS NULL);
 
 -- 015: drop lookup.subl; only when the column is absent.
 INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
@@ -438,12 +449,23 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '025-sub-nct-all-attributes')
     AND NOT EXISTS (SELECT 1 FROM sub WHERE nct = '2');
 
--- 026: container counter triggers, recorded only when both exist (created above), so the switch read from this record can be trusted.
+-- 026: container counter triggers, recorded only when both exist (created above), so the switch read from this record can be trusted. 029 renamed them, so either the two names of 026 or the two names of 029 will do.
 INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
   SELECT '026-cnt-counter-triggers', '20261217T000000', NULL
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '026-cnt-counter-triggers')
+    AND ((SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
+           AND name IN ('lookup_cin_counter_ins', 'lookup_cin_counter_del')) = 2
+      OR (SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
+           AND name IN ('cin_counter_ins', 'cin_counter_del')) = 2);
+
+-- 029: counter triggers in the MySQL shape, recorded only when the two of 029 exist and the two of 026 do not (the same condition as the inspect of migrations/029; the section above converts them).
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '029-counter-triggers-unify', '20261221T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '029-counter-triggers-unify')
     AND (SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
-          AND name IN ('lookup_cin_counter_ins', 'lookup_cin_counter_del')) = 2;
+          AND name IN ('cin_counter_ins', 'cin_counter_del')) = 2
+    AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger'
+          AND name IN ('lookup_cin_counter_ins', 'lookup_cin_counter_del'));
 
 -- ============================================================================
 -- Uniqueness: the same two constraints as MySQL
