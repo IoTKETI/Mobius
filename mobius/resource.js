@@ -309,17 +309,14 @@ function create_action(request, response, callback) {
         // cin 삽입 트리거(MySQL 028 · 029, SQLite 029)가 있으면 부모 cni · cbs · st 를 그 트리거가 cin insert 와 같은 문장에서
         // 올린다 — 앱은 lookup · cin 두 insert 만 보낸다. 부모 행 잠금이 마지막 문장(cin insert)에서 잡혀 바로 커밋에서
         // 풀린다(migrations/028 머리말의 실측).
-        // 트리거가 없으면 앱이 부모 카운터와 st 를 올린다(update_parent_counters, 같은 트랜잭션 안).
+        // 트리거가 없으면 앱이 부모 카운터와 st 를 두 insert 보다 먼저 올린다(같은 트랜잭션 안 — sql_action.create_cin).
         //
         // 한도(mni · mbs)를 넘어도 지우지 않는다 — 한도 밖 cin 은 읽을 때 숨고(mobius/cin_window.js,
         // TS-0004 7.4.7.2.1, ATS DMR_CRE_007 · 008) 주기 스윕이 지운다(mobius/periodic_jobs.js). 생성 요청 안에서
         // 지우던 판(옛 cin_limit.js)은 같은 컨테이너에 몰린 요청들이 같은 행의 잠금을 줄지어 기다려 꼬리 지연이
         // 길었다(2026-12-18 사용자 결정).
         write = function (conn, done) {
-            db_sql.insert_cin(conn, obj, function (err, results) {
-                if (err || global.cin_insert_trigger) { return done(err, results); }
-                db_sql.update_parent_counters(conn, request.targetObject[parent_rootnm].ri, parseInt(obj.cs, 10), done);
-            });
+            db_sql.create_cin(conn, obj, request.targetObject[parent_rootnm].ri, done);
         };
     }
     else if (ty == '9') {

@@ -3759,7 +3759,7 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
     }
 
     // **부모 lookup 행을 먼저 잠근다** — 컨테이너 삭제(lookup 행 → FK 로 cnt 행)와 같은 순서여야 교착이 없다
-    // (migrations/029 머리말의 규칙). cin 생성은 이 함수를 자기 트랜잭션 안에서 부른다(resource.js) — 그때 이
+    // (migrations/029 머리말의 규칙). cin 생성은 이 함수를 자기 트랜잭션 안에서 부른다(create_cin) — 그때 이
     // 트랜잭션은 본문만 돈다(파사드의 중첩).
     facade.transaction(connection, function (conn, finish) {
         // 자식이 생겼으니 부모 stateTag 를 올린다. cnt 행이 있을 때만 —
@@ -3784,6 +3784,21 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
                           ' : ' + ((results && results.message) || results));
         }
         callback(err, results);
+    });
+};
+
+// cin 생성의 쓰기 — resource.js 의 create_action 이 트랜잭션 하나 안에서 부른다(connection 은 그 트랜잭션의 것).
+// cin 삽입 트리거(MySQL 028 · 029, SQLite 029)가 있으면 lookup · cin 두 insert 만 보낸다 — 부모 cni · cbs · st 는 그 트리거가
+// cin insert 와 같은 문장에서 올린다.
+// 없으면 앱이 부모 카운터와 st 를 **두 insert 보다 먼저** 올린다(update_parent_counters — 부모 lookup → cnt 순서). 026 의 삽입
+// 트리거만 있는 서버(028 · 029 를 적용하지 않은 MySQL)는 lookup insert 가 부모 cnt 를 잠그므로, insert 뒤에 부모 lookup 을
+// 잠그면 컨테이너 삭제(lookup → FK 로 cnt)와 순서가 거꾸로라 교착한다(2026-12-22 로컬 40바퀴 299건 → 0건,
+// test/mysql/counter-triggers-unify). 한 트랜잭션이라 insert 가 실패하면 먼저 올린 것도 되돌려진다.
+exports.create_cin = function (connection, obj, pi, callback) {
+    if (global.cin_insert_trigger) { return exports.insert_cin(connection, obj, callback); }
+    exports.update_parent_counters(connection, pi, parseInt(obj.cs, 10), function (err, results) {
+        if (err) { return callback(err, results); }
+        exports.insert_cin(connection, obj, callback);
     });
 };
 

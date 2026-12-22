@@ -172,8 +172,9 @@ test('cin 생성(카운터 트리거 없는 DB): 부모 카운터 갱신까지 �
         const r = await observe(() => create('cin', 4, base(par.ri, 'i1', 4, { cnf: '', cs: 3, or: '', con: 'abc' }), { cnt: par }));
         assert.strictEqual(r.code, '200');
         assert.strictEqual(r.outer, 1);
-        // 부모는 lookup 을 먼저 잠근다 — 컨테이너 삭제와 같은 순서(029 머리말의 규칙)
-        assert.deepStrictEqual(r.seen, ['insert into lookup', 'insert into cin', 'update lookup', 'update cnt']);
+        // 부모는 lookup 을 먼저 잠근다 — 컨테이너 삭제와 같은 순서(029 머리말의 규칙). 부모 갱신이 두 insert 보다 앞이다
+        // (026 의 삽입 트리거만 있는 서버에서는 lookup insert 가 cnt 를 잠그기 때문 — sql_action.create_cin)
+        assert.deepStrictEqual(r.seen, ['update lookup', 'update cnt', 'insert into lookup', 'insert into cin']);
         const row = (await raw('select cni, cbs from cnt where ri = ?', [par.ri]))[0];
         assert.deepStrictEqual([Number(row.cni), Number(row.cbs), await st_of(par.ri)], [1, 3, 1]);
 

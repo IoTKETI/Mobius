@@ -291,7 +291,9 @@ test('스위치가 꺼지면(026 의 트리거만 있는 DB) 부모 st 를 앱�
         global.cin_insert_trigger = false;
         const r = await create(c, 'a');
         assert.strictEqual(r.code, '200');
-        assert.deepStrictEqual(kinds(r.seen), ['insert into lookup', 'insert into cin', 'update lookup']);
+        // 부모 lookup 의 st 를 먼저 — 026 의 삽입 트리거가 lookup insert 에서 cnt 를 잠그므로, 그 뒤에 lookup 을 잠그면
+        // 컨테이너 삭제(lookup → cnt)와 순서가 거꾸로다(test/mysql/counter-triggers-unify 의 026 교착 시험)
+        assert.deepStrictEqual(kinds(r.seen), ['update lookup', 'insert into lookup', 'insert into cin']);
         assert.strictEqual(parseInt((await raw('select st from lookup where ri = ?', [c]))[0].st, 10), 1);
     } finally {
         for (const t of ['lookup_cin_counter_ins', 'lookup_cin_counter_del']) { await raw('drop trigger if exists ' + t); }

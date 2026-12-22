@@ -138,3 +138,57 @@ test('컨테이너를 지우는 동안 같은 컨테이너에 cin 을 만들어�
     const left = await raw("select count(*) n from cnt where ri like '/Mobius/dl%'");
     assert.strictEqual(Number(left[0].n), 0, '지우지 못한 컨테이너가 있다');
 });
+
+// 029(와 028)를 적용하지 않은 서버 — master 설치는 migrations/ 가 없어 손으로 적용해야 하고, lite 도 자동 적용이 실패하면
+// 이 상태로 돈다. 026 의 삽입 트리거는 lookup insert 에서 부모 cnt 를 잠그고, 그 뒤 앱이 부모 lookup 의 st 를 올린다 — 생성이
+// 트랜잭션 하나라 cnt → lookup 순서로 쥐어 컨테이너 삭제(lookup → cnt)와 교착했다(2026-12-22 로컬 40바퀴 299건).
+// 그래서 트리거가 없는 갈래는 부모 lookup 의 st 를 **먼저** 올린다(sql_action.create_cin).
+test('026 트리거만 있는 서버에서도 컨테이너를 지우는 동안 cin 을 만들어 교착이 없다 — 요청 경로의 create_cin · 8연결 × 20바퀴', async () => {
+    const MIG = (id) => require(path.join(lane.ROOT, 'migrations', id));
+    const WORKERS = 8, ROUNDS = 20;
+    const sw = [global.cnt_counter_trigger, global.cin_insert_trigger];
+    for (const t of ['cin_counter_ins', 'cin_counter_del']) { await raw('drop trigger if exists ' + t); }
+    for (const s of MIG('026-cnt-counter-triggers.js').statements('mysql')) { await raw(s); }
+    global.cnt_counter_trigger = true; global.cin_insert_trigger = false;
+    const conns = [];
+    for (let i = 0; i < WORKERS + 1; i++) { conns.push(await borrow()); }
+    for (const c of conns) { await raw('set session innodb_lock_wait_timeout = 5', [], c); }
+    const del = conns[WORKERS];
+    const errs = [];
+    let ok = 0, n = 0;
+    try {
+        // 카운터와 st 가 맞는가 — 지우지 않은 컨테이너 하나에 먼저 둘
+        await p((cb) => sql.insert_cnt(f.conn, base('/Mobius/k26', 3, CNT), cb));
+        for (let i = 0; i < 2; i++) {
+            await new Promise((res, rej) => f.db.transaction(f.conn, (tc, done) => sql.create_cin(tc, cin('/Mobius/k26/c' + i, 4), '/Mobius/k26', done), (e, out) => (e ? rej(new Error(JSON.stringify(out))) : res())));
+        }
+        assert.deepStrictEqual(await state('/Mobius/k26'), { cni: 2, cbs: 8, st: 2 });
+
+        for (let k = 0; k < ROUNDS; k++) {
+            const cri = '/Mobius/d26_' + k;
+            await p((cb) => sql.insert_cnt(f.conn, base(cri, 3, CNT), cb));
+            let stop = false;
+            const workers = conns.slice(0, WORKERS).map(async (c, w) => {
+                while (!stop) {
+                    const ri = cri + '/w' + w + '_' + (n++);
+                    const r = await new Promise((res) => f.db.transaction(c, (tc, done) => sql.create_cin(tc, cin(ri, 1), cri, done), (e, out) => res(e ? out : null)));
+                    if (r) { errs.push('생성 ' + (r.code || r.errno || JSON.stringify(r))); } else { ok++; }
+                }
+            });
+            await new Promise((r) => setTimeout(r, 40));
+            const d = await new Promise((res) => sql.delete_ri_lookup(del, cri, (e, out) => res(e ? out : null)));
+            if (d) { errs.push('삭제 ' + (d.code || d.errno || JSON.stringify(d))); }
+            await new Promise((r) => setTimeout(r, 10));
+            stop = true;
+            await Promise.all(workers);
+        }
+    } finally {
+        for (const c of conns) { await raw('set session innodb_lock_wait_timeout = default', [], c).catch(() => {}); f.db.release(c); }
+        for (const t of ['lookup_cin_counter_ins', 'lookup_cin_counter_del']) { await raw('drop trigger if exists ' + t); }
+        for (const s of MIG('029-counter-triggers-unify.js').statements('mysql')) { await raw(s); }
+        [global.cnt_counter_trigger, global.cin_insert_trigger] = sw;
+    }
+    const dl = errs.filter((e) => /DEADLOCK|1213|LOCK_CONFLICT/.test(e)).length;
+    assert.deepStrictEqual(errs, [], '교착 ' + dl + '건 · 실패 ' + errs.length + '건');
+    assert.ok(ok > ROUNDS * WORKERS, '생성이 거의 돌지 않았다 — 겹침을 시험하지 못했다: ' + ok);
+});
