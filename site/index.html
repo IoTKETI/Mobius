@@ -726,6 +726,16 @@
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>4.0에서 4.1로 올릴 때</b>
+    <p>4.1은 리소스를 만드는 쓰기를 트랜잭션 하나로 묶고, 컨테이너 카운터를 세는 트리거를 바꾼 판입니다.
+    MySQL은 서버를 멈춘 상태에서 마이그레이션 두 개를 적용한 뒤 다시 시작합니다. 순서는 GitHub README의
+    <a href="https://github.com/IoTKETI/Mobius#upgrading-from-40">Upgrading from 4.0</a>에 있습니다.
+    적용하지 않아도 실행되고 카운터도 맞게 세지만, 같은 컨테이너에 동시에 쓰는 속도는 빨라지지 않습니다.
+    SQLite는 다시 시작할 때 새 트리거가 저절로 들어갑니다.</p>
+  </div>
+
+  <div class="note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>서비스로 등록할 때</b>
     <p>pm2나 systemd처럼 터미널이 없는 환경에서 처음 실행하면 마법사를 띄울 수 없기 때문에,
     설정 파일을 만들지 않고 그대로 종료합니다. <strong>터미널에서 한 번 실행해</strong>

@@ -18,6 +18,47 @@ A single page per language covering the whole path from first install to daily u
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
 
+## What's New in 4.1.0
+
+### Creating resources
+- A create writes the resource and everything that changes with it in one transaction. A failure leaves nothing behind and is answered with `500`.
+- With MySQL a new contentInstance raises the parent's `cni`, `cbs` and `st` in one trigger statement, and the container stays locked only from that statement to the commit. Clients writing to one container at once wait less for each other: in a local test with 24 clients on one container, a create took 26.8 ms at the median instead of 46.5 ms, and 865 creates per second went through instead of 502.
+
+### Counters
+- The counter reconcile and the retention sweep compare the stored `cni` and `cbs` with the contentInstance rows in one statement and correct a difference at once, also in a container that holds an index row without its contentInstance.
+
+### SQLite
+- SQLite runs the same transactions as MySQL. While one request of a worker holds a transaction, the other requests of that worker wait for it, for at most `sqliteBusyTimeoutMs`.
+- The size filters of discovery (`sza`, `szb`) run the same query as with MySQL.
+
+### Upgrading from 4.0
+1. Back up the database. There is no new dependency.
+2. With MySQL, stop Mobius, get the new code and apply the migrations while it is stopped. On `lite` the next start applies them instead. A fresh install needs none of this, because the schema files already include them.
+   ```bash
+   git fetch origin lite
+   git restore --source=origin/lite -- migrations   # only on master
+   node tools/migrate.js --check                    # lists what is pending, changes nothing
+   node tools/migrate.js --apply
+   ```
+   - `028-cin-counter-trigger` and `029-counter-triggers-unify` replace the counter triggers of 026 (instant). Never apply them while 4.0 is running, because both would raise `st`. When the server has binary logging on, an account other than root may also need `log_bin_trust_function_creators = 1`.
+3. With SQLite there is nothing to apply: the next start replaces the triggers.
+4. Start Mobius.
+
+If 4.1.0 is started on MySQL without the migrations, it runs and the triggers of 4.0 keep the counters right, but writes to one container do not get faster.
+
+To go back to 4.0, stop Mobius and remove the new triggers before starting the old code. Otherwise each new contentInstance raises `st` twice (MySQL) or is counted twice (SQLite).
+```sql
+-- MySQL: 4.0 counts in the application again; on lite its next start creates the triggers of 026 again
+DROP TRIGGER cin_counter_ins;
+DROP TRIGGER cin_counter_del;
+DELETE FROM schema_migrations WHERE id IN ('026-cnt-counter-triggers', '028-cin-counter-trigger', '029-counter-triggers-unify');
+
+-- SQLite: the schema file of 4.0 creates its own triggers at the next start
+DROP TRIGGER cin_counter_ins;
+DROP TRIGGER cin_counter_del;
+DELETE FROM schema_migrations WHERE id = '029-counter-triggers-unify';
+```
+
 ## What's New in 4.0.1
 
 ### Periodic jobs
