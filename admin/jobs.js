@@ -18,7 +18,7 @@ var DEFAULT_CONCURRENCY = 4;
 /**
  * How long, after a cancel, to wait for the answers of items already in flight.
  *
- * Waiting is right (those deletes are really running and the answer records the result exactly); waiting forever is not. A worker that never calls back keeps running above 0, the job never ends and jobs.active() keeps returning it, so cancel must escape from that state.
+ * Waiting is right (those deletes are really running and the answer records the result exactly); waiting forever is not. A worker that never calls back keeps running above 0, the job never ends and jobs.active() keeps returning it. One job runs at a time, so every later batch job would get 409 for good. Cancel is the way out of that state, so it ends after this grace period instead of waiting for the counter.
  *
  * 45 seconds is comfortably above the CSE client's request timeout (30 s); a normal item answers within it, and the grace period firing is itself a sign of trouble.
  */

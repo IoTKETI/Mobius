@@ -6,7 +6,7 @@
  *
  * Reads go to the DB directly through the mobius/db facade; oneM2M discovery cannot express queries such as 'expired resources in et order'.
  *
- * Writes never touch the DB; they go through Mobius's oneM2M HTTP API (admin/cse.js). As a separate process the console cannot take part in the workers' cache invalidation IPC, and subscription notifications and parent counters live in the application layer.
+ * Writes never touch the DB; they go through Mobius's oneM2M HTTP API (admin/cse.js). Subscription notifications, descendant deletion, parent counters, input checks and acp_audit records all live in the worker's request path, so editing the DB directly would skip them. See the header of cse.js.
  *
  * Run:  node admin/server.js   (the backend follows db in conf.json)
  */

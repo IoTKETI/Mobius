@@ -356,7 +356,7 @@ exports.install = function (app, ctx) {
                 if (err) { done(); return res.status(500).json({ error: String((detail && detail.message) || err) }); }
                 if (!detail) { done(); return res.status(404).json({ error: 'ACP 를 찾을 수 없다' }); }
 
-                // Each scan can fail on its own. One failure does not turn the whole page into a 500, but a failure is never shown as zero results either: "0 group references" reads as permission to delete the ACP, so something unchecked must not be reported as checked and absent. (The SQLite backend has no grp table, so this does fail there.)
+                // Each scan can fail on its own. One failure does not turn the whole page into a 500, but a failure is never shown as zero results either: "0 group references" reads as permission to delete the ACP, so something that was not checked must not be reported as absent.
                 scan_refs_all(conn, ri, function (err2, refs) {
                     var refsErr = err2 ? String((refs && refs.message) || err2) : null;
                     db_sql.scan_macp_refs(conn, { acpRi: ri }, function (err3, macp) {

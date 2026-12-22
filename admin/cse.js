@@ -4,10 +4,10 @@
  *
  * All console writes pass through this file. The DB is not modified directly because:
  *
- *   - worker caches: Mobius caches resource rows per worker and broadcasts invalidation over cluster IPC on delete; the console is a separate process and cannot join that IPC. Deleting in the DB directly would leave workers returning 200 for deleted resources.
- *   - subscription notifications: a delete notifies subscribers via sgn.check(..., 4, ...).
- *   - parent counters: deleting a CIN must roll back the parent CNT's cni/cbs.
- *   - subtrees: descendant deletion continues as a background job.
+ *   - subscription notifications: a delete notifies the subscriptions on the parent (sgn.check 4) and those on the deleted resource and its descendants (sgn.check_deleted); deleting a subscription sends it sud (128).
+ *   - subtrees: after the root row is deleted, descendant deletion continues as a background job (delete_descendants_background in resource.js).
+ *   - parent counters: deleting a CIN raises the parent CNT's st, and on a server without the counter triggers (026) the application also lowers cni/cbs. CINs outside the limits are deleted before a visible CIN (cin_window.purge).
+ *   - input checks and history: the et format and ACP pv/pvs are checked, and ACP and acpi changes are recorded in acp_audit (record_acp_change in resource.js).
  *
  * All of that lives in the application layer and is used as is.
  */
@@ -118,7 +118,7 @@ Client.prototype.request = function (method, path, body, callback, opts) {
 
         // A body truncated mid-way never emits 'end', and that error arrives on res, not req; without this handler the callback would never be called. req.setTimeout does not help either: the socket is already destroyed and the timer never fires.
         //
-        // The job engine (jobs.js) guards against a callback arriving twice but not against one never arriving: running would not decrease, pump() would not run again and the job would stay 'running' forever.
+        // This matters because of jobs.js: the job engine guards against a callback arriving twice but not against one never arriving. running would not decrease, pump() would not run again and the job would stay 'running' forever. One job runs at a time, so every later batch job would get 409.
         function cut(reason) {
             // Same nature as a timeout: not 'failed' but unknown. Whether the server finished the delete cannot be known here; the status line already received is returned with it.
             var rsc = res.headers['x-m2m-rsc'] || null;
