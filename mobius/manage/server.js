@@ -61,15 +61,6 @@ function start(conf_file) {
     var PORT = (typeof conf.adminPort === 'number' && conf.adminPort > 0)
         ? conf.adminPort : 7580;
 
-    // 비밀번호가 없으면 뜨지 않는다. "일단 열어 두고 나중에 잠근다" 가 되면
-    // 나중은 오지 않는다.
-    var PASSWORD = (typeof conf.adminPassword === 'string') ? conf.adminPassword : '';
-    if (PASSWORD === '') {
-        console.error('[admin] conf.json 에 adminPassword 가 없다. 콘솔을 띄우지 않는다.');
-        console.error('[admin]   {"adminPassword": "..."} 를 넣고 다시 실행한다.');
-        process.exit(1);
-    }
-
     // Mobius 마스터가 자식으로 띄웠을 때(app.js 의 manage_child) — 부모의 IPC 채널이 닫히면
     // 같이 끝난다. pm2 stop 이 보내는 SIGINT 는 마스터의 exit 핸들러를 거치지 않으므로 이
     // 채널이 유일한 신호다. 이것이 없으면 콘솔이 고아로 남아 포트를 쥔 채 옛 코드로 돈다.
@@ -107,7 +98,7 @@ function start(conf_file) {
     //
     // 기본은 superUser 다. 관리 콘솔은 어떤 리소스든 지울 수 있어야 하는데 그러려면
     // ACP 를 통과해야 하고, security.js:356 이 이 값에 대해 무조건 통과시킨다.
-    // **즉 콘솔의 비밀번호는 사실상 superUser 키와 같은 힘을 가진다.** ACP 로
+    // **즉 콘솔의 관리자 계정은 사실상 superUser 키와 같은 힘을 가진다.** ACP 로
     // 제한하고 싶으면 adminOrigin 에 별도 AE-ID 를 넣는다 — 그러면 콘솔은 그
     // AE 가 권한을 가진 리소스만 지울 수 있다.
     var CSE_ORIGIN = (typeof conf.adminOrigin === 'string' && conf.adminOrigin !== '')
@@ -125,9 +116,11 @@ function start(conf_file) {
     // 시험이 같은 install 을 임시 포트·어댑터 대역·가짜 CSE 로 부른다.
     var expiry_policy = require('../expiry_policy');
     var DATA_DIR = path.join(ROOT, 'admin', 'data');
+    var auth = require('./auth');
     require('./api').install(app, {
         conf: conf,
-        password: PASSWORD,
+        sessions: new auth.Sessions({}),
+        auth: auth.make_limiters(),
         db: db, db_sql: db_sql, responder: responder,
         acp_simulate: acp_simulate, acp_lint: acp_lint, acp_rules: acp_rules,
         expiry_policy: expiry_policy,
@@ -177,12 +170,30 @@ function start(conf_file) {
         hit_sink.install(process, {
             getConnection: db.getConnection, release: db.release, write: db_sql.set_hit_n
         });
-        app.listen(PORT, HOST, function () {
-            console.log('[admin] 관리 콘솔 ' + HOST + ':' + PORT +
-                        ' (backend=' + db.backendName() + ')');
-            if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
-                console.warn('[admin] 경고: 루프백이 아닌 주소에 바인드했다 — 접근 통제를 확인할 것.');
+        // 활성 관리자가 없으면 기본 관리자를 세운 뒤에 듣는다 — 듣기 전에 계정이 있어야 첫 로그인이 된다.
+        // 커넥션을 쥔 채 listen 하지 않는다(풀이 작아도 요청이 빌릴 수 있어야 한다).
+        db.getConnection(function (code, conn) {
+            if (code !== '200') {
+                console.error('[manage] DB 커넥션을 못 빌렸다 (' + code + ')');
+                process.exit(1);
             }
+            require('./accounts').ensure_default_admin(conn, function (err, created) {
+                db.release(conn);
+                if (err) {
+                    console.error('[manage] 기본 관리자를 확인하지 못했다: ' + ((err && err.message) || err));
+                    process.exit(1);
+                }
+                if (created) {
+                    console.log('[manage] 기본 관리자 admin/admin 을 만들었다 — 서버에서(127.0.0.1:7580 또는 ssh -L) 로그인해 바꾼다');
+                }
+                app.listen(PORT, HOST, function () {
+                    console.log('[admin] 관리 콘솔 ' + HOST + ':' + PORT +
+                                ' (backend=' + db.backendName() + ')');
+                    if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
+                        console.warn('[admin] 경고: 루프백이 아닌 주소에 바인드했다 — 접근 통제를 확인할 것.');
+                    }
+                });
+            });
         });
     });
 }

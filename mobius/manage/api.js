@@ -9,13 +9,12 @@
  * **conf.json 의 콘솔 키(admin*)는 server.js 가 읽는다.** 여기서는 ctx 로 받는다.
  * test/conf-schema.test.js 가 mobius/manage/server.js 에서 리더를 찾기 때문이다.
  */
-var crypto = require('crypto');
 var express = require('express');
 var moment = require('moment');
+var routes_auth = require('./routes_auth');
 
 /** 한 작업이 다룰 수 있는 대상 수. 넘으면 나눠서 돌린다. */
 var MAX_TARGETS = 5000;
-var SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 var SCAN_MAX_PASSES = 50;
 
 exports.install = function (app, ctx) {
@@ -31,75 +30,9 @@ exports.install = function (app, ctx) {
 
     app.use(express.json({ limit: '256kb' }));
 
-    // ── 세션 ──────────────────────────────────────────────────────────────────
-    // 메모리에만 둔다. 콘솔을 재시작하면 다시 로그인한다 — 관리자 한 명이라
-    // 세션 저장소를 따로 둘 이유가 없다.
-    var sessions = Object.create(null);
-
-    function new_session() {
-        var token = crypto.randomBytes(32).toString('hex');
-        sessions[token] = { created: Date.now() };
-        return token;
-    }
-
-    function valid_session(token) {
-        if (!token) { return false; }
-        var s = sessions[token];
-        if (!s) { return false; }
-        if (Date.now() - s.created > SESSION_TTL_MS) {
-            delete sessions[token];
-            return false;
-        }
-        return true;
-    }
-
-    // 길이가 다르면 timingSafeEqual 이 던지므로 먼저 해시로 길이를 맞춘다.
-    function password_matches(given) {
-        var a = crypto.createHash('sha256').update(String(given)).digest();
-        var b = crypto.createHash('sha256').update(ctx.password).digest();
-        return crypto.timingSafeEqual(a, b);
-    }
-
-    function parse_cookie(header) {
-        var out = {};
-        if (!header) { return out; }
-        header.split(';').forEach(function (part) {
-            var i = part.indexOf('=');
-            if (i < 0) { return; }
-            out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
-        });
-        return out;
-    }
-
-    app.post('/api/login', function (req, res) {
-        var pw = (req.body && req.body.password) || '';
-        if (!password_matches(pw)) {
-            // 어느 쪽이 틀렸는지 알려 주지 않는다.
-            return res.status(401).json({ error: 'invalid credentials' });
-        }
-        var token = new_session();
-        res.setHeader('Set-Cookie',
-            'mobius_admin=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' +
-            Math.floor(SESSION_TTL_MS / 1000));
-        res.json({ ok: true });
-    });
-
-    app.post('/api/logout', function (req, res) {
-        var c = parse_cookie(req.headers.cookie);
-        if (c.mobius_admin) { delete sessions[c.mobius_admin]; }
-        res.setHeader('Set-Cookie', 'mobius_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
-        res.json({ ok: true });
-    });
-
-    // 로그인 뒤의 모든 API 는 이 게이트를 지난다.
-    app.use('/api', function (req, res, next) {
-        if (req.path === '/login' || req.path === '/logout') { return next(); }
-        var c = parse_cookie(req.headers.cookie);
-        if (!valid_session(c.mobius_admin)) {
-            return res.status(401).json({ error: 'not authenticated' });
-        }
-        next();
-    });
+    // 로그인 · 가입 · 세션 · /api 의 게이트는 routes_auth.js 가 맨 앞에서 건다.
+    // 아래 라우트는 이미 로그인한 관리자(또는 /me/*)만 닿는다.
+    routes_auth.install(app, ctx);
 
     // DB 커넥션을 하나 빌려 핸들러에 넘기고, 끝나면 반드시 반납한다.
     function with_connection(res, fn) {
@@ -127,8 +60,16 @@ exports.install = function (app, ctx) {
     }
 
     app.get('/api/session', function (req, res) {
+        var me = req.console_session;
+        // 사용자 역할과 자격 변경 전의 계정에는 서버 설정(백엔드 · CSE 주소 · ACP 설정)을 내려보내지 않는다
+        if (me.role !== 'admin' || me.must_change) {
+            return res.json({ ok: true, login: me.login, role: me.role, mustChange: !!me.must_change });
+        }
         res.json({
             ok: true,
+            login: me.login,
+            role: me.role,
+            mustChange: !!me.must_change,
             // 파사드가 고른 이름을 그대로 준다. 예전에는 global.usesqlite 를
             // 삼항으로 풀었는데, 그러면 백엔드가 하나 늘 때 이 줄이 조용히
             // 틀린 이름을 내려보낸다 — 화면은 그걸 믿는다.

@@ -52,10 +52,10 @@ test('C2 콘솔의 CSE 신원이 conf_load 에서 온다', function () {
     assert.ok(!/global\.usedb\s*=/.test(src), 'global.usedb 를 직접 세운다 — conf_load 만 세운다');
 });
 
-test('adminPm2Name 은 표에 없다 — 우리 도구는 pm2 를 다루지 않는다. 콘솔 키는 6개', function () {
+test('adminPm2Name 은 표에 없다 — 우리 도구는 pm2 를 다루지 않는다. 콘솔 키는 5개', function () {
     const schema = require('../mobius/conf_schema');
     assert.strictEqual(schema.get('adminPm2Name'), null);
-    assert.strictEqual(schema.all().filter((k) => schema.get(k).group === '콘솔').length, 6, '콘솔 키는 6개다');
+    assert.strictEqual(schema.all().filter((k) => schema.get(k).group === '콘솔').length, 5, '콘솔 키는 5개다');
 });
 
 test('삭제된 시험 파일이 없다', function () {

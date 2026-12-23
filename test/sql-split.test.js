@@ -27,7 +27,7 @@ const NAMES = [
     'decrement_cnt_counters', 'delete_cin_one', 'delete_cin_upto', 'delete_console_account', 'delete_lookup', 'delete_lookup_et',
     'delete_orphan_lookup', 'delete_ri_lookup', 'descendant_max_lvl', 'discovery_batch_size', 'fold_acpi_list',
     'get_cni_count', 'get_hit_all', 'get_ri_sri', 'get_ri_sri_in', 'insert_acp', 'insert_acp_audit', 'insert_ae',
-    'insert_bat', 'insert_cb', 'insert_cin', 'insert_cnt', 'insert_console_account', 'insert_csr', 'insert_dvc', 'insert_dvi', 'insert_fcnt',
+    'insert_bat', 'insert_cb', 'insert_cin', 'insert_cnt', 'insert_console_account', 'insert_console_log', 'insert_csr', 'insert_dvc', 'insert_dvi', 'insert_fcnt',
     'insert_fwr', 'insert_grp', 'insert_hd_bat', 'insert_hd_binSh', 'insert_hd_brigs', 'insert_hd_colSn',
     'insert_hd_color', 'insert_hd_dooLk', 'insert_hd_fauDn', 'insert_hd_tempe', 'insert_lcp', 'insert_lookup',
     'insert_mms', 'insert_nod', 'insert_rbo', 'insert_smd', 'insert_sub', 'measure_cnt_counters', 'needs_cin_join',
@@ -35,7 +35,7 @@ const NAMES = [
     'scan_acpi_refs', 'scan_macp_refs', 'search_lookup', 'search_parents_lookup_all', 'select_acp',
     'select_acp_audit', 'select_acp_cnt', 'select_acp_detail', 'select_acp_in', 'select_acp_list', 'select_ae',
     'select_cin_by_ri', 'select_cin_side', 'select_cin_upto', 'select_cin_upto_stats', 'select_cni_parent',
-    'select_cnt_counters_in', 'select_cnt_disr', 'select_console_account', 'select_console_account_by_login', 'select_console_accounts', 'select_creators_under', 'select_csr', 'select_csr_like',
+    'select_cnt_counters_in', 'select_cnt_disr', 'select_console_account', 'select_console_account_by_login', 'select_console_accounts', 'select_console_log', 'select_creators_under', 'select_csr', 'select_csr_like',
     'select_expired_page', 'select_expired_resources', 'select_in_ri_list', 'select_latest_resource', 'select_lookup',
     'select_lookup_acpi_in', 'select_lookup_only_cin_page', 'select_member_types', 'select_oldest_after',
     'select_oldest_resource', 'select_orphan_page', 'select_over_limit', 'select_resource_from_url',
@@ -57,7 +57,7 @@ function areaFiles() {
 
 test('모아 내보낸 이름이 정리 뒤 목록과 같다', () => {
     const sa = require('../mobius/sql_action');
-    assert.strictEqual(NAMES.length, 154);
+    assert.strictEqual(NAMES.length, 156);
     assert.deepStrictEqual(Object.keys(sa).sort(), NAMES);
 });
 

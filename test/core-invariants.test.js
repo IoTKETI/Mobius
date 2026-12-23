@@ -44,6 +44,7 @@ const INVARIANTS = [
       re: /queueQoSZero\s*:\s*true/ },
     { name: '서버가 실행 인자를 읽음 (process.argv) — 백엔드도 conf.json 의 db 하나로 고른다 (사용자 결정 2026-11-30, test/conf-load)',
       re: /process\.argv/, scope: 'runtime' },
+    { name: '콘솔 비밀번호 키(adminPassword) — 계정이 대신한다', re: /adminPassword/, scope: 'runtime' },
     { name: 'npm ip · merge (Dependabot CVE-2024-29415 · CVE-2020-28499, 2026-11-30 에 뺐다) — test/removed-paths',
       re: /require\(['"](ip|merge)['"]\)/, scope: 'all' },
     { name: '부모-자식 et 엮기 (select_child_et_later · 400-81) — et 는 관리 콘솔 정책 (사용자 결정 2026-12-17, test/release3-common)',

@@ -106,7 +106,7 @@ exports.create_account = function (conn, spec, callback) {
         }, function (err2, aid) {
             if (err2) {
                 // 어댑터마다 제약 이름이 달라 중복 키 여부만 본다 — 이 표의 유일 제약은 login 하나다
-                if (err2.code === 'DUPLICATE_KEY' || err2.code === 'ER_DUP_ENTRY') { return callback(coded('LOGIN_TAKEN')); }
+                if (err2.code === 'DUPLICATE_KEY') { return callback(coded('LOGIN_TAKEN')); }
                 return callback(err2);
             }
             callback(null, aid);

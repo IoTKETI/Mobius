@@ -16,6 +16,7 @@ const path = require('path');
 const express = require('express');
 
 const ROOT = path.join(__dirname, '..');
+const auth = require(path.join(ROOT, 'mobius', 'manage', 'auth.js'));
 const DB = path.join(ROOT, 'mobius', 'db');
 
 function listen(srv) {
@@ -50,7 +51,7 @@ function fakeCse(dflt) {
 }
 
 /**
- * @param opts.conf     conf.json 값 (adminPassword 기본 'pw')
+ * @param opts.conf     conf.json 값
  * @param opts.execute  (sql, bindings) → SELECT 행 배열 | { affectedRows } . 던지면 DB 오류가 된다
  * @param opts.cse      가짜 CSE 기본 응답 { status, rsc, body } 또는 (rec) → 그것. null 이면 조회 전용
  * @param opts.dataDir  admin/data 대신 쓸 디렉터리 (기본: 임시)
@@ -86,7 +87,7 @@ async function boot(opts) {
     const jobs = require(path.join(ROOT, 'mobius', 'manage', 'jobs.js'));
     jobs._reset();
 
-    const conf = Object.assign({ adminPassword: 'pw' }, opts.conf || {});
+    const conf = Object.assign({}, opts.conf || {});
     let fc = null, cse = null, csePort = 0;
     if (opts.cse !== null) {
         fc = fakeCse(opts.cse);
@@ -98,7 +99,8 @@ async function boot(opts) {
 
     const ctx = {
         conf: conf,
-        password: conf.adminPassword,
+        sessions: new auth.Sessions({}),
+        auth: auth.make_limiters(),
         db: db,
         db_sql: require(path.join(ROOT, 'mobius', 'sql_action')),
         responder: require(path.join(ROOT, 'mobius', 'responder')),
@@ -144,7 +146,10 @@ async function boot(opts) {
     return {
         app, ctx, calls, cse: fc, dataDir,
         request,
-        login: (pw) => request('POST', '/api/login', { password: pw === undefined ? conf.adminPassword : pw }),
+        // 옛 관리자 라우트 시험은 인증이 아니라 라우트를 본다 — 세션을 직접 만든다. 인증 자체는 test/manage-auth.test.js.
+        login: async () => {
+            cookie = auth.COOKIE + '=' + ctx.sessions.create({ aid: 1, login: 'root', role: 'admin', must_change: false });
+        },
         close: () => new Promise((resolve) => { srv.close(() => { if (fc) { fc.srv.close(() => resolve()); } else { resolve(); } }); })
     };
 }

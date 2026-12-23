@@ -51,7 +51,7 @@ test('모르는 키를 보존한다 — 남이 넣은 것을 날리지 않는다
 });
 
 test('비밀 값은 화면에 나가지 않는다 — 존재 여부만', function () {
-    const file = tempConf({ dbpass: 'p4ssw0rd', superUser: 'Sponde', adminPassword: 'admin123' });
+    const file = tempConf({ dbpass: 'p4ssw0rd', superUser: 'Sponde', adminOrigin: 'admin123' });
     const v = store(file).view();
 
     const asText = JSON.stringify(v);
@@ -60,15 +60,15 @@ test('비밀 값은 화면에 나가지 않는다 — 존재 여부만', functio
     });
     assert.ok(!asText.includes('p4ssw0rd'), 'dbpass 값이 응답에 들어갔다');
     assert.ok(!asText.includes('Sponde'), 'superUser 값이 응답에 들어갔다');
-    assert.ok(!asText.includes('admin123'), 'adminPassword 값이 응답에 들어갔다');
+    assert.ok(!asText.includes('admin123'), 'adminOrigin 값이 응답에 들어갔다');
 
-    const pass = v.secrets.find((x) => x.key === 'adminPassword');
+    const pass = v.secrets.find((x) => x.key === 'adminOrigin');
     assert.strictEqual(pass.present, true, '있다는 사실은 알려야 한다');
     assert.ok(!('value' in pass) && !('length' in pass), '값도 길이도 주면 안 된다');
 });
 
 test('비밀 키는 고칠 수 없다', function () {
-    const file = tempConf({ dbpass: 'x', superUser: 'Sponde', adminPassword: 'a' });
+    const file = tempConf({ dbpass: 'x', superUser: 'Sponde', adminOrigin: 'a' });
     const s = store(file);
     SECRET.forEach((k) => {
         const r = s.update({ [k]: 'hacked' });
@@ -77,7 +77,7 @@ test('비밀 키는 고칠 수 없다', function () {
     const after = readConf(file);
     assert.strictEqual(after.dbpass, 'x');
     assert.strictEqual(after.superUser, 'Sponde');
-    assert.strictEqual(after.adminPassword, 'a');
+    assert.strictEqual(after.adminOrigin, 'a');
 });
 
 test('exposed:false 인 키는 전부 고칠 수 없다 — 목록을 표에서 전수로 뽑는다', function () {
@@ -86,7 +86,7 @@ test('exposed:false 인 키는 전부 고칠 수 없다 — 목록을 표에서 
     // 표에서 사라져 "모르는 키라" 거절되고 있었다 — 검사가 헛돌았다.
     const schema = require(path.join(__dirname, '..', 'mobius', 'conf_schema.js'));
     const hidden = schema.all().filter((k) => schema.get(k).exposed === false);
-    assert.ok(hidden.length >= 4, '숨김 키가 넷보다 적다: ' + hidden.join(', '));
+    assert.ok(hidden.length >= 3, '숨김 키가 셋보다 적다: ' + hidden.join(', '));
     const seed = {};
     hidden.forEach((k) => { seed[k] = 'orig'; });
     const file = tempConf(seed);
@@ -162,7 +162,7 @@ test('콘솔 자신의 conf 키를 "모르는 키" 로 오해하지 않는다', 
         acpAudit: 'on',
         adminPort: 7580, adminHost: '127.0.0.1',
         adminCseHost: '127.0.0.1', adminCsePort: 7579,
-        adminPassword: 'x',
+        adminOrigin: 'x',
         reallyUnknown: 1
     });
     const v = store(file).view();
@@ -178,7 +178,6 @@ test('콘솔 키는 고칠 수 있다 — 설정은 이제 CLI 의 일이다', f
     assert.strictEqual(s.update({ adminPort: 9999 }).ok, true);
     assert.strictEqual(readConf(file).adminPort, 9999);
     // 비밀인 콘솔 키는 여전히 안 된다
-    assert.strictEqual(s.update({ adminPassword: 'x' }).ok, false);
     assert.strictEqual(s.update({ adminOrigin: 'x' }).ok, false);
 });
 
@@ -368,8 +367,7 @@ test('create — conf.json 은 만들어졌지만 봉인이 실패하면 사유�
 test('W3 setSecret 은 dbpass·superUser 만, 파일이 있을 때만', function () {
     const file = tempConf({ dbpass: 'old', cseBase: 'Vita' });
     const s = store(file);
-    assert.strictEqual(s.setSecret('adminPassword', 'x').ok, false, '콘솔의 비밀이 이 경로로 써졌다');
-    assert.strictEqual(s.setSecret('adminOrigin', 'x').ok, false);
+    assert.strictEqual(s.setSecret('adminOrigin', 'x').ok, false, '콘솔의 비밀이 이 경로로 써졌다');
     assert.strictEqual(s.setSecret('acpObserveMode', 'off').ok, false);
     assert.strictEqual(s.setSecret('dbpass', 42).ok, false, '문자열이 아닌데 받았다');
     assert.strictEqual(readConf(file).dbpass, 'old');

@@ -5,7 +5,8 @@
  * 돌려주는 것: { db, db_sql, conn, cse, seed, close }
  *   - cse   엄격한 가짜 CSE(test/admin_app_helper.js 의 fakeCse — Origin · RI · RVI · ;ty= 검사 그대로)
  *   - seed  계정을 직접 심는다 — seed(login, pw, role, extra) → Promise<aid>
- * HTTP 서버(`install`)와 login() 은 로그인 라우트가 생기는 Task 6 이 더한다.
+ *   - url · request(method, path, body, headers) · login(login, pw, headers) → 쿠키 — 실제 api.install 을 임시 포트에 띄운다
+ *   - ctx   install 에 넘긴 ctx(sessions · auth 제한기)
  * 시험 파일 하나가 프로세스 하나라 어댑터는 파일마다 새로 선다.
  */
 const fs = require('fs');
@@ -16,14 +17,17 @@ const crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
 const { fakeCse } = require('./admin_app_helper');
 
+// 어댑터는 require 시점에 경로를 읽는다 — 이 파일을 불러오는 순간 정해야 시험 파일 위쪽의 require(accounts 등)가
+// 개발 DB(./mobius.db)를 잡지 않는다.
+const file = path.join(os.tmpdir(), 'mobius-manage-' + process.pid + '-' + crypto.randomBytes(4).toString('hex') + '.db');
+process.env.MOBIUS_SQLITE_PATH = file;
+
 function listen(srv) {
     return new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve(srv.address().port)));
 }
 
 async function boot(opts) {
     opts = opts || {};
-    const file = path.join(os.tmpdir(), 'mobius-manage-' + process.pid + '-' + crypto.randomBytes(4).toString('hex') + '.db');
-    process.env.MOBIUS_SQLITE_PATH = file;
     global.NOPRINT = 'true';
     global.usedb = 'sqlite';
     global.usecsebase = 'Mobius'; global.usecseid = '/Mobius2'; global.usespid = '//keti.re.kr';
@@ -37,6 +41,11 @@ async function boot(opts) {
             db.getConnection((code, c) => (code === '200' ? resolve(c) : reject(new Error('getConnection ' + code))));
         });
     });
+
+    // 같은 파일 안에서 boot 를 여러 번 부르면 어댑터와 DB 가 이어진다 — 콘솔 표를 비워 시험끼리 안 섞이게 한다
+    for (const t of ['console_log', 'console_link_request', 'console_ae_link', 'console_account']) {
+        await new Promise((resolve) => db.execRaw('delete from ' + t, conn, () => resolve()));
+    }
 
     let fc = null, csePort = 0;
     if (opts.cse !== null) {
@@ -58,9 +67,63 @@ async function boot(opts) {
         });
     }
 
+    // HTTP — 실제 api.install 을 임시 포트에 띄운다. 보내는 쪽 주소는 언제나 127.0.0.1 이라 헤더가 없으면 'local' 이다.
+    const express = require('express');
+    const http = require('http');
+    const auth = require(path.join(ROOT, 'mobius', 'manage', 'auth.js'));
+    const ctx = {
+        conf: {},
+        sessions: new auth.Sessions({}),
+        auth: auth.make_limiters(),
+        db: db, db_sql: db_sql,
+        responder: require(path.join(ROOT, 'mobius', 'responder')),
+        acp_simulate: require(path.join(ROOT, 'mobius', 'acp_simulate')),
+        acp_lint: require(path.join(ROOT, 'mobius', 'acp_lint')),
+        acp_rules: require(path.join(ROOT, 'mobius', 'acp')),
+        expiry_policy: require(path.join(ROOT, 'mobius', 'expiry_policy')),
+        jobs: require(path.join(ROOT, 'mobius', 'manage', 'jobs.js')),
+        cse: null, cseHost: '127.0.0.1', csePort: csePort, cseOrigin: 'Sponde', superUser: 'Sponde',
+        dataDir: os.tmpdir()
+    };
+    const app = express();
+    require(path.join(ROOT, 'mobius', 'manage', 'api.js')).install(app, ctx);
+    const srv = http.createServer(app);
+    const port = await listen(srv);
+    const url = 'http://127.0.0.1:' + port;
+
+    // 하나의 요청 — headers 로 X-Forwarded-* · Origin · Host · Cookie 를 준다
+    function request(method, p, body, headers) {
+        return new Promise((resolve, reject) => {
+            const payload = body === undefined ? null : JSON.stringify(body);
+            const h = Object.assign({}, headers || {});
+            if (payload) { h['Content-Type'] = 'application/json'; h['Content-Length'] = Buffer.byteLength(payload); }
+            const req = http.request({ host: '127.0.0.1', port: port, method: method, path: p, headers: h }, (res) => {
+                let s = '';
+                res.on('data', (c) => { s += c; });
+                res.on('end', () => {
+                    let parsed = s;
+                    try { parsed = JSON.parse(s); } catch (e) { /* 텍스트 */ }
+                    const sc = res.headers['set-cookie'];
+                    resolve({ status: res.statusCode, headers: res.headers, body: parsed, cookie: sc && sc.length ? sc[0].split(';')[0] : null, setCookie: sc && sc[0] });
+                });
+            });
+            req.on('error', reject);
+            if (payload) { req.write(payload); }
+            req.end();
+        });
+    }
+
+    // 로그인해서 쿠키(이름=값)를 돌려준다. 실패하면 던진다.
+    async function login(l, pw, headers) {
+        const r = await request('POST', '/api/login', { login: l, password: pw }, headers);
+        if (r.status !== 200 || !r.cookie) { throw new Error('login ' + l + ' → ' + r.status + ' ' + JSON.stringify(r.body)); }
+        return r.cookie;
+    }
+
     return {
-        db, db_sql, conn, seed, cse: fc, csePort,
+        db, db_sql, conn, seed, cse: fc, csePort, ctx, url, request, login,
         close: async function () {
+            await new Promise((r) => srv.close(() => r()));
             try { db.release(conn); } catch (e) { /* 이미 반납 */ }
             await new Promise((r) => require(path.join(ROOT, 'mobius', 'db', 'sqlite.js')).end(r));
             if (fc) { await new Promise((r) => fc.srv.close(() => r())); }

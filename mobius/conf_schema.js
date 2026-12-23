@@ -286,7 +286,7 @@ var SCHEMA = {
     // 기록에 안 실리고 CLI 가 "대조 대상 아님" 으로 보인다.
     // 관리 프로세스는 마스터가 늘 띄운다(app.js · mobius/manage_child.js) — 켜고 끄는 키는 없다.
     //
-    // adminPassword·adminOrigin 은 **secret:true + exposed:false 를 함께** 붙인다 —
+    // adminOrigin 은 **secret:true + exposed:false 를 함께** 붙인다 —
     // validate() 의 관문은 exposed 이지 secret 이 아니다(C6 시험이 전수로 본다).
     adminPort: {
         group: '콘솔',
@@ -312,17 +312,11 @@ var SCHEMA = {
         label: '콘솔이 쓰기를 보낼 Mobius 포트',
         help: '0 이면 csebaseport 를 따른다.'
     },
-    adminPassword: {
-        group: '콘솔',
-        type: 'string', dflt: '', secret: true, exposed: false, apply: 'restart',
-        label: '콘솔 비밀번호',
-        help: '없으면 콘솔이 뜨지 않는다. 화면에도 CLI 에도 값을 내보내지 않는다.'
-    },
     adminOrigin: {
         group: '콘솔',
         type: 'string', dflt: '', secret: true, exposed: false, apply: 'restart',
         label: '콘솔의 X-M2M-Origin',
-        help: '비면 superUser 로 떨어진다 — 그러면 콘솔 비밀번호가 곧 마스터 키다. ACP 로 제한하려면 별도 AE-ID 를 넣는다.'
+        help: '비면 superUser 로 떨어진다 — 그러면 콘솔의 관리자 계정이 곧 마스터 키다. ACP 로 제한하려면 별도 AE-ID 를 넣는다.'
     },
     // adminPm2Name 은 올리지 않는다. 우리 도구는 pm2 를 다루지 않는다 — 그 키를 읽던
     // mobius/manage/server.js 의 한 줄은 이 커밋에서 같이 지웠다.

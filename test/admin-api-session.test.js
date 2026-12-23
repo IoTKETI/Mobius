@@ -6,19 +6,18 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { boot } = require('./admin_app_helper');
 
-test('세션 없이는 401, 로그인 뒤에는 세션 정보 — discoveryFilter 까지', async function () {
-    const h = await boot({ conf: { adminPassword: 'pw', acpDiscoveryFilter: 'off', acpObserveMode: 'observe' } });
+test('세션 없이는 401, 세션이 있으면 세션 정보 — discoveryFilter 까지', async function () {
+    const h = await boot({ conf: { acpDiscoveryFilter: 'off', acpObserveMode: 'observe' } });
     try {
         const anon = await h.request('GET', '/api/session');
         assert.strictEqual(anon.status, 401);
 
-        const bad = await h.login('nope');
-        assert.strictEqual(bad.status, 401);
-
-        const ok = await h.login('pw');
-        assert.strictEqual(ok.status, 200);
+        await h.login();
         const s = await h.request('GET', '/api/session');
         assert.strictEqual(s.status, 200);
+        assert.strictEqual(s.body.login, 'root');
+        assert.strictEqual(s.body.role, 'admin');
+        assert.strictEqual(s.body.mustChange, false);
         assert.strictEqual(s.body.backend, 'mysql');
         assert.strictEqual(s.body.write.enabled, true);
         assert.strictEqual(s.body.write.superuser, true);

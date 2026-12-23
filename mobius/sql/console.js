@@ -62,6 +62,50 @@ exports.count_console_admins = function (connection, opts, callback) {
     }));
 };
 
+var moment = require('moment');
+var LOG_LIST_MAX = 200;
+
+// 콘솔 기록 한 줄. 실패는 로그만 남기고 부르는 쪽에는 알리지 않는다(insert_acp_audit 와 같다) —
+// 기록이 안 남았다고 로그인·가입이 막히면 안 된다.
+exports.insert_console_log = function (connection, entry, callback) {
+    var cb = callback || function () {};
+    var e = entry || {};
+    var row = {
+        at: moment().utc().format('YYYYMMDDTHHmmss'),
+        aid: (e.aid === undefined || e.aid === null) ? null : e.aid,
+        login: String(e.login === undefined ? '' : e.login),
+        role: String(e.role === undefined ? '' : e.role),
+        action: String(e.action === undefined ? '' : e.action),
+        target: String(e.target === undefined ? '' : e.target),
+        result: String(e.result === undefined ? '' : e.result)
+    };
+    facade.run(facade.k('console_log').insert(row), connection, function (err, res) {
+        if (err) {
+            console.error('[console_log] 기록을 남기지 못했다 (' + row.action + '): ' + ((res && res.message) || ''));
+        }
+        cb(null);
+    });
+};
+
+/**
+ * @param opts { beforeId=null, limit=50(상한 200) }
+ * @returns callback(null, { rows, more, nextId })
+ */
+exports.select_console_log = function (connection, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = {}; }
+    var o = opts || {};
+    var limit = Math.min(Math.max(parseInt(o.limit, 10) || 50, 1), LOG_LIST_MAX);
+    var qb = facade.k('console_log').orderBy('lid', 'desc').limit(limit + 1);
+    // 최신순이므로 커서는 "이 lid 보다 작은 것" 이다.
+    if (o.beforeId) { qb = qb.where('lid', '<', o.beforeId); }
+    facade.run(qb, connection, wrap(callback, function (rows) {
+        rows = rows || [];
+        var more = rows.length > limit;
+        if (more) { rows = rows.slice(0, limit); }
+        return { rows: rows, more: more, nextId: rows.length ? rows[rows.length - 1].lid : null };
+    }));
+};
+
 // 전체 목록 + 연결된 AE 수(ae_count)
 exports.select_console_accounts = function (connection, callback) {
     var qb = facade.k('console_account as a')

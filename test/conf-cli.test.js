@@ -370,11 +370,11 @@ test('T3 목록은 기본으로 사용자 키만 보이고 고급 키 개수를 
     const txt = cli.renderList(d).join('\n');
     assert.match(txt, /cseBase\s+Vita/);
     assert.doesNotMatch(txt, /dbConnectionLimit/);
-    assert.doesNotMatch(txt, /adminPassword/);
+    assert.doesNotMatch(txt, /adminOrigin/);
     assert.match(txt, /고급 키 \d+개는 숨겼다[^\n]*--all/);
     const all = cli.renderList(deps({ conf: { dbConnectionLimit: 25 }, record: null, all: true })).join('\n');
     assert.match(all, /dbConnectionLimit\s+25/);
-    assert.match(all, /adminPassword/);
+    assert.match(all, /adminOrigin/);
     assert.doesNotMatch(all, /숨겼다/);
 });
 test('A2 목록 footer 의 재기동 대기는 --all 과 무관하게 전 키를 센다 — 숨긴 것은 키이지 사실이 아니다', function () {
