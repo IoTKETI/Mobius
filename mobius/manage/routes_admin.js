@@ -11,6 +11,12 @@ var facade = require('../db');
 
 var fail = http_util.fail;
 
+// 관리자에게 보이는 BAD_PATH 문구 — 사용자 문구(routes_me_write.BAD_PATH_MESSAGE)는 "관리자에게 요청하세요" 라 따로 둔다.
+// 주소를 못 정하는 때는 둘이다: 이름에 ASCII 밖의 글자 · ? · # · % 가 있고 sri 도 쓸 수 없을 때(빗금 · 가상 리소스 낱말 등),
+// 또는 lookup.sri 에 유일 인덱스가 없어 sri 길을 닫았을 때(cse.js — 그때는 기동 로그가 알린다). api.js 의 옛 경로도 쓴다.
+var BAD_PATH_MESSAGE = '이 리소스는 이름에 주소로 쓸 수 없는 글자(ASCII 밖의 글자 · ? · # · %)가 있고 sri 로도 보낼 수 없어 콘솔에서 다룰 수 없다';
+exports.BAD_PATH_MESSAGE = BAD_PATH_MESSAGE;
+
 var PAGE = 50;
 var ACPI_ROOT = routes_me_write.ACPI_ROOT;
 var QUOTA_MAX = 1000000;
@@ -423,7 +429,7 @@ exports.install = function (app, ctx) {
             links.address_of(conn, ri, function (aerr, addr) {
                 done();
                 if (aerr) { return internal(res, null, aerr); }
-                if (addr === null) { return fail(res, 400, 'BAD_PATH', routes_me_write.BAD_PATH_MESSAGE); }
+                if (addr === null) { return fail(res, 400, 'BAD_PATH', BAD_PATH_MESSAGE); }
                 ctx.cse.remove(addr, function (r) {
                     finish_admin(req, res, 'resource_delete', ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
                 });
@@ -446,7 +452,7 @@ exports.install = function (app, ctx) {
                     return fail(res, 400, 'NOT_ALLOWED', 'et 를 고칠 수 없는 타입이다');
                 }
                 var addr = routes_me_write.cse_address(b.ri, rows[0]);
-                if (addr === null) { return fail(res, 400, 'BAD_PATH', routes_me_write.BAD_PATH_MESSAGE); }
+                if (addr === null) { return fail(res, 400, 'BAD_PATH', BAD_PATH_MESSAGE); }
                 ctx.cse.setExpiry(addr, 'm2m:' + ctx.responder.typeRsrc[String(ty)], b.et, function (r) {
                     finish_admin(req, res, 'expiry_extend', b.ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
                 });
@@ -482,7 +488,7 @@ exports.install = function (app, ctx) {
                 function put() {
                     done();
                     var addr = routes_me_write.cse_address(b.ri, rows[0]);
-                    if (addr === null) { return fail(res, 400, 'BAD_PATH', routes_me_write.BAD_PATH_MESSAGE); }
+                    if (addr === null) { return fail(res, 400, 'BAD_PATH', BAD_PATH_MESSAGE); }
                     ctx.cse.update(addr, root, { acpi: b.acpi }, function (r) {
                         finish_admin(req, res, 'acpi_set', b.ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
                     });

@@ -141,8 +141,104 @@ test('관리자 정리 · et 연장 · acpi — 같은 길을 지나고 프로�
             const rr = await h.request(m, u, b, w.A);
             assert.strictEqual(rr.status, 400, m + ' ' + u + ' ' + JSON.stringify(rr.body));
             assert.strictEqual(rr.body.error, 'BAD_PATH');
+            admin_text(rr.body.message);
         }
         assert.strictEqual(h.cse.calls.length, 3);
+        await alive(h, w.u);
+    } finally { await h.close(); }
+});
+
+// 관리자에게 보이는 BAD_PATH 문구 — 관리자에게 "관리자에게 요청하라" 고 하지 않는다
+function admin_text(msg) {
+    assert.ok(typeof msg === 'string' && msg.length > 0, '문구가 없다');
+    assert.ok(!/관리자에게/.test(msg), msg);
+}
+
+// 이름이 한글인 AE · ACP — 하나는 sri 로 보낼 수 있고(aei/sri 가 ASCII), 하나는 sri 가 가상 리소스 낱말이라 못 보낸다
+async function seed_named(h, w) {
+    const aeKo = await seed_ae(h, '기기', 'Cko');
+    const aeNo = await seed_ae(h, '기기2', 'la');
+    const acp = (rn, sri) => base(w.ae1, rn, 1, { sri: sri, pv: { acr: [{ acor: ['Cae1'], acop: 63 }] }, pvs: { acr: [{ acor: ['Admin'], acop: 63 }] } });
+    const acpKo = acp('권한', 'acpKo1');
+    const acpNo = acp('권한2', 'acp/no');
+    await p((cb) => h.db_sql.insert_acp(h.conn, acpKo, cb));
+    await p((cb) => h.db_sql.insert_acp(h.conn, acpNo, cb));
+    return { aeKo, aeNo, acpKo: acpKo.ri, acpNo: acpNo.ri };
+}
+
+test('관리자 ACP 저장 · 만들기 · 붙이기 — 한글 이름은 sri 로 가고, 못 보내면 400 BAD_PATH(관리자 문구)이고 프로세스가 산다', async () => {
+    const h = await boot({ cse: { status: 200, rsc: '2004', body: {} } });
+    try {
+        const w = await world(h);
+        const n = await seed_named(h, w);
+        const pv = { acr: [{ acor: ['Cae1'], acop: 63 }] };
+        let r = await h.request('POST', '/api/acp/save', { ri: n.acpKo, pv: pv }, w.A);
+        assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+        assert.strictEqual(h.cse.calls[0].path, '/acpKo1');
+        await alive(h, w.u);
+        h.cse.set({ status: 201, rsc: '2001', body: {} });
+        r = await h.request('POST', '/api/acp/create', { parentRi: n.aeKo, rn: 'acpN', pv: pv, pvs: { acr: [{ acor: ['Admin'], acop: 63 }] } }, w.A);
+        assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+        assert.strictEqual(h.cse.calls[1].path, '/Cko');
+        await alive(h, w.u);
+        h.cse.set({ status: 200, rsc: '2004', body: {} });
+        r = await h.request('POST', '/api/acp/attach', { targetRi: n.aeKo, acpi: [w.acp1], confirm: true }, w.A);
+        assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+        assert.strictEqual(h.cse.calls[2].path, '/Cko');
+        await alive(h, w.u);
+
+        for (const [u, b] of [['/api/acp/save', { ri: n.acpNo, pv: pv }],
+            ['/api/acp/create', { parentRi: n.aeNo, rn: 'acpM', pv: pv, pvs: { acr: [{ acor: ['Admin'], acop: 63 }] } }],
+            ['/api/acp/attach', { targetRi: n.aeNo, acpi: [w.acp1], confirm: true }]]) {
+            const rr = await h.request('POST', u, b, w.A);
+            assert.strictEqual(rr.status, 400, u + ' ' + JSON.stringify(rr.body));
+            assert.strictEqual(rr.body.error, 'BAD_PATH', u);
+            admin_text(rr.body.message);
+        }
+        assert.strictEqual(h.cse.calls.length, 3);
+        await alive(h, w.u);
+    } finally { await h.close(); }
+});
+
+async function wait_job(h, id, headers) {
+    let job;
+    for (let i = 0; i < 300; i++) {
+        job = (await h.request('GET', '/api/jobs/' + id, undefined, headers)).body;
+        if (job.state !== 'running') { return job; }
+        await new Promise((res) => setTimeout(res, 10));
+    }
+    throw new Error('작업이 끝나지 않는다: ' + JSON.stringify(job));
+}
+
+test('일괄 구독 삭제 · et 연장 — 한글 이름은 sri 로 가고, 못 보내는 것만 실패(관리자 문구)로 남고 프로세스가 산다', async () => {
+    const h = await boot({ cse: { status: 200, rsc: '2002', body: {} } });
+    try {
+        const w = await world(h);
+        const SUB = { nu: ['http://127.0.0.1:1/x'], enc: { net: [1] }, nct: 1, exc: '', gpi: '', ln: false, nec: '', nfu: '', nsp: '', pn: '', psn: '', rl: '', su: '', bn: '' };
+        const subKo = base(w.ae1, '구독', 23, Object.assign({ sri: 'subKo1' }, SUB));
+        const subNo = base(w.ae1, '구독2', 23, Object.assign({ sri: '23-no/sri' }, SUB));
+        await p((cb) => h.db_sql.insert_sub(h.conn, subKo, cb));
+        await p((cb) => h.db_sql.insert_sub(h.conn, subNo, cb));
+
+        let r = await h.request('POST', '/api/jobs/sub-delete', { ris: [subKo.ri, subNo.ri] }, w.A);
+        assert.strictEqual(r.status, 202, JSON.stringify(r.body));
+        let job = await wait_job(h, r.body.id, w.A);
+        assert.strictEqual(job.ok, 1, JSON.stringify(job));
+        assert.strictEqual(job.failed, 1, JSON.stringify(job));
+        assert.strictEqual(job.failures[0].ri, subNo.ri);
+        admin_text(job.failures[0].reason);
+        assert.deepStrictEqual(h.cse.calls.map((c) => c.method + ' ' + c.path), ['DELETE /subKo1']);
+        await alive(h, w.u);
+
+        h.cse.set({ status: 200, rsc: '2004', body: {} });
+        r = await h.request('POST', '/api/jobs/expired-extend', { ris: [w.rows.ko, w.rows.nosri], et: '20991231T000000' }, w.A);
+        assert.strictEqual(r.status, 202, JSON.stringify(r.body));
+        job = await wait_job(h, r.body.id, w.A);
+        assert.strictEqual(job.ok, 1, JSON.stringify(job));
+        assert.strictEqual(job.failed, 1, JSON.stringify(job));
+        assert.strictEqual(job.failures[0].ri, w.rows.nosri);
+        admin_text(job.failures[0].reason);
+        assert.deepStrictEqual(h.cse.calls.slice(1).map((c) => c.method + ' ' + c.path), ['PUT /sKo1']);
         await alive(h, w.u);
     } finally { await h.close(); }
 });
@@ -163,8 +259,9 @@ test('Client.request 는 보낼 수 없는 경로에서 던지지 않고 실패�
 });
 
 test('주소 정하기 — 구조 경로가 안전하면 그대로, 아니면 sri, 둘 다 안 되면 null', () => {
-    const { address } = require('../mobius/manage/cse.js');
+    const { address, set_sri_unique } = require('../mobius/manage/cse.js');
     global.usecsebase = 'Mobius';
+    set_sri_unique(true);
     assert.strictEqual(address('/Mobius/ae1/c1', 'x'), '/Mobius/ae1/c1');
     assert.strictEqual(address('/Mobius/ae1/' + KO, 'sK'), '/sK');
     assert.strictEqual(address('/Mobius/ae1/a?b', 'sQ'), '/sQ');
@@ -175,4 +272,12 @@ test('주소 정하기 — 구조 경로가 안전하면 그대로, 아니면 sr
     assert.strictEqual(address('/Mobius/ae1/' + KO, 'Mobius'), null);
     assert.strictEqual(address('/Mobius/ae1/' + KO, null), null);
     assert.strictEqual(address('Mobius/x', 'sK'), '/sK');
+    // 7579 의 get_target_url 은 마지막 조각 la · latest · ol · oldest 와 'fopt' 조각을 가상 리소스로 읽는다 —
+    // sri 가 그 낱말이면 '/<sri>' 는 그 리소스에 닿지 않는다(앞이 빈 대상이라 404, PUT · POST 는 405)
+    for (const w of ['la', 'latest', 'ol', 'oldest', 'fopt']) {
+        assert.strictEqual(address('/Mobius/ae1/' + KO, w), null, w);
+    }
+    // 낱말을 포함할 뿐이면 쓴다
+    assert.strictEqual(address('/Mobius/ae1/' + KO, 'Cla'), '/Cla');
+    assert.strictEqual(address('/Mobius/ae1/' + KO, 'foptg'), '/foptg');
 });

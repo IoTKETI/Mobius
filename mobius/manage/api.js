@@ -18,8 +18,8 @@ var routes_read = require('./routes_read');
 var routes_me_write = require('./routes_me_write');
 var attach_check = require('./attach_check');
 var links = require('./links');
-var BAD_PATH = '이 리소스의 주소에 쓸 수 없는 글자가 있어 보낼 수 없다(ASCII 밖의 글자 · ? · # · %)';
 var console_log = require('./console_log');
+var http_util = require('./http_util');
 
 /** 한 작업이 다룰 수 있는 대상 수. 넘으면 나눠서 돌린다. */
 var MAX_TARGETS = 5000;
@@ -513,7 +513,7 @@ exports.install = function (app, ctx) {
             links.address_of(conn, b.ri, function (aerr, addr) {
                 done();
                 if (aerr) { return res.status(500).json({ error: 'DB 조회 실패' }); }
-                if (addr === null) { return res.status(400).json({ error: BAD_PATH }); }
+                if (addr === null) { return http_util.fail(res, 400, 'BAD_PATH', routes_admin.BAD_PATH_MESSAGE); }
                 cse.update(addr, 'm2m:acp', attrs, function (r) {
                     audit(req, 'acp_save', b.ri, result_of(r), function () {
                         if (r.ok) { return res.json({ ok: true, status: r.status, rsc: r.rsc }); }
@@ -577,7 +577,7 @@ exports.install = function (app, ctx) {
                 links.address_of(conn, b.parentRi, function (aerr, addr) {
                     done();
                     if (aerr) { return res.status(500).json({ error: 'DB 조회 실패' }); }
-                    if (addr === null) { return res.status(400).json({ error: BAD_PATH }); }
+                    if (addr === null) { return http_util.fail(res, 400, 'BAD_PATH', routes_admin.BAD_PATH_MESSAGE); }
                     cse.create(addr, 1, 'm2m:acp', { rn: b.rn, pv: b.pv, pvs: b.pvs }, function (r) {
                         audit(req, 'acp_create', b.parentRi + '/' + b.rn, result_of(r), function () {
                             if (!r.ok) { return cse_failure(res, r); }
@@ -639,7 +639,7 @@ exports.install = function (app, ctx) {
                     links.address_of(conn, b.targetRi, function (aerr, addr) {
                         done();
                         if (aerr) { return res.status(500).json({ error: 'DB 조회 실패' }); }
-                        if (addr === null) { return res.status(400).json({ error: BAD_PATH }); }
+                        if (addr === null) { return http_util.fail(res, 400, 'BAD_PATH', routes_admin.BAD_PATH_MESSAGE); }
                         cse.update(addr, 'm2m:ae', { acpi: b.acpi }, function (r) {
                             audit(req, 'acp_attach', b.targetRi, result_of(r), function () {
                                 if (!r.ok) { return cse_failure(res, r); }
@@ -837,7 +837,7 @@ exports.install = function (app, ctx) {
                         done();
                         if (reason) { return cb('skipped', reason, category); }
                         var addr = require('./cse').address(ri, row.sri);
-                        if (addr === null) { return cb('failed', BAD_PATH); }
+                        if (addr === null) { return cb('failed', routes_admin.BAD_PATH_MESSAGE); }
                         cse.remove(addr, function (r) {
                             if (r.ok) { return cb('ok'); }
                             if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
@@ -1037,7 +1037,7 @@ exports.install = function (app, ctx) {
                             return cb('skipped', nm.toUpperCase() + ' — et 를 수정할 수 없는 타입', 'excluded');
                         }
                         var addr = require('./cse').address(ri, rows[0].sri);
-                        if (addr === null) { return cb('failed', BAD_PATH); }
+                        if (addr === null) { return cb('failed', routes_admin.BAD_PATH_MESSAGE); }
                         cse.setExpiry(addr, 'm2m:' + responder.typeRsrc[ty], et, function (r) {
                             if (r.ok) { return cb('ok'); }
                             if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
@@ -1067,5 +1067,5 @@ exports.install = function (app, ctx) {
     });
 
     // 오류 처리기 — 맨 끝에 둔다. 응답 모양은 http_util.error_handler 머리말. 화면 경로 뒤에는 server.js 가 한 번 더 건다.
-    app.use(require('./http_util').error_handler);
+    app.use(http_util.error_handler);
 };

@@ -192,6 +192,29 @@ exports.resetSession = function (handle, callback) {
     callback(null, { reset: [] });
 };
 
+// 표의 한 컬럼에 그 컬럼 **하나짜리** 유일 인덱스(부분 인덱스가 아닌 것, PK 포함)가 있는가.
+// PRAGMA 는 바인딩을 받지 않아 이름이 문장에 그대로 들어간다 — 식별자 모양만 받는다(파사드도 본다).
+// callback(null, true|false) / callback(true, err)
+var IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+exports.uniqueColumn = function (handle, table, column, callback) {
+    if (!IDENT.test(String(table)) || !IDENT.test(String(column))) {
+        return callback(true, { code: 'UNKNOWN', message: '식별자 모양이 아니다: ' + table + '.' + column });
+    }
+    exports.execute(handle, 'PRAGMA index_list("' + table + '")', [], function (err, list) {
+        if (err) { return callback(true, exports.normalizeError(err)); }
+        var cands = (list || []).filter(function (r) { return Number(r.unique) === 1 && Number(r.partial) !== 1; });
+        (function next(i) {
+            if (i >= cands.length) { return callback(null, false); }
+            var name = String(cands[i].name).replace(/"/g, '""');
+            exports.execute(handle, 'PRAGMA index_info("' + name + '")', [], function (err2, cols) {
+                if (err2) { return callback(true, exports.normalizeError(err2)); }
+                if (cols && cols.length === 1 && cols[0].name === column) { return callback(null, true); }
+                next(i + 1);
+            });
+        })(0);
+    });
+};
+
 // 설정값을 읽는다. 전역이 없으면(테스트 등) 기본값을 쓴다.
 //
 // 값은 PRAGMA 문에 **그대로 들어가므로** 반드시 허용 목록으로 거른다.

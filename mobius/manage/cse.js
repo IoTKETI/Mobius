@@ -39,16 +39,36 @@ function wire_ok(path) {
     return typeof path === 'string' && /^\/[\x21-\x7e]*$/.test(path) && path.indexOf('#') < 0;
 }
 
+// lookup.sri 에 유일 인덱스가 있는가 — 기동 때 detect_sri_unique 가 한 번 정한다. 모르면(묻기 전 · 묻다 실패) 없다고 본다.
+// 7579 의 '/<sri>' 는 sri 가 같은 행 중 첫 행에 닿으므로, sri 가 겹칠 수 있는 DB(019 를 적용하지 않은 MySQL)에서
+// 그 주소로 고치거나 지우면 다른 리소스가 바뀔 수 있다.
+var sri_unique = false;
+
+exports.set_sri_unique = function (v) { sri_unique = (v === true); };
+
+// 기동 때 부른다(server.js · 시험 helper). callback(err, 정한 값) — 실패해도 값은 false 로 정해 두고 오류만 올린다.
+exports.detect_sri_unique = function (db, conn, callback) {
+    db.uniqueColumn(conn, 'lookup', 'sri', function (err, yes) {
+        sri_unique = (!err && yes === true);
+        callback(err ? (yes || err) : null, sri_unique);
+    });
+};
+
+// '/<sri>' 의 sri 자리에 오면 7579 가 리소스로 읽지 않는 낱말 — '-' · '~' · '_' 는 주소 표기로, la · latest · ol · oldest 는
+// 마지막 조각의 가상 리소스로, fopt 는 팬아웃 조각으로 읽는다(app.js 의 get_target_url).
+var NOT_SRI = ['-', '~', '_', 'la', 'latest', 'ol', 'oldest', 'fopt'];
+
 /**
  * 7579 로 보낼 대상의 주소 — 구조 경로(ri)를 그대로 쓸 수 있으면 그것을, 아니면 그 행의 sri 로 만든 비구조 주소('/<sri>')를,
  * 둘 다 안 되면 null 을 준다. 구조 경로는 한글 같은 ASCII 밖의 글자와 '?' · '#' · '%' 가 있으면 쓰지 못한다:
  * 앞 둘은 http.request 가 던지고, '?' · '#' 은 쿼리·조각으로 잘려 다른 리소스에 가고, 7579 는 '%' 를 풀지 않아 404 다.
- * sri 는 빗금·'?'·'#'·'%' 가 없는 인쇄 가능한 ASCII 일 때만 쓴다(7579 의 get_target_url 은 '/<id>' 의 첫 조각을 sri 로 읽는다).
+ * sri 는 lookup.sri 가 유일할 때(sri_unique)만, 빗금·'?'·'#'·'%' 가 없는 인쇄 가능한 ASCII 이고 NOT_SRI 와 CSEBase 이름이
+ * 아닐 때만 쓴다(7579 의 get_target_url 은 '/<id>' 의 첫 조각을 sri 로 읽는다).
  */
 function address(ri, sri) {
     function plain(s) { return typeof s === 'string' && /^[\x21-\x7e]+$/.test(s) && !/[?#%]/.test(s); }
     if (plain(ri) && ri.charAt(0) === '/') { return ri; }
-    if (plain(sri) && sri.indexOf('/') < 0 && ['-', '~', '_'].indexOf(sri) < 0 && sri !== (global.usecsebase || 'Mobius')) {
+    if (sri_unique && plain(sri) && sri.indexOf('/') < 0 && NOT_SRI.indexOf(sri) < 0 && sri !== (global.usecsebase || 'Mobius')) {
         return '/' + sri;
     }
     return null;

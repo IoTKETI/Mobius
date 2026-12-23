@@ -435,6 +435,23 @@ exports.resetSession = function (conn, callback) {
     adapter.resetSession(conn, callback);
 };
 
+// 표의 한 컬럼에 그 컬럼 하나짜리 유일 인덱스가 있는가 — callback(null, true|false) / callback(true, err).
+// 인덱스 목록을 읽는 문장이 방언이라 어댑터가 정한다(MySQL information_schema · SQLite PRAGMA). 이름은 식별자 모양만 받는다.
+// 관리 프로세스가 기동 때 lookup.sri 를 묻는다(mobius/manage/cse.js 의 detect_sri_unique).
+exports.uniqueColumn = function (conn, table, column, callback) {
+    try {
+        assertReady();
+    } catch (e) {
+        return callback(true, adapter ? adapter.normalizeError(e)
+                                      : { code: 'UNKNOWN', message: e.message });
+    }
+    var ident = /^[A-Za-z_][A-Za-z0-9_]*$/;
+    if (!ident.test(String(table)) || !ident.test(String(column))) {
+        return callback(true, { code: 'UNKNOWN', message: '식별자 모양이 아니다: ' + table + '.' + column });
+    }
+    adapter.uniqueColumn(conn, table, column, callback);
+};
+
 // 문장 하나에 시간 상한을 거는 힌트를 돌려준다. 능력이 없는 백엔드에서는 null.
 // 쓰는 쪽은 knex 의 .hintComment() 에 넣고, null 이면 그냥 붙이지 않는다.
 //

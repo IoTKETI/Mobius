@@ -62,6 +62,10 @@ const REQUIRED_FUNCTIONS = [
     // 백엔드도 함수는 갖는다 — sqlite 는 no-op.
     'resetSession',
 
+    // 표의 한 컬럼에 그 컬럼 하나짜리 유일 인덱스가 있는가 — 인덱스 목록을 읽는 문장이 방언이다(MySQL
+    // information_schema · SQLite PRAGMA). 관리 프로세스가 기동 때 lookup.sri 를 묻는다(mobius/manage/cse.js).
+    'uniqueColumn',
+
     // 힌트 조각들을 SELECT 뒤에 넣을 한 덩어리로 감싼다. 감싸는 표기(`/*+ */`)
     // 자체가 방언이라 어댑터가 갖는다. 힌트가 없는 백엔드는 빈 문자열을 준다.
     'optimizerHintBlock',

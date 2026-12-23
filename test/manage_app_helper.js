@@ -46,6 +46,10 @@ async function boot(opts) {
         });
     });
 
+    // 기동 확인 — server.js 와 같은 단계(lookup.sri 의 유일 인덱스를 묻는다)
+    await new Promise((resolve, reject) => require(path.join(ROOT, 'mobius', 'manage', 'cse.js')).detect_sri_unique(db, conn,
+        (e, v) => (e ? reject(new Error(JSON.stringify(e))) : resolve(v))));
+
     // 같은 파일 안에서 boot 를 여러 번 부르면 어댑터와 DB 가 이어진다 — 콘솔 표를 비워 시험끼리 안 섞이게 한다
     for (const t of ['console_log', 'console_link_request', 'console_ae_link', 'console_account']) {
         await new Promise((resolve) => db.execRaw('delete from ' + t, conn, () => resolve()));

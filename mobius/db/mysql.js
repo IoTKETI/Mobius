@@ -314,6 +314,20 @@ exports.resetSession = function (handle, callback) {
     });
 };
 
+// 표의 한 컬럼에 그 컬럼 **하나짜리** 유일 인덱스(PRIMARY 포함)가 있는가 — 지금 연결한 DB 의 information_schema 로 본다.
+// 두 컬럼 이상인 유일 인덱스는 그 컬럼의 유일을 보장하지 않으므로 아니다. 함수 인덱스의 조각은 column_name 이 NULL 이라
+// count(*) 에는 들고 max() 에는 안 든다.
+// callback(null, true|false) / callback(true, err)
+exports.uniqueColumn = function (handle, table, column, callback) {
+    exports.execute(handle,
+        'select index_name as name, count(*) as n, max(column_name) as col from information_schema.statistics' +
+        ' where table_schema = database() and table_name = ? and non_unique = 0 group by index_name',
+        [table], function (err, rows) {
+            if (err) { return callback(true, exports.normalizeError(err)); }
+            callback(null, (rows || []).some(function (r) { return Number(r.n) === 1 && r.col === column; }));
+        });
+};
+
 exports.connect = function (callback) {
     var limit = (typeof global.use_db_connection_limit === 'number')
         ? global.use_db_connection_limit : 100;

@@ -168,25 +168,38 @@ function start(conf_file) {
                 console.error('[manage] DB 커넥션을 못 빌렸다 (' + code + ')');
                 process.exit(1);
             }
-            require('./accounts').ensure_default_admin(conn, function (err, created) {
-                db.release(conn);
-                if (err) {
-                    console.error('[manage] 기본 관리자를 확인하지 못했다: ' + ((err && err.message) || err));
-                    process.exit(1);
+            // lookup.sri 가 유일할 때만 sri 로 만든 비구조 주소를 쓴다(cse.js 의 address). 못 물어도 기동은 하고 그 길만 닫는다
+            cse_client.detect_sri_unique(db, conn, function (uerr, unique) {
+                if (uerr) {
+                    console.error('[manage] lookup.sri 의 유일 인덱스를 확인하지 못했다 — 이름에 ASCII 밖의 글자 · ? · # · % 가 있는 리소스는 콘솔에서 고치지 못한다: ' +
+                                  ((uerr && uerr.message) || uerr));
+                } else if (!unique) {
+                    console.warn('[manage] lookup.sri 에 유일 인덱스가 없다 — 이름에 ASCII 밖의 글자 · ? · # · % 가 있는 리소스는 콘솔에서 고치지 못한다(migrations/019)');
                 }
-                if (created) {
-                    console.log('[manage] 기본 관리자 admin/admin 을 만들었다 — 서버에서(127.0.0.1:7580 또는 ssh -L) 로그인해 바꾼다');
-                }
-                app.listen(PORT, HOST, function () {
-                    console.log('[admin] 관리 콘솔 ' + HOST + ':' + PORT +
-                                ' (backend=' + db.backendName() + ')');
-                    if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
-                        console.warn('[admin] 경고: 루프백이 아닌 주소에 바인드했다 — 접근 통제를 확인할 것.');
-                    }
-                });
+                ensure_admin_then_listen(conn);
             });
         });
     });
+
+    function ensure_admin_then_listen(conn) {
+        require('./accounts').ensure_default_admin(conn, function (err, created) {
+            db.release(conn);
+            if (err) {
+                console.error('[manage] 기본 관리자를 확인하지 못했다: ' + ((err && err.message) || err));
+                process.exit(1);
+            }
+            if (created) {
+                console.log('[manage] 기본 관리자 admin/admin 을 만들었다 — 서버에서(127.0.0.1:7580 또는 ssh -L) 로그인해 바꾼다');
+            }
+            app.listen(PORT, HOST, function () {
+                console.log('[admin] 관리 콘솔 ' + HOST + ':' + PORT +
+                            ' (backend=' + db.backendName() + ')');
+                if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
+                    console.warn('[admin] 경고: 루프백이 아닌 주소에 바인드했다 — 접근 통제를 확인할 것.');
+                }
+            });
+        });
+    }
 }
 
 /**
