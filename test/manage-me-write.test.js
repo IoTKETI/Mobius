@@ -87,14 +87,19 @@ test('사용자 경로의 7579 요청은 모두 소유 AE 의 aei 를 Origin 으
     } finally { await h.close(); }
 });
 
-test('클라이언트가 보낸 origin 필드는 무시된다', async () => {
+test('클라이언트가 보낸 origin 필드는 무시되고, X-M2M-Origin 헤더가 든 요청은 게이트가 거절한다', async () => {
     const h = await boot({ cse: ok201({}) });
     try {
         const w = await world(h);
-        const r = await h.request('POST', '/api/me/resources', { parent: w.ae1, ty: 3, attrs: { rn: 'c9' }, origin: 'Cae2' },
-            Object.assign({ 'X-M2M-Origin': 'Sponde' }, w.u));
+        let r = await h.request('POST', '/api/me/resources', { parent: w.ae1, ty: 3, attrs: { rn: 'c9' }, origin: 'Cae2' }, w.u);
         assert.strictEqual(r.status, 201);
         assert.strictEqual(h.cse.calls[0].headers['x-m2m-origin'], 'Cae1');
+        // oneM2M 헤더가 든 요청은 이 API 의 것이 아니다(M3) — 7579 로 가기 전에 400
+        r = await h.request('POST', '/api/me/resources', { parent: w.ae1, ty: 3, attrs: { rn: 'c8' } },
+            Object.assign({ 'X-M2M-Origin': 'Sponde' }, w.u));
+        assert.strictEqual(r.status, 400);
+        assert.strictEqual(r.body.error, 'NOT_CONSOLE_REQUEST');
+        assert.strictEqual(h.cse.calls.length, 1);
     } finally { await h.close(); }
 });
 

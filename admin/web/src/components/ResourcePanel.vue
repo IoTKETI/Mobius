@@ -124,6 +124,13 @@ function resetEdit() {
   ePv.value = acr.map((r) => ({ acor: (r.acor ?? []).join(', '), acop: Number(r.acop ?? 0) }))
 }
 const editable = computed(() => !props.admin && [1, 2, 3].includes(ty.value))
+// 이 화면은 규칙의 acor·acop 만 보내므로, 시간·IP 조건(acco) 같은 다른 항목이 든 규칙을 저장하면 그 조건이 사라져 권한이 넓어진다.
+// 그런 ACP 는 이 화면에서 고치지 않는다(관리자에게 요청). 관리자 화면의 ACP 편집은 따로다.
+const pvHasExtra = computed(() => {
+  if (ty.value !== 1) return false
+  const acr = ((attrs.value.pv as { acr?: Record<string, unknown>[] } | undefined)?.acr) ?? []
+  return acr.some((r) => Object.keys(r).some((k) => k !== 'acor' && k !== 'acop'))
+})
 
 async function saveEdit() {
   editBusy.value = true
@@ -256,8 +263,9 @@ async function extend(days: number) {
             <label class="pg-field"><span>mni</span><input v-model.trim="eMni" inputmode="numeric" /></label>
             <label class="pg-field"><span>mbs</span><input v-model.trim="eMbs" inputmode="numeric" /></label>
           </template>
-          <AcpRulesEditor v-if="ty === 1" v-model="ePv" title="pv — 지켜지는 리소스의 권한" placeholder="Cteam, Cmaint" empty-note="규칙이 없으면 아무도 통과하지 못합니다." />
-          <div class="pg-actions"><button class="primary" type="submit" :disabled="editBusy">{{ editBusy ? '저장 중…' : '저장' }}</button></div>
+          <p v-if="pvHasExtra" class="pg-err">이 ACP 의 규칙에는 시간·접속 조건(acco) 같은 항목이 있어 여기서 고칠 수 없습니다. 저장하면 그 조건이 사라져 권한이 넓어집니다. 관리자에게 요청하세요.</p>
+          <AcpRulesEditor v-else-if="ty === 1" v-model="ePv" title="pv — 지켜지는 리소스의 권한" placeholder="Cteam, Cmaint" empty-note="규칙이 없으면 아무도 통과하지 못합니다." />
+          <div v-if="!pvHasExtra" class="pg-actions"><button class="primary" type="submit" :disabled="editBusy">{{ editBusy ? '저장 중…' : '저장' }}</button></div>
         </form>
         <p v-if="editError" class="pg-err">{{ editError }}</p>
         <p v-if="editOk" class="pg-ok">{{ editOk }}</p>
