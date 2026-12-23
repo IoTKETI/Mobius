@@ -115,7 +115,7 @@ global.make_internal_ri = function () { /* 시험 입력은 이미 내부형이�
 
 function req(from, url, opts) {
     opts = opts || {};
-    return { headers: Object.assign({ 'x-m2m-origin': from }, opts.headers || {}), url: url || '/Mobius/ae1/c1',
+    return { fr: from, headers: Object.assign({}, opts.headers || {}), to: url || '/Mobius/ae1/c1',
              remote_address: opts.addr || '127.0.0.1', db_connection: {} };
 }
 function check(ty, acpi, access, cr, r) {

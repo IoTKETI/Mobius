@@ -187,7 +187,7 @@ test('스위치가 켜지면 생성은 카운터를 한 번만 올리고 부모 
         seq++;
         const par = (await raw('select l.ri, l.pi, l.ty, l.st, c.cni, c.cbs, c.mni, c.mbs from lookup l join cnt c on c.ri = l.ri where l.ri = ?', [c]))[0];
         const request = {
-            headers: { rootnm: 'cin' }, ty: '4', db_connection: conn, targetObject: { cnt: par },
+            rootnm: 'cin', ty: '4', db_connection: conn, targetObject: { cnt: par },
             resourceObj: { cin: {
                 pi: c, ri: c + '/' + rn, ty: 4, ct: '20261217T000001', st: 0, rn: rn, lt: '20261217T000001', et: '20991231T235959',
                 acpi: [], lbl: [], at: [], aa: [], sri: '4-c' + String(seq).padStart(6, '0'), spi: 'cnt', cr: 'Ctest', cnf: '', cs: 3, or: '', con: 'abc'

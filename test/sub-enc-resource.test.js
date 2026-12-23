@@ -27,7 +27,7 @@ const db_sql = require(M('sql_action.js'));
 // ── 생성 ────────────────────────────────────────────────────────────────
 
 function create(body, parent_ty) {
-    const request = { headers: { rootnm: 'sub', 'x-m2m-origin': 'Cs' },
+    const request = { rootnm: 'sub', fr: 'Cs',
         targetObject: { 'm2m:x': { ri: '/Mobius/p', ty: parent_ty } } };
     const resource_Obj = { sub: { ri: '/Mobius/p/s', pi: '/Mobius/p', ty: 23 } };
     let got = '콜백 없음';
@@ -76,8 +76,8 @@ function update(stored, body) {
     const row = Object.assign({ ri: '/Mobius/p/s', pi: '/Mobius/p', ty: 23, rn: 's', ct: '20261216T000000',
         lt: '20261216T000000', et: '20291216T000000', st: '0', acpi: [], lbl: [], sri: '23-x',
         nu: ['http://h/x'], enc: '{"net":[3]}', nct: '1', cr: 'Cs' }, stored);
-    const request = { ty: 23, method: 'PUT', url: '/Mobius/p/s', headers: { rootnm: 'sub', 'x-m2m-origin': 'Cs' },
-        bodyObj: { sub: body }, targetObject: { 'm2m:sub': row }, db_connection: {} };
+    const request = { ty: 23, to: '/Mobius/p/s', rootnm: 'sub', fr: 'Cs',
+        pc: { sub: body }, targetObject: { 'm2m:sub': row }, db_connection: {} };
     return new Promise((resolve) => resource._update_resource(request, resolve));
 }
 

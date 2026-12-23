@@ -49,7 +49,7 @@ exports.targets = function (rtu) {
  * @param headers  응답 배출구가 넘긴 추가 헤더 — X-M2M-CTS·CTO 만 본다
  */
 exports.primitive = function (request, rsc, body, headers) {
-    var rsp = { rsc: parseInt(rsc, 10), rqi: request.headers['x-m2m-ri'] };
+    var rsp = { rsc: parseInt(rsc, 10), rqi: request.rqi };
     if (body !== null && body !== undefined) { rsp.pc = body; }
     rsp.fr = global.usecseid;
     if (global.uservi) { rsp.rvi = global.uservi; }
@@ -65,11 +65,11 @@ exports.primitive = function (request, rsc, body, headers) {
  *                  (시험이 갈아 끼운다)
  */
 exports.accept = function (request, run, deps) {
-    var rqi = request.headers['x-m2m-ri'];
+    var rqi = request.rqi;
     var tag = 'rt2:' + rqi;
     // rtu 가 없으면 보낼 곳이 없다 — Originator 에게 보내지 않는다(위 머리말). 바인딩이 먼저 거절하므로
     // 여기 오지 않지만, 와도 확인 응답만 내고 아무 데도 보내지 않는다.
-    var list = exports.targets(request.headers['x-m2m-rtu']) || [];
+    var list = exports.targets(request.rtu) || [];
 
     if (list.length === 0) { go([]); return; }
     deps.resolve(request.db_connection, list, tag, go);

@@ -59,7 +59,7 @@ function onError(log) {
     return function (rq, rs, code, cb) { log.push(['error', code]); cb(); };
 }
 function req(method, extra) {
-    return Object.assign({ method: method, query: {}, headers: { rootnm: 'cnt' } }, extra || {});
+    return Object.assign({ method: method, query: {}, rootnm: 'cnt' }, extra || {});
 }
 
 test('옛 갈래가 없다 — settle 에 result/search/rcn3, responder 에 세 함수가 없다', () => {
@@ -254,10 +254,10 @@ test('resource.retrieve 의 성공 종단이 코드가 아니라 결과 객체�
         .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
     const count = (n) => src.split(n).length - 1;
     assert.strictEqual(count("callback('200-1')"), 0, "discovery 종단에 '200-1' 이 남아 있다");
-    assert.strictEqual(count("{ rsc: 'OK', shape: 'single', rootnm: request.headers.rootnm, body: request.resourceObj }"), 1);
+    assert.strictEqual(count("{ rsc: 'OK', shape: 'single', rootnm: request.rootnm, body: request.resourceObj }"), 1);
     // discovery 의 둘은 X-M2M-CTS · CTO · Partial-Scope 를 결과 필드(cnst · cnot · partial_scope)로 덧붙인다(4번)
     assert.strictEqual(count("Object.assign({ rsc: 'OK', shape: 'uril', rootnm: 'uril', body: request.resourceObj }, params)"), 1);
-    assert.strictEqual(count("Object.assign({ rsc: 'OK', shape: 'grouped', rootnm: request.headers.rootnm, body: request.resourceObj }, params)"), 1);
+    assert.strictEqual(count("Object.assign({ rsc: 'OK', shape: 'grouped', rootnm: request.rootnm, body: request.resourceObj }, params)"), 1);
     // shape 이름은 body_of 가 아는 넷 중 하나여야 한다 — 오타는 런타임 500-8 이다
     const shapes = (src.match(/shape: '([a-z]+)'/g) || []).map((s) => s.slice(8, -1));
     shapes.forEach((s) => assert.ok(['single', 'rce', 'uril', 'grouped'].indexOf(s) >= 0, s));

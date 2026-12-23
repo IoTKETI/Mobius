@@ -36,7 +36,7 @@ const GROUP = () => ({ grp: { ty: 9, ri: '/Mobius/g', pi: '/Mobius', mid: ['/Mob
 stub(M('http/request_check.js'), {
     check_xm2m_headers: (request, cb) => { rec('headers'); seen.step = request; seen.step_keys = Object.keys(request).sort(); seen.step_url = request.url; cb(code_of('headers')); },
     // 실물은 본문의 최상위 이름으로 ty 를 정한다(type_resolver) — 생성의 부모-자식 검사가 그것을 본다
-    check_resource_supported: (request, cb) => { rec('supported'); request.ty = 3; cb(code_of('supported')); },
+    check_resource_supported: (request, cb) => { rec('supported'); request.ty = plan.ty || 3; cb(code_of('supported')); },
     check_allowed_app_ids: (request, cb) => { rec('app_ids'); cb(code_of('app_ids')); },
     check_post_content_type: (request, cb) => { rec('content_type'); cb(code_of('content_type')); },
     check_type_update_resource: (request, cb) => { rec('type_update'); cb(code_of('type_update')); },
@@ -44,13 +44,13 @@ stub(M('http/request_check.js'), {
     check_request_query_rt: (request, cb) => { rec('rt'); cb(code_of('rt')); }
 });
 stub(M('http/request_body.js'), {
-    parse_body_format: (request, cb) => { rec('body_format'); request.bodyObj = { cnt: { lbl: ['a'] } }; cb(code_of('body_format')); },
+    parse_body_format: (request, cb) => { rec('body_format'); request.pc = { cnt: { lbl: ['a'] } }; cb(code_of('body_format')); },
     parse_to_json: (request, cb) => { cb('200'); }
 });
 stub(M('http/target_url.js'), {
     get_target_url: (request, cb) => {
         rec('target');
-        request.targetObject = plan.fopt ? GROUP() : TARGET();
+        request.targetObject = plan.target_obj ? plan.target_obj() : (plan.fopt ? GROUP() : TARGET());
         request.option = plan.fopt ? '/fopt' : '';
         cb(code_of('target'));
     }
@@ -80,13 +80,13 @@ stub(M('route_gate.js'), {
 });
 stub(M('security.js'), {
     ACOP: { CREATE: 'C', SUB_CREATE: 'SC', RETRIEVE: 'R', UPDATE: 'U', DELETE: 'D', DISCOVERY: 'DISC' },
-    check: (request, ty, acpi, access_value, cr, cb) => { rec('security:' + access_value); cb(code_of('security', '0')); }
+    check: (request, ty, acpi, access_value, cr, cb) => { rec('security:' + access_value); seen.security_to = request.to; cb(code_of('security', '0')); }
 });
 stub(M('fanout.js'), { members_acpi: () => [], read_path: () => [] });
 stub(M('fopt.js'), {
-    check: (request, grp, body, cb) => { rec('fopt'); cb(null, {}); }
+    check: (request, grp, body, cb) => { rec('fopt'); seen.fopt_to = request.to; cb(null, {}); }
 });
-const op = (name) => (request, cb) => { rec('resource.' + name); cb(null, {}); };
+const op = (name) => (request, cb) => { rec('resource.' + name); seen.op_to = request.to; seen.op_request = request; cb(null, {}); };
 stub(M('resource.js'), { create: op('create'), retrieve: op('retrieve'), update: op('update'), delete: op('delete') });
 stub(M('disable_retrieval.js'), { guard: (fn) => fn });
 stub(M('nonblocking.js'), {});
@@ -247,6 +247,47 @@ test('단계와 정산기가 받는 요청은 바인딩이 만든 일반 객체�
         assert.deepStrictEqual(r.query, ex.query);
         assert.notStrictEqual(r.query, ex.query, m + ' 쿼리를 같은 객체로 넘겼다');
     });
+});
+
+// 4번 3단계(2026-12-24) — 코어는 프리미티브 이름으로 읽는다. to 는 대상 조회가 끝난 뒤의 대상 ri 다(팬아웃이면 그룹).
+// 연산과 권한 검사가 그것을 본다. url 은 게이트 앞에서 대상 ri 로 바뀌지만 바인딩(응답 로그)만 읽는다.
+test('to 는 대상 조회 뒤의 대상 ri 다 — 권한 검사 · 연산 · 팬아웃이 같은 값을 본다', () => {
+    ['POST', 'GET', 'HEAD', 'PUT', 'DELETE'].forEach((m) => {
+        trace = [];
+        plan = { security: '1' };
+        seen = {};
+        handlers[m === 'HEAD' ? 'GET' : m](express_request(m, { body: m === 'POST' || m === 'PUT' ? undefined : '' }), {});
+        assert.strictEqual(seen.step.to, '/Mobius', m + ' 단계 요청의 to');
+        assert.strictEqual(seen.security_to, '/Mobius', m + ' 권한 검사가 본 to');
+        assert.strictEqual(seen.op_to, '/Mobius', m + ' 연산이 본 to');
+    });
+    trace = [];
+    plan = { fopt: true, security: '1' };
+    seen = {};
+    handlers.GET(express_request('GET', {}), {});
+    assert.strictEqual(seen.security_to, '/Mobius/g', '팬아웃 권한 검사가 본 to');
+    assert.strictEqual(seen.fopt_to, '/Mobius/g', '팬아웃이 본 to');
+});
+
+// 부모 컨테이너의 mbs 는 cin 생성(cin.build_cin 의 406-3)이 읽는다 — 바인딩이 요청 필드로 넘기고 헤더(클라이언트가 보낸 것)에는
+// 넣지 않는다. 클라이언트가 같은 이름의 헤더를 보내도 그 필드가 되지 않는다.
+test('cin 생성은 부모 컨테이너의 mbs 를 parent_mbs 로 받는다 — 헤더에 싣지 않고, 클라이언트의 mbs 헤더는 그 값이 아니다', () => {
+    const CNT = () => ({ cnt: { ty: 3, ri: '/Mobius/c', pi: '/Mobius', acpi: [], cr: 'Cc', mni: '10', mbs: '500', cni: 2, cbs: 7, st: 3 } });
+    trace = [];
+    plan = { ty: 4, target_obj: CNT, security: '1' };
+    seen = {};
+    handlers.POST(express_request('POST', { headers: { mbs: '1' } }), {});
+    assert.deepStrictEqual(trace.slice(-2), ['resource.create', 'done:null']);
+    const r = seen.op_request;
+    assert.strictEqual(r.parent_mbs, '500', '부모의 mbs');
+    assert.deepStrictEqual(r.headers, { mbs: '1' }, '헤더는 클라이언트가 보낸 것 그대로 — 부모 정보를 싣지 않는다');
+    // cin 이 아니면 넘기지 않는다 — 클라이언트의 mbs 헤더가 있어도
+    trace = [];
+    plan = { ty: 3, target_obj: CNT, security: '1' };
+    seen = {};
+    handlers.POST(express_request('POST', { headers: { mbs: '1' } }), {});
+    assert.deepStrictEqual(trace.slice(-2), ['resource.create', 'done:null']);
+    assert.ok(!Object.prototype.hasOwnProperty.call(seen.op_request, 'parent_mbs'), '컨테이너 아래 컨테이너');
 });
 
 test('커넥션을 못 빌린 정산기도 일반 객체를 받는다', () => {

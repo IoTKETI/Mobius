@@ -216,7 +216,7 @@ test('ae 의 csz 는 JSON 문자열로 저장한다 — 배열을 그대로 바�
 test('build_ae 가 보낸 nl 을 받는다 — 안 보내면 기본값(빈 값)', function () {
     const ae = require(M('ae.js'));
     function build(body) {
-        const request = { headers: { rootnm: 'ae', 'x-m2m-origin': 'Cnl' } };
+        const request = { rootnm: 'ae', fr: 'Cnl' };
         const resource_Obj = { ae: {} };
         let code = null;
         ae.build_ae(request, resource_Obj, { ae: body }, function (c) { code = c; });
@@ -229,7 +229,7 @@ test('build_ae 가 보낸 nl 을 받는다 — 안 보내면 기본값(빈 값)'
 
 test('build_mgo 가 dvi 의 dlb 를 받는다 — 규격 이름이 dlb(deviceLabel)이고 dbl 은 규격에 없다', function () {
     const mgo = require(M('mgo.js'));
-    const request = { headers: { rootnm: 'dvi' } };
+    const request = { rootnm: 'dvi' };
     const resource_Obj = { dvi: {} };
     let code = null;
     mgo.build_mgo(request, resource_Obj, { dvi: { mgd: '1007', dlb: 'label-1', man: 'm', mod: 'x', dty: 't', fwv: '1', swv: '1', hwv: '1' } },

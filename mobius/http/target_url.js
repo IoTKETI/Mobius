@@ -240,11 +240,11 @@ function get_target_url(request, callback) {
     // logrotate(10M × 10) 아래에서 **하루도 안 되어 진단 이력이 사라졌다.**
     //
     // 없앤 것은 로그가 아니라 중복이다. 도착 기록은 액세스 로그에 남는다.
-    // GET/DELETE 는 본문이 없어 여기가 bodyObj 의 유일한 생산 지점이다.
+    // GET/DELETE 는 본문이 없어 여기가 pc(옛 bodyObj)의 유일한 생산 지점이다.
     // POST/PUT 은 이 앞의 check_resource_supported 에서 이미 파싱했으므로
     // 덮어쓰면 안 된다 — 그러면 파싱이 다시 두 번이 된다.
     if (!request.bodyParsed) {
-        request.bodyObj = {};
+        request.pc = {};
     }
 
     request.option = '';

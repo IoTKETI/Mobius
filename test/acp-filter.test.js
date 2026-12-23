@@ -43,8 +43,8 @@ function tapBy(answer) {
     return { f: require(path.join(__dirname, '..', 'mobius', 'acp_filter.js')), seen: seen };
 }
 
-const req = (origin) => ({ headers: { 'x-m2m-origin': origin },
-                           remote_address: '127.0.0.1', url: '/Mobius/ae' });
+const req = (origin) => ({ fr: origin,
+                           remote_address: '127.0.0.1', to: '/Mobius/ae' });
 const row = (ri, extra) => Object.assign({ ri: ri, ty: 3, pi: '/Mobius/ae', cr: 'Cteam', acpi: '[]' }, extra || {});
 const allow = (who) => JSON.stringify({ acr: [{ acor: [who], acop: 63 }] });
 

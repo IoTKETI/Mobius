@@ -68,8 +68,8 @@ function insert_cnt(db_sql, conn, row) {
 function discover(resource, conn, query) {
     return new Promise((resolve) => {
         const request = {
-            url: '/Mobius/ae1/c1',
-            headers: { 'x-m2m-origin': 'Sponde' },
+            to: '/Mobius/ae1/c1',
+            fr: 'Sponde',
             query: Object.assign({ fu: '1' }, query),
             db_connection: conn,
             targetObject: { cnt: { ty: 3, ri: '/Mobius/ae1/c1', pi: '/Mobius/ae1', cni: 0, sri: 'cnt-c1' } }

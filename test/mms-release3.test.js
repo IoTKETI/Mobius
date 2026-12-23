@@ -91,8 +91,8 @@ test('속성 표 — soi·osd 필수, asd·sst 는 생성 불가, soi 는 갱신
 
 function create(body) {
     return new Promise(function (resolve) {
-        const request = { ty: '46', url: '/Mobius/a', method: 'POST', bodyObj: { mms: body },
-            headers: { rootnm: 'mms', 'x-m2m-origin': 'Ca' }, targetObject: { 'm2m:ae': { sri: 'x' } } };
+        const request = { ty: '46', to: '/Mobius/a', pc: { mms: body },
+            rootnm: 'mms', fr: 'Ca', targetObject: { 'm2m:ae': { sri: 'x' } } };
         const timer = setTimeout(() => resolve('콜백 없음'), 2000);
         try { resource.create(request, (c) => { clearTimeout(timer); resolve(c); }); }
         catch (e) { clearTimeout(timer); resolve('던짐: ' + e.message); }
@@ -108,7 +108,7 @@ test('생성 본문의 asd·sst 는 400-22, soi·osd 가 없으면 400-26', asyn
 
 test('build_mms — soi·osd 는 받은 대로, asd 는 빈 목록, sst 는 1(OFFLINE)', function () {
     const mms = require(M('mms.js'));
-    const request = { headers: { rootnm: 'mms', 'x-m2m-origin': 'Cmms' } };
+    const request = { rootnm: 'mms', fr: 'Cmms' };
     const resource_Obj = { mms: {} };
     let c = null;
     mms.build_mms(request, resource_Obj, { mms: { soi: 'Cmms', osd: ['v=0\r\no=- 1 1 IN IP4 10.0.0.1'] } }, (x) => { c = x; });
@@ -159,8 +159,8 @@ function update(stored_sst, body) {
     const stored = { ri: '/Mobius/a/m', pi: '/Mobius/a', ty: 46, rn: 'm', ct: '20261215T000000', lt: '20261215T000000',
         et: '20291215T000000', st: '0', acpi: [], lbl: [], at: [], aa: [], sri: '46-x', soi: 'Ca',
         osd: ['v=0'], asd: [], sst: stored_sst, cr: 'Ca' };
-    const request = { ty: 46, method: 'PUT', url: '/Mobius/a/m', headers: { rootnm: 'mms', 'x-m2m-origin': 'Ca' },
-        bodyObj: { mms: body }, targetObject: { 'm2m:mms': stored } };
+    const request = { ty: 46, to: '/Mobius/a/m', rootnm: 'mms', fr: 'Ca',
+        pc: { mms: body }, targetObject: { 'm2m:mms': stored } };
     let got = '콜백 없음';
     resource._update_resource(request, (c) => { got = c; });
     return got;

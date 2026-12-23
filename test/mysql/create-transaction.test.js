@@ -34,7 +34,7 @@ const CNT = { cbs: 0, cni: 0, disr: '', li: '', mbs: 3153600000, mia: 0, mni: 31
 const CB = { ri: '/Mobius', ty: '5', st: 0 };
 
 const create = (rootnm, ty, obj, parent) => new Promise((resolve) => resource._create_action({
-    headers: { rootnm: rootnm }, ty: String(ty), db_connection: f.conn, targetObject: parent, resourceObj: { [rootnm]: obj }
+    rootnm: rootnm, ty: String(ty), db_connection: f.conn, targetObject: parent, resourceObj: { [rootnm]: obj }
 }, resolve));
 const count = async (table, ri) => Number((await raw('select count(*) n from `' + table + '` where ri = ?', [ri]))[0].n);
 const st_of = async (ri) => Number((await raw('select st from lookup where ri = ?', [ri]))[0].st);

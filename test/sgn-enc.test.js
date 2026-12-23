@@ -38,7 +38,7 @@ function quiet(fn) {
 }
 function create_cin(con, cs) {
     return quiet(() => new Promise((resolve) => {
-        const request = { headers: { rootnm: 'cin' }, method: 'post', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
+        const request = { rootnm: 'cin', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
         sgn.check(request, { ri: '/M/p/c-' + con, sri: '4-' + con, pi: '/M/p', spi: '3-p', ty: '4', con: con,
             st: 0, ct: '20261216T100000', lt: '20261216T100000', et: '20291216T000000', cs: String(cs || con.length), cr: 'C' },
             3, () => resolve());
@@ -46,7 +46,7 @@ function create_cin(con, cs) {
 }
 function update_cnt(updated) {
     return quiet(() => new Promise((resolve) => {
-        const request = { headers: { rootnm: 'cnt' }, method: 'put', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
+        const request = { rootnm: 'cnt', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
         sgn.check(request, { ri: '/M/p', sri: '3-p', pi: '/M', spi: '5-M', ty: '3', rn: 'p', lbl: ['x'], mni: '10',
             st: '2', ct: '20261216T100000', lt: '20261216T110000', et: '20291216T000000', cr: 'C' }, 1, () => resolve(), updated);
     }));
@@ -194,9 +194,9 @@ test('갱신 경로가 갱신된 속성을 sgn.check 에 넘긴다', async () =>
     sgn.check = (r, o, n, cb, updated) => { seen = { n: n, updated: updated }; cb('200'); };
     global.acp_audit = 'off';
     try {
-        const request = { ty: '3', url: '/Mobius/ae/c', method: 'PUT', query: {},
-            bodyObj: { cnt: { lbl: ['k'] } },
-            headers: { rootnm: 'cnt', 'x-m2m-origin': 'Sponde' },
+        const request = { ty: '3', to: '/Mobius/ae/c', query: {},
+            pc: { cnt: { lbl: ['k'] } },
+            rootnm: 'cnt', fr: 'Sponde',
             targetObject: { cnt: { ri: '/Mobius/ae/c', ty: '3', st: '0', ct: '20260101T000000', lt: '20260101T000000',
                 et: '20290101T000000', cr: 'Ctest', mni: '5', mbs: '100', cni: 0, cbs: 0, lbl: ['k'] } },
             db_connection: {} };

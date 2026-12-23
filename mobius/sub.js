@@ -23,7 +23,7 @@ var db_sql = require('./sql_action');
 var sub_enc = require('./sub_enc');
 
 function verify_nu(request, body_Obj, req_count, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
     var nu_arr = body_Obj[rootnm].nu;
 
     if(req_count == nu_arr.length) {
@@ -74,7 +74,7 @@ function verify_nu(request, body_Obj, req_count, callback) {
 }
 
 exports.build_sub = function(request, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     // body
 
@@ -109,7 +109,7 @@ exports.build_sub = function(request, resource_Obj, body_Obj, callback) {
             resource_Obj[rootnm].nec = (body_Obj[rootnm].nec) ? body_Obj[rootnm].nec : attr_defaults.of('sub', 'nec');
             resource_Obj[rootnm].su = (body_Obj[rootnm].su) ? body_Obj[rootnm].su : '';
             // cr 은 서버가 정한다 — 이유는 mobius/cnt.js 의 같은 자리 주석 참조.
-            resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+            resource_Obj[rootnm].cr = request.fr;
 
             request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
             resource_Obj = null;

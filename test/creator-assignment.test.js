@@ -27,7 +27,7 @@ function source(f) {
 test('빌더 여섯은 cr 을 x-m2m-origin 에서만 가져온다', function () {
     for (const f of BUILDERS) {
         const src = source(f);
-        assert.ok(/\.cr = request\.headers\['x-m2m-origin'\]/.test(src),
+        assert.ok(/\.cr = request\.fr/.test(src),
             f + ' 가 cr 을 x-m2m-origin 에서 가져오지 않는다');
     }
 });

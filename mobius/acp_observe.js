@@ -246,8 +246,8 @@ function line_info(request, t) {
     return {
         op: op_of(t.op_value),
         ty: t.ty,
-        origin: request && request.headers ? request.headers['x-m2m-origin'] : undefined,
-        url: request ? request.url : undefined,
+        origin: request ? request.fr : undefined,
+        url: request ? request.to : undefined,
         acp: t.acp_ri || null,
         acr: t.acr_index === undefined ? null : t.acr_index,
         field: t.field || null,

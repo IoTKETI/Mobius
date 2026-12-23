@@ -126,7 +126,7 @@ test('pi 와 pv 는 비어 있어도 남는다 (그대로 둔 예외)', function
 
 // 단건 조회는 remove_no_value 를 먼저 지난다. 같은 리소스가 단건과 묶음에서 같아야 한다
 function single(rootnm, attrs) {
-    const request = { headers: { rootnm: rootnm } };
+    const request = { rootnm: rootnm };
     const obj = { [rootnm]: JSON.parse(JSON.stringify(attrs)) };
     resource.remove_no_value(request, obj);
     const body = shape.single(obj, undefined, responder.typeCheckforJson);
@@ -148,7 +148,7 @@ test('같은 리소스는 단건과 묶음에서 같은 속성으로 나간다',
 
 test('remove_no_value 는 필수 속성의 "" 를 지우지 않는다 — 판정을 responder 와 같이 쓴다', function () {
     const obj = { cin: { con: '', cnf: '', or: 'undefined' } };
-    resource.remove_no_value({ headers: { rootnm: 'cin' } }, obj);
+    resource.remove_no_value({ rootnm: 'cin' }, obj);
     assert.strictEqual(obj.cin.con, '');
     assert.ok(!('cnf' in obj.cin));
     assert.ok(!('or' in obj.cin));

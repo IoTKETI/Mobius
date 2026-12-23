@@ -123,7 +123,7 @@ function retention_default(ri, attr) {
 exports.retention_default = retention_default;
 
 exports.build_cnt = function(request, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     // body
     resource_Obj[rootnm].disr = (body_Obj[rootnm].disr) ? body_Obj[rootnm].disr : attr_defaults.of('cnt', 'disr');
@@ -159,7 +159,7 @@ exports.build_cnt = function(request, resource_Obj, body_Obj, callback) {
     // (실측: 201 로 통과하고 cr 이 피해자 ID 로 저장됐다), security.js 의 기본 정책
     // (ACP 없는 리소스의 수정·삭제는 생성자만)이 cr 을 보므로 그것이 곧 권한 위조가 된다.
     // 본문에 cr 을 실어 보내는 것 자체는 oneM2M 상 허용이라 거부하지 않고 무시한다.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     resource_Obj[rootnm].cni = 0;
     resource_Obj[rootnm].cbs = 0;

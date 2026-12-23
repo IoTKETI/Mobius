@@ -24,7 +24,7 @@ var con_value = require('./con_value');   // con 의 타입 — JSON 모양 문�
 
 
 exports.build_cin = function(request, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     // body
     // con 이 null 이면 여기 오기 전에 build_resource 가 400-26 으로 끝낸다.
@@ -63,8 +63,8 @@ exports.build_cin = function(request, resource_Obj, body_Obj, callback) {
     // 이 비교가 문자열 갈래 안에 있어서 숫자·불리언·객체 con 은 mbs 를 넘어도 만들어졌다
     // (test/cin-mbs.test.js). 합계가 넘는 것은 여기서 막지 않는다 — 넣고 나면 한도 밖이 된 오래된 cin 은 읽을 때
     // 숨고(mobius/cin_window.js) 주기 작업의 purge_sweep 이 지운다.
-    if(request.headers.hasOwnProperty('mbs')) {
-        if(parseInt(request.headers.mbs) < parseInt(resource_Obj[rootnm].cs)) {
+    if(request.hasOwnProperty('parent_mbs')) {
+        if(parseInt(request.parent_mbs) < parseInt(resource_Obj[rootnm].cs)) {
             callback('406-3');
             return;
         }
@@ -80,7 +80,7 @@ exports.build_cin = function(request, resource_Obj, body_Obj, callback) {
 
     resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : '';
     // cr 은 서버가 정한다 — 이유는 mobius/cnt.js 의 같은 자리 주석 참조.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

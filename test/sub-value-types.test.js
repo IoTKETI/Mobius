@@ -65,7 +65,7 @@ test('응답 — smd dcrp 는 문자열 그대로 나간다', function () {
 
 function fire() {
     return new Promise((resolve) => {
-        const request = { headers: { rootnm: 'cin' }, method: 'post', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
+        const request = { rootnm: 'cin', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
         const l = console.log, e = console.error; console.log = () => {}; console.error = () => {};
         sgn.check(request, { ri: '/M/p/c', sri: '4-c', pi: '/M/p', spi: '3-p', ty: '4', con: 'v', st: 1 }, 3, () => {
             console.log = l; console.error = e; resolve();

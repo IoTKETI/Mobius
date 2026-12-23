@@ -164,7 +164,7 @@ exports.validate_privileges = function (obj, attr) {
 };
 
 exports.build_acp = function(request, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     // 잘못된 pv/pvs 는 조용히 저장됐다가 나중에 403 이나 500 으로 나타난다.
     // 그때는 어느 값이 문제였는지 알 방법이 없으므로 쓰는 시점에 막는다.

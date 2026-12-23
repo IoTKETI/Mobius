@@ -88,14 +88,14 @@ test('makeObject 가 con 을 되돌리고 con_type 을 응답에서 뺀다 (sele
 
 test('remove_no_value 는 con 의 숫자·불리언을 문자열로 바꾸지 않는다 — 다른 속성은 그대로', function () {
     const obj = { cin: { con: 0, st: 3, cs: 1 } };
-    resource.remove_no_value({ headers: { rootnm: 'cin' } }, obj);
+    resource.remove_no_value({ rootnm: 'cin' }, obj);
     assert.strictEqual(obj.cin.con, 0);
     assert.strictEqual(obj.cin.st, '3');
     const b = { cin: { con: false } };
-    resource.remove_no_value({ headers: { rootnm: 'cin' } }, b);
+    resource.remove_no_value({ rootnm: 'cin' }, b);
     assert.strictEqual(b.cin.con, false);
     const e = { cin: { con: '' } };
-    resource.remove_no_value({ headers: { rootnm: 'cin' } }, e);
+    resource.remove_no_value({ rootnm: 'cin' }, e);
     assert.strictEqual(e.cin.con, '', '필수 속성의 "" 는 값이다(2번 규칙)');
 });
 

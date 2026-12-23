@@ -153,7 +153,7 @@ function open_sqlite() {
 function ae_request(conn, rn, aei) {
     const ri = '/Mobius/' + rn;
     return {
-        headers: { rootnm: 'ae' },
+        rootnm: 'ae',
         ty: '2',
         db_connection: conn,
         resourceObj: { ae: {

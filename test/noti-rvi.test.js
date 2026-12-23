@@ -100,7 +100,7 @@ test('알림 본문 m2m:sgn 에는 rvi 가 없고, MQTT 의 m2m:rqp 에는 있�
     sgn_man.post = (nu, rqi, body) => posts.push({ nu, body: JSON.parse(body) });
     try {
         await quiet(() => new Promise((resolve) => {
-            const request = { headers: { rootnm: 'cin' }, method: 'post', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
+            const request = { rootnm: 'cin', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
             sgn.check(request, { ri: '/M/p/c1', sri: '4-c1', pi: '/M/p', spi: '3-p', ty: '4', con: 'x', st: 1 }, 3, () => resolve());
         }));
     }

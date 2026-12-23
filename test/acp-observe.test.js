@@ -19,7 +19,7 @@ function quiet(fn) {
 }
 
 function req(origin, url) {
-    return { headers: { 'x-m2m-origin': origin }, url: url || '/Mobius/ae1/cnt1' };
+    return { fr: origin, to: url || '/Mobius/ae1/cnt1' };
 }
 
 function reset(cfg) {

@@ -37,8 +37,8 @@ function update(origin, body) {
     const row = { ri: '/Mobius/p/s', pi: '/Mobius/p', ty: 23, rn: 's', ct: '20261218T000000',
         lt: '20261218T000000', et: '20291218T000000', st: '0', acpi: [], lbl: [], sri: '23-x',
         nu: ['http://h/x'], enc: '{"net":[1]}', nct: '1', cr: 'Cowner' };
-    const request = { ty: 23, method: 'PUT', url: '/Mobius/p/s', headers: { rootnm: 'sub', 'x-m2m-origin': origin },
-        bodyObj: { sub: body }, targetObject: { 'm2m:sub': row }, db_connection: {} };
+    const request = { ty: 23, to: '/Mobius/p/s', rootnm: 'sub', fr: origin,
+        pc: { sub: body }, targetObject: { 'm2m:sub': row }, db_connection: {} };
     return new Promise((resolve) => resource._update_resource(request, resolve));
 }
 
@@ -52,7 +52,7 @@ test('creator 정책 — acpi 를 안 보낸 갱신은 생성자가 아니어도
 // ── 판정 함수 — 붙일 때만 정책을 본다 ─────────────────────────────────────
 
 function decide(origin, cr, newAcpi) {
-    const request = { headers: { 'x-m2m-origin': origin }, url: '/Mobius/p/s', ty: 23 };
+    const request = { fr: origin, to: '/Mobius/p/s', ty: 23 };
     return new Promise((resolve) => resource._check_acp_update_acpi(request, [], cr, newAcpi, resolve));
 }
 

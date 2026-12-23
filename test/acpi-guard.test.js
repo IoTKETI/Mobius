@@ -144,7 +144,7 @@ test('acpi 만 바꾸는 PUT 도 이 검증을 지난다', function () {
     // app.js 가 건너뛰는 것은 authorize_and_run(대상 리소스 권한)이지
     // update_resource 가 아니다. 그 사실이 바뀌면 검증이 통째로 새므로 못박는다.
     const app = app_source.read();
-    const m = app.match(/if \(!updates_beyond_acpi\(request\.bodyObj\)\)[\s\S]*?\n            \}/);
+    const m = app.match(/if \(!updates_beyond_acpi\(request\.pc\)\)[\s\S]*?\n            \}/);
     assert.ok(m, 'acpi 전용 분기를 찾지 못했다');
     assert.ok(/resource\.update\(/.test(m[0]),
         'acpi 전용 PUT 이 resource.update 를 지나지 않으면 검증이 새어 나간다');

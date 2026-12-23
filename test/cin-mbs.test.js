@@ -16,11 +16,10 @@ const cin = require('../mobius/cin');
 
 function build(con, mbs) {
     return new Promise((resolve) => {
-        const headers = { rootnm: 'cin', 'x-m2m-origin': 'C' };
+        const request = { rootnm: 'cin', fr: 'C' };
         if (mbs !== undefined) {
-            headers.mbs = mbs;
+            request.parent_mbs = mbs;     // 바인딩(lookup_create)이 부모 컨테이너의 mbs 를 싣는 자리
         }
-        const request = { headers };
         const resource_Obj = { cin: {} };
         cin.build_cin(request, resource_Obj, { cin: { con } }, (code) => resolve({
             code,

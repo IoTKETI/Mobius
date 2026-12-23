@@ -40,9 +40,9 @@ const rsc = require(M('rsc.js'));
 function create(rootnm, ty, body) {
     return new Promise(function (resolve) {
         const request = {
-            ty: ty, url: '/Mobius/ae/c', method: 'POST',
-            bodyObj: { [rootnm]: body },
-            headers: { rootnm: rootnm, 'x-m2m-origin': 'Ctest' },
+            ty: ty, to: '/Mobius/ae/c',
+            pc: { [rootnm]: body },
+            rootnm: rootnm, fr: 'Ctest',
             targetObject: { 'm2m:cnt': { sri: 'x' } }
         };
         const timer = setTimeout(function () { resolve('콜백 없음'); }, 2000);
@@ -112,7 +112,7 @@ function parse(body, method) {
     let code = '콜백 없음';
     let calls = 0;
     try {
-        parse_body_format({ bodyObj: body, method: method || 'POST' }, function (c) { code = c; calls++; });
+        parse_body_format({ pc: body, method: method || 'POST' }, function (c) { code = c; calls++; });
     }
     catch (e) {
         return '던짐: ' + e.message;

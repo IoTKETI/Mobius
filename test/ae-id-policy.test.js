@@ -22,7 +22,7 @@ const ae = require('../mobius/ae');
 
 function build(origin) {
     return new Promise((resolve) => {
-        const request = { headers: { rootnm: 'ae', 'x-m2m-origin': origin } };
+        const request = { rootnm: 'ae', fr: origin };
         const resource_Obj = { ae: {} };
         ae.build_ae(request, resource_Obj, { ae: {} }, (code) => resolve({ code, aei: request.resourceObj && request.resourceObj.ae.aei }));
     });

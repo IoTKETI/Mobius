@@ -36,7 +36,7 @@ function parent_lacks_scp(request) {
 }
 
 exports.build_mms = function(request, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     if (parent_lacks_scp(request)) {
         callback('403-9');
@@ -52,7 +52,7 @@ exports.build_mms = function(request, resource_Obj, body_Obj, callback) {
 
     // 생성자. security.check 가 이 값을 요청자와 대조한다 — 비어 있으면 만든 AE 도
     // 자기 mms 를 갱신·삭제하지 못하고 403 을 받았다(2026-12-08 실측, 두 백엔드 모두).
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

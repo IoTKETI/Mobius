@@ -88,6 +88,44 @@ test('코어는 요청의 소켓 · 스트림 · Express 도움 함수를 보지
         '\n  필요한 값은 바인딩(mobius/http/routes.js 의 plain_request)이 일반 객체에 옮겨 넘길 것');
 });
 
+// 4번 3단계(2026-12-24) — 코어는 요청의 뜻을 프리미티브 이름으로 읽는다: op(1 생성 · 2 조회 · 3 갱신 · 4 삭제) · to(대상 ri) ·
+// fr(From) · rqi · ty · pc(본문) 와 rtu(X-M2M-RTU) · nm(X-M2M-NM). 그 값은 바인딩이 세운다 — op 는 plain_request, fr · rqi · rtu · nm 은
+// 헤더 검사(check_xm2m_headers)가 기본값(From 'S')을 채운 뒤, to 는 대상 조회 뒤(target_step), pc 는 본문 해석(parse_body_format).
+// 코어끼리 넘기던 값(rootnm · 부모 mbs)도 요청 헤더가 아니라 요청 객체에 둔다 — 헤더에 두면 팬아웃이 멤버 요청에 그대로 실었고,
+// 클라이언트가 같은 이름의 헤더를 보내 끼어들 수 있었다.
+//
+// 예외는 팬아웃의 멤버 요청 하나(fanout.js 의 request_to_member)다 — 받은 HTTP 요청을 멤버에게 그대로 옮긴다(원래 헤더 ·
+// /fopt 뒤의 주소와 쿼리 · 메서드, HEAD 도 HEAD 로). 다른 바인딩을 붙이면 이 자리가 프리미티브로 멤버 요청을 만들어야 한다.
+// 쿼리 파라미터(rcn · fu · lim · drt · rt …)는 request.query 에 그대로 둔다 — oneM2M 의 짧은 이름이 곧 키다.
+test('코어는 HTTP 모양의 요청 필드(headers · url · method · bodyObj)를 읽지 않는다 — 프리미티브 이름으로 읽는다', function () {
+    const relay = sources.code('mobius/fanout.js');
+    const start = relay.indexOf('function request_to_member(');
+    const end = relay.indexOf('\n}', start);
+    assert.ok(start >= 0 && end > start, 'fanout.js 의 request_to_member 를 못 찾았다 — 예외의 자리가 바뀌었다');
+    const in_relay = relay.slice(start, end).split('\n').length;
+    const relay_from = relay.slice(0, start).split('\n').length;   // request_to_member 가 시작하는 줄
+
+    const bad = [];
+    const relay_hits = [];
+    core_files().forEach((f) => {
+        if (ALLOW.indexOf(f) >= 0) { return; }
+        sources.code(f).split('\n').forEach((l, i) => {
+            const s = strip_strings(l);
+            const re = /\brequest\.(headers|url|method|bodyObj)\b/g;
+            let m;
+            while ((m = re.exec(s))) {
+                const line = i + 1;
+                if (f === 'mobius/fanout.js' && line >= relay_from && line < relay_from + in_relay) { relay_hits.push(m[1]); continue; }
+                bad.push(f + ':' + line + '  ' + l.trim().slice(0, 120));
+            }
+        });
+    });
+    assert.deepStrictEqual(bad, [],
+        '코어가 HTTP 모양의 요청 필드를 읽는다:\n  ' + bad.join('\n  ') +
+        '\n  op · to · fr · rqi · ty · pc · rtu · nm 으로 읽고, 코어끼리 넘기는 값은 요청 객체에 둘 것(request.rootnm 처럼)');
+    assert.deepStrictEqual(relay_hits.sort(), ['headers', 'method', 'url'], '팬아웃의 멤버 요청이 옮기는 것이 바뀌었다');
+});
+
 test('rt=2 의 대역 응답(sink)이 되살아나지 않는다', function () {
     // 코어가 응답 객체를 들고 다니던 때, rt=2 는 연산에 가짜 응답을 넘겨 discovery 가 거는 헤더를 받아 냈다.
     // 이제 결과 필드로 올라오므로 대역이 필요 없다 — 되살아나면 코어가 다시 응답 객체를 기대하는 것이다.

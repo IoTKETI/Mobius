@@ -298,7 +298,7 @@ global.remove_duplicated_mid = function(mid) {
 var MACP_MAX_JSON = 2000;
 
 exports.build_grp = function(request, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     // macp 는 acpi 와 같은 길로 권한 검사에 들어간다 — app.js 의 그룹 팬아웃이
     // security.check 에 macp 를 그대로 넘긴다. 그래서 acpi 와 같은 검증이
@@ -320,7 +320,7 @@ exports.build_grp = function(request, resource_Obj, body_Obj, callback) {
     resource_Obj[rootnm].mid = remove_duplicated_mid(body_Obj[rootnm].mid);
 
     // cr 은 서버가 정한다 — 이유는 mobius/cnt.js 의 같은 자리 주석 참조.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
     resource_Obj[rootnm].macp = (body_Obj[rootnm].macp) ? body_Obj[rootnm].macp : attr_defaults.of('grp', 'macp');
     resource_Obj[rootnm].mt = (body_Obj[rootnm].mt) ? body_Obj[rootnm].mt : '0';
     resource_Obj[rootnm].csy = (body_Obj[rootnm].csy) ? body_Obj[rootnm].csy : '1'; // default : ABANDON_MEMBER
@@ -333,7 +333,7 @@ exports.build_grp = function(request, resource_Obj, body_Obj, callback) {
     }
 
     if(resource_Obj[rootnm].mt != MIXED) {
-        exports.validate_members(request.db_connection, request.headers['x-m2m-origin'], resource_Obj[rootnm], function (code) {
+        exports.validate_members(request.db_connection, request.fr, resource_Obj[rootnm], function (code) {
             if(code === '200') {
                 request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
                 resource_Obj = null;

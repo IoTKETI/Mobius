@@ -127,7 +127,7 @@ test('사유 문구는 상수에서 만들어져 한계값과 "this CSE" 를 담
 test('build_ae 가 aei 를 정한 직후 길이를 검사한다', () => {
     const src = fs.readFileSync(path.join(ROOT, 'mobius', 'ae.js'), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, ' ').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
-    const at = src.indexOf("resource_Obj[rootnm].aei = request.headers['x-m2m-origin'];");
+    const at = src.indexOf("resource_Obj[rootnm].aei = request.fr;");
     assert.ok(at > 0, '지정한 aei 를 그대로 쓰는 줄이 없다');
     const after = src.slice(at, at + 500);
     assert.match(after, /name_limits\.check_id\(resource_Obj\[rootnm\]\.aei\)/);

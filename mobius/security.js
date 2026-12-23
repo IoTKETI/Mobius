@@ -343,7 +343,7 @@ function evaluate_acr_traced(rule, request, from, access_value) {
  * @returns { code: '1'|'0'|'500-1', trace: {...} }
  */
 function evaluate_acp_rows(rows, request, cr, access_value, field, cr_fallback) {
-    var from = request.headers['x-m2m-origin'];
+    var from = request.fr;
     var trace = {
         decided_by: null,
         field: field,
@@ -476,13 +476,13 @@ function security_default_check_action(request, cr, access_value, callback) {
         source: 'none',
         policy: useaccesscontrolpolicy,
         cr: cr,
-        from: request.headers['x-m2m-origin'],
-        cr_match: request.headers['x-m2m-origin'] == cr,
+        from: request.fr,
+        cr_match: request.fr == cr,
         access_value: access_value
     };
 
     if(useaccesscontrolpolicy == 'enable') {
-        if (request.headers['x-m2m-origin'] == cr) {
+        if (request.fr == cr) {
             callback('1', trace);
         }
         else {
@@ -490,7 +490,7 @@ function security_default_check_action(request, cr, access_value, callback) {
         }
     }
     else {
-        if (request.headers['x-m2m-origin'] == cr) {
+        if (request.fr == cr) {
             callback('1', trace);
         }
         else {
@@ -528,7 +528,7 @@ exports._default_check = security_default_check_action;
  * 콘솔 시뮬레이터(acp_simulate)와 discovery 필터(acp_filter)도 같은 판정이다.
  */
 exports.check = function(request, ty, acpiList, access_value, cr, callback) {
-    var from = request.headers['x-m2m-origin'];
+    var from = request.fr;
     var field = field_of(ty);
 
     function done(code, trace) {
@@ -548,7 +548,7 @@ exports.check = function(request, ty, acpiList, access_value, cr, callback) {
         if (field === 'pvs') { // ACP 자신 — selfPrivileges
             var self_acp = false;
             if (acpiList.length == 0) {
-                acpiList = [url.parse(request.url).pathname.split('?')[0]];
+                acpiList = [url.parse(request.to).pathname.split('?')[0]];
                 self_acp = true;
             }
             security_check_action(request, acpiList, cr, access_value, field, function (code, trace) {
@@ -560,7 +560,7 @@ exports.check = function(request, ty, acpiList, access_value, cr, callback) {
         }
         else if (INHERITS_ACPI[ty]) { // cnt · cin · sub — acpi 가 비면 조상(AE 까지)의 acpi 로
             if (acpiList.length == 0) {
-                var targetUri = request.url.split('?')[0];
+                var targetUri = request.to.split('?')[0];
                 var targetUri_arr = targetUri.split('/');
 
                 var loop_cnt = 0;

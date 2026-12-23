@@ -91,7 +91,7 @@ exports.filter_found = function (connection, request, root_ri, foundObj, callbac
         return callback(null, stats);
     }
 
-    var from = request.headers ? request.headers['x-m2m-origin'] : undefined;
+    var from = request.fr;
     var keys = Object.keys(foundObj);
     stats.kept = keys.length;
 

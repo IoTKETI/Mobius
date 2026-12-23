@@ -190,7 +190,8 @@ function with_connection(request, response, fn) {
  * 대상이 정해진 뒤의 공통 꼬리 — 대상 ri 를 request.url 로 · (fu, rcn) 게이트 ·
  * lookup_* 호출 · 정산. 네 라우트가 각자 갖고 있던 것을 접었다. 3단계 13번.
  *
- * request.url 은 게이트 **앞에서** 세운다 — 옛 라우트 넷이 그랬다. DELETE 는
+ * request.url 은 게이트 **앞에서** 세운다 — 옛 라우트 넷이 그랬다(지금은 바인딩의 응답 로그만 읽는다 — 코어는
+ * target_step 이 세운 request.to 를 읽는다, 4번 3단계). DELETE 는
  * request.pi 도 세운다(resource.delete 가 부모를 그것으로 찾는다). 게이트의
  * 허용 조합은 mobius/route_gate.js 표이고, 옛 조건식과 같은지는 시험이
  * 전수 대조한다 — 옮기다 조합 하나를 빠뜨리면 400 이 새로 나간다.
@@ -363,11 +364,9 @@ function lookup_create(request, callback) {
                     // 한 번도 맞은 적이 없다. 규격은 생성이 아니라 조회·삭제를 막는다
                     // (mobius/disable_retrieval.js, lookup_retrieve · lookup_delete).
 
-                    request.headers.mni = parentObj.mni;
-                    request.headers.mbs = parentObj.mbs;
-                    request.headers.cni = parentObj.cni;
-                    request.headers.cbs = parentObj.cbs;
-                    request.headers.st = parentObj.st;
+                    // 부모 컨테이너의 mbs — cin 한 건이 그보다 크면 406-3(cin.build_cin). 요청 헤더에는 클라이언트가 보낸
+                    // 것만 둔다(같이 헤더에 싣던 mni · cni · cbs · st 는 읽는 곳이 없어 뺐다, 2026-12-24)
+                    request.parent_mbs = parentObj.mbs;
                 }
 
                 if (parentObj.length == 0) {
@@ -442,7 +441,7 @@ function lookup_update(request, callback) {
 
         var resultObj = request.targetObject[Object.keys(request.targetObject)[0]];
 
-        if (!updates_beyond_acpi(request.bodyObj)) {
+        if (!updates_beyond_acpi(request.pc)) {
             // acpi 만 바꾸는 경우 — 권한 검사 없이 진행한다.
             // 콜백을 그대로 넘긴다 — authorize_and_run 과 같은 이유(2단계 7번).
             resource.update(request, callback);
@@ -537,6 +536,8 @@ function target_step(access, parse_body) {
         get_target_url(request, (code) => {
             if (code === '301-1') { forward_to_csr(request, response, settle); return; }
             if (code !== '200') { next(code); return; }
+            // to — 코어가 읽는 대상(프리미티브 이름, 4번 3단계). 팬아웃이면 그룹이다
+            request.to = request.targetObject[Object.keys(request.targetObject)[0]].ri;
             if (request.option === '/fopt') { run_fanout(request, response, settle, access(request), parse_body); return; }
             next();
         });
@@ -617,7 +618,13 @@ var DELETE_STEPS = [
  *                         Express 요청(originalUrl · user-agent …)을 읽으므로 고친 값과 상관없다
  *   remote_address        소켓 주소 — security.js 의 acip 판정이 쓴다. 요청 헤더로는 받지 않는다
  *
- * ty · bodyObj · targetObject · db_connection · deliver 같은 그 밖의 필드는 파이프라인이 붙인다.
+ * 코어가 읽는 프리미티브 이름(4번 3단계)은 그 값이 정해지는 자리에서 세운다 — fr · rqi · rtu · nm 은 헤더 검사
+ * (request_check.js 의 check_xm2m_headers)가 기본값을 채운 뒤, to 는 대상 조회 뒤(target_step), pc 는 본문 해석
+ * (request_body.js 의 parse_body_format). method · url · headers 는 바인딩만 읽는다(원격 CSE 전달 · 응답 · 로그).
+ * op 는 두지 않는다 — 연산은 라우트가 resource.create · retrieve · update · delete 중 하나를 불러 정하고, 코어에 메서드로
+ * 갈라지는 자리가 없다(sgn.js 에 있던 비교는 결과를 읽는 곳이 없었다).
+ *
+ * ty · pc · rootnm · targetObject · db_connection · deliver 같은 그 밖의 필드는 파이프라인이 붙인다.
  * 바인딩이 옮기는 필드는 test/route-steps.test.js 가 잠근다.
  */
 function plain_request(req) {

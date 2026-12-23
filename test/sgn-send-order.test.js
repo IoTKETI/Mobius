@@ -40,7 +40,7 @@ const sgn = require(M('sgn.js'));
 
 function fire(con) {
     return new Promise((resolve) => {
-        const request = { headers: { rootnm: 'cin' }, method: 'post', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
+        const request = { rootnm: 'cin', targetObject: { cnt: { ri: '/M/p', ty: '3' } } };
         sgn.check(request, { ri: '/M/p/' + con, sri: '4-' + con, pi: '/M/p', spi: '3-p', ty: '4', con: con, st: 1 }, 3, () => resolve());
     });
 }

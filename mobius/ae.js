@@ -23,7 +23,7 @@ var short_ri = require('./short_ri');
 var name_limits = require('./name_limits');
 
 exports.build_ae = function(request, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     // body
     resource_Obj[rootnm].apn = (body_Obj[rootnm].apn) ? body_Obj[rootnm].apn : attr_defaults.of('ae', 'apn');
@@ -38,15 +38,15 @@ exports.build_ae = function(request, resource_Obj, body_Obj, callback) {
     // oneM2M 을 모르므로 "S/C 로 시작하지 않는다" 는 오류를 받아도 대처하지 못했고,
     // 강제하면 사용자가 만들 수 있는 id 가 제한된다. 배포에도 S/C 로 시작하지 않는 aei 가
     // 13개 있다. 길이만 이 CSE 의 저장 한계로 막는다(name_limits — 넘으면 400-70).
-    if( (request.headers['x-m2m-origin'] == 'S') ) {
+    if( (request.fr == 'S') ) {
         // aei 도 short_ri 로 — shortid 는 프로세스마다 카운터가 0 에서 시작해 같은 초에 뜬 워커끼리 겹칠 수 있다
         resource_Obj[rootnm].aei = short_ri.generate('S');
     }
-    else if( (request.headers['x-m2m-origin'] == 'C') ) {
+    else if( (request.fr == 'C') ) {
         resource_Obj[rootnm].aei = short_ri.generate('C');
     }
     else {
-        resource_Obj[rootnm].aei = request.headers['x-m2m-origin'];
+        resource_Obj[rootnm].aei = request.fr;
         var too_long = name_limits.check_id(resource_Obj[rootnm].aei);
         if (too_long) {
             callback(too_long);

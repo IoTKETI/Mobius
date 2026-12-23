@@ -110,7 +110,7 @@ test('mms 의 sst 를 지우면 생성 기본값 1(OFFLINE), asd 는 빈 목록,
 test('mms 빌더 — soi·osd 는 받은 대로, asd·sst 는 표의 값으로 채운다', function () {
     const mms = require(M('mms.js'));
     function build(body) {
-        const request = { headers: { rootnm: 'mms', 'x-m2m-origin': 'Cm' } };
+        const request = { rootnm: 'mms', fr: 'Cm' };
         const resource_Obj = { mms: {} };
         let code = null;
         mms.build_mms(request, resource_Obj, { mms: body }, function (c) { code = c; });
@@ -164,9 +164,9 @@ function update(rootnm, ty, target, body) {
     sgn.check = function (r, o, n, cb) { cb('200'); };
     global.acp_audit = 'off';
     const request = {
-        ty: ty, url: target.ri, method: 'PUT', query: {},
-        bodyObj: { [rootnm]: body },
-        headers: { rootnm: rootnm, 'x-m2m-origin': global.usesuperuser || 'Sponde' },
+        ty: ty, to: target.ri, query: {},
+        pc: { [rootnm]: body },
+        rootnm: rootnm, fr: global.usesuperuser || 'Sponde',
         targetObject: { [rootnm]: Object.assign({ ty: ty, st: '0', ct: '20260101T000000', cr: 'Ctest' }, target) },
         db_connection: {}
     };

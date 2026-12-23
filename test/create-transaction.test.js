@@ -121,7 +121,7 @@ async function make_cnt(rn) {
     return (await raw('select l.ri, l.pi, l.ty, l.st, c.cni, c.cbs, c.mni, c.mbs from lookup l join cnt c on c.ri = l.ri where l.ri = ?', ['/Mobius/' + rn]))[0];
 }
 const create = (rootnm, ty, obj, parent) => new Promise((resolve) => resource._create_action({
-    headers: { rootnm: rootnm }, ty: String(ty), db_connection: conn, targetObject: parent, resourceObj: { [rootnm]: obj }
+    rootnm: rootnm, ty: String(ty), db_connection: conn, targetObject: parent, resourceObj: { [rootnm]: obj }
 }, resolve));
 const st_of = async (ri) => parseInt((await raw('select st from lookup where ri = ?', [ri]))[0].st, 10);
 

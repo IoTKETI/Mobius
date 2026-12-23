@@ -207,7 +207,7 @@ test('기본 정책 — 생성자 · 남 × 모든 연산이 실제 판정과 �
                     const r = await new Promise((res, rej) => h.sim.simulate(null, { ri: '/Mobius/c1', origin: origin, op: op },
                         (err, out) => (err ? rej(new Error(JSON.stringify(out))) : res(out))));
                     const real = await new Promise((res) => security._default_check(
-                        { headers: { 'x-m2m-origin': origin } }, 'Cowner', h.sim._OPS[op], (code) => res(code)));
+                        { fr: origin }, 'Cowner', h.sim._OPS[op], (code) => res(code)));
                     assert.strictEqual(r.decided_by, 'default_policy');
                     assert.strictEqual(r.code, real, [policy, origin, op].join(' '));
                     assert.strictEqual(r.allowed, real === '1');
@@ -414,8 +414,8 @@ test('ip 를 주면 그 주소로, 주지 않으면 127.0.0.1 로 acip 를 판�
 
 test('simulate 와 security 의 판정이 같다 — 사본이 아니라는 회귀', function (t, done) {
     const rows = [acpRow('/Mobius/acp1', 'Cteam')];
-    const req = { headers: { 'x-m2m-origin': 'Cother' }, remote_address: '127.0.0.1',
-                  url: '/Mobius/c1' };
+    const req = { fr: 'Cother', remote_address: '127.0.0.1',
+                  to: '/Mobius/c1' };
     const direct = security._evaluate_acp_rows(rows, req, 'Cowner', '4', 'pv', true);
 
     const h = tap(target(cnt('c1', ['/Mobius/acp1'], 'Cowner')).concat([rows]));

@@ -30,7 +30,7 @@ exports.check = function(request, grp, body_Obj, callback, release_db) {
     // 팬아웃의 최상위 콜백이다. 응답 전송과 커넥션 반납으로 이어진다.
     callback = once(callback, 'fopt.check');
 
-    request.headers.rootnm = 'agr';
+    request.rootnm = 'agr';
     var cse_poa = {};
     update_route(request.db_connection, cse_poa, function (code) {
         if (code !== '200') {

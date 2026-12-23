@@ -66,7 +66,7 @@ const quietly = (fn) => { const q = console.log; console.log = () => {}; try { r
 function run(action, ty, rootnm, obj, extra) {
     calls = [];
     const request = Object.assign({
-        ty: ty, headers: { rootnm: rootnm }, resourceObj: {}, db_connection: CONN,
+        ty: ty, rootnm: rootnm, resourceObj: {}, db_connection: CONN,
         targetObject: { cnt: { ri: '/Mobius/ae/cnt', st: '3', mni: '10', mbs: '100' } }
     }, extra || {});
     request.resourceObj[rootnm] = Object.assign({ cr: 'Ctest', ri: '/Mobius/ae/x' }, obj || {});

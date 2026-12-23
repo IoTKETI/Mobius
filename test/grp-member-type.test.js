@@ -107,7 +107,7 @@ test.after(async () => {
 
 function create(body) {
     return new Promise(function (resolve) {
-        const request = { headers: { rootnm: 'grp', 'x-m2m-origin': 'Cowner' }, db_connection: conn };
+        const request = { rootnm: 'grp', fr: 'Cowner', db_connection: conn };
         const resource_Obj = { grp: {} };
         const timer = setTimeout(() => resolve({ code: '콜백 없음' }), 8000);
         grp.build_grp(request, resource_Obj, { grp: Object.assign({ mnm: '10' }, body) }, function (code) {
@@ -277,8 +277,8 @@ function update(stored, body) {
     const row = Object.assign({ ri: '/Mobius/ae/g', pi: '/Mobius/ae', ty: 9, rn: 'g', ct: '20261218T000000', lt: '20261218T000000',
         et: '20291218T000000', st: '0', acpi: [], lbl: [], at: [], aa: [], sri: '9-g', cr: 'Cowner',
         mt: '3', csy: '1', mid: [C1], mnm: '10', cnm: '1', mtv: 'true', macp: [], gn: '' }, stored);
-    const request = { ty: 9, method: 'PUT', url: '/Mobius/ae/g', headers: { rootnm: 'grp', 'x-m2m-origin': 'Cowner' },
-        bodyObj: { grp: body }, targetObject: { 'm2m:grp': row }, db_connection: conn };
+    const request = { ty: 9, to: '/Mobius/ae/g', rootnm: 'grp', fr: 'Cowner',
+        pc: { grp: body }, targetObject: { 'm2m:grp': row }, db_connection: conn };
     return new Promise(function (resolve) {
         const timer = setTimeout(() => resolve({ code: '콜백 없음' }), 8000);
         resource._update_resource(request, (c) => {

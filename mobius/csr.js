@@ -21,7 +21,7 @@ var attr_defaults = require('./attr_defaults');
 
 
 exports.build_csr = function(request, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     // body
     resource_Obj[rootnm].cb = body_Obj[rootnm].cb;

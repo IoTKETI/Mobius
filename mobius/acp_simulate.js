@@ -56,7 +56,7 @@ function parse_acpi(v) {
 // 보므로 ip 는 그 자리에 넣는다.
 function fake_request(connection, params, ri) {
     return {
-        headers: { 'x-m2m-origin': params.origin },
+        fr: params.origin,
         remote_address: params.ip || '127.0.0.1',
         url: ri,
         db_connection: connection

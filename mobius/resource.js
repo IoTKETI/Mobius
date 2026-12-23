@@ -116,11 +116,11 @@ exports.t_isr = function (id, param1, param2, param3) {
 };
 
 exports.set_rootnm = function (request, ty) {
-    request.headers.rootnm = responder.typeRsrc[ty];
+    request.rootnm = responder.typeRsrc[ty];
 };
 
 exports.remove_no_value = function (request, resource_Obj) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     for (var index in resource_Obj[rootnm]) {
         if (resource_Obj[rootnm].hasOwnProperty(index)) {
@@ -234,7 +234,7 @@ function ae_duplicate_code(connection, ri, callback) {
 }
 
 function create_action(request, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
     var ty = request.ty;
     var resource_Obj = request.resourceObj;
 
@@ -293,8 +293,8 @@ function create_action(request, callback) {
 
 
 function build_resource(request, callback) {
-    var body_Obj = request.bodyObj;
-    var rootnm = request.headers.rootnm;
+    var body_Obj = request.pc;
+    var rootnm = request.rootnm;
     var resource_Obj = {};
     resource_Obj[rootnm] = {};
 
@@ -307,8 +307,8 @@ function build_resource(request, callback) {
     // rn 은 그대로 ri(PK)가 되므로 뒤엣것이 409 로 실패한다.
     // 실측: CIN 40건 동시 POST 중 23건 유실. mobius/rid.js 주석 참고.
     resource_Obj[rootnm].rn = rid.next_rn(request.ty);
-    if (request.headers['x-m2m-nm'] != null && request.headers['x-m2m-nm'] != '') {
-        resource_Obj[rootnm].rn = request.headers['x-m2m-nm'];
+    if (request.nm != null && request.nm != '') {
+        resource_Obj[rootnm].rn = request.nm;
     }
     if (body_Obj[rootnm]['rn'] != null && body_Obj[rootnm]['rn'] != '') {
         resource_Obj[rootnm].rn = body_Obj[rootnm]['rn'];
@@ -320,7 +320,7 @@ function build_resource(request, callback) {
     else {
         resource_Obj[rootnm].ty = request.ty;
     }
-    resource_Obj[rootnm].pi = url.parse(request.url).pathname;
+    resource_Obj[rootnm].pi = url.parse(request.to).pathname;
     resource_Obj[rootnm].ri = resource_Obj[rootnm].pi + '/' + resource_Obj[rootnm].rn;
     // 스키마 폭(rn 45 · 경로 200)을 넘으면 여기서 400 — MySQL 의 "Data too long" 500 이 되지 않게
     var too_long = name_limits.check(resource_Obj[rootnm].rn, resource_Obj[rootnm].ri);
@@ -528,7 +528,7 @@ function build_resource(request, callback) {
 }
 
 exports.create = function (request, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     // **게이트는 여기다.** create_action 에도 같은 검사가 있지만 그것만으로는
     // 늦다 — build_resource 아래의 타입별 빌더가 먼저 DB 를 친다.
@@ -549,11 +549,11 @@ exports.create = function (request, callback) {
     }
 
     // rcn 9(modified attributes)는 요청한 값과 견준다 — acpi 정규화·빌더가 본문을 고치기 전에 뜬다
-    var requested = (request.query && request.query.rcn == 9) ? modified_attrs.snapshot(request.bodyObj[rootnm]) : null;
+    var requested = (request.query && request.query.rcn == 9) ? modified_attrs.snapshot(request.pc[rootnm]) : null;
 
     // acpi 를 실제로 보낸 요청에만 붙는다. 안 보내면 질의가 한 번도 안 나간다
     // (배포 34,313 비-CIN 행 중 acpi 가 채워진 것은 2건이다).
-    var body = request.bodyObj && request.bodyObj[rootnm] ? request.bodyObj[rootnm] : {};
+    var body = request.pc && request.pc[rootnm] ? request.pc[rootnm] : {};
     if (!body.hasOwnProperty('acpi')) {
         build_and_create();
         return;
@@ -622,7 +622,7 @@ exports.create = function (request, callback) {
                     // '202-1'/'202-2' 를 받아 응답하는 곳도 없다.
                     {
                         if (request.query.rcn == 2) { // hierarchical address
-                            request.headers.rootnm = 'uri';
+                            request.rootnm = 'uri';
                             var resource_Obj = {};
                             resource_Obj.uri = {};
                             resource_Obj.uri = request.resourceObj[rootnm].ri;
@@ -633,7 +633,7 @@ exports.create = function (request, callback) {
                             callback(null, { rsc: 'CREATED', shape: 'single', rootnm: 'uri', body: request.resourceObj, location: location });
                         }
                         else if (request.query.rcn == 3) { // hierarchical address and attributes
-                            request.headers.rootnm = rootnm;
+                            request.rootnm = rootnm;
                             request.resourceObj.rce = {};
                             request.resourceObj.rce.uri = request.resourceObj[rootnm].ri;
                             request.resourceObj.rce.uri = request.resourceObj.rce.uri.replace('/', ''); // make cse relative uri
@@ -912,7 +912,7 @@ global.makeObject = function (obj) {
 };
 
 function get_resource(request, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
     var resource_Obj = {};
     resource_Obj[rootnm] = {};
 
@@ -921,7 +921,7 @@ function get_resource(request, callback) {
 
 function search_resource(request, callback) {
     var rootnm = 'agr';
-    request.headers.rootnm = 'agr';
+    request.rootnm = 'agr';
     var resource_Obj = {};
     resource_Obj[rootnm] = {};
 
@@ -953,7 +953,7 @@ exports.retrieve = function (request, callback) {
             // 결과가 인자로 올라간다 — 코드 '200' 이 아니라 결과 객체다. 본문은
             // 이 시점의 request.resourceObj 그대로(심는 곳은 안 건드렸다). 모양은
             // 옛 라우트가 '200' 을 보고 고르던 response_result 와 같다. 2단계 8번.
-            callback(null, { rsc: 'OK', shape: 'single', rootnm: request.headers.rootnm, body: request.resourceObj });
+            callback(null, { rsc: 'OK', shape: 'single', rootnm: request.rootnm, body: request.resourceObj });
         });
     }
     // 여기 있던 smf(시맨틱 필터) 분기를 걷어냈다 (2026-08-31).
@@ -979,7 +979,7 @@ exports.retrieve = function (request, callback) {
             return;
         }
 
-        request.headers.rootnm = 'agr';
+        request.rootnm = 'agr';
 
 
         var found_parent_list = [];
@@ -1022,8 +1022,8 @@ exports.retrieve = function (request, callback) {
                                 console.log('[acp] discovery filtered removed=' + fstat.removed +
                                     ' kept=' + fstat.kept + ' evaluated=' + fstat.evaluated +
                                     ' queries=' + fstat.queries +
-                                    ' origin=' + log_safe.origin(request.headers['x-m2m-origin']) +
-                                    ' url=' + request.url);
+                                    ' origin=' + log_safe.origin(request.fr) +
+                                    ' url=' + request.to);
                             }
                             {
                                 // 결과가 잘렸으면 알린다 (oneM2M: CTS=1 은 부분 결과,
@@ -1060,7 +1060,7 @@ exports.retrieve = function (request, callback) {
                                 if (search_info && search_info.skippedCin) {
                                     params.partial_scope = 'ty!=4';   // HTTP 는 X-M2M-Partial-Scope
                                     console.log('[discovery] lbl 검색에 ty 가 없어 CIN 을 뺐다 ' +
-                                        '(찾으려면 ty=4 와 더 좁은 대상) url=' + request.url);
+                                        '(찾으려면 ty=4 와 더 좁은 대상) url=' + request.to);
                                 }
 
                                 // drt(Desired Identifier Result Type)는 discovery 의 주소 형식이다 — 2 면
@@ -1077,7 +1077,7 @@ exports.retrieve = function (request, callback) {
                                 }
 
                                 if (request.query.fu == 1) {
-                                    request.headers.rootnm = 'uril';
+                                    request.rootnm = 'uril';
                                     if (!unstructured) { make_cse_relative(ri_list); }
                                     request.resourceObj = {};
                                     request.resourceObj.uril = {};
@@ -1087,12 +1087,12 @@ exports.retrieve = function (request, callback) {
                                     callback(null, Object.assign({ rsc: 'OK', shape: 'uril', rootnm: 'uril', body: request.resourceObj }, params));
                                 }
                                 else if (request.query.rcn == 4 || request.query.rcn == 5 || request.query.rcn == 6) {
-                                    request.headers.rootnm = 'rsp';
+                                    request.rootnm = 'rsp';
                                     request.resourceObj = JSON.parse(JSON.stringify(foundObj));
                                     _this.remove_no_value(request, request.resourceObj);
 
                                     // rcn=4/5/6 은 grouped 모양(rootnm 'rsp'). 2단계 8번.
-                                    callback(null, Object.assign({ rsc: 'OK', shape: 'grouped', rootnm: request.headers.rootnm, body: request.resourceObj }, params));
+                                    callback(null, Object.assign({ rsc: 'OK', shape: 'grouped', rootnm: request.rootnm, body: request.resourceObj }, params));
                                 }
                                 else {
                                     // 위의 앞선 거절 때문에 도달하지 않는다. 남겨 두는 것은 방어 —
@@ -1155,7 +1155,7 @@ global.update_body = function (rootnm, body_Obj, resource_Obj) {
 
 function update_action(request, callback) {
     // 타입별 쓰기는 표에서 고른다(mobius/type_writers.js). 표에 없는 타입은 400-52.
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
     type_writers.update_write(request, request.resourceObj[rootnm], rootnm, callback);
 }
 
@@ -1326,8 +1326,8 @@ function check_acp_update_acpi(request, acpi, cr, newAcpi, callback) {
     // 붙이는 것이 없으면(acpi 를 안 보낸 갱신 · 빈 목록) 정책을 보지 않는다 — 대상 권한은 앞에서 봤다.
     // 안 보낸 갱신도 이 함수를 지나므로(update_resource 의 run_acp_check([])), 이 줄이 없으면 creator 에서
     // 생성자가 아닌 쪽의 모든 갱신이 403 이다(cr 이 없는 ACP 는 언제나 — ATS 12건, test/acpi-attach-policy).
-    var from = request.headers['x-m2m-origin'];
-    var target_ri = request.url ? request.url.split('?')[0] : '';
+    var from = request.fr;
+    var target_ri = request.to ? request.to.split('?')[0] : '';
 
     if (newAcpi === undefined || newAcpi === null || newAcpi.length === 0) {
         callback('1');
@@ -1387,8 +1387,8 @@ exports._update_action = update_action;
 exports._delete_action = delete_action;
 
 function update_resource(request, callback) {
-    var rootnm = request.headers.rootnm;
-    var body_Obj = request.bodyObj;
+    var rootnm = request.rootnm;
+    var body_Obj = request.pc;
     var resource_Obj = {};
     resource_Obj[rootnm] = request.targetObject[Object.keys(request.targetObject)[0]];
 
@@ -1591,7 +1591,7 @@ function update_resource(request, callback) {
                 }
                 if (rootnm === 'grp' && body_Obj[rootnm].hasOwnProperty('mid')) {
                     if (String(group.mt) !== '0') {
-                        grp.validate_members(request.db_connection, request.headers['x-m2m-origin'], group, function (gcode) {
+                        grp.validate_members(request.db_connection, request.fr, group, function (gcode) {
                             if (gcode !== '200') {
                                 callback(gcode);
                                 return;
@@ -1641,7 +1641,7 @@ function record_acp_change(request, op, before, after, ri, ty, cr, done) {
 
     db_sql.insert_acp_audit(request.db_connection, {
         op: op, ri: ri, ty: ty,
-        origin: request.headers ? request.headers['x-m2m-origin'] : undefined,
+        origin: request.fr,
         cr: cr, before: before, after: after
     }, cb);
 }
@@ -1659,7 +1659,7 @@ function acpi_of(obj) {
 }
 
 exports.update = function (request, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
     var updateObj = request.targetObject;
 
     // rootnm 은 **본문**의 루트 이름이고 updateObj 는 **대상 행**의 타입으로
@@ -1672,7 +1672,7 @@ exports.update = function (request, callback) {
     // 재현되고, 본문이 acpi 만 건드리면 ACP 검사도 건너뛴다.
     if (!updateObj[rootnm]) {
         console.log('[update] 본문 루트(' + rootnm + ')가 대상 행의 타입(' +
-                    Object.keys(updateObj).join(',') + ')과 다르다: ' + request.url);
+                    Object.keys(updateObj).join(',') + ')과 다르다: ' + request.to);
         callback('400-42');
         return;
     }
@@ -1690,7 +1690,7 @@ exports.update = function (request, callback) {
     // 갱신 전 값과 요청한 값에 견준다 — update_resource 가 대상 행과 본문(null → 기본값)을 제자리에서 고치기 전에 뜬다
     var rcn9 = !!(request.query && request.query.rcn == 9);
     var before_all = modified_attrs.snapshot(updateObj[rootnm]);
-    var requested = modified_attrs.snapshot(request.bodyObj[rootnm]);
+    var requested = modified_attrs.snapshot(request.pc[rootnm]);
 
     // update_resource 가 resourceObj 를 새로 만들기 전에 옛 값을 붙잡는다.
     var before_acpi = acpi_of(updateObj[rootnm]);

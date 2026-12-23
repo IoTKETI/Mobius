@@ -226,6 +226,13 @@ function check_xm2m_headers(request, callback) {
     // ty_list 관문이 400-3 으로 끊고, 본문으로 온 ty 는 type_resolver 가
     // typeRsrc 키에서만 만들어 준다(mobius/type_resolver.js).
     // 대상 행의 타입이 이 CSE 소관인지는 get_target_url 이 본다(target_url.js 405-3).
+
+    // 코어가 읽는 프리미티브 이름(3단계 구조 개편 4번 3단계, 2026-12-24) — 위에서 채운 기본값(From 'S') 그대로다.
+    // 코어는 헤더를 읽지 않는다(test/core-binding-boundary). 헤더는 원격 CSE 전달 · 팬아웃 멤버 요청이 그대로 옮긴다.
+    request.fr = request.headers['x-m2m-origin'];
+    request.rqi = request.headers['x-m2m-ri'];
+    request.rtu = request.headers['x-m2m-rtu'];     // rt=2 결과를 알릴 곳(rt 의 nu)
+    request.nm = request.headers['x-m2m-nm'];       // 만들 리소스 이름(rn 보다 먼저)
     callback('200');
 }
 
@@ -261,7 +268,7 @@ function check_allowed_app_ids(request, callback) {
     // 어긋날 수 없다 — 방어로만 남긴다. 여기 있던 mgo 갈래(mgoType 표를 돌며 구체
     // 타입 다섯을 봐주던 것)는 type_resolver 가 그 타입들을 400-3 으로 먼저 끊어
     // 도달하지 않았다(남은 일 §5.6). mgmtObj 를 여는 날 type_resolver 쪽에서 푼다.
-    if (responder.typeRsrc[request.ty] != Object.keys(request.bodyObj)[0]) {
+    if (responder.typeRsrc[request.ty] != Object.keys(request.pc)[0]) {
         callback('400-42');
         return;
     }
@@ -272,7 +279,7 @@ function check_allowed_app_ids(request, callback) {
             allow = 0;
             for (var idx in allowed_app_ids) {
                 if (allowed_app_ids.hasOwnProperty(idx)) {
-                    if (allowed_app_ids[idx] == request.bodyObj.ae.api) {
+                    if (allowed_app_ids[idx] == request.pc.ae.api) {
                         allow = 1;
                         break;
                     }
@@ -292,7 +299,7 @@ function check_type_update_resource(request, callback) {
     // 여기에 ty 결정 알고리즘이 한 벌 더 있었다 — check_resource_supported 와
     // 다른 방식으로 같은 일을 했다. 두 벌이라 한쪽만 mgoType 을 알았다.
     // 이제 둘 다 type_resolver 를 쓴다.
-    var body_root = Object.keys(request.bodyObj)[0];
+    var body_root = Object.keys(request.pc)[0];
     var resolved = type_resolver.resolve(body_root, null);
 
     if (resolved.rsc === '200') {

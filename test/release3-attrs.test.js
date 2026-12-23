@@ -114,10 +114,10 @@ test('나. cnt li 는 생성·갱신 모두 불가(NP NP)', function () {
 
 function build(ty, rootnm, body, parent) {
     return new Promise(function (resolve) {
-        const request = { ty: ty, url: '/Mobius/a', method: 'POST', bodyObj: {},
-            headers: { rootnm: rootnm, 'x-m2m-origin': 'Ca' },
+        const request = { ty: ty, to: '/Mobius/a', pc: {},
+            rootnm: rootnm, fr: 'Ca',
             targetObject: parent || { 'm2m:ae': { ty: 2, sri: 'x', ri: '/Mobius/a' } } };
-        request.bodyObj[rootnm] = body;
+        request.pc[rootnm] = body;
         const timer = setTimeout(() => resolve({ code: '콜백 없음' }), 2000);
         try {
             resource._build_resource(request, (c) => {
@@ -130,9 +130,9 @@ function build(ty, rootnm, body, parent) {
 }
 
 function update(rootnm, ty, stored, body) {
-    const request = { ty: ty, method: 'PUT', url: stored.ri, headers: { rootnm: rootnm, 'x-m2m-origin': 'Ca' },
-        bodyObj: {}, targetObject: {} };
-    request.bodyObj[rootnm] = body;
+    const request = { ty: ty, to: stored.ri, rootnm: rootnm, fr: 'Ca',
+        pc: {}, targetObject: {} };
+    request.pc[rootnm] = body;
     request.targetObject['m2m:' + rootnm] = Object.assign({ ri: '/Mobius/a/x', pi: '/Mobius/a', rn: 'x', ct: '20261215T000000',
         lt: '20261215T000000', et: '20291215T000000', st: '0', acpi: [], lbl: [], at: [], aa: [], sri: 'x', cr: 'Ca' }, stored);
     let got = '콜백 없음';
@@ -214,7 +214,7 @@ const parse_body_format = (function () {
 
 function parse(body, method) {
     let c = '콜백 없음';
-    parse_body_format({ bodyObj: body, method: method || 'POST' }, (x) => { c = x; });
+    parse_body_format({ pc: body, method: method || 'POST' }, (x) => { c = x; });
     return c;
 }
 const one = (root, attr, v, method) => { const b = {}; b[root] = {}; b[root][attr] = v; return parse(b, method); };
@@ -426,7 +426,7 @@ test('5214 TARGET_HAS_NO_SESSION_CAPABILITY 는 HTTP 403 이다 — 사유 403-9
 
 function build_mms(parent) {
     const mms = require(M('mms.js'));
-    const request = { headers: { rootnm: 'mms', 'x-m2m-origin': 'Cm' }, targetObject: parent };
+    const request = { rootnm: 'mms', fr: 'Cm', targetObject: parent };
     let got = '콜백 없음';
     mms.build_mms(request, { mms: {} }, { mms: { soi: 'Cm', osd: ['v=0'] } }, (x) => { got = x; });
     return got;

@@ -124,7 +124,7 @@ function borrowCount(fn) {
 }
 function req(method, has, target_ri) {
     return {
-        method: method, headers: { rootnm: 'cnt', 'x-m2m-ri': 'rqi' }, query: {},
+        rootnm: 'cnt', rqi: 'rqi', query: {},
         target_has_sub: has, targetObject: { cnt: { ri: target_ri || '/Mobius/b', ty: 3 } }
     };
 }

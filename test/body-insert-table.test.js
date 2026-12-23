@@ -587,7 +587,7 @@ test('cr 은 본문이 아니라 요청 Origin 에서 온다', function () {
             .replace(/\/\*[\s\S]*?\*\//g, ' ')
             .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
-        assert.match(src, /\.cr = request\.headers\['x-m2m-origin'\]/,
+        assert.match(src, /\.cr = request\.fr/,
             'mobius/' + f + ' 가 cr 을 요청 Origin 에서 안 가져온다');
         assert.ok(!/\.cr = body_Obj/.test(src),
             'mobius/' + f + ' 가 cr 을 본문에서 받는다 — 권한 위조가 된다');

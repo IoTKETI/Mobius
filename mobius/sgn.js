@@ -335,17 +335,9 @@ exports.check = function(request, notiObj, check_value, callback, updated) {
         return;
     }
 
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
-    if((request.method.toLowerCase() == "put" && check_value == 1)) {
-        var pi = notiObj.ri;
-    }
-    else if ((request.method.toLowerCase() == "post" && check_value == 3) || (request.method.toLowerCase() == "delete" && check_value == 4)) {
-        pi = notiObj.pi;
-    }
-
-    var ri = notiObj.ri;
-
+    // 여기서 메서드와 check_value 로 pi · ri 를 골라 두었는데 읽는 곳이 없었다(4번 3단계에서 뺐다, 2026-12-24)
     var noti_Str = JSON.stringify(notiObj);
     var noti_Obj = JSON.parse(noti_Str);
 
@@ -358,7 +350,6 @@ exports.check = function(request, notiObj, check_value, callback, updated) {
     var parentObj = request.targetObject[target_root];
 
     if(check_value != 128) {
-        var noti_ri = noti_Obj.ri;
         noti_Obj.ri = noti_Obj.sri;
         delete noti_Obj.sri;
         noti_Obj.pi = noti_Obj.spi;

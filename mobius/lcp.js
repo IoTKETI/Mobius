@@ -23,7 +23,7 @@ var attr_defaults = require('./attr_defaults');
 
 
 exports.build_lcp = function(request, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+    var rootnm = request.rootnm;
 
     // body
     resource_Obj[rootnm].los = body_Obj[rootnm].los;
@@ -41,7 +41,7 @@ exports.build_lcp = function(request, resource_Obj, body_Obj, callback) {
     // 있고, security.js 의 기본 정책(ACP 없는 리소스의 수정·삭제는 생성자만)이
     // cr 을 보므로 그것이 곧 권한 위조가 된다. 본문에 cr 을 실어 보내는 것 자체는 oneM2M 상
     // 허용이라 거부하지 않고 무시한다. (mobius/cnt.js 의 같은 자리와 같은 규약)
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

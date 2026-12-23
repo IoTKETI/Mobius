@@ -167,7 +167,7 @@ test('삭제 응답은 rcn 0 이면 본문이 없다', function () {
 test('X-M2M-Origin 이 없는 AE 생성은 받는다 — CSE 가 AE-ID 를 정한다(S)', function () {
     const a = headers_check('POST', { 'content-type': 'application/json;ty=2' });
     assert.strictEqual(a.code, '200');
-    assert.strictEqual(a.request.headers['x-m2m-origin'], 'S');
+    assert.strictEqual(a.request.fr, 'S');
 });
 
 test('X-M2M-Origin 이 없는 요청은 AE 생성이 아니면 400 이다', function () {
@@ -177,6 +177,36 @@ test('X-M2M-Origin 이 없는 요청은 AE 생성이 아니면 400 이다', func
     assert.strictEqual(headers_check('GET', {}).code, '400-2');
     assert.strictEqual(headers_check('PUT', { 'content-type': 'application/json;ty=2' }).code, '400-2', '생성만');
     assert.strictEqual(headers_check('DELETE', {}).code, '400-2');
+});
+
+// 3단계 구조 개편 4번 3단계(2026-12-24) — 코어는 헤더가 아니라 프리미티브 이름(fr · rqi · rtu · nm)으로 읽는다. 바인딩의 헤더
+// 검사가 기본값을 채운 **뒤에** 세운다 — From 이 없거나 빈 AE 생성은 fr 도 'S' 다.
+test('헤더 검사는 통과하면 fr · rqi · rtu · nm 을 세운다 — 채운 기본값 그대로', function () {
+    const a = headers_check('POST', { 'x-m2m-origin': 'Cae', 'x-m2m-rtu': 'http://h/n&/Mobius/ae', 'x-m2m-nm': 'c1',
+        'content-type': 'application/json;ty=3' });
+    assert.strictEqual(a.code, '200');
+    assert.deepStrictEqual([a.request.fr, a.request.rqi, a.request.rtu, a.request.nm], ['Cae', 'r1', 'http://h/n&/Mobius/ae', 'c1']);
+    const none = headers_check('POST', { 'content-type': 'application/json;ty=2' });
+    assert.strictEqual(none.request.fr, 'S', 'From 이 없는 AE 생성');
+    const empty = headers_check('POST', { 'x-m2m-origin': '', 'content-type': 'application/json;ty=2' });
+    assert.strictEqual(empty.request.fr, 'S', '빈 From 의 AE 생성');
+    const plain = headers_check('GET', { 'x-m2m-origin': 'Cae' });
+    assert.strictEqual(plain.request.rtu, undefined, 'RTU 가 없으면 없다');
+    assert.strictEqual(plain.request.nm, undefined);
+    assert.strictEqual(headers_check('GET', {}).request.fr, undefined, '거절한 요청에는 세우지 않는다');
+});
+
+// 본문 해석(parse_to_json)도 코어가 읽는 필드를 세운다 — pc(본문)와 rootnm(접두를 뗀 최상위 이름). 헤더 사본에는 넣지 않는다 —
+// 그 사본은 팬아웃이 멤버 요청에 그대로 싣는다(rootnm 을 헤더에 두던 때는 멤버에게 rootnm 헤더가 갔다).
+test('본문 해석은 pc 와 rootnm 을 세운다 — 헤더에 넣지 않는다', function () {
+    const request_body = require(M('http/request_body.js'));
+    const request = { method: 'POST', body: '{"m2m:cnt":{"rn":"c"}}', headers: { 'x-m2m-origin': 'Ca' } };
+    let code = null;
+    request_body.parse_to_json(request, (c) => { code = c; });
+    assert.strictEqual(code, '200');
+    assert.strictEqual(request.rootnm, 'cnt');
+    assert.strictEqual(request.pc.cnt.rn, 'c');
+    assert.deepStrictEqual(request.headers, { 'x-m2m-origin': 'Ca' }, '헤더는 받은 그대로');
 });
 
 // ── 라. 4015 ───────────────────────────────────────────────────────────
@@ -238,13 +268,13 @@ test('사유 400-80 은 BAD_REQUEST 다 — 자식 et 거절(400-81)은 없다',
 const resource = require(M('resource.js'));
 const sql_action = require(M('sql_action.js'));
 
-function build(ty, rootnm, body, parent_et, parent_row) {
+function build(ty, rootnm, body, parent_et, parent_row, fields) {
     return new Promise(function (resolve) {
         const parent = { 'm2m:ae': parent_row || { ty: 2, sri: 'x', ri: '/Mobius/a' } };
         if (parent_et !== undefined) { parent['m2m:ae'].et = parent_et; }
-        const request = { ty: ty, url: '/Mobius/a', method: 'POST', bodyObj: {}, query: {},
-            headers: { rootnm: rootnm, 'x-m2m-origin': 'Ca' }, targetObject: parent };
-        request.bodyObj[rootnm] = body;
+        const request = Object.assign({ ty: ty, to: '/Mobius/a', pc: {}, query: {},
+            rootnm: rootnm, fr: 'Ca', targetObject: parent }, fields || {});
+        request.pc[rootnm] = body;
         const timer = setTimeout(() => resolve({ code: '콜백 없음' }), 2000);
         resource._build_resource(request, (c) => {
             clearTimeout(timer);
@@ -271,6 +301,24 @@ test('생성 경로 — 부모 et 를 보지 않는다(부모보다 늦어도 �
     assert.strictEqual((await build('3', 'cnt', { et: '2028-01-01' }, P)).code, '400-80');
 });
 
+// 3단계 구조 개편 4번 3단계(2026-12-24) — 만들 리소스의 이름은 X-M2M-NM 을 바인딩이 nm 으로 넘긴 것이고(본문 rn 이 먼저),
+// 부모 경로는 to 다. 코어가 헤더를 다시 읽으면 nm 이 사라진다.
+test('생성 — 이름은 본문 rn, 없으면 nm(X-M2M-NM), 둘 다 없으면 CSE 가 짓는다. 부모는 to', async function () {
+    let r = await build('3', 'cnt', {}, undefined, undefined, { nm: 'byname' });
+    assert.strictEqual(r.code, '200');
+    assert.strictEqual(r.obj.rn, 'byname');
+    assert.strictEqual(r.obj.pi, '/Mobius/a');
+    assert.strictEqual(r.obj.ri, '/Mobius/a/byname');
+    r = await build('3', 'cnt', { rn: 'inbody' }, undefined, undefined, { nm: 'byname' });
+    assert.strictEqual(r.obj.rn, 'inbody', '본문 rn 이 먼저');
+    r = await build('3', 'cnt', {}, undefined, undefined, { nm: 'byname', headers: { 'x-m2m-nm': 'fromheader' } });
+    assert.strictEqual(r.obj.rn, 'byname', '헤더가 아니라 nm 을 본다');
+    r = await build('3', 'cnt', {}, undefined, undefined, { nm: '' });
+    assert.notStrictEqual(r.obj.rn, '', '빈 nm 은 없는 것');
+    r = await build('3', 'cnt', {}, undefined, undefined, { to: '/Mobius/b' });
+    assert.strictEqual(r.obj.pi, '/Mobius/b', '부모 경로는 to');
+});
+
 // db_connection 을 건드리면 던지는 대역 — 갱신이 et 때문에 DB 를 묻지 않는지 본다
 function untouchable() {
     return new Proxy({}, { get: function (t, k) {
@@ -281,8 +329,8 @@ function untouchable() {
 
 function update(stored_et, body) {
     return new Promise(function (resolve) {
-        const request = { ty: 3, method: 'PUT', url: '/Mobius/a/c', headers: { rootnm: 'cnt', 'x-m2m-origin': 'Ca' },
-            bodyObj: { cnt: body }, targetObject: {}, query: {}, db_connection: untouchable() };
+        const request = { ty: 3, to: '/Mobius/a/c', rootnm: 'cnt', fr: 'Ca',
+            pc: { cnt: body }, targetObject: {}, query: {}, db_connection: untouchable() };
         request.targetObject['m2m:cnt'] = { ty: 3, ri: '/Mobius/a/c', pi: '/Mobius/a', rn: 'c', ct: '20261215T000000',
             lt: '20261215T000000', et: stored_et, st: '0', acpi: [], lbl: [], at: [], aa: [], sri: 'c', cr: 'Ca',
             mni: '10', mbs: '10', cni: 0, cbs: 0, disr: '' };
@@ -399,7 +447,7 @@ test('rtu — 없으면 null(app.js 가 501-7 로 거절), 비었으면 보내�
 
 test('결과는 m2m:rsp 다 — rsc 는 숫자, rqi 는 원래 요청의 것, 본문은 pc, 판은 rvi', function () {
     const nb = nonblocking();
-    const request = { headers: { 'x-m2m-ri': 'req-1', 'x-m2m-origin': 'Cae1' } };
+    const request = { rqi: 'req-1', fr: 'Cae1' };
     assert.deepStrictEqual(nb.primitive(request, '2001', { 'm2m:cnt': { rn: 'c' } }, {}),
         { 'm2m:rsp': { rsc: 2001, rqi: 'req-1', pc: { 'm2m:cnt': { rn: 'c' } }, fr: '/Mobius', rvi: '3' } });
     assert.deepStrictEqual(nb.primitive(request, '2002', null, {}),
@@ -410,11 +458,10 @@ test('결과는 m2m:rsp 다 — rsc 는 숫자, rqi 는 원래 요청의 것, �
     assert.ok(!('to' in d['m2m:rsp']), 'to(Originator)는 싣지 않는다 — 선택 항목이고 수퍼유저 값이 나갈 수 있다');
 });
 
-function accept_run(headers, run_result) {
+function accept_run(fields, run_result) {
     const nb = nonblocking();
     const seen = { resolved: null, acks: 0, posts: [], order: [] };
-    const request = { headers: Object.assign({ 'x-m2m-ri': 'req-9', 'x-m2m-origin': 'Cae1' }, headers),
-        query: { rt: '2' }, db_connection: {} };
+    const request = Object.assign({ rqi: 'req-9', fr: 'Cae1', query: { rt: '2' }, db_connection: {} }, fields);
     const deps = {
         resolve: function (conn, list, tag, cb) { seen.resolved = list.slice(); cb(list.map((x) => (/:\/\//.test(x) ? x : 'http://poa.test/' + x))); },
         ack: function () { seen.acks++; seen.order.push('ack'); },
@@ -429,7 +476,7 @@ function accept_run(headers, run_result) {
 }
 
 test('accept — 확인 응답(202·1002, 본문 없음)을 먼저 내고, 결과를 rtu 각 항목에 m2m:rsp 로 보낸다', function () {
-    const seen = accept_run({ 'x-m2m-rtu': 'http://r1.test/n&Cae2' }, { rsc: '2001', body: { 'm2m:cnt': { rn: 'c' } } });
+    const seen = accept_run({ rtu: 'http://r1.test/n&Cae2' }, { rsc: '2001', body: { 'm2m:cnt': { rn: 'c' } } });
     assert.strictEqual(seen.acks, 1);
     assert.deepStrictEqual(seen.resolved, ['http://r1.test/n', 'Cae2']);
     assert.deepStrictEqual(seen.posts.map((p) => p.url), ['http://r1.test/n', 'http://poa.test/Cae2']);
@@ -443,9 +490,9 @@ test('accept — 확인 응답(202·1002, 본문 없음)을 먼저 내고, 결�
 });
 
 test('accept — 실패도 결과로 알리고, rtu 가 비어 있으면 확인 응답만 낸다', function () {
-    let seen = accept_run({ 'x-m2m-rtu': 'http://r1.test/n' }, { rsc: '4004', body: { 'm2m:dbg': 'x' } });
+    let seen = accept_run({ rtu: 'http://r1.test/n' }, { rsc: '4004', body: { 'm2m:dbg': 'x' } });
     assert.deepStrictEqual(seen.posts[0].body['m2m:rsp'].pc, { 'm2m:dbg': 'x' }, '실패도 결과로 알린다');
-    seen = accept_run({ 'x-m2m-rtu': '' }, { rsc: '2001', body: null });
+    seen = accept_run({ rtu: '' }, { rsc: '2001', body: null });
     assert.strictEqual(seen.acks, 1, '확인 응답은 낸다');
     assert.deepStrictEqual(seen.posts, []);
 });

@@ -96,7 +96,7 @@ async function create_cin(pri, rn, con, ct) {
     seq++;
     const t = ct || ('20261218T' + String(100000 + seq).slice(-6));
     const request = {
-        headers: { rootnm: 'cin' },
+        rootnm: 'cin',
         ty: '4',
         db_connection: conn,
         targetObject: { cnt: par },
@@ -373,7 +373,7 @@ function scenarios(mode) {
         const c = await make_cnt('raise', 1, BIG);
         await fill(c, ['h1', 'h2', 'h3']);
         const row = await target(c);
-        const request = { ty: '3', headers: { rootnm: 'cnt' }, db_connection: conn,
+        const request = { ty: '3', rootnm: 'cnt', db_connection: conn,
             targetObject: { cnt: JSON.parse(JSON.stringify(row)) }, resourceObj: { cnt: Object.assign(row, { mni: '10' }) } };
         const code = await new Promise((resolve) => resource._update_action(request, resolve));
         assert.strictEqual(code, '200');
@@ -386,7 +386,7 @@ function scenarios(mode) {
         const c = await make_cnt('lower', BIG, BIG);
         await fill(c, ['d1', 'd2', 'd3', 'd4', 'd5']);
         const row = await target(c);
-        const request = { ty: '3', headers: { rootnm: 'cnt' }, db_connection: conn,
+        const request = { ty: '3', rootnm: 'cnt', db_connection: conn,
             targetObject: { cnt: JSON.parse(JSON.stringify(row)) }, resourceObj: { cnt: Object.assign(row, { mni: '2' }) } };
         const code = await new Promise((resolve) => resource._update_action(request, resolve));
         assert.strictEqual(code, '200');

@@ -120,8 +120,8 @@ function parse_to_json(request, callback) {
             return false;
         }
         request.rawRootKey = Object.keys(result)[0];
-        request.bodyObj = result;
-        make_short_nametype(request.bodyObj);
+        request.pc = result;
+        make_short_nametype(request.pc);
         return true;
     }
 
@@ -131,11 +131,11 @@ function parse_to_json(request, callback) {
             return;
         }
 
-        if (Object.keys(request.bodyObj)[0] == 'undefined') {
+        if (Object.keys(request.pc)[0] == 'undefined') {
             callback('400-7');
         }
         else {
-            request.headers.rootnm = Object.keys(request.bodyObj)[0];
+            request.rootnm = Object.keys(request.pc)[0];
             request.bodyParsed = true;
             callback('200');
         }
@@ -183,7 +183,7 @@ var OBJECT_ATTRS = ['esi', 'ape', 'spty', 'nar', 'conr'];
 function parse_body_format(request, callback) {
     parse_to_json(request, (code) => {
         if (code === '200') {
-            var body_Obj = request.bodyObj;
+            var body_Obj = request.pc;
             for (var prop in body_Obj) {
                 if (body_Obj.hasOwnProperty(prop)) {
                     // 숫자 속성 — 0 이상의 정수만 받고, 빈 문자열은 null 로 바꿔 null 과 같은 길을

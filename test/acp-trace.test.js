@@ -30,9 +30,9 @@ function quiet(fn) {
 
 function req(origin) {
     return {
-        headers: { 'x-m2m-origin': origin },
+        fr: origin,
         remote_address: '127.0.0.1',
-        url: '/Mobius/ae1/cnt1'
+        to: '/Mobius/ae1/cnt1'
     };
 }
 

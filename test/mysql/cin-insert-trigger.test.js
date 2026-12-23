@@ -48,7 +48,7 @@ async function create(conn, pri, cs, rn) {
     rn = rn || ('c' + String(++seq).padStart(6, '0'));   // await 앞에서 정한다 — 동시 호출이 같은 이름을 갖지 않게
     const par = (await raw('select l.ri, l.pi, l.ty, l.st, c.cni, c.cbs, c.mni, c.mbs from lookup l join cnt c on c.ri = l.ri where l.ri = ?', [pri], conn))[0];
     const request = {
-        headers: { rootnm: 'cin' }, ty: '4', db_connection: conn, targetObject: { cnt: par },
+        rootnm: 'cin', ty: '4', db_connection: conn, targetObject: { cnt: par },
         resourceObj: { cin: base(pri + '/' + rn, 4, { ct: NOW, cnf: '', con: 'x'.repeat(cs), cs: cs, spi: 'cnt' }) }
     };
     return new Promise((resolve) => resource._create_action(request, resolve));
