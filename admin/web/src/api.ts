@@ -84,10 +84,13 @@ export function setUnauthorizedHandler(fn: (() => void) | null) {
 }
 
 async function failure(res: Response): Promise<never> {
+  // 세션이 없다는 401(NO_SESSION)만 세션 상실이다. 비밀번호 틀림(BAD_CREDENTIALS) 같은 다른 401 은 문구로 보인다.
   if (res.status === 401) {
-    onUnauthorized?.()
-    const b0 = (await res.json().catch(() => ({}))) as { message?: string }
-    throw new AuthError(b0.message ?? 'not authenticated')
+    const b0 = (await res.clone().json().catch(() => ({}))) as { error?: string; message?: string }
+    if (b0.error === 'NO_SESSION') {
+      onUnauthorized?.()
+      throw new AuthError(b0.message ?? 'not authenticated')
+    }
   }
   const b = (await res.json().catch(() => ({}))) as {
     error?: string

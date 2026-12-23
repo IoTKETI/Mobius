@@ -47,16 +47,10 @@ function on(name: string): boolean {
 </script>
 
 <template>
-  <div v-if="!framed">
-    <!-- 로그아웃·401 직후 한 틱 동안 옛 관리 화면이 아직 떠 있으므로 여기서도 legacyProps 를 넘긴다 -->
-    <RouterView v-slot="{ Component }">
-      <component :is="Component" v-bind="legacyProps" />
-    </RouterView>
-  </div>
-
-  <template v-else>
-    <div class="frame">
-      <aside>
+  <!-- RouterView 는 틀이 있든 없든 같은 자리에 하나만 둔다 — 자리가 바뀌면 떠 있던 화면이 다시 마운트되어
+       로그아웃·401 직후 세션 없이 다시 요청을 보낸다. -->
+  <div :class="{ frame: framed }">
+      <aside v-if="framed">
         <div class="brand">
           <strong>Mobius 콘솔</strong>
           <span v-if="isAdmin" class="muted small">{{ backend }} · {{ target ?? '조회 전용' }}</span>
@@ -87,7 +81,7 @@ function on(name: string): boolean {
       <div class="content">
         <!-- 관찰 모드는 거부를 허용으로 내보낸다. 켠 채로 잊으면 ACP 가 통째로
              무력하므로 화면 맨 위에 항상 띄운다. -->
-        <div v-if="isAdmin && acpCfg && acpCfg.observeMode === 'observe'" class="alertbar">
+        <div v-if="framed && isAdmin && acpCfg && acpCfg.observeMode === 'observe'" class="alertbar">
           <strong>ACP 관찰 모드가 켜져 있습니다</strong> —
           <strong>ACP 평가로 난 거부가 허용으로 나갑니다</strong>.
           규칙에 안 맞아 막혔을 요청이 그대로 통과하므로, 잠그기 전 하루만 켜는 설정입니다.
@@ -97,14 +91,13 @@ function on(name: string): boolean {
           <em>(콘솔이 읽은 설정값 기준입니다 — 워커의 실제 상태는 콘솔이 알 수 없습니다.)</em>
         </div>
 
-        <main>
+        <main :class="{ pad: framed }">
           <RouterView v-slot="{ Component }">
             <component :is="Component" v-bind="legacyProps" />
           </RouterView>
         </main>
       </div>
-    </div>
-  </template>
+  </div>
 </template>
 
 <style scoped>
@@ -179,7 +172,7 @@ nav { display: grid; gap: 0.15rem; }
 .tab.on { background: var(--accent-wash); border-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
 .foot { margin-top: auto; display: grid; gap: 0.5rem; padding: 0.6rem 0.4rem 0; }
 .content { min-width: 0; }
-main { padding: 1.6rem 1.6rem 3rem; max-width: 1500px; }
+main.pad { padding: 1.6rem 1.6rem 3rem; max-width: 1500px; }
 @media (max-width: 900px) {
   .frame { grid-template-columns: 1fr; }
   aside { position: static; height: auto; }

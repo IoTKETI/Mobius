@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { changeCredentials, errorText } from '../api'
+import { changeCredentials, errorText, ApiError } from '../api'
 import { apply, refresh, state } from '../session'
 
 /**
@@ -25,7 +25,8 @@ async function submit() {
     await refresh()
     await router.push('/')
   } catch (e) {
-    error.value = errorText(e)
+    // 이 화면의 BAD_CREDENTIALS 는 현재 비밀번호가 틀린 것이다
+    error.value = e instanceof ApiError && e.code === 'BAD_CREDENTIALS' ? '현재 비밀번호가 맞지 않습니다.' : errorText(e)
   } finally {
     busy.value = false
   }
