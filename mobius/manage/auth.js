@@ -39,7 +39,9 @@ function header(req, name) {
 exports.kind = function (req) {
     if (!is_loopback(remote_of(req))) { return 'insecure'; }
     var proto = header(req, 'x-forwarded-proto');
-    if (proto === undefined) { return 'local'; }
+    // 'local' 은 프록시 헤더가 **둘 다** 없을 때만이다 — 프록시가 Proto 줄을 빠뜨려도 For 는 늘 붙이므로(README 의 nginx 예시),
+    // For 만 있는 루프백 요청은 서버 안에서 온 것이 아니다. 그 요청이 'local' 이면 바깥 요청이 기본 비밀번호로 로그인된다.
+    if (proto === undefined) { return header(req, 'x-forwarded-for') === undefined ? 'local' : 'insecure'; }
     return proto.trim().toLowerCase() === 'https' ? 'https' : 'insecure';
 };
 

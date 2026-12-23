@@ -52,6 +52,11 @@ exports.install = function (app, ctx) {
 
     app.use('/api', function (req, res, next) {
         var method = req.method;
+        // oneM2M 요청(X-M2M-Origin · X-M2M-RI)은 이 API 의 것이 아니다 — 콘솔 화면은 이 헤더를 보내지 않는다. 구독 알림이 nu 로 이 주소에
+        // 오면(사용자가 nu 를 http://127.0.0.1:7580/api/login 으로 둘 수 있다) 루프백 IP 의 로그인 한도를 깎으므로, 세기 전에 끊는다.
+        if (req.headers['x-m2m-origin'] !== undefined || req.headers['x-m2m-ri'] !== undefined) {
+            return fail(res, 400, 'NOT_CONSOLE_REQUEST', '콘솔 API 에 보내는 요청이 아니다');
+        }
         if ((method === 'POST' || method === 'PUT' || method === 'DELETE') && !auth.same_origin(req)) {
             return fail(res, 403, 'BAD_ORIGIN', '다른 출처에서 온 요청이다');
         }

@@ -504,3 +504,38 @@ test('끝 공백이 붙은 아이디는 맞는 비밀번호여도 401 — DB 에
         assert.strictEqual((await h.request('POST', '/api/login', { login: 'Alice', password: 'password1' })).status, 401);
     } finally { await h.close(); }
 });
+
+// ── M2 — 'local' 은 프록시 헤더가 둘 다 없을 때만이다 ────────────────────────────
+test("루프백이라도 X-Forwarded-For 만 있으면 local 이 아니다", () => {
+    assert.strictEqual(auth.kind(fake('127.0.0.1', { 'x-forwarded-for': '203.0.113.9' })), 'insecure');
+    assert.strictEqual(auth.kind(fake('::1', { 'x-forwarded-for': '203.0.113.9' })), 'insecure');
+    assert.strictEqual(auth.kind(fake('127.0.0.1', { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' })), 'https');
+    assert.strictEqual(auth.kind(fake('127.0.0.1')), 'local');
+});
+
+test('Proto 줄이 빠진 프록시 뒤에서는 기본 비밀번호 로그인이 받아지지 않는다', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await h.seed('admin', accounts.DEFAULT_PASSWORD, 'admin', { must_change: 1 });
+        const r = await h.request('POST', '/api/login', { login: 'admin', password: accounts.DEFAULT_PASSWORD }, { 'X-Forwarded-For': '203.0.113.9' });
+        assert.strictEqual(r.status, 400, JSON.stringify(r.body));
+        assert.strictEqual(r.body.error, 'INSECURE');
+        assert.strictEqual(r.cookie, null);
+    } finally { await h.close(); }
+});
+
+// ── M3 — 7579 알림(oneM2M 헤더)은 로그인 IP 한도를 깎지 못한다 ───────────────────
+test('X-M2M-Origin · X-M2M-RI 가 든 요청은 세기 전에 400 이고 서버 안 로그인은 429 가 되지 않는다', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await h.seed('alice', 'password1', 'admin');
+        for (let i = 0; i < 21; i++) {
+            const hd = (i % 2) ? { 'X-M2M-Origin': 'Cnotifier' } : { 'X-M2M-RI': 'ri' + i };
+            const r = await h.request('POST', '/api/login', { login: 'nobody', password: 'x' }, hd);
+            assert.strictEqual(r.status, 400, i + ' ' + JSON.stringify(r.body));
+            assert.strictEqual(r.body.error, 'NOT_CONSOLE_REQUEST');
+        }
+        const ok = await h.request('POST', '/api/login', { login: 'alice', password: 'password1' });
+        assert.strictEqual(ok.status, 200, JSON.stringify(ok.body));
+    } finally { await h.close(); }
+});
