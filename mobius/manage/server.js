@@ -191,7 +191,11 @@ function start(conf_file) {
                 process.exit(1);
             }
             if (created) {
-                console.log('[manage] 기본 관리자 admin/admin 을 만들었다 — 서버에서(127.0.0.1:7580 또는 ssh -L) 로그인해 바꾼다');
+                var url = exports.local_login_url(HOST, PORT);
+                console.log(url
+                    ? '[manage] 기본 관리자 admin/admin 을 만들었다 — 서버에서 ' + url + ' (또는 ssh -L 로 ' + PORT + ' 을 당겨) 로그인해 바꾼다'
+                    : '[manage] 기본 관리자 admin/admin 을 만들었다 — adminHost(' + HOST + ')가 루프백이 아니라 그 주소로는 로그인할 수 없다. ' +
+                      'adminHost 를 127.0.0.1 로 두고 서버에서 로그인해 바꾼다');
             }
             app.listen(PORT, HOST, function () {
                 console.log('[admin] 관리 콘솔 ' + HOST + ':' + PORT +
@@ -203,6 +207,17 @@ function start(conf_file) {
         });
     }
 }
+
+/**
+ * 기본 관리자를 바꾸러 서버 안에서 들어갈 주소. 기본 비밀번호는 루프백 소켓에서 온 요청(auth.kind 'local')만 받으므로
+ * 모든 주소(0.0.0.0 · ::)에 묶였으면 127.0.0.1 을, 루프백이 아닌 한 주소에 묶였으면 null(그 주소로는 로그인할 수 없다)을 낸다.
+ */
+exports.local_login_url = function (host, port) {
+    if (host === '127.0.0.1' || host === 'localhost') { return 'http://' + host + ':' + port; }
+    if (host === '::1') { return 'http://[::1]:' + port; }
+    if (host === '0.0.0.0' || host === '::') { return 'http://127.0.0.1:' + port; }
+    return null;
+};
 
 /**
  * 화면(빌드한 admin/web/dist)을 내는 경로와 그 뒤의 마지막 오류 처리기. api.js 의 처리기는 /api 라우트 뒤에 있어

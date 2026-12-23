@@ -378,8 +378,24 @@ server {
 인증서는 `sudo certbot --nginx -d console.example.com` 으로 받는다. certbot 이 서버 블록을 다시 쓸 수 있으므로 실행한
 뒤에 80 이 443 으로 넘기는지와 위의 세 헤더가 남아 있는지 확인한다.
 
-배포한 뒤에는 서버 밖의 다른 컴퓨터에서 기본 비밀번호(`admin` / `admin`)로 로그인해 본다. 거절(400 또는 403)되어야 하고 로그인되면
-nginx 설정에서 `X-Forwarded-Proto` 줄이 빠진 것이다.
+배포한 뒤 기본 비밀번호를 바꾸기 **전에** 서버 밖의 다른 컴퓨터에서 아래 명령으로 기본 비밀번호(`admin` / `admin`)
+로그인을 해 본다. 브라우저로는 이 확인을 할 수 없다. 브라우저는 `Origin` 헤더를 보내므로 nginx 설정이 틀려도 403
+`BAD_ORIGIN` 으로 먼저 거절된다.
+
+```
+curl -s -X POST https://console.example.com/api/login \
+  -H 'Content-Type: application/json' -d '{"login":"admin","password":"admin"}'
+```
+
+| 응답 | 뜻 |
+|---|---|
+| 403 `DEFAULT_PASSWORD_LOCAL_ONLY` | 설정이 맞다 |
+| 400 `INSECURE` | `X-Forwarded-Proto` 줄이 빠졌거나 그 값이 `https` 가 아니다 |
+| 200 | `X-Forwarded-Proto` 와 `X-Forwarded-For` 두 줄이 모두 빠졌다. 바깥에서 기본 비밀번호로 들어올 수 있으므로 nginx 를 먼저 고치고 비밀번호를 바꾼다 |
+
+비밀번호를 바꾼 뒤에는 두 줄이 모두 빠진 설정도 이 명령에 401 을 내므로 가려내지 못한다. 바꾼 뒤에는 브라우저에서 새 비밀번호로
+로그인해 본다. 로그인되어야 하고, 개발자 도구에서 본 `mobius_console` 쿠키에 `Secure` 가 붙어 있어야 한다. 403
+`BAD_ORIGIN` 이 나오면 `X-Forwarded-Proto` 줄과 `Host` 줄을 확인한다.
 
 ## 개발
 
