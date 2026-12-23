@@ -143,3 +143,13 @@ test('select_ancestor_rows 는 ri 의 유일 인덱스를 탄다(풀스캔이 �
     assert.notStrictEqual(l.type, 'ALL', JSON.stringify(plan));
     assert.match(String(l.key), /ri_UNIQUE/, JSON.stringify(plan));
 });
+
+test('select_creators_under 의 침입자 뿌리 질의는 PRIMARY 범위를 탄다(풀스캔이 아니다)', async () => {
+    tap.seen.length = 0;
+    await p((cb) => sql.select_creators_under(f.conn, '/Mobius/big', cb));
+    const plan = await last_plan(/from `lookup` where `pi` in/);
+    const l = plan.find((r) => r.table === 'lookup');
+    assert.ok(l, JSON.stringify(plan));
+    assert.notStrictEqual(l.type, 'ALL', JSON.stringify(plan));
+    assert.match(String(l.key), /PRIMARY/, JSON.stringify(plan));
+});

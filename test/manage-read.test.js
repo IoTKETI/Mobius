@@ -299,3 +299,29 @@ test('AE 상세의 otherCreators 는 aei 가 아닌 원본별 개수', async () 
         assert.ok(!('otherCreators' in r.body));
     } finally { await h.close(); }
 });
+
+test('otherCreators — 이름에 빗금이 든 형제 AE 의 생성자는 서로 보이지 않는다', async () => {
+    const h = await boot({ cse: null });
+    try {
+        const w = await world(h);
+        const a = await seed_ae(h, 'a', 'Ca');
+        const ab = await seed_ae(h, 'a/b', 'Cab');
+        await seed_cnt(h, ab, 'c', { cr: 'Cbob-dev' });          // Alice 의 범위 안, Bob 의 자손
+        await seed_cnt(h, a, 'b/x', { cr: 'Calice-dev' });        // Bob 의 범위 안, Alice 의 자손
+        await seed_cnt(h, a, 'mine', { cr: 'Cother' });           // 형제가 아닌 다른 생성자
+        await link(h, w.alice, 'Ca');
+        await link(h, w.bob, 'Cab');
+        let r = await h.request('GET', '/api/me/resource?ri=' + q(a), undefined, w.u);
+        assert.strictEqual(r.status, 200);
+        const crs = r.body.otherCreators.map((x) => x.cr).sort();
+        assert.ok(!crs.includes('Cbob-dev'), '남의 생성자가 보인다: ' + crs);
+        assert.ok(crs.includes('Cother'));
+        // Calice-dev(b/x)는 Bob 의 범위에도 걸려 세지 않는다 — 알려진 한계(모자라게 셀 뿐 남의 것을 보이지 않는다)
+        r = await h.request('GET', '/api/me/resource?ri=' + q(ab), undefined, w.b);
+        assert.strictEqual(r.status, 200);
+        const bcrs = r.body.otherCreators.map((x) => x.cr);
+        assert.ok(!bcrs.includes('Calice-dev'), '남의 생성자가 보인다: ' + bcrs);
+        assert.ok(!bcrs.includes('Cother'));
+        assert.deepStrictEqual(bcrs, ['Cbob-dev']);
+    } finally { await h.close(); }
+});

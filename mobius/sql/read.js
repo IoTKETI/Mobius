@@ -35,20 +35,52 @@ exports.select_subs_under = function (connection, ri, callback) {
 // @return [{cr, n}] — n 이 많은 순, 같으면 cr 순. cr 이 빈 행은 뺀다.
 var CREATOR_TABLES = ['cnt', 'sub', 'grp', 'fcnt', 'smd', 'mms'];
 exports.CREATOR_TABLES = CREATOR_TABLES;
+// 이름에 빗금이 든 형제(AE `a` 의 범위 안에 AE `a/b` 가 있다)는 범위만으로 가를 수 없다 — 범위 안의 행이 ri 의 자손이
+// 아니라 ri 의 앞쪽 경로를 부모로 둔 침입자일 수 있다. 침입자 뿌리 = pi 가 ri 의 진짜 앞 경로이면서 ri 가 범위 안인 lookup 행
+// (PRIMARY (pi, ri) 범위, 보통 0행). 각 표의 집계에서 뿌리와 그 자손의 범위를 뺀다.
+// **알려진 한계** — 슬래시 이름이 양쪽에 있어 ri 의 진짜 자손이 침입자 범위에도 걸리면 그 자손은 세지 않는다.
+// 모자라게 셀 뿐 남의 생성자를 보이지는 않는다.
+function proper_prefixes(ri) {
+    var out = [];
+    var i = String(ri).indexOf('/', 1);
+    while (i > 0) {
+        out.push(String(ri).slice(0, i));
+        i = String(ri).indexOf('/', i + 1);
+    }
+    return out;
+}
+
 exports.select_creators_under = function (connection, ri, callback) {
     var n = Object.create(null);
-    (function next(i) {
-        if (i >= CREATOR_TABLES.length) {
-            return callback(null, Object.keys(n).map(function (cr) { return { cr: cr, n: n[cr] }; })
-                .sort(function (a, b) { return b.n - a.n || (a.cr < b.cr ? -1 : 1); }));
-        }
-        facade.run(facade.k(CREATOR_TABLES[i]).select('cr').count('* as n')
-                         .where('ri', '>', ri + '/').andWhere('ri', '<', ri + '0').groupBy('cr'), connection, function (err, rows) {
+    var lo = ri + '/', hi = ri + '0';
+    var prefixes = proper_prefixes(ri);
+
+    function count(roots) {
+        (function next(i) {
+            if (i >= CREATOR_TABLES.length) {
+                return callback(null, Object.keys(n).map(function (cr) { return { cr: cr, n: n[cr] }; })
+                    .sort(function (a, b) { return b.n - a.n || (a.cr < b.cr ? -1 : 1); }));
+            }
+            var qb = facade.k(CREATOR_TABLES[i]).select('cr').count('* as n').where('ri', '>', lo).andWhere('ri', '<', hi);
+            roots.forEach(function (r) {
+                qb = qb.whereNot(function () {
+                    this.where('ri', r).orWhere(function () { this.where('ri', '>', r + '/').andWhere('ri', '<', r + '0'); });
+                });
+            });
+            facade.run(qb.groupBy('cr'), connection, function (err, rows) {
+                if (err) { return callback(err, rows); }
+                rows.forEach(function (r) { if (r.cr) { n[r.cr] = (n[r.cr] || 0) + Number(r.n); } });
+                next(i + 1);
+            });
+        }(0));
+    }
+
+    if (prefixes.length === 0) { return count([]); }
+    facade.run(facade.k('lookup').select('ri').whereIn('pi', prefixes).andWhere('ri', '>', lo).andWhere('ri', '<', hi),
+        connection, function (err, rows) {
             if (err) { return callback(err, rows); }
-            rows.forEach(function (r) { if (r.cr) { n[r.cr] = (n[r.cr] || 0) + Number(r.n); } });
-            next(i + 1);
+            count((rows || []).map(function (r) { return r.ri; }));
         });
-    }(0));
 };
 
 // cin 조회·삭제 앞에서 부모 컨테이너의 disableRetrieval 을 본다(mobius/disable_retrieval.js).
