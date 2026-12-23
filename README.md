@@ -304,7 +304,7 @@ The SQLite backend accepts the same resource types as MySQL and answers the same
 - A boot record (`log/mobius-boot.jsonl`) shows which configuration the running server actually applied.
 
 ### Admin console
-- `admin/` is an operator console that runs as a separate process (`node mobius/manage/server.js`): expired resources, orphan rows, access control policy review and simulation, batch deletion. It uses the core database facade and the core policy tables. Configuration and process control are deliberately not part of the web UI.
+- `admin/` is an operator console that runs as a separate process (since the console portal the master always starts it as the management process, `mobius/manage/server.js`, and the web UI has accounts; see Run, Admin console): expired resources, orphan rows, access control policy review and simulation, batch deletion. It uses the core database facade and the core policy tables. Configuration and process control are deliberately not part of the web UI.
 
 ### Removed
 - The MQTT, CoAP and WebSocket request bindings (the protocol proxies). HTTP is the only request binding; three years of traffic showed http 124,988,941 / mqtt 32 / coap 0 / ws 0.
