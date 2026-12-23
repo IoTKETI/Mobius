@@ -36,14 +36,19 @@ function remove(i: number) { set(props.modelValue.filter((_, j) => j !== i)) }
     <div v-for="(r, i) in modelValue" :key="i" class="rule">
       <div class="rowline">
         <input :value="r.acor" class="mono" :placeholder="placeholder" @input="setAcor(i, ($event.target as HTMLInputElement).value)" />
-        <button class="del" title="이 규칙 지우기" @click="remove(i)">×</button>
+        <button type="button" class="del" title="이 규칙 지우기" @click="remove(i)">×</button>
       </div>
       <div class="bits">
-        <button v-for="o in OP_BITS" :key="o.bit" class="bit" :class="{ on: (r.acop & o.bit) === o.bit }" :title="o.hint" @click="toggleBit(i, o.bit)">{{ o.name }}</button>
+        <button v-for="o in OP_BITS" :key="o.bit" type="button" class="bit" :class="{ on: (r.acop & o.bit) === o.bit }" :title="o.hint" @click="toggleBit(i, o.bit)">{{ o.name }}</button>
         <span class="acopval">acop = {{ r.acop }}</span>
       </div>
+      <!-- acor · acop 밖의 항목(acco 의 시간 · 접속 조건 등) — 여기서 고치지 않고 저장할 때 그대로 둔다 -->
+      <p v-if="r.extra" class="extra" :title="JSON.stringify(r.extra)">
+        조건 있음({{ Object.keys(r.extra).join(', ') }}) — 이 화면에서 고치지 않고 그대로 둡니다
+      </p>
     </div>
-    <button class="add" @click="add">＋ 규칙 추가</button>
+    <!-- 버튼은 모두 type="button" — 사용자 화면에서는 이 편집기가 <form> 안에 있어 기본값(submit)이면 누를 때마다 저장된다 -->
+    <button type="button" class="add" @click="add">＋ 규칙 추가</button>
     <p v-if="!modelValue.length" class="none">{{ emptyNote }}</p>
   </div>
 </template>
@@ -60,6 +65,7 @@ h3 { margin: 0 0 0.6rem; font-size: 1.05rem; color: var(--text-strong); }
 .bit { font-size: 0.78rem; padding: 0.2rem 0.5rem; border-radius: 5px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); }
 .bit.on { border-color: var(--accent); background: var(--accent-wash); color: var(--accent-strong); font-weight: 600; }
 .acopval { font-size: 0.8rem; color: var(--muted); font-family: var(--mono); margin-left: 0.3rem; }
+.extra { margin: 0.5rem 0 0; font-size: 0.85rem; color: var(--muted); }
 .add { margin-top: 0.3rem; font-size: 0.9rem; }
 .none { color: var(--muted); font-size: 0.93rem; }
 </style>

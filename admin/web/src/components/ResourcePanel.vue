@@ -4,12 +4,12 @@ import { useRouter, RouterLink } from 'vue-router'
 import { me, admin as adminApi, errorText, etAfterDays, fmtTime } from '../api'
 import { tyName, parentOf, aeRiOf, stringList, splitList } from '../format'
 import { riParam } from '../router'
-import type { EditRule, MyAe, ResourceView, TreeRow } from '../types'
+import type { AcpPrivileges, EditRule, MyAe, ResourceView, TreeRow } from '../types'
 import AttrTable from './AttrTable.vue'
 import AcpiPanel from './AcpiPanel.vue'
 import ChildForms from './ChildForms.vue'
 import AcpRulesEditor from './AcpRulesEditor.vue'
-import { toPrivileges } from './acp_templates'
+import { fromPrivileges, toPrivileges } from './acp_templates'
 
 /**
  * 리소스 한 건의 보기·고치기·지우기 — 사용자(`/api/me`)와 관리자(`/api/admin`)가 같이 쓴다. AE 화면과 리소스 화면은
@@ -120,17 +120,10 @@ function resetEdit() {
   eRr.value = a.rr === true || a.rr === 'true'
   eMni.value = a.mni === undefined ? '' : String(a.mni)
   eMbs.value = a.mbs === undefined ? '' : String(a.mbs)
-  const acr = ((a.pv as { acr?: { acor?: string[]; acop?: number }[] } | undefined)?.acr) ?? []
-  ePv.value = acr.map((r) => ({ acor: (r.acor ?? []).join(', '), acop: Number(r.acop ?? 0) }))
+  // 규칙의 acor · acop 밖 항목(acco 의 시간 · IP 조건 등)은 fromPrivileges 가 들고 있다가 저장할 때 toPrivileges 가 그대로 붙인다
+  ePv.value = fromPrivileges(a.pv as AcpPrivileges | undefined)
 }
 const editable = computed(() => !props.admin && [1, 2, 3].includes(ty.value))
-// 이 화면은 규칙의 acor·acop 만 보내므로, 시간·IP 조건(acco) 같은 다른 항목이 든 규칙을 저장하면 그 조건이 사라져 권한이 넓어진다.
-// 그런 ACP 는 이 화면에서 고치지 않는다(관리자에게 요청). 관리자 화면의 ACP 편집은 따로다.
-const pvHasExtra = computed(() => {
-  if (ty.value !== 1) return false
-  const acr = ((attrs.value.pv as { acr?: Record<string, unknown>[] } | undefined)?.acr) ?? []
-  return acr.some((r) => Object.keys(r).some((k) => k !== 'acor' && k !== 'acop'))
-})
 
 async function saveEdit() {
   editBusy.value = true
@@ -198,6 +191,22 @@ async function extend(days: number) {
     etBusy.value = false
   }
 }
+
+// 다른 리소스로 옮겨 가면(같은 컴포넌트가 다시 쓰인다) 앞 리소스의 고치기 · 지우기 칸과 결과 문구를 닫는다.
+// 지우기 확인 칸이 열린 채 남으면 새 리소스를 한 번 눌러 지우게 된다. load() 는 저장 뒤에도 불리므로 여기서 한다
+watch(
+  () => props.ri,
+  () => {
+    editOpen.value = false
+    editOk.value = ''
+    editError.value = ''
+    delOpen.value = false
+    delAei.value = ''
+    delError.value = ''
+    etOk.value = ''
+    etError.value = ''
+  },
+)
 </script>
 
 <template>
@@ -263,9 +272,8 @@ async function extend(days: number) {
             <label class="pg-field"><span>mni</span><input v-model.trim="eMni" inputmode="numeric" /></label>
             <label class="pg-field"><span>mbs</span><input v-model.trim="eMbs" inputmode="numeric" /></label>
           </template>
-          <p v-if="pvHasExtra" class="pg-err">이 ACP 의 규칙에는 시간·접속 조건(acco) 같은 항목이 있어 여기서 고칠 수 없습니다. 저장하면 그 조건이 사라져 권한이 넓어집니다. 관리자에게 요청하세요.</p>
-          <AcpRulesEditor v-else-if="ty === 1" v-model="ePv" title="pv — 지켜지는 리소스의 권한" placeholder="Cteam, Cmaint" empty-note="규칙이 없으면 아무도 통과하지 못합니다." />
-          <div v-if="!pvHasExtra" class="pg-actions"><button class="primary" type="submit" :disabled="editBusy">{{ editBusy ? '저장 중…' : '저장' }}</button></div>
+          <AcpRulesEditor v-if="ty === 1" v-model="ePv" title="pv — 지켜지는 리소스의 권한" placeholder="Cteam, Cmaint" empty-note="규칙이 없으면 아무도 통과하지 못합니다." />
+          <div class="pg-actions"><button class="primary" type="submit" :disabled="editBusy">{{ editBusy ? '저장 중…' : '저장' }}</button></div>
         </form>
         <p v-if="editError" class="pg-err">{{ editError }}</p>
         <p v-if="editOk" class="pg-ok">{{ editOk }}</p>

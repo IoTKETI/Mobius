@@ -1,4 +1,4 @@
-import type { EditRule } from '../types'
+import type { AcpPrivileges, EditRule } from '../types'
 
 /**
  * 운영 방안이 정한 템플릿 셋. 문서는 "예외 세 가지만 쓴다 / 리소스마다 만들지
@@ -27,6 +27,19 @@ export function withAei(rules: EditRule[], aei: string, prev = ''): EditRule[] {
   })
 }
 
+/**
+ * 저장된 pv/pvs → 편집 규칙. acor · acop 밖의 항목(acco 등)은 extra 에 들고 있다가 toPrivileges 가 다시 붙인다 —
+ * 빠뜨리고 저장하면 시간 · IP 조건이 사라져 권한이 넓어진다(test/web-acp-rules.test.js).
+ */
+export function fromPrivileges(p: AcpPrivileges | null | undefined): EditRule[] {
+  return (p?.acr ?? []).map((r) => {
+    const { acor, acop, ...rest } = r as Record<string, unknown>
+    const rule: EditRule = { acor: (Array.isArray(acor) ? acor : []).map(String).join(', '), acop: Number(acop) || 0 }
+    if (Object.keys(rest).length) rule.extra = rest
+    return rule
+  })
+}
+
 export function toPrivileges(rules: EditRule[]) {
-  return { acr: rules.map((r) => ({ acor: origins(r.acor), acop: r.acop })) }
+  return { acr: rules.map((r) => ({ ...(r.extra ?? {}), acor: origins(r.acor), acop: r.acop })) }
 }

@@ -258,10 +258,14 @@ export interface AcpPrivileges {
   acr?: AcpRule[]
 }
 
-/** 편집기의 규칙 한 줄. acor 는 쉼표로 구분한 문자열, acop 은 비트 합. */
+/**
+ * 편집기의 규칙 한 줄. acor 는 쉼표로 구분한 문자열, acop 은 비트 합.
+ * extra 는 저장된 규칙의 acor · acop 밖 항목(acco 의 시간 · IP 조건 등) — 화면은 고치지 않고 저장할 때 그대로 붙인다.
+ */
 export interface EditRule {
   acor: string
   acop: number
+  extra?: Record<string, unknown>
 }
 
 export interface AcpRef {
