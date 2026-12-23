@@ -21,7 +21,8 @@ exports.with_connection = function (db) {
             try { fn(conn, done); }
             catch (e) {
                 done();
-                fail(res, 500, 'INTERNAL', String(e.message || e));
+                console.error('[manage] 처리 중 예외: ' + ((e && e.stack) || e));
+                fail(res, 500, 'INTERNAL', '처리하지 못했다');
             }
         });
     };
