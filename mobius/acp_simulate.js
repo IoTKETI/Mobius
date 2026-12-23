@@ -403,6 +403,20 @@ exports.attach_check = function (connection, params, callback) {
                 else { all.push({ origin: c.cr, self: false, n: c.n }); }
             });
             all.unshift({ origin: aei, self: true, n: self_n });
+            // p.aei 가 있으면 대상은 컨테이너다 — 그 자신을 만든 원본도 막힐 수 있다(생성자 통과는 없다).
+            // select_creators_under 는 ri 아래만 세므로 대상 자신의 cr 을 따로 더한다.
+            function with_target_cr(next_step) {
+                if (!p.aei) { return next_step(); }
+                db_sql.select_cnt_cr(connection, p.ri, function (err_cr, cr_rows) {
+                    if (err_cr) { return callback(err_cr, cr_rows); }
+                    var cr = cr_rows && cr_rows[0] && cr_rows[0].cr;
+                    if (cr && !all.some(function (w) { return w.origin === cr; })) {
+                        all.splice(1, 0, { origin: cr, self: false, n: 1 });
+                    }
+                    next_step();
+                });
+            }
+            with_target_cr(function () {
             var who = all.slice(0, p.maxOrigins || ATTACH_ORIGINS);
             out.unchecked = all.length - who.length;
 
@@ -425,6 +439,7 @@ exports.attach_check = function (connection, params, callback) {
                     next();
                 });
             }());
+            });
         });
     });
 };

@@ -66,7 +66,7 @@ test('사용자 경로의 7579 요청은 모두 소유 AE 의 aei 를 Origin 으
     const h = await boot({ cse: { status: 200, rsc: '2000', body: {} } });
     try {
         const w = await world(h);
-        const acp1 = await seed_acp(h, w.ae1, 'acp1', ['Cae1', 'Cdev']);
+        const acp1 = await seed_acp(h, w.ae1, 'acp1', ['Cae1', 'Cowner']);
         h.cse.set({ status: 201, rsc: '2001', body: { 'm2m:cnt': {} } });
         let r = await h.request('POST', '/api/me/resources', { parent: w.ae1, ty: 3, attrs: { rn: 'c2', lbl: ['a'] }, origin: 'Sponde' }, w.u);
         assert.strictEqual(r.status, 201, JSON.stringify(r.body));
@@ -286,5 +286,86 @@ test('쓰기는 console_log 에 남는다 — 결과는 ok 또는 rsc', async ()
         await new Promise((r) => setTimeout(r, 100));
         const rows = await exec(h, "select action, target, result from console_log where action = 'resource_update' order by 1");
         assert.deepStrictEqual(rows.map((x) => x.result).sort(), ['4103', 'ok']);
+    } finally { await h.close(); }
+});
+
+test('AE 만들기 — superUser 의 다른 표기는 모두 400 이고 7579 로 가지 않는다(adminOrigin 도 같다)', async () => {
+    const h = await boot({ cse: ok201({}) });
+    try {
+        const w = await world(h);
+        h.ctx.cseOrigin = 'Adminx';
+        const variants = [];
+        for (const base_name of ['Sponde', 'Adminx']) {
+            variants.push('/' + base_name, base_name + ' ', ' ' + base_name, '\t' + base_name, base_name + '\t', '/' + base_name + ' ');
+        }
+        for (const v of variants) {
+            const r = await h.request('POST', '/api/me/aes', { aei: v, rn: 'ae9', api: 'Nx', rr: true }, w.u);
+            assert.strictEqual(r.status, 400, JSON.stringify(v));
+        }
+        for (const v of ['Adminx']) {
+            const r = await h.request('POST', '/api/me/aes', { aei: v, rn: 'ae9', api: 'Nx', rr: true }, w.u);
+            assert.strictEqual(r.status, 400);
+            assert.strictEqual(r.body.error, 'RESERVED_AEI');
+        }
+        assert.strictEqual(h.cse.calls.length, 0);
+        // 공유 판정 — 연결·소유 확인도 같은 폭으로 막는다
+        const links = require('../mobius/manage/links');
+        for (const v of ['Sponde', '/Sponde', ' Sponde', 'Sponde ', '\tSponde', 'Adminx', '/Adminx']) {
+            assert.strictEqual(links.blocked_aei(v, h.ctx), true, JSON.stringify(v));
+        }
+        assert.strictEqual(links.blocked_aei('Cae1', h.ctx), false);
+    } finally { await h.close(); }
+});
+
+test('guard — Origin 이 막힌 값이면 500 으로 답하고 7579 로 가지 않으며 프로세스는 산다', async () => {
+    const h = await boot({ cse: ok201({}) });
+    try {
+        const w = await world(h);
+        h.ctx.superUser = 'S';
+        const r = await h.request('POST', '/api/me/aes', { aei: '', rn: 'ae9', api: 'Nx', rr: true }, w.u);
+        assert.strictEqual(r.status, 500);
+        assert.strictEqual(r.body.error, 'ORIGIN_REFUSED');
+        assert.strictEqual(h.cse.calls.length, 0);
+        h.ctx.superUser = 'Sponde';
+        const l = await h.request('GET', '/api/me/aes', undefined, w.u);
+        assert.strictEqual(l.status, 200);
+    } finally { await h.close(); }
+});
+
+test('acpi 붙이기 — 컨테이너를 만든 원본이 막히면 409 WILL_BLOCK, confirm 이면 저장', async () => {
+    const h = await boot({ cse: { status: 200, rsc: '2004', body: {} } });
+    try {
+        const w = await world(h);          // c1 의 cr 은 Cowner
+        const acp1 = await seed_acp(h, w.ae1, 'acp1', ['Cae1']);
+        let r = await h.request('PUT', '/api/me/acpi', { ri: w.c1, acpi: [acp1] }, w.u);
+        assert.strictEqual(r.status, 409, JSON.stringify(r.body));
+        assert.strictEqual(r.body.error, 'WILL_BLOCK');
+        assert.ok(r.body.blocked.some((b) => b.origin === 'Cowner'));
+        assert.strictEqual(h.cse.calls.length, 0);
+        r = await h.request('PUT', '/api/me/acpi', { ri: w.c1, acpi: [acp1], confirm: true }, w.u);
+        assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+        assert.deepStrictEqual(h.cse.calls[0].body['m2m:cnt'], { acpi: [acp1] });
+        assert.strictEqual(h.cse.calls[0].headers['x-m2m-origin'], 'Cae1');
+    } finally { await h.close(); }
+});
+
+test('AE 다시 만들기 — 지운 뒤 같은 aei 로 만들면 201, 연결은 하나 그대로 exists:true', async () => {
+    const h = await boot({ cse: { status: 201, rsc: '2001', body: { 'm2m:ae': { aei: 'Cae1' } } } });
+    try {
+        const w = await world(h);
+        await exec(h, 'update console_account set ae_quota = 1 where aid = ' + w.alice);   // 연결 하나로 상한이 찬 상태
+        const del = await h.request('DELETE', '/api/me/resources?ri=' + encodeURIComponent(w.ae1) + '&confirmAei=Cae1', undefined, w.u);
+        assert.ok(del.status === 200 || del.status === 201, String(del.status));
+        await exec(h, "delete from lookup where ri like '/Mobius/ae1%'");
+        let l = await h.request('GET', '/api/me/aes', undefined, w.u);
+        assert.strictEqual(l.body.aes.filter((a) => a.aei === 'Cae1')[0].exists, false);
+        const r = await h.request('POST', '/api/me/aes', { aei: 'Cae1', rn: 'ae1', api: 'Nx', rr: true }, w.u);
+        assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+        assert.strictEqual(h.cse.calls[h.cse.calls.length - 1].headers['x-m2m-origin'], 'Cae1');
+        await seed_ae(h, 'ae1', 'Cae1');       // 7579 가 만든 것처럼
+        l = await h.request('GET', '/api/me/aes', undefined, w.u);
+        assert.strictEqual(l.body.aes.filter((a) => a.aei === 'Cae1').length, 1);
+        assert.strictEqual(l.body.aes[0].exists, true);
+        assert.strictEqual(l.body.used, 1);
     } finally { await h.close(); }
 });

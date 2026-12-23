@@ -85,6 +85,11 @@ exports.select_creators_under = function (connection, ri, callback) {
 
 // cin 조회·삭제 앞에서 부모 컨테이너의 disableRetrieval 을 본다(mobius/disable_retrieval.js).
 // cnt 의 PK 하나 — 대상이 cin 일 때만 부른다.
+// 컨테이너 자신의 생성자 — select_creators_under 는 ri 아래만 세므로 대상 자신의 cr 은 따로 읽는다.
+exports.select_cnt_cr = function (connection, ri, callback) {
+    facade.run(facade.k('cnt').select('cr').where({ ri: ri }), connection, callback);
+};
+
 exports.select_cnt_disr = function (connection, ri, callback) {
     facade.run(facade.k('cnt').select('disr').where({ ri: ri }), connection, callback);
 };

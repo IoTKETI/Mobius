@@ -79,18 +79,24 @@ function acpi_of(row) {
 /**
  * 소유 AE 의 aei 로 7579 에 보내는 클라이언트. **사용자 경로에서 Origin 을 넣는 유일한 곳이다.**
  * 같은 메서드(retrieve · remove · update · create)를 돌려주며 모두 { origin: aei } 가 붙는다.
- * aei 가 비었거나 수퍼유저·adminOrigin 이면 던진다(마지막 방어선 — 소유 확인이 먼저 걸러야 한다).
+ * aei 가 비었거나 수퍼유저·adminOrigin 이면(마지막 방어선 — 소유 확인이 먼저 걸러야 한다) 7579 로 보내지 않고
+ * 콜백에 { ok: false, guard: true } 를 준다. 던지지 않는다 — DB 콜백 안에서 던지면 관리 프로세스가 죽는다.
  */
 function as_owner(cse, aei, ctx) {
-    if (typeof aei !== 'string' || aei === '' || links.blocked_aei(aei, ctx)) {
-        throw new Error('사용자 경로의 Origin 으로 쓸 수 없는 aei 다');
-    }
+    var refused = (typeof aei !== 'string' || aei === '' || links.blocked_aei(aei, ctx));
     var o = { origin: aei };
+    function guarded(send) {
+        return function () {
+            var cb = arguments[arguments.length - 1];
+            if (refused) { return cb({ ok: false, status: 0, rsc: null, guard: true, error: '사용자 경로의 Origin 으로 쓸 수 없는 aei 다' }); }
+            send.apply(null, arguments);
+        };
+    }
     return {
-        retrieve: function (ri, cb) { cse.retrieve(ri, cb, o); },
-        remove: function (ri, cb) { cse.remove(ri, cb, o); },
-        update: function (ri, root, attrs, cb) { cse.update(ri, root, attrs, cb, o); },
-        create: function (parent, ty, root, attrs, cb) { cse.create(parent, ty, root, attrs, cb, o); }
+        retrieve: guarded(function (ri, cb) { cse.retrieve(ri, cb, o); }),
+        remove: guarded(function (ri, cb) { cse.remove(ri, cb, o); }),
+        update: guarded(function (ri, root, attrs, cb) { cse.update(ri, root, attrs, cb, o); }),
+        create: guarded(function (parent, ty, root, attrs, cb) { cse.create(parent, ty, root, attrs, cb, o); })
     };
 }
 exports.as_owner = as_owner;
@@ -131,6 +137,10 @@ exports.install = function (app, ctx) {
             console_log.record(ctx, s, action, target, 'ok');
             return on_ok(r);
         }
+        if (r.guard) {
+            console_log.record(ctx, s, action, target, 'refused');
+            return fail(res, 500, 'ORIGIN_REFUSED', '이 Origin 으로는 보낼 수 없다');
+        }
         if (r.error || !r.status) {
             console_log.record(ctx, s, action, target, 'unreachable');
             return fail(res, 502, 'CSE_UNREACHABLE', 'Mobius 에 닿지 못했다');
@@ -146,17 +156,21 @@ exports.install = function (app, ctx) {
     app.post('/api/me/aes', function (req, res) {
         var b = req.body || {};
         var aei = (b.aei === undefined || b.aei === null) ? '' : b.aei;
-        if (typeof aei !== 'string' || aei.length > 45) { return fail(res, 400, 'BAD_REQUEST', 'aei 는 45자 이하 문자열이다'); }
+        if (typeof aei !== 'string') { return fail(res, 400, 'BAD_REQUEST', 'aei 는 문자열이다'); }
+        if (aei !== '' && !links.valid_aei_shape(aei)) {
+            return fail(res, 400, 'BAD_AEI', 'aei 는 공백 없는 인쇄 가능한 ASCII 45자 이하이고 /로 시작하지 않는다');
+        }
         if (typeof b.rn !== 'string' || !RN_RE.test(b.rn)) { return fail(res, 400, 'BAD_REQUEST', 'rn 은 영문·숫자·_·- 1~64자다'); }
         if (typeof b.api !== 'string' || b.api === '' || b.api.length > 200) { return fail(res, 400, 'BAD_REQUEST', 'api 가 필요하다'); }
         if (!(typeof b.rr === 'boolean' || b.rr === 'true' || b.rr === 'false')) { return fail(res, 400, 'BAD_REQUEST', 'rr 은 true/false 다'); }
         if (aei !== '' && links.blocked_aei(aei, ctx)) { return fail(res, 400, 'RESERVED_AEI', '쓸 수 없는 aei 다'); }
         var rr = (b.rr === true || b.rr === 'true');
         with_account(req, res, function (conn, done, acct) {
+            var own_link = false;      // 이미 이 계정에 연결된 aei(AE 를 지웠다가 다시 만드는 경우) — 상한에 이미 들어 있다
             function go() {
                 links.usage(conn, acct.aid, function (e, used) {
                     if (e) { return internal(res, done, e); }
-                    if (used >= links.quota_of(acct)) { done(); return fail(res, 409, 'QUOTA', 'AE 상한에 닿았다'); }
+                    if (!own_link && used >= links.quota_of(acct)) { done(); return fail(res, 409, 'QUOTA', 'AE 상한에 닿았다'); }
                     done();                       // 7579 를 기다리는 동안 커넥션을 쥐지 않는다
                     var origin = aei === '' ? 'S' : aei;
                     as_owner(ctx.cse, origin, ctx).create(csebase(), 2, 'm2m:ae', { rn: b.rn, api: b.api, rr: rr }, function (r) {
@@ -164,6 +178,7 @@ exports.install = function (app, ctx) {
                             var ae = r.body && r.body['m2m:ae'];
                             var new_aei = (ae && typeof ae.aei === 'string') ? ae.aei : '';
                             if (new_aei === '') { return fail(res, 502, 'CSE', 'Mobius 응답에 aei 가 없다'); }
+                            if (own_link) { return res.status(201).json({ aei: new_aei, ri: csebase() + '/' + b.rn }); }
                             with_connection(res, function (c2, done2) {
                                 links.link_created(c2, acct.aid, new_aei, ctx, function (e2) {
                                     done2();
@@ -181,12 +196,11 @@ exports.install = function (app, ctx) {
             if (aei === '') { return go(); }
             db_sql.select_console_link(conn, aei, function (e, link) {
                 if (e) { return internal(res, done, e); }
-                if (link) {
+                if (link && Number(link.aid) !== Number(acct.aid)) {
                     done();
-                    return Number(link.aid) === Number(acct.aid)
-                        ? fail(res, 409, 'ALREADY_LINKED', '이미 연결된 aei 다')
-                        : fail(res, 409, 'LINKED_ELSEWHERE', '다른 계정에 연결된 aei 다');
+                    return fail(res, 409, 'LINKED_ELSEWHERE', '다른 계정에 연결된 aei 다');
                 }
+                own_link = !!link;
                 go();
             });
         });

@@ -35,7 +35,7 @@ const NAMES = [
     'reject_other_link_requests', 'resolve_acpi_entries', 'sanitize_discovery_query', 'scan_acpi_refs', 'scan_macp_refs',
     'search_lookup', 'search_parents_lookup_all', 'select_acp', 'select_acp_audit', 'select_acp_cnt', 'select_acp_detail',
     'select_acp_in', 'select_acp_list', 'select_ae', 'select_ae_rows_by_aei', 'select_ancestor_rows', 'select_children_page', 'select_cin_by_ri', 'select_cin_page',
-    'select_cin_side', 'select_cin_upto', 'select_cin_upto_stats', 'select_cni_parent', 'select_cnt_counters_in', 'select_cnt_disr',
+    'select_cin_side', 'select_cin_upto', 'select_cin_upto_stats', 'select_cni_parent', 'select_cnt_counters_in', 'select_cnt_cr', 'select_cnt_disr',
     'select_console_account', 'select_console_account_by_login', 'select_console_accounts', 'select_console_link',
     'select_console_link_request', 'select_console_link_requests', 'select_console_link_requests_by_aid',
     'select_console_links_by_aid', 'select_console_log', 'select_creators_under', 'select_csr', 'select_csr_like',
@@ -59,7 +59,7 @@ function areaFiles() {
 
 test('모아 내보낸 이름이 정리 뒤 목록과 같다', () => {
     const sa = require('../mobius/sql_action');
-    assert.strictEqual(NAMES.length, 172);
+    assert.strictEqual(NAMES.length, 173);
     assert.deepStrictEqual(Object.keys(sa).sort(), NAMES);
 });
 

@@ -33,9 +33,22 @@ function unwrap(err, res) {
 }
 
 // superUser · adminOrigin 과 같은 aei 는 연결하지 못한다 — 사용자 경로의 Origin 이 수퍼유저가 되면 안 된다.
+// 7579 의 수퍼유저 판정(security.js: from == su || from == '/' + su)과 같은 폭으로 막는다. 헤더 값은
+// 양끝 공백이 잘려 도착하므로 자르고 비교한다. cseOrigin 도 같다.
 exports.blocked_aei = function (aei, ctx) {
     var c = ctx || {};
-    return (!!c.superUser && aei === c.superUser) || (!!c.cseOrigin && aei === c.cseOrigin);
+    var a = (typeof aei === 'string') ? aei.trim() : aei;
+    return [c.superUser, c.cseOrigin].some(function (s) {
+        if (!s || typeof s !== 'string') { return false; }
+        var t = s.trim();
+        return t !== '' && (a === t || a === '/' + t);
+    });
+};
+
+// 사용자가 입력하는 aei 의 모양 — 인쇄 가능한 ASCII 만(공백·제어 문자 없음, 헤더 값으로 그대로 가야 한다),
+// 맨 앞 '/' 는 SP 상대 표기와 겹쳐 쓰지 않는다. 길이는 45.
+exports.valid_aei_shape = function (aei) {
+    return typeof aei === 'string' && aei.length >= 1 && aei.length <= 45 && /^[\x21-\x7e]+$/.test(aei) && aei.charAt(0) !== '/';
 };
 
 // 계정의 AE 상한 — 컬럼 값이 없거나 음수면 기본값

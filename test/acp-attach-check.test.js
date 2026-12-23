@@ -142,3 +142,19 @@ test('AE 가 아니거나 없으면 오류다 — "막히는 원본 0" 으로 �
     await assert.rejects(check('/M/a/c', ['/M/a/only_ae']), /AE/);
     await assert.rejects(check('/M/none', ['/M/a/only_ae']), /AE/);
 });
+
+// p.aei — 컨테이너를 대상으로 점검한다(사용자 콘솔). 대상 자신의 생성자도 판정에 든다.
+test('attach_check — aei 를 주면 컨테이너 자신의 생성자(cr)도 판정한다, 안 주면 AE 만(관리자 경로 그대로)', async function () {
+    await ae('/M/p', 'Cp');
+    await cnt('/M/p/box', 'Cdevice');            // 소유 AE 가 아닌 원본이 만든 컨테이너
+    await acp('/M/p/only', [{ acor: ['Cp'], acop: 63 }]);
+    const r = await check('/M/p/box', ['/M/p/only'], { aei: 'Cp' });
+    assert.ok(r.blocked.some((b) => b.origin === 'Cdevice'), JSON.stringify(r.blocked));
+    assert.strictEqual(r.aei, 'Cp');
+    // 안 주면 컨테이너는 AE 가 아니라 거절한다
+    await assert.rejects(check('/M/p/box', ['/M/p/only']));
+    // 소유 AE 가 만든 컨테이너면 같은 원본을 두 번 세지 않는다
+    await cnt('/M/p/mine', 'Cp');
+    const r2 = await check('/M/p/mine', ['/M/p/only'], { aei: 'Cp' });
+    assert.strictEqual(r2.blocked.length, 0);
+});
