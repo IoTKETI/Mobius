@@ -31,6 +31,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -44,7 +45,7 @@ function code(rel) {
 
 test('요청 경로에 console.time 계측이 없다', function () {
     // app.js 의 계측은 전부 요청마다 돈다. 하나라도 살아나면 96.6% 가 돌아온다.
-    const src = code('app.js');
+    const src = app_source.files().map(code).join('\n');
     const hits = (src.match(/console\.time(End)?\s*\(/g) || []).length;
     assert.strictEqual(hits, 0,
         'app.js 에 console.time 계측이 ' + hits + '곳 남아 있다. ' +
@@ -54,7 +55,7 @@ test('요청 경로에 console.time 계측이 없다', function () {
 test('요청 도착을 stdout 에 찍지 않는다', function () {
     // `console.log('\n' + request.method + ' : ' + request.url)` 이 있었다.
     // 같은 사실이 액세스 로그에 있다.
-    const src = code('app.js');
+    const src = app_source.files().map(code).join('\n');
     assert.ok(!/console\.log\(\s*'\\n'\s*\+\s*request\.method/.test(src),
         'app.js 가 요청 도착을 stdout 에 찍는다 — 액세스 로그와 중복이다');
 });
@@ -85,7 +86,7 @@ test('resource.js 에 console.time 계측이 없다', function () {
 test('액세스 로그가 요청 전체 소요시간을 남긴다', function () {
     // 계측을 지우면서 소요시간을 통째로 잃으면 안 된다. morgan 의 'combined'
     // 에는 그 필드가 없어서 형식을 직접 적었다.
-    const src = code('app.js');
+    const src = app_source.files().map(code).join('\n');
 
     const m = src.match(/var ACCESS_FORMAT\s*=([\s\S]*?);/);
     assert.ok(m, 'ACCESS_FORMAT 이 없다 — 액세스 로그 형식을 직접 적어야 한다');
@@ -129,7 +130,7 @@ test('액세스 로그 스트림에 error 리스너가 있다 — 없으면 워�
     //     리스너 있음:  한 줄 찍고 계속 돈다
     //
     // 디스크가 차는 것(ENOSPC)이 요청을 못 받을 이유는 아니다.
-    const src = code('app.js');
+    const src = app_source.files().map(code).join('\n');
     assert.match(src, /accessLogStream\.on\(\s*'error'/,
         'accessLogStream 에 error 리스너가 없다 — 디스크가 차면 워커가 죽는다');
 });
@@ -143,7 +144,7 @@ test('액세스 로그 회전이 대기 중인 줄을 버리지 않는다', func
     //     end_stream: true:  3,000줄 전부 남음
     //
     // 배포는 워커 25개가 각자 자정에 회전한다.
-    const src = code('app.js');
+    const src = app_source.files().map(code).join('\n');
     const m = src.match(/fileStreamRotator\.getStream\(\{([\s\S]*?)\}\)/);
     assert.ok(m, 'getStream 호출을 못 찾았다');
     assert.match(m[1], /end_stream\s*:\s*true/,
@@ -153,7 +154,7 @@ test('액세스 로그 회전이 대기 중인 줄을 버리지 않는다', func
 test('에러 로그가 폭주하지 않는다 — 억제가 붙어 있다', function () {
     // 디스크가 찬 상태는 지속된다. 요청마다 한 줄이면 이번엔 error.log 가
     // 그 속도로 불어난다. 이 저장소가 이미 겪은 사고다(09477df).
-    const src = code('app.js');
+    const src = app_source.files().map(code).join('\n');
     const m = src.match(/accessLogStream\.on\(\s*'error'[\s\S]*?\n\}\);/);
     assert.ok(m, 'error 리스너 본문을 못 찾았다');
     assert.match(m[0], /Date\.now\(\)/,

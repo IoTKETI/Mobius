@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const M = (n) => path.join(ROOT, 'mobius', n);
@@ -117,13 +118,12 @@ test('select_cnt_disr 은 cnt 의 PK 한 건이다', function () {
 });
 
 // app.js — 조회(discovery 제외)와 삭제가 guard 를 지나고, 생성 자리에는 disr 검사가 없다
-const APP = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
+const APP = app_source.read()
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
+const strip = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
 function fn_body(name) {
-    const s = APP.indexOf('function ' + name + '(');
-    assert.ok(s >= 0, name + ' 를 못 찾았다');
-    const e = APP.indexOf('\nfunction ', s + 1);
-    return APP.slice(s, e);
+    return app_source.fn(name, strip);
 }
 
 test('app.js: lookup_retrieve 는 discovery 가 아닐 때 guard 를 지난다', function () {

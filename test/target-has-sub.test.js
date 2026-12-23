@@ -15,6 +15,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const M = (n) => path.join(ROOT, 'mobius', n);
@@ -152,17 +153,16 @@ test('128(구독 삭제)은 false 여도 건너뛰지 않는다', async () => {
 
 // ── 3. app.js get_target_url ───────────────────────────────────────
 
-const APP = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
+const strip = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .split(/\r?\n/).map((l) => l.replace(/^\s*\/\/.*$/, '')).join('\n');
 
 test('get_target_url 은 /la · /ol · /fopt 와 조회에서는 묻지 않는다', () => {
-    const at = APP.indexOf('function get_target_url(');
-    const body = APP.slice(at, APP.indexOf('\nfunction ', at + 10));
+    const body = app_source.fn('get_target_url', strip);
     assert.ok(/if \(request\.option === ''\) \{/.test(body), '주소 꼴(option)을 보지 않는다 — /la 의 대상은 다른 행이다');
     assert.ok(/\(write_method === 'post' \|\| write_method === 'put'\) \? 'ri' : \(write_method === 'delete'\) \? 'pi' : null/.test(body),
         '메서드별 열이 다르다 — 생성·갱신 ri, 삭제 pi');
     assert.ok(/request\.target_has_sub = has_sub;/.test(body), 'request.target_has_sub 을 세우지 않는다');
-    const grf = APP.slice(APP.indexOf('function get_resource_from_url('), APP.indexOf('function check_xm2m_headers('));
+    const grf = app_source.fn('get_resource_from_url', strip);
     assert.strictEqual((grf.match(/callback\(targetObject, 200, has_sub\)/g) || []).length, 1, 'has_sub 을 넘기는 갈래가 기본 주소 하나여야 한다');
 });

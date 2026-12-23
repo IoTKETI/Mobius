@@ -25,6 +25,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const app_source = require('./lib/app_source');
 const ROOT = path.join(__dirname, '..');
 function live(rel) {
     return fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -32,7 +33,7 @@ function live(rel) {
 }
 
 test('AE 알림 중계 경로가 없다 — check_ae_notify · notify_http · notify 갈래', () => {
-    const app = live('app.js');
+    const app = app_source.files().map(live).join('\n');
     ['check_ae_notify', 'notify_http', 'check_notification', "'notify'", "settle.raw('ae notify'"].forEach((w) => {
         assert.strictEqual(app.indexOf(w), -1, w + ' 가 되살아났다');
     });
@@ -59,7 +60,7 @@ test('remoteCSE 포워딩이 상류 무응답을 AE 알림의 사유로 내지 �
     // 있었다. 상류가 답하지 않은 것이니 TARGET_NOT_REACHABLE(5103/404) 이 맞다.
     const reason = require('../mobius/reason');
     assert.strictEqual(reason.REASON['404-10'].code.name, 'TARGET_NOT_REACHABLE');
-    const app = live('app.js');
+    const app = app_source.files().map(live).join('\n');
     const at = app.indexOf('function forward_http(');
     assert.ok(at > 0);
     assert.ok(/callback\('404-10'\)/.test(app.slice(at, at + 3000)), 'forward_http 가 404-10 을 쓰지 않는다');
@@ -70,7 +71,7 @@ test('npm ip · merge 를 쓰지 않는다 — package.json 에도 없다', () =
     ['ip', 'merge'].forEach((name) => {
         assert.strictEqual(deps[name], undefined, 'npm 의존성 ' + name + ' 이 되살아났다');
     });
-    ['app.js', 'mobius/cb.js', 'mobius/security.js'].forEach((f) => {
+    app_source.files().concat(['mobius/cb.js', 'mobius/security.js']).forEach((f) => {
         assert.strictEqual(/\bip\.address\(/.test(live(f).replace(/local_ip\.address\(/g, '')), false,
             f + ' 에서 ip.address() 가 되살아났다 — local_ip.address() 를 쓴다');
     });

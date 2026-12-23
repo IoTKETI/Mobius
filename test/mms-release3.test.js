@@ -17,6 +17,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const M = (n) => path.join(ROOT, 'mobius', n);
@@ -65,7 +66,7 @@ test('부모-자식 표 — mms 는 ae·csr 아래, sub 는 mms(46) 아래에 �
     assert.strictEqual(child_types.allowed(23, 46), true);
     assert.strictEqual(child_types.allowed(27, 2), false);
     assert.strictEqual(child_types.allowed(23, 27), false);
-    assert.doesNotMatch(code(path.join(ROOT, 'app.js')), /ty == 27\b/);
+    assert.doesNotMatch(app_source.files().map((f) => code(path.join(ROOT, f))).join('\n'), /ty == 27\b/);
 });
 
 // ── 속성 ─────────────────────────────────────────────────────────────────

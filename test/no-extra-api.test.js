@@ -7,8 +7,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const app_source = require('./lib/app_source');
 
-const code = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').split('\n')
+const code = app_source.read().split('\n')
     .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
 
 test('app.js 에 extra_api_action 이 없다', function () {

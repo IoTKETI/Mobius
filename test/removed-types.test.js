@@ -12,6 +12,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const src = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -100,7 +101,7 @@ test('srt 직렬화 길이가 cb.srt 컬럼 폭 안에 들어간다', function (
 });
 
 test('tm.js / tr.js 를 부르는 곳이 없다', function () {
-    const files = ['app.js'].concat(
+    const files = app_source.files().concat(
         fs.readdirSync(path.join(ROOT, 'mobius'))
             .filter((f) => f.endsWith('.js')).map((f) => 'mobius/' + f),
         // mobius/sql 은 sql_action 의 영역 파일이다(2026-12-23)
@@ -128,7 +129,7 @@ test('목록에 없는 ty 는 목록만 보고 막는다 — 타입별 분기가
     // 목록에서 뺐다고 요청이 통과하면 안 된다. 예전에는 타입마다 분기를 하나씩
     // 더했는데(ty=17 -> 405-2), 그러면 타입을 뺄 때마다 여기도 고쳐야 하고
     // 빠뜨리면 build_resource 까지 내려가서야 걸린다.
-    const s = src('app.js');
+    const s = app_source.files().map(src).join('\n');
     assert.ok(/request\.ty != null && !ty_list\.includes\(String\(request\.ty\)\)/.test(s),
         'ty_list 기반 관문이 없다');
     for (const ty of GONE_TY) {
@@ -146,7 +147,7 @@ test('"ty 를 안 줬다" 는 null 이다 — 타입 값으로 표시하지 않�
     // 요청을 막고, 목록 안 값이면 그 타입인 척한다. 실제로 '99' 는 typeRsrc 의
     // 키('rsp')여서 DELETE 의 headers.rootnm 이 'rsp' 로 새어 나갔다.
     // null 은 어떤 타입 값과도 겹치지 않는다.
-    const s = src('app.js');
+    const s = app_source.files().map(src).join('\n');
     assert.ok(/^\s*request\.ty = null;/m.test(s),
         '기본값이 null 이 아니다 — "안 줬다" 는 값이 아니라 null 이어야 한다');
     assert.ok(!/request\.ty = '\d/.test(s),
@@ -165,14 +166,14 @@ test('ty 를 담는 필드는 request.ty 하나뿐이다', function () {
     // 헤더 값을 뒤집지 않기 때문이다 — 어긋나면 400-42 로 끊고, 맞으면 본문
     // 쪽으로 정밀해질 뿐이다(ty=28 + hd:dooLk -> 98). 필드를 둘로 나누면
     // "지금 어느 쪽을 읽어야 하나" 를 매번 따져야 한다.
-    for (const f of ['app.js', 'mobius/resource.js', 'mobius/type_resolver.js',
+    for (const f of [...app_source.files(), 'mobius/resource.js', 'mobius/type_resolver.js',
                      'mobius/responder.js', 'mobius/sgn.js']) {
         assert.ok(!/request\.ty_hint/.test(src(f)),
             f + ' 에 request.ty_hint 가 남아 있다 — 필드는 request.ty 하나다');
     }
 
     // resolve 에 넘기는 것은 그 시점의 request.ty(= 헤더가 말한 값)여야 한다.
-    const s = src('app.js');
+    const s = app_source.files().map(src).join('\n');
     assert.ok(/type_resolver\.resolve\(request\.rawRootKey, request\.ty\)/.test(s),
         'resolve 에 헤더 유래 ty 를 안 넘긴다 — 불일치 대조가 사라진다');
 });

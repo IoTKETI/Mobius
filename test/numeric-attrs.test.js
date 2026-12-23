@@ -7,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const M = (n) => path.join(ROOT, 'mobius', n);
@@ -263,7 +264,7 @@ test('400-78 은 BAD_REQUEST 이고 문구가 실수 대상을 모두 적는다'
 });
 
 test('입구가 부른다 — parse_body_format 이 numeric_attrs.check 를 거친다', function () {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const src = app_source.read();
     const s = src.indexOf('function parse_body_format(');
     const e = src.indexOf('\nfunction check_request_query_rt(', s);
     assert.ok(/numeric_attrs\.check\(prop, body_Obj\[prop\]\)/.test(src.slice(s, e)));

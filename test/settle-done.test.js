@@ -22,6 +22,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const app_source = require('./lib/app_source');
 
 global.NOPRINT = 'true';
 global.usecsebase = 'Mobius';
@@ -189,7 +190,7 @@ test('body_of: 네 모양은 shape 의 같은 함수로, 모르는 모양은 Typ
 });
 
 test('app.js 라우트 넷이 settle.done 을 부르고 옛 세 함수를 직접 안 부른다', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8')
+    const src = app_source.read()
         .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
     const count = (n) => src.split(n).length - 1;
     assert.strictEqual(count('settle.done('), 2, 'run_operation 과 run_fanout 둘 (3단계 13번)');
@@ -213,7 +214,7 @@ test('resource 경로에 두 번째 인자를 버리는 통과 릴레이가 없�
     // lookup_* → authorize_and_run → resource.* 사이에 `(code) => { callback(code); }`
     // 가 두 곳 있었다. 오늘은 무해하지만(생산자가 코드만 준다) 생산자가 (null, out)
     // 을 주는 순간 out 이 여기서 사라진다 — 모든 성공 요청이 500-8 이 된다.
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8')
+    const src = app_source.read()
         .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
     assert.ok(src.includes('run(request, response, callback);'), 'authorize_and_run 이 콜백을 그대로 넘긴다');
     assert.ok(src.includes('resource.update(request, response, callback);'), 'acpi 전용 update 가 콜백을 그대로 넘긴다');
@@ -270,7 +271,7 @@ test('fopt.check 의 성공 종단이 결과 객체를 준다 (2단계 9번)', (
         .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
     const count = (n) => src.split(n).length - 1;
     assert.strictEqual(count("{ rsc: 'OK', shape: 'grouped', rootnm: 'agr', body: request.resourceObj }"), 1);
-    const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const app = app_source.read();
     assert.ok(/fopt\.check\(request, response, result_grp, body_Obj, \(code, out\) => \{\s*settle\.done\(code, out\);/.test(app),
               'run_fanout 이 (code, out) 을 done 으로 넘긴다');
 });

@@ -19,6 +19,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const M = (n) => path.join(ROOT, 'mobius', n);
@@ -447,12 +448,9 @@ test('생성 경로는 지우지 않는다 — cin_limit 이 없다', () => {
 });
 
 test('cin 을 가리키는 요청 · la · ol 이 숨은 cin 을 본다 (app.js)', () => {
-    const src = sources.code('app.js');
-    const at = src.indexOf('function check_resource_from_url(');
-    const body = src.slice(at, src.indexOf('\nfunction ', at + 10));
+    const body = app_source.fn('check_resource_from_url', sources.code);
     assert.match(body, /cin_window\.target_hidden\(/, '대상 조회가 숨은 cin 을 보지 않는다');
-    const g = src.indexOf('function get_resource_from_url(');
-    const gb = src.slice(g, src.indexOf('\nfunction ', g + 10));
+    const gb = app_source.fn('get_resource_from_url', sources.code);
     assert.match(gb, /cin_window\.select_latest\(/, 'la 가 숨은 cin 을 보지 않는다');
     assert.match(gb, /cin_window\.select_oldest\(/, 'ol 이 숨은 cin 을 보지 않는다');
     assert.doesNotMatch(gb, /db_sql\.select_(latest|oldest)_resource\(/, 'la · ol 이 숨김을 거치지 않는 길이 남았다');

@@ -10,6 +10,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
+const app_source = require('./lib/app_source');
 
 const DB = path.join(__dirname, '..', 'mobius', 'db');
 process.env.MOBIUS_SQLITE_PATH = path.join(require('node:os').tmpdir(), 'mobius-expiry-test.db');
@@ -183,7 +184,7 @@ test('delete_lookup_et: MySQL 에서도 파사드를 거친다', function (t, do
 // 확인 없이 지워지기 시작한다.
 test('app.js 에 만료 스윕 주기 실행이 걸려 있지 않다', function () {
     const fs = require('node:fs');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const src = app_source.read();
     assert.strictEqual(/setInterval\s*\(\s*del_expired_resource/.test(src), false,
         'del_expired_resource 에 setInterval 이 걸려 있다');
     assert.strictEqual(/^\s*del_expired_resource\s*\(\s*\)\s*;/m.test(src), false,

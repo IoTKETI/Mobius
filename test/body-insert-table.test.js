@@ -13,6 +13,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 
@@ -451,7 +452,7 @@ test('표에서 만들어지는 빌더의 호출부는 전부 3인자다', funct
     assert.ok(names.length >= 20,
         '빌더를 ' + names.length + '개만 찾았다 — 표를 읽는 정규식이 낡았을 수 있다');
 
-    const FILES = ['mobius/resource.js', 'mobius/type_writers.js', 'app.js', 'mobius/ae.js', 'mobius/cb.js',
+    const FILES = ['mobius/resource.js', 'mobius/type_writers.js', ...app_source.files(), 'mobius/ae.js', 'mobius/cb.js',
                    'mobius/grp.js', 'mobius/sgn.js'];
     const bad = [];
     let calls = 0;

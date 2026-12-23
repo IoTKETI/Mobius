@@ -12,6 +12,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const conf_load = require('../mobius/conf_load');
@@ -169,7 +170,7 @@ test('C2 spId 를 conf_load 가 세운다 — app.js 는 세우지 않는다', f
         assert.strictEqual(global.usecseid, '/Vita1');
         assert.strictEqual(applied.spId, '//example.com');
         assert.strictEqual(applied.cseBase, 'Vita');
-        const app = stripComments(fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8'));
+        const app = stripComments(app_source.read());
         assert.ok(!/global\.usespid\s*=/.test(app), 'app.js 가 아직 usespid 를 세운다');
         done();
     });

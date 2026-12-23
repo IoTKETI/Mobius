@@ -20,6 +20,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 global.NOPRINT = 'true';
@@ -104,12 +105,9 @@ test('질의가 실패하면 반납하지 않고 사유 코드를 올린다 — 
 // ── run_fanout 의 연결 ────────────────────────────────────────────────────
 
 function app_fn(name) {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    const s = src.indexOf('\nfunction ' + name + '(');
-    assert.ok(s >= 0, 'app.js 에서 ' + name + ' 를 못 찾았다');
-    const e = src.indexOf('\nfunction ', s + 10);
+    const text = app_source.fn(name);
     const tmp = path.join(os.tmpdir(), 'mobius-fopt-release-' + name + '-' + process.pid + '.js');
-    fs.writeFileSync(tmp, src.slice(s, e) + '\nmodule.exports = ' + name + ';\n', 'utf8');
+    fs.writeFileSync(tmp, text + '\nmodule.exports = ' + name + ';\n', 'utf8');
     try { return require(tmp); } finally { fs.unlinkSync(tmp); }
 }
 

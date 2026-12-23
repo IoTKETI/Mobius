@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const child_types = require('../mobius/child_types');
 
@@ -52,9 +53,7 @@ test('값이 아닌 것은 허용하지 않는다', function () {
 });
 
 test('lookup_create 가 이 표로 묻는다 — 사슬이 돌아오지 않는다', function () {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
-    const at = src.indexOf('function lookup_create(');
-    const body = src.slice(at, src.indexOf('\nfunction ', at + 1));
+    const body = app_source.fn('lookup_create');
     assert.ok(/child_types\.allowed\(request\.ty, parentObj\.ty\)/.test(body), 'lookup_create 가 child_types 로 묻지 않는다');
     assert.ok(!/request\.ty == 23\) && \(parentObj\.ty/.test(body), '옛 사슬이 남아 있다');
     assert.ok(/'403-2'/.test(body), '허용하지 않는 조합의 403-2 가 사라졌다');

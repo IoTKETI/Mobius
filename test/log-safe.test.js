@@ -25,6 +25,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 const cp = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -124,10 +125,10 @@ test('네 자리가 실제로 log_safe 를 쓰고 있다', function () {
         ['mobius/resource.js',      'discovery ACP 필터'],
         ['mobius/acp_observe.js',   'acpi attach 관측']
     ]) {
-        const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+        const src = f === 'app.js' ? app_source.read() : fs.readFileSync(path.join(ROOT, f), 'utf8');
         assert.match(src, /log_safe\.origin\(/, f + ' (' + label + ') 이 log_safe 를 안 쓴다');
-        // app.js 는 './mobius/log_safe', mobius/ 안은 './log_safe' 다.
-        assert.match(src, /require\('\.\/(mobius\/)?log_safe'\)/,
+        // app.js 는 './mobius/log_safe', mobius/ 안은 './log_safe', mobius/http/ 안은 '../log_safe' 다.
+        assert.match(src, /require\('(\.\/(mobius\/)?|\.\.\/)log_safe'\)/,
             f + ' 에 log_safe require 가 없다');
     }
 });

@@ -11,6 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const app_source = require('./lib/app_source');
 const gate = require('../mobius/route_gate');
 
 // app.js 3단계 13번 전의 네 조건식 — 글자 그대로. 그 뒤에 바뀐 것은 POST·PUT 의 rcn 9(modified attributes,
@@ -56,7 +57,7 @@ test('모르는 메서드는 던진다 — 표에 없는 라우트가 조용히 
 });
 
 test('app.js 라우트에 옛 조건식이 남아 있지 않다', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8')
+    const src = app_source.read()
         .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
     assert.strictEqual((src.match(/request\.query\.rcn == \d/g) || []).length, 0, '라우트의 rcn 조건식이 되살아났다');
     assert.strictEqual((src.match(/route_gate\.reject\(/g) || []).length, 1, '게이트 판정은 run_operation 한 곳');

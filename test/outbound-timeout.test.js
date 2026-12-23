@@ -163,6 +163,7 @@ test('응답이 오면 자체 타이머는 해제된다', function () {
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 const ROOT = path.join(__dirname, '..');
 
 test('http·https·coap 로 나가는 요청은 전부 outbound.arm 이 덮는다', function () {
@@ -184,7 +185,7 @@ test('http·https·coap 로 나가는 요청은 전부 outbound.arm 이 덮는�
     // 시험 제목이 실제 범위보다 넓으면 그런 오해를 만든다.
     // pxy_coap.js · pxy_mqtt.js · pxy_ws.js 가 여기 있었다.
     // 2026-09-04 에 프로토콜 프록시 3종을 지우면서 함께 뺐다.
-    const files = ['app.js', 'mobius/fanout.js', 'mobius/fopt.js', 'mobius/grp.js', 'mobius/sgn_man.js'];
+    const files = [...app_source.files(), 'mobius/fanout.js', 'mobius/fopt.js', 'mobius/grp.js', 'mobius/sgn_man.js'];
 
     for (const f of files) {
         const lines = fs.readFileSync(path.join(ROOT, f), 'utf8').split(/\r?\n/);
@@ -244,7 +245,7 @@ test('arm 라벨이 어느 경로인지 말해 준다', function () {
     // label 이 비어 있거나 겹치면 어느 경로가 멈췄는지 알 수 없다.
     // pxy_coap.js · pxy_mqtt.js · pxy_ws.js 가 여기 있었다.
     // 2026-09-04 에 프로토콜 프록시 3종을 지우면서 함께 뺐다.
-    const files = ['app.js', 'mobius/fanout.js', 'mobius/fopt.js', 'mobius/grp.js', 'mobius/sgn_man.js'];
+    const files = [...app_source.files(), 'mobius/fanout.js', 'mobius/fopt.js', 'mobius/grp.js', 'mobius/sgn_man.js'];
 
     let total = 0;
     for (const f of files) {
@@ -292,7 +293,7 @@ test('globalAgent.maxSockets 를 손으로 세우지 않는다', function () {
     // 정한다.** 상대 호스트당 동시 소켓을 몇으로 둘지는 알림·팬아웃의 실제
     // 동시성에서 나와야 하고, 근거 없는 큰 수를 다시 박는 것은 같은 실수다.
     // 그렇게 정한 값이라면 이 시험도 함께 고친다.
-    const files = ['app.js', 'mobius/fanout.js', 'mobius/fopt.js', 'mobius/grp.js', 'mobius/sgn_man.js'];
+    const files = [...app_source.files(), 'mobius/fanout.js', 'mobius/fopt.js', 'mobius/grp.js', 'mobius/sgn_man.js'];
 
     for (const f of files) {
         const src = fs.readFileSync(path.join(ROOT, f), 'utf8');

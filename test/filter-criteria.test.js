@@ -16,6 +16,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const app_source = require('./lib/app_source');
 
 const fc = require('../mobius/filter_criteria');
 
@@ -51,6 +52,6 @@ test('정수가 아니면 거절한다 — 소수 · 글자 · 빈 값 · 목록
 });
 
 test('app.js 의 헤더 검사가 부른다', function () {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const src = app_source.read();
     assert.match(src, /filter_criteria\.check\(request\.query\)/);
 });

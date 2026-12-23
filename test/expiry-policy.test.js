@@ -7,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const policy = require(path.join(ROOT, 'mobius', 'expiry_policy'));
@@ -61,7 +62,7 @@ test('etExtendableTypes 는 update 목록에 et 가 있는 타입이다 — 이�
 test('autoDeletedTypes 는 app.js 의 만료 스윕과 같다 — 지금은 스윕이 없다', function () {
     assert.deepStrictEqual(policy.autoDeletedTypes(), []);
     // 스윕이 되살아나면 이 단정이 먼저 깨져야 한다. 주석은 제외하고 본다.
-    const code = code_of('app.js');
+    const code = app_source.files().map(code_of).join('\n');
     assert.ok(!/del_expired_resource\(/.test(code), 'app.js 가 del_expired_resource 를 부른다 — autoDeletedTypes 를 그 타입으로 바꿀 것');
     assert.ok(!/select_expired_resources\(/.test(code), 'app.js 가 만료 스윕을 돌린다 — autoDeletedTypes 를 맞출 것');
 });

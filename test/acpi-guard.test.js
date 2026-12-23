@@ -23,6 +23,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'resource.js'), 'utf8');
 
@@ -142,7 +143,7 @@ test('권한은 **지금 걸려 있는** acpi 로 본다', function () {
 test('acpi 만 바꾸는 PUT 도 이 검증을 지난다', function () {
     // app.js 가 건너뛰는 것은 authorize_and_run(대상 리소스 권한)이지
     // update_resource 가 아니다. 그 사실이 바뀌면 검증이 통째로 새므로 못박는다.
-    const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const app = app_source.read();
     const m = app.match(/if \(!updates_beyond_acpi\(request\.bodyObj\)\)[\s\S]*?\n            \}/);
     assert.ok(m, 'acpi 전용 분기를 찾지 못했다');
     assert.ok(/resource\.update\(/.test(m[0]),

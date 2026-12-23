@@ -15,6 +15,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const M = (n) => path.join(ROOT, 'mobius', n);
@@ -77,7 +78,7 @@ test('표준과 다른 뜻의 4106 · 표준에 없는 6011 은 카탈로그에 
 // ── rt=1 은 5206, rt=2 는 받는다(3단계, test/release3-common.test.js 의 「사」) ────────
 
 test('check_request_query_rt 가 rt=1 을 501-5 로 거절하고 rt=2 는 받는다', function () {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const src = app_source.read();
     const at = src.indexOf('function check_request_query_rt(');
     assert.ok(at >= 0, 'check_request_query_rt 를 못 찾았다');
     const rest = src.slice(at);

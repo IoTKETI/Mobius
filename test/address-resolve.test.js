@@ -12,6 +12,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 process.env.MOBIUS_SQLITE_PATH = path.join(os.tmpdir(), 'mobius-address-resolve-test.db');
@@ -60,7 +61,7 @@ test('sri 만 있으면 sri 만 묻는다', async () => {
 });
 
 test('get_target_url 은 첫 조각이 CSE base 이름이면 sri 를 넘기지 않는다', () => {
-    const app = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
+    const app = app_source.read()
         .replace(/\/\*[\s\S]*?\*\//g, ' ').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
     const at = app.indexOf('function get_target_url(');
     assert.ok(at > 0);

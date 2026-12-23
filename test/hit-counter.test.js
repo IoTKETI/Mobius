@@ -11,6 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const hit = require(path.join(ROOT, 'mobius', 'hit_counter.js'));
@@ -115,7 +116,7 @@ test('주기는 60초이고 타이머가 프로세스 종료를 붙잡지 않는
 
 // ── app.js: 워커와 단일 프로세스만 타이머를 건다 ─────────────────────
 
-const APP = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
+const APP = app_source.read()
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .split(/\r?\n/).map((l) => l.replace(/^\s*\/\/.*$/, '')).join('\n');
 

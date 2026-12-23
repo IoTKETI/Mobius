@@ -18,6 +18,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 global.NOPRINT = 'true';
@@ -26,13 +27,9 @@ const fanout = require('../mobius/fanout');
 // app.js 에서 함수 하나를 떼어 낸다 — 다음 최상위 function 앞까지(test/release3-common.test.js 와 같다).
 // 떼어 낸 함수의 자유 변수는 전역에서 찾으므로 시험이 전역에 대역을 심는다.
 function app_fn(name) {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    const s = src.indexOf('\nfunction ' + name + '(');
-    assert.ok(s >= 0, 'app.js 에서 ' + name + ' 를 못 찾았다');
-    const e = src.indexOf('\nfunction ', s + 10);
-    assert.ok(e > s, name + ' 의 끝을 못 찾았다');
+    const text = app_source.fn(name);
     const tmp = path.join(os.tmpdir(), 'mobius-fopt-rt-' + name + '-' + process.pid + '.js');
-    fs.writeFileSync(tmp, src.slice(s, e) + '\nmodule.exports = ' + name + ';\n', 'utf8');
+    fs.writeFileSync(tmp, text + '\nmodule.exports = ' + name + ';\n', 'utf8');
     try { return require(tmp); } finally { fs.unlinkSync(tmp); }
 }
 
@@ -133,11 +130,7 @@ test('rt=2 여도 받을 수 없는 요청(그룹 아님·멤버 없음)은 확�
 });
 
 test('rt=2 의 확인 응답·결과 알림은 run_operation 과 같은 함수(accept_nonblocking)가 한다', function () {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    const body = (name) => {
-        const at = src.indexOf('\nfunction ' + name + '(');
-        return src.slice(at, src.indexOf('\nfunction ', at + 10));
-    };
+    const body = (name) => app_source.fn(name);
     assert.match(body('run_operation'), /request\.query\.rt == 2[\s\S]*accept_nonblocking\(/);
     assert.match(body('accept_nonblocking'), /nonblocking\.accept\(/);
 });

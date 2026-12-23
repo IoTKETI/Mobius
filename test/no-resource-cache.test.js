@@ -18,6 +18,7 @@
 // **요청마다 사본을 주고 TTL 을 두는** 캐시여야 한다. 참조를 주면
 // 위 실측이 그대로 재현된다.
 var test   = require('node:test');
+var app_source = require('./lib/app_source');
 var assert = require('node:assert');
 var fs     = require('fs');
 var path   = require('path');
@@ -39,7 +40,7 @@ function code_only(src) {
 }
 
 // mobius/sql_action.js 는 영역별 파일(mobius/sql/*.js)을 모아 내보낸다 — 그 파일들도 본다
-var FILES = ['app.js', 'mobius/resource.js', 'mobius/sgn.js'].concat(require('./lib/sql_source').files());
+var FILES = app_source.files().concat(['mobius/resource.js', 'mobius/sgn.js']).concat(require('./lib/sql_source').files());
 
 test('cache_resource_url 이 코드에 없다', function () {
     FILES.forEach(function (f) {
@@ -52,12 +53,8 @@ test('cache_resource_url 이 코드에 없다', function () {
 });
 
 test('check_resource_from_url 은 언제나 DB 를 본다', function () {
-    var src = read('app.js');
-    var at = src.indexOf('function check_resource_from_url');
-    assert.ok(at > 0, 'check_resource_from_url 이 사라졌다 — 이 테스트의 전제를 확인할 것');
-
-    // 함수 본문만 잘라 본다
-    var body = src.slice(at, src.indexOf('\nfunction ', at + 1));
+    // 함수 본문만 잘라 본다 — 없으면 fn 이 던진다(이 테스트의 전제를 확인할 것)
+    var body = app_source.fn('check_resource_from_url');
     // 2026-12-18 부터 select_target(select_resource_from_url 에 구독 유무를 더한 것, A2)이다
     assert.ok(body.indexOf('db_sql.select_target(') > 0,
         'check_resource_from_url 이 DB 를 안 부른다');
@@ -100,7 +97,7 @@ test('응답이 ri 자리에 sri 를 넣는다 (별칭 주소가 생기는 이�
 test('무효화 키가 요청 URL 이 아니라 행의 ri 였다', function () {
     // 캐시가 없는 지금은 무효화 호출부 자체가 없다. 다시 생긴다면
     // 캐시 키와 같은 것으로 맞춰야 한다.
-    const APP = code_only(read('app.js'));
+    const APP = code_only(app_source.read());
     const setsUrlFromRow = /request\.url = request\.targetObject\[[^\]]+\]\.ri/.test(APP);
     assert.ok(setsUrlFromRow,
         'request.url 을 행의 ri 로 채우는 자리가 사라졌다 — 캐시 주석의 전제를 확인할 것');
@@ -113,7 +110,7 @@ test('무효화 키가 요청 URL 이 아니라 행의 ri 였다', function () {
 });
 
 test('캐시를 다시 넣을 때 지켜야 할 것이 문서로 남아 있다', function () {
-    const APP = read('app.js');
+    const APP = app_source.read();
     assert.ok(/다시 넣으려면/.test(APP),
         'app.js 의 캐시 재도입 조건 설명이 사라졌다 — 재현 근거가 함께 사라진다');
     assert.ok(/별칭/.test(APP),

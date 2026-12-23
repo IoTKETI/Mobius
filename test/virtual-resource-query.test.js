@@ -15,17 +15,14 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 
 function app_fn(name) {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    const s = src.indexOf('\nfunction ' + name + '(');
-    assert.ok(s >= 0, 'app.js 에서 ' + name + ' 를 못 찾았다');
-    const e = src.indexOf('\nfunction ', s + 10);
-    assert.ok(e > s, name + ' 의 끝을 못 찾았다');
+    const text = app_source.fn(name);
     const tmp = path.join(os.tmpdir(), 'mobius-vrq-' + name + '-' + process.pid + '.js');
-    fs.writeFileSync(tmp, src.slice(s, e) + '\nmodule.exports = ' + name + ';\n', 'utf8');
+    fs.writeFileSync(tmp, text + '\nmodule.exports = ' + name + ';\n', 'utf8');
     try { return require(tmp); } finally { fs.unlinkSync(tmp); }
 }
 

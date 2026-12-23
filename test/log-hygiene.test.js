@@ -25,6 +25,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 const cp = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -69,7 +70,7 @@ test('요청·응답 본문을 통째로 로그에 찍는 자리가 없다', fun
 test('나가는 요청·응답 로그에 길이가 남는다 — 진단을 없애자는 것이 아니다', function () {
     // 본문을 뺀 대신 무엇이 남았는지 확인한다. 전부 지워 버리면
     // "응답이 왔는데 비어 있었다" 와 "응답이 안 왔다" 를 구분할 수 없다.
-    const app = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const app = app_source.read();
 
     // 로그 한 줄이 길어 두 줄로 나뉘는 경우가 있다. 줄 단위로 보면 놓치므로
     // 표지 뒤 200자 안에서 찾는다(줄바꿈 포함).

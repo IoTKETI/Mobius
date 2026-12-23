@@ -12,6 +12,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const M = (n) => path.join(ROOT, 'mobius', n);
@@ -100,7 +101,7 @@ test('remove_no_value 는 con 의 숫자·불리언을 문자열로 바꾸지 �
 
 // ── 입구(app.js 의 make_short_nametype) ─────────────────────────────────
 const make_short_nametype = (function () {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const src = app_source.read();
     const s = src.indexOf('function make_short_nametype(');
     assert.ok(s > 0, 'make_short_nametype 을 못 찾았다');
     const end = /\r?\n\}\r?\n/g;               // 함수 끝 — app.js 는 CRLF 다

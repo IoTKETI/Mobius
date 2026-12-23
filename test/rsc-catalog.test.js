@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const app_source = require('./lib/app_source');
 
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
@@ -35,7 +36,7 @@ function livePairs() {
 // fe1e694 에서 settle 로, 2단계 10번에서 responder 의 세 함수 자체가 사라져 **주석
 // 한 줄만 맞히며 헛돌았다**(남은 일 §7.5). 지금 실물이 올리는 것을 본다.
 function liveSuccess() {
-    const files = ['app.js'].concat(
+    const files = app_source.files().concat(
         fs.readdirSync(path.join(ROOT, 'mobius'))
             .filter(function (f) { return f.endsWith('.js'); })
             .map(function (f) { return 'mobius/' + f; }),
@@ -186,19 +187,19 @@ test('http 는 number 이고 rsc 는 문자열이다', function () {
 test('app.js 는 코드 표도 호환 표도 들고 있지 않다', function () {
     // 리터럴 93행은 사유 카탈로그로 옮겼고, 호환 표(toLegacyTable)도 읽는 곳이
     // 없어져 걷어냈다. app.js 는 이제 카탈로그를 참조만 한다.
-    const app = read('app.js');
+    const app = app_source.read();
     assert.ok(app.indexOf('var resultStatusCode = {') < 0,
         'resultStatusCode 리터럴이 남아 있다');
     assert.ok(app.indexOf('var resultStatusCode = reason.toLegacyTable()') < 0,
         '호환 표가 남아 있다 — 읽는 곳이 없으면 걷어내야 한다');
-    assert.ok(/require\(['"]\.\/mobius\/reason['"]\)/.test(app), 'reason 을 참조해야 한다');
-    assert.ok(/require\(['"]\.\/mobius\/rsc['"]\)/.test(app), 'rsc 를 참조해야 한다');
+    assert.ok(/require\(['"](\.\/mobius\/|\.\.\/)reason['"]\)/.test(app), 'reason 을 참조해야 한다');
+    assert.ok(/require\(['"](\.\/mobius\/|\.\.\/)rsc['"]\)/.test(app), 'rsc 를 참조해야 한다');
 });
 
 test('에러 응답이 표를 직접 인덱싱하지 않는다', function () {
     // 예전에는 호출부 47곳이 resultStatusCode[code][0], [1], [2] 를 직접 펼쳤다.
     // 표의 3원소 배열 구조가 그만큼 새어 나가 있었다.
-    const app = read('app.js');
+    const app = app_source.read();
     const lines = app.split('\n').filter(function (l) {
         return l.indexOf('resultStatusCode[') >= 0 && l.trim().indexOf('//') !== 0;
     });

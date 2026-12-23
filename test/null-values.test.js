@@ -19,6 +19,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const M = (n) => path.join(ROOT, 'mobius', n);
@@ -95,18 +96,14 @@ test('cin 은 con 을 그대로 옮긴다 — xml 시절의 con["$"] 분기가 �
 // app.js 는 require 하면 cluster.fork() 와 listen 이 돈다. has_null_entry 부터
 // parse_body_format 끝까지 소스로 떼어 내 parse_to_json 만 대역으로 준다.
 const parse_body_format = (function () {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    const s = src.indexOf('function has_null_entry(');
-    assert.ok(s > 0, 'app.js 에서 has_null_entry 를 못 찾았다');
-    const e = src.indexOf('\nfunction check_request_query_rt(', s);
-    assert.ok(e > s, 'parse_body_format 의 끝(check_request_query_rt)을 못 찾았다');
+    const text = app_source.span('has_null_entry', 'parse_body_format');
     const tmp = path.join(os.tmpdir(), 'mobius-parse-body-' + process.pid + '.js');
     fs.writeFileSync(tmp,
         'function parse_to_json(request, response, callback) { callback(\'200\'); }\n' +
         'var numeric_attrs = require(' + JSON.stringify(M('numeric_attrs.js')) + ');\n' +
         'var name_limits = require(' + JSON.stringify(M('name_limits.js')) + ');\n' +
         'var sub_enc = require(' + JSON.stringify(M('sub_enc.js')) + ');\n' +
-        src.slice(s, e) + '\nmodule.exports = parse_body_format;\n', 'utf8');
+        text + '\nmodule.exports = parse_body_format;\n', 'utf8');
     try { return require(tmp); }
     finally { fs.unlinkSync(tmp); }
 })();

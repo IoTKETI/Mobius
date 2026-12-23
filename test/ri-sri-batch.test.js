@@ -15,13 +15,14 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 
 // app.js 는 require 만 해도 포트를 연다. 함수 본문을 소스에서 잘라 내 db_sql 을 갈아끼워 돌린다.
 function load_get_ri_list_sri(stub) {
     // 저장소 파일은 CRLF 일 수 있다 — 줄끝을 맞추고 자른다
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+    const src = app_source.read().replace(/\r\n/g, '\n');
     const start = src.indexOf('global.get_ri_list_sri = function');
     assert.ok(start > 0, 'get_ri_list_sri 정의를 못 찾았다');
     const end = src.indexOf('\n};\n', start) + 4;

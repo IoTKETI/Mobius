@@ -18,6 +18,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 const ROOT = path.join(__dirname, '..');
 
 // ── 전제: 파서가 성공해도 최상위가 객체인 것은 아니다 ────────────────
@@ -60,7 +61,7 @@ test('빈 Buffer 는 isBuffer 를 통과하고 [0] 이 undefined 다', function 
 // 코어의 유일한 본문 파싱 경로인 parse_to_json 에 있다.
 
 test('parse_to_json 의 settle 이 최상위 객체 여부를 본다', function () {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const src = app_source.read();
 
     const start = src.indexOf('function parse_to_json');
     assert.ok(start > 0);

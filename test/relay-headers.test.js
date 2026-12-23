@@ -24,6 +24,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 const os = require('node:os');
 
 const ROOT = path.join(__dirname, '..');
@@ -40,7 +41,7 @@ const outbound_headers = require('../mobius/outbound_headers');
 // 소스가 옮겨지거나 이름이 바뀌면 이 시험이 "못 찾음" 으로 실패한다.
 // 그것도 신호다 — 이 규칙이 어디로 갔는지 다음 사람이 찾게 된다.
 const helpers = (function () {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const src = app_source.read();
     const s = src.indexOf('function relay_headers(');
     assert.ok(s > 0, 'app.js 에서 relay_headers 를 못 찾았다');
     // 끝 표지는 check_csr 다 — 그 앞에 있던 check_ae_notify(AE 알림 중계)는 2026-09-06 에 지웠다.
@@ -162,7 +163,7 @@ test('무엇을 받았는지 로그에 남는다', function () {
 /* ── 두 호출부가 실제로 이 함수를 쓰는지 ─────────────────────────────── */
 
 test('두 경로가 상류 헤더를 직접 복사하지 않는다', function () {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const src = app_source.read();
 
     // 예전 형태가 되살아나면 잡는다.
     assert.doesNotMatch(src, /response\.(setHeader|header)\('Content-Type',\s*res\.headers/,
@@ -196,7 +197,7 @@ test('상대에게 나가는 요청은 전부 Accept 를 json 으로 고정한�
     ];
 
     for (const [f, pat, label] of sites) {
-        const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+        const src = f === 'app.js' ? app_source.read() : fs.readFileSync(path.join(ROOT, f), 'utf8');
         assert.match(src, pat,
             f + ' (' + label + ') 이 나가는 요청의 Accept 를 json 으로 고정하지 않는다');
     }
@@ -224,7 +225,7 @@ test('요청 객체에 응답 형식을 담는 자리가 없다 — usebodytype'
     //
     // 형식을 정하는 곳은 두 군데뿐이어야 한다: 들어오는 것은 json_only 관문,
     // 나가는 것은 responder.apply_headers 의 Content-Type 이다.
-    const files = ['app.js', 'mobius/responder.js', 'mobius/resource.js',
+    const files = [...app_source.files(), 'mobius/responder.js', 'mobius/resource.js',
                    'mobius/sgn.js', 'mobius/fanout.js', 'mobius/fopt.js', 'mobius/grp.js'];
 
     for (const f of files) {

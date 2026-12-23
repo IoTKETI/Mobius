@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 global.NOPRINT = 'true';
 global.usecsebase = 'Mobius';
@@ -166,7 +167,7 @@ test('속성표가 없는 타입은 리소스 생성/수정에 도달하지 못�
 // ── app.js 가 옛 형태로 되돌아가지 않았는지 ──────────────────────────
 
 test('ty 결정이 다시 흩어지지 않았다', function () {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const src = app_source.read();
 
     // request.ty 에 대입하는 곳. 옛날에는 결정 로직이 다섯 군데였다.
     // 지금은 Content-Type 을 읽는 한 곳과 resolveType 결과를 받는 곳뿐이어야 한다.

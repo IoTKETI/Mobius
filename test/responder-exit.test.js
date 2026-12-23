@@ -19,6 +19,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 global.NOPRINT = 'true';
 global.usecsebase = 'Mobius';
@@ -179,7 +180,7 @@ test('send — 가드가 spec.headers 도 버린다 (잘못된 명세의 부속�
 
 test('기존 respond({code, dbg, detail}) 호출 5곳의 모양이 그대로다', function () {
     // 1단계 2번의 무중단 조건 — 이 호출부는 한 글자도 안 고친다.
-    const app = code('app.js');
+    const app = app_source.files().map(code).join('\n');
     const body = code('mobius/body.js');
     const n = (app.match(/responder\.respond\(/g) || []).length + (body.match(/responder\.respond\(/g) || []).length;
     assert.strictEqual(n, 4, 'app.js 3 + body.js 1 (실제 ' + n + ')');

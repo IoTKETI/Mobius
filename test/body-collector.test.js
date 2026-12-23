@@ -11,6 +11,7 @@
  * 정하므로 결정적이지 않다. 여기서는 경계를 내가 정한다.
  */
 const test = require('node:test');
+const app_source = require('./lib/app_source');
 const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
 
@@ -559,7 +560,7 @@ test('응답 본문을 직접 모으는 자리가 남아 있지 않다', functio
 test('app.js 에 수동 본문 수집기가 남아 있지 않다', function () {
     const fs = require('node:fs');
     const path = require('node:path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const src = app_source.read();
 
     // 라우트 안에서 다시 모으기 시작하면 이 모듈이 이미 스트림을 끝냈으므로
     // 'end' 가 영영 안 온다 — 요청이 매달린다. 되살아나지 못하게 막는다.
@@ -570,7 +571,7 @@ test('app.js 에 수동 본문 수집기가 남아 있지 않다', function () {
     // 형태는 자유롭게 두되(`.collect` 를 바로 떼든, 모듈을 통째로 받든)
     // **출처가 mobius/body 여야 한다**는 것만 잠근다. app.js 가 응답 쪽에서도
     // body.read 를 쓰게 되면서 모듈 전체를 받는 형태로 바뀌었다.
-    assert.match(src, /require\('\.\/mobius\/body'\)/,
+    assert.match(src, /require\('(\.\/mobius\/|\.\.\/)body'\)/,
         'app.js 가 수집기를 mobius/body 에서 가져와야 한다');
     assert.match(src, /body\.collect/,
         'app.js 의 라우트가 body.collect 를 미들웨어로 써야 한다');

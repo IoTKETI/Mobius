@@ -24,6 +24,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 const M = (n) => path.join(ROOT, 'mobius', n);
@@ -45,13 +46,9 @@ require(M('resource.js'));   // global.ty_list
 // 부르는 것은 앞에 붙인다(check_xm2m_headers 의 filter_criteria).
 const APP_DEPS = 'var filter_criteria = require(' + JSON.stringify(M('filter_criteria.js')) + ');\n';
 function app_fn(name) {
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    const s = src.indexOf('\nfunction ' + name + '(');
-    assert.ok(s >= 0, 'app.js 에서 ' + name + ' 를 못 찾았다');
-    const e = src.indexOf('\nfunction ', s + 10);
-    assert.ok(e > s, name + ' 의 끝을 못 찾았다');
+    const text = app_source.fn(name);
     const tmp = path.join(os.tmpdir(), 'mobius-r3c-' + name + '-' + process.pid + '.js');
-    fs.writeFileSync(tmp, APP_DEPS + src.slice(s, e) + '\nmodule.exports = ' + name + ';\n', 'utf8');
+    fs.writeFileSync(tmp, APP_DEPS + text + '\nmodule.exports = ' + name + ';\n', 'utf8');
     try { return require(tmp); } finally { fs.unlinkSync(tmp); }
 }
 
@@ -192,7 +189,7 @@ test('xml·cbor 본문은 415-1 — 4015 UNSUPPORTED_MEDIA_TYPE, HTTP 415', func
     assert.strictEqual(r.code.http, 415);
     assert.strictEqual(r.detail, 'json_only', '계측 로그는 그대로');
     assert.strictEqual(reason.get('400-64'), null, '옛 사유는 없다');
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const src = app_source.read();
     assert.match(src, /reason\.get\('415-1'\)/);
 });
 
@@ -500,11 +497,7 @@ test('rt=2 는 check_request_query_rt 가 200 — rtu 판정은 확인 응답 �
         rt(request, {}, (c) => { code = c; });
         assert.strictEqual(code, '200', 'rtu=' + JSON.stringify(rtu));
     });
-    const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-    const fn = (name) => {
-        const at = src.indexOf('\nfunction ' + name + '(');
-        return src.slice(at, src.indexOf('\nfunction ', at + 10));
-    };
+    const fn = (name) => app_source.fn(name);
     assert.match(fn('run_operation'), /request\.query\.rt == 2[\s\S]*accept_nonblocking\(/);
     assert.match(fn('accept_nonblocking'), /nonblocking\.accept\(/);
     assert.strictEqual(reason_mod.get('400-21'), null, 'rtu 가 없는 것은 잘못된 요청(400)이 아니라 지원하지 않는 것(501-7)이다');

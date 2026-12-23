@@ -9,6 +9,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 const { PassThrough } = require('node:stream');
 const { execFileSync, spawnSync } = require('node:child_process');
 
@@ -206,7 +207,7 @@ test('C10/S6 mobius.js 는 워커의 NO_CONF·BAD_SEAL 을 전용 코드로 내�
     assert.match(m, /WORKER_EXIT\s*=\s*\{[^}]*BAD_SEAL:\s*EXIT\.BAD_SEAL/);
     assert.match(m, /WORKER_EXIT\[err\.code\]/);
     assert.match(m, /EXIT\.NO_CONF/);
-    const a = strip(fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8'));
+    const a = strip(app_source.read());
     const handler = /cluster\.on\(\s*'exit'[\s\S]{0,2000}?\n\s{8}\}\);/.exec(a)[0];
     assert.match(handler, /EXIT\.NO_CONF/);
     assert.match(handler, /EXIT\.BAD_SEAL/);

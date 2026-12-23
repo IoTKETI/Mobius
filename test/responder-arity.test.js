@@ -30,6 +30,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -98,7 +99,7 @@ test('responder 응답 함수를 인자 개수 맞게 부른다', function () {
     // 목록은 **줄어들기만 해야 한다.**
     const KNOWN_BAD = [];
 
-    const files = ['app.js', 'mobius/resource.js', 'mobius/responder.js',
+    const files = [...app_source.files(), 'mobius/resource.js', 'mobius/responder.js',
                    'mobius/settle.js', 'mobius/fopt.js', 'mobius/sgn.js'];
     const bad = [];      // 'response_result:7' 형태
     const where = [];    // 사람이 읽을 위치

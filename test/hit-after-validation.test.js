@@ -13,8 +13,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const app_source = require('./lib/app_source');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8')
+const src = app_source.read()
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
 
 function routeBlock(method) {
@@ -22,7 +23,7 @@ function routeBlock(method) {
     assert.ok(start > 0, 'app.' + method + " 라우트를 못 찾았다 — 이 시험의 전제가 바뀌었다");
     // 다음 라우트 정의 또는 파일 끝까지
     const rest = src.slice(start + 1);
-    const m = rest.match(/\napp\.(post|get|put|delete)\('\*'/);
+    const m = rest.match(/\n\s*app\.(post|get|put|delete)\('\*'/);
     return src.slice(start, m ? start + 1 + m.index : src.length);
 }
 

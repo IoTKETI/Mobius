@@ -13,6 +13,7 @@
 // "두 번 정산했다" 가 반복해서 생겼다.
 
 const test = require('node:test');
+const app_source = require('./lib/app_source');
 const assert = require('node:assert');
 
 global.NOPRINT = 'true';
@@ -120,7 +121,7 @@ test('정산 전에는 isSettled 가 거짓이다', function () {
 test('app.js 에 흩어진 정산 클로저가 남아 있지 않다', function () {
     const fs = require('node:fs');
     const path = require('node:path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const src = app_source.read();
 
     // 라우트 정산의 표식이던 두 줄. 정산기로 모았으므로 거의 없어야 한다.
     const nulls = (src.match(/^\s*request = null;\s*$/gm) || []).length;
@@ -155,14 +156,12 @@ test('라우트 핸들러 안에서 db.release 를 직접 부르지 않는다', 
     //
     // ── 범위 ──────────────────────────────────────────────────────────
     //
-    // 기동·주기 작업(app.js 앞부분)은 정산기가 없는 자리라 대상이 아니다.
-    // 라우트가 시작되는 첫 app.get/post/put/delete 이후만 본다.
+    // 기동(app.js)은 정산기가 없는 자리라 대상이 아니다. 요청 처리 코드(mobius/http/*.js —
+    // 라우트 · 관문 · 대상 조회 · 원격 전달, 2026-12-24 에 app.js 에서 옮겼다)를 다 본다.
     const fs = require('node:fs');
     const path = require('node:path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
-
-    const routes_at = src.search(/^app\.(get|post|put|delete)\(/m);
-    assert.ok(routes_at > 0, '라우트 시작을 찾지 못했다 — 이 시험의 범위 계산을 다시 볼 것');
+    const http_files = app_source.files().filter(function (f) { return f !== 'app.js'; });
+    assert.ok(http_files.indexOf('mobius/http/routes.js') >= 0, '라우트 파일을 찾지 못했다 — 이 시험의 범위 계산을 다시 볼 것');
 
     // **주석은 실행되지 않는다.** 주석까지 보면 주석에 낱말 하나 적어서
     // 검사를 통과시킬 수 있다 — 이 저장소에서 실제로 반복해 겪은 결함이다
@@ -170,25 +169,26 @@ test('라우트 핸들러 안에서 db.release 를 직접 부르지 않는다', 
     // 그래서 스캔 대상과 아래 예외 판정 모두 실행 줄만 본다.
     const is_comment = function (l) { return /^\s*(\/\/|\*|\/\*)/.test(l); };
 
-    const lines = src.slice(routes_at).split(/\r?\n/);
     const bad = [];
-    const before = src.slice(0, routes_at).split(/\r?\n/).length;
-    lines.forEach(function (l, i) {
-        if (is_comment(l)) { return; }
-        if (!/\bdb\.release\(/.test(l)) { return; }
+    http_files.forEach(function (rel) {
+        const lines = fs.readFileSync(path.join(app_source.ROOT, rel), 'utf8').split(/\r?\n/);
+        lines.forEach(function (l, i) {
+            if (is_comment(l)) { return; }
+            if (!/\bdb\.release\(/.test(l)) { return; }
 
-        // **예외: set_hit 전용 커넥션.**
-        //
-        // POST 는 hit 카운터를 요청 커넥션이 아니라 **자기 커넥션**으로 쓴다
-        // (fire-and-forget 이라 요청의 첫 SELECT 앞에 줄 서지 않게 하려고).
-        // 그 커넥션은 응답 경로가 아니므로 정산기가 없고, 쓰기 완료 콜백에서
-        // 반납하는 것이 맞다. 이 시험이 막으려는 것은 **응답 경로**의 우회다.
-        const near = lines.slice(Math.max(0, i - 4), i)
-            .filter(function (n) { return !is_comment(n); })
-            .join('\n');
-        if (/set_hit\(/.test(near)) { return; }
+            // **예외: set_hit 전용 커넥션.**
+            //
+            // POST 는 hit 카운터를 요청 커넥션이 아니라 **자기 커넥션**으로 쓴다
+            // (fire-and-forget 이라 요청의 첫 SELECT 앞에 줄 서지 않게 하려고).
+            // 그 커넥션은 응답 경로가 아니므로 정산기가 없고, 쓰기 완료 콜백에서
+            // 반납하는 것이 맞다. 이 시험이 막으려는 것은 **응답 경로**의 우회다.
+            const near = lines.slice(Math.max(0, i - 4), i)
+                .filter(function (n) { return !is_comment(n); })
+                .join('\n');
+            if (/set_hit\(/.test(near)) { return; }
 
-        bad.push('app.js:' + (before + i) + '  ' + l.trim());
+            bad.push(rel + ':' + (i + 1) + '  ' + l.trim());
+        });
     });
 
     assert.deepStrictEqual(bad, [],
@@ -207,7 +207,7 @@ test('라우트 핸들러 안에서 db.release 를 직접 부르지 않는다', 
 test('lookup_* 가 security.check 를 직접 부르지 않는다', function () {
     const fs = require('node:fs');
     const path = require('node:path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const src = app_source.read();
 
     // 두 곳만 남아야 한다.
     //   authorize_and_run  일반 리소스 접근 (대상의 acpi 로 판정)
@@ -223,7 +223,7 @@ test('lookup_* 가 security.check 를 직접 부르지 않는다', function () {
 test('죽은 캐시 cache_security_check 가 되살아나지 않았다', function () {
     const fs = require('node:fs');
     const path = require('node:path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const src = app_source.read();
 
     // 쓰기만 하고 읽는 곳이 없어 origin·ri 로 무한히 쌓이던 메모리 누수다.
     assert.strictEqual(/^global\.cache_security_check/m.test(src), false,
@@ -235,7 +235,7 @@ test('죽은 캐시 cache_security_check 가 되살아나지 않았다', functio
 test('CREATE 마다 돌던 security.check 계측이 없다', function () {
     const fs = require('node:fs');
     const path = require('node:path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const src = app_source.read();
 
     // 요청마다 shortid 를 만들고 console.time 두 줄을 찍던 것이다.
     assert.strictEqual(/'security\.check - '/.test(src), false,
