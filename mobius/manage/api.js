@@ -1066,17 +1066,6 @@ exports.install = function (app, ctx) {
         res.json(jobs.get(req.params.id).view());
     });
 
-    // 오류 처리기 — 맨 끝에 둔다. 본문 파싱 오류는 400 BAD_JSON, 그 밖은 500 INTERNAL 이고 스택·내부 메시지는 응답에 싣지 않는다
-    // (Express 기본 처리기는 NODE_ENV 가 없으면 err.stack 을 본문에 낸다). 스택은 로그로만 간다.
-    app.use(function (err, req, res, next) {
-        if (res.headersSent) { return next(err); }
-        if (err && err.type === 'entity.parse.failed') {
-            return res.status(400).json({ error: 'BAD_JSON', message: '본문이 올바른 JSON 이 아니다' });
-        }
-        if (err && err.type === 'entity.too.large') {
-            return res.status(413).json({ error: 'TOO_LARGE', message: '본문이 너무 크다' });
-        }
-        console.error('[manage] 처리 중 오류: ' + ((err && err.stack) || err));
-        res.status(500).json({ error: 'INTERNAL', message: '처리하지 못했다' });
-    });
+    // 오류 처리기 — 맨 끝에 둔다. 응답 모양은 http_util.error_handler 머리말. 화면 경로 뒤에는 server.js 가 한 번 더 건다.
+    app.use(require('./http_util').error_handler);
 };

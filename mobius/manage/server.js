@@ -135,20 +135,7 @@ function start(conf_file) {
     });
 
     // ── 정적 파일 ─────────────────────────────────────────────────────────
-    var WEB_DIST = path.join(ROOT, 'admin', 'web', 'dist');
-    if (fs.existsSync(WEB_DIST)) {
-        app.use(express.static(WEB_DIST));
-        app.get('*', function (req, res) {
-            res.sendFile(path.join(WEB_DIST, 'index.html'));
-        });
-    } else {
-        app.get('/', function (req, res) {
-            res.status(503).type('text/plain').send(
-                '프런트엔드가 아직 빌드되지 않았다.\n' +
-                '  cd admin/web && npm install && npm run build\n' +
-                '개발 중에는 Vite dev server(npm run dev)를 쓰고 /api 는 이 서버로 프록시된다.\n');
-        });
-    }
+    exports.mount_web(app, path.join(ROOT, 'admin', 'web', 'dist'));
 
     // ── 기동 ──────────────────────────────────────────────────────────────
     // acpi 접기가 성립하는지 기동 시 한 번 확인한다. 전역을 세우기는 했지만
@@ -201,6 +188,27 @@ function start(conf_file) {
         });
     });
 }
+
+/**
+ * 화면(빌드한 admin/web/dist)을 내는 경로와 그 뒤의 마지막 오류 처리기. api.js 의 처리기는 /api 라우트 뒤에 있어
+ * 여기서 난 오류(빌드에 index.html 이 없을 때 등)를 받지 못한다 — 그래서 한 번 더 건다. 시험이 이 함수를 부른다.
+ */
+exports.mount_web = function (app, dist) {
+    if (fs.existsSync(dist)) {
+        app.use(express.static(dist));
+        app.get('*', function (req, res) {
+            res.sendFile(path.join(dist, 'index.html'));
+        });
+    } else {
+        app.get('/', function (req, res) {
+            res.status(503).type('text/plain').send(
+                '프런트엔드가 아직 빌드되지 않았다.\n' +
+                '  cd admin/web && npm install && npm run build\n' +
+                '개발 중에는 Vite dev server(npm run dev)를 쓰고 /api 는 이 서버로 프록시된다.\n');
+        });
+    }
+    app.use(require('./http_util').error_handler);
+};
 
 if (require.main === module) {
     exports.run({});

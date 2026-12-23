@@ -62,6 +62,45 @@ test("ty 가 '__proto__'·'constructor' 면 400 이고 프로토타입 객체를
     } finally { await h.close(); }
 });
 
+test('본문을 읽지 못한 4xx(모르는 charset · 모르는 Content-Encoding)는 그 상태 그대로 BAD_BODY 이고 오류 로그가 없다', async () => {
+    const h = await boot({ cse: null });
+    const orig = console.error;
+    const logged = [];
+    console.error = function () { logged.push(Array.prototype.join.call(arguments, ' ')); };
+    try {
+        const r1 = await raw(h, 'POST', '/api/login', '{"login":"a","password":"b"}', { 'Content-Type': 'application/json; charset=latin1' });
+        assert.strictEqual(r1.status, 415, r1.text);
+        assert.strictEqual(r1.body.error, 'BAD_BODY');
+        assert.ok(!leaks(r1.text), r1.text);
+        const r2 = await raw(h, 'POST', '/api/login', '{"login":"a","password":"b"}', { 'Content-Encoding': 'br' });
+        assert.strictEqual(r2.status, 415, r2.text);
+        assert.strictEqual(r2.body.error, 'BAD_BODY');
+        assert.deepStrictEqual(logged, []);
+    } finally { console.error = orig; await h.close(); }
+});
+
+test('화면 경로의 오류(빌드에 index.html 이 없음)도 JSON 이고 스택이 없다 — 정적 경로 뒤에 처리기가 있다', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const express = require('express');
+    const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'mobius-web-dist-'));
+    const app = express();
+    require('../mobius/manage/server.js').mount_web(app, dist);
+    const srv = await new Promise((r) => { const s = http.createServer(app); s.listen(0, '127.0.0.1', () => r(s)); });
+    try {
+        const r = await new Promise((resolve) => http.get({ host: '127.0.0.1', port: srv.address().port, path: '/users' }, (res) => {
+            let s = ''; res.on('data', (c) => { s += c; }); res.on('end', () => resolve({ status: res.statusCode, text: s, type: res.headers['content-type'] }));
+        }));
+        assert.strictEqual(r.status, 404, r.text);
+        assert.match(r.type, /application\/json/);
+        assert.strictEqual(JSON.parse(r.text).error, 'NOT_FOUND');
+        assert.ok(!leaks(r.text) && r.text.indexOf(dist) < 0, r.text);
+    } finally {
+        await new Promise((r) => srv.close(r));
+        fs.rmSync(dist, { recursive: true, force: true });
+    }
+});
+
 test('처리기 밖으로 새는 예외는 500 INTERNAL 고정 문구다 — 메시지·스택 없음', async () => {
     const h = await boot({ cse: null });
     try {
