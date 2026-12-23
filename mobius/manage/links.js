@@ -10,6 +10,7 @@ var db = require('../db');
 var db_sql = require('../sql_action');
 var ownership = require('./ownership');
 var accounts = require('./accounts');
+var cse_mod = require('./cse');
 
 var MEMO_MAX = 500;
 exports.MEMO_MAX = MEMO_MAX;
@@ -42,6 +43,25 @@ exports.blocked_aei = function (aei, ctx) {
         if (!s || typeof s !== 'string') { return false; }
         var t = s.trim();
         return t !== '' && (a === t || a === '/' + t);
+    });
+};
+
+// 사용자·관리자 출력에서 수퍼유저·adminOrigin 값을 가린다 — blocked_aei 와 같은 폭(trim · 값 · '/' + 값)으로 맞춘다.
+// 막는 값이면 '(reserved)', 아니면 그대로. 문자열이 아니면 그대로 돌려준다.
+exports.RESERVED_MASK = '(reserved)';
+exports.mask_origin = function (v, ctx) {
+    return exports.blocked_aei(v, ctx) ? exports.RESERVED_MASK : v;
+};
+
+// 7579 로 보낼 주소를 정한다 — 구조 경로를 그대로 쓸 수 있으면 질의 없이 그것을, 아니면(ASCII 밖의 글자 · '?' · '#' · '%')
+// 그 행의 sri 로 만든 비구조 주소를 준다. 행이 없거나 sri 도 못 쓰면 null(부르는 쪽이 400 으로 거절한다).
+// callback(err, address|null)
+exports.address_of = function (conn, ri, callback) {
+    var direct = cse_mod.address(ri, null);
+    if (direct) { return callback(null, direct); }
+    db_sql.select_lookup(conn, ri, function (err, rows) {
+        if (err) { return callback(err); }
+        callback(null, cse_mod.address(ri, rows && rows.length ? rows[0].sri : null));
     });
 };
 

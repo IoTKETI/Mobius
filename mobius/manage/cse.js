@@ -18,7 +18,6 @@
  */
 
 var http = require('http');
-var url = require('url');
 
 var DEFAULT_TIMEOUT_MS = 30000;
 
@@ -34,6 +33,26 @@ var DEFAULT_TIMEOUT_MS = 30000;
  * 배운 것이 **"평소엔 아무 증상이 없다"** 는 쪽이 제일 비싸다는 것이었다.
  */
 var MAX_BODY_BYTES = 10 * 1024 * 1024;
+
+// 요청 줄에 그대로 실을 수 있는 경로 — 출력 가능한 ASCII(0x21~0x7e)만이고 '#' 은 없다.
+function wire_ok(path) {
+    return typeof path === 'string' && /^\/[\x21-\x7e]*$/.test(path) && path.indexOf('#') < 0;
+}
+
+/**
+ * 7579 로 보낼 대상의 주소 — 구조 경로(ri)를 그대로 쓸 수 있으면 그것을, 아니면 그 행의 sri 로 만든 비구조 주소('/<sri>')를,
+ * 둘 다 안 되면 null 을 준다. 구조 경로는 한글 같은 ASCII 밖의 글자와 '?' · '#' · '%' 가 있으면 쓰지 못한다:
+ * 앞 둘은 http.request 가 던지고, '?' · '#' 은 쿼리·조각으로 잘려 다른 리소스에 가고, 7579 는 '%' 를 풀지 않아 404 다.
+ * sri 는 빗금·'?'·'#'·'%' 가 없는 인쇄 가능한 ASCII 일 때만 쓴다(7579 의 get_target_url 은 '/<id>' 의 첫 조각을 sri 로 읽는다).
+ */
+function address(ri, sri) {
+    function plain(s) { return typeof s === 'string' && /^[\x21-\x7e]+$/.test(s) && !/[?#%]/.test(s); }
+    if (plain(ri) && ri.charAt(0) === '/') { return ri; }
+    if (plain(sri) && sri.indexOf('/') < 0 && ['-', '~', '_'].indexOf(sri) < 0 && sri !== (global.usecsebase || 'Mobius')) {
+        return '/' + sri;
+    }
+    return null;
+}
 
 /**
  * @param opts.host / opts.port  Mobius 주소
@@ -98,9 +117,30 @@ Client.prototype.request = function (method, path, body, callback, opts) {
         callback(result);
     }
 
+    // 보낼 수 없는 경로는 요청을 만들기 전에 끝낸다 — 출력 가능한 ASCII 밖의 글자가 있으면 http.request 가 동기로 던지고,
+    // 이 함수는 DB 콜백 안에서 불려 그 예외가 관리 프로세스를 끝낸다. 경로를 sri 로 바꾸는 일은 부르는 쪽이 한다(address).
+    if (!wire_ok(path)) {
+        return settle({ ok: false, status: 0, rsc: null, error: '보낼 수 없는 경로다(주소에 쓸 수 없는 글자)' });
+    }
+    var req;
+    try {
+        req = open();
+    } catch (e) {
+        return settle({ ok: false, status: 0, rsc: null, error: (e && e.message) || String(e) });
+    }
+    try {
+        if (payload) { req.write(payload); }
+        req.end();
+    } catch (e2) {
+        try { req.destroy(); } catch (e3) { /* 이미 닫혔을 수 있다 */ }
+        settle({ ok: false, status: 0, rsc: null, error: (e2 && e2.message) || String(e2) });
+    }
+
+    // http.request 를 만들고 응답·타임아웃·오류 처리를 단다. 만들다 던지면 위에서 잡는다.
+    function open() {
     var req = http.request({
-        host: this.host, port: this.port, method: method,
-        path: url.parse(path).path, headers: headers
+        host: self.host, port: self.port, method: method,
+        path: path, headers: headers
     }, function (res) {
         var buf = '';
         var size = 0;
@@ -170,7 +210,7 @@ Client.prototype.request = function (method, path, body, callback, opts) {
         res.on('error', function (e) { cut(e.message || String(e)); });
     });
 
-    req.setTimeout(this.timeoutMs, function () {
+    req.setTimeout(self.timeoutMs, function () {
         // 끊되 결과는 남긴다. 타임아웃은 "실패" 가 아니라 "모름" 이다 —
         // 서버가 삭제를 끝냈는지 아닌지 여기서는 알 수 없다.
         req.destroy();
@@ -180,9 +220,8 @@ Client.prototype.request = function (method, path, body, callback, opts) {
     req.on('error', function (e) {
         settle({ ok: false, status: 0, rsc: null, error: e.message || String(e) });
     });
-
-    if (payload) { req.write(payload); }
-    req.end();
+    return req;
+    }
 };
 
 /** 리소스 하나 삭제. */
@@ -224,3 +263,5 @@ Client.prototype.create = function (parentPath, ty, rootName, attrs, callback, o
 };
 
 exports.Client = Client;
+exports.address = address;
+exports.wire_ok = wire_ok;

@@ -17,6 +17,8 @@ var routes_admin = require('./routes_admin');
 var routes_read = require('./routes_read');
 var routes_me_write = require('./routes_me_write');
 var attach_check = require('./attach_check');
+var links = require('./links');
+var BAD_PATH = '이 리소스의 주소에 쓸 수 없는 글자가 있어 보낼 수 없다(ASCII 밖의 글자 · ? · # · %)';
 var console_log = require('./console_log');
 
 /** 한 작업이 다룰 수 있는 대상 수. 넘으면 나눠서 돌린다. */
@@ -507,16 +509,23 @@ exports.install = function (app, ctx) {
             return res.status(400).json({ error: 'pv 또는 pvs 중 하나는 보내야 한다' });
         }
 
-        cse.update(b.ri, 'm2m:acp', attrs, function (r) {
-            audit(req, 'acp_save', b.ri, result_of(r), function () {
-                if (r.ok) { return res.json({ ok: true, status: r.status, rsc: r.rsc }); }
-                // 서버가 거절한 이유를 그대로 전한다. 콘솔이 통과시킨 값을 서버가 막았다면
-                // 그 차이 자체가 알아야 할 정보다.
-                res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
-                    error: describe(r),
-                    status: r.status,
-                    rsc: r.rsc,
-                    body: r.body
+        with_connection(res, function (conn, done) {
+            links.address_of(conn, b.ri, function (aerr, addr) {
+                done();
+                if (aerr) { return res.status(500).json({ error: 'DB 조회 실패' }); }
+                if (addr === null) { return res.status(400).json({ error: BAD_PATH }); }
+                cse.update(addr, 'm2m:acp', attrs, function (r) {
+                    audit(req, 'acp_save', b.ri, result_of(r), function () {
+                        if (r.ok) { return res.json({ ok: true, status: r.status, rsc: r.rsc }); }
+                        // 서버가 거절한 이유를 그대로 전한다. 콘솔이 통과시킨 값을 서버가 막았다면
+                        // 그 차이 자체가 알아야 할 정보다.
+                        res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
+                            error: describe(r),
+                            status: r.status,
+                            rsc: r.rsc,
+                            body: r.body
+                        });
+                    });
                 });
             });
         });
@@ -563,13 +572,17 @@ exports.install = function (app, ctx) {
 
         with_connection(res, function (conn, done) {
             type_of(conn, b.parentRi, function (e, ty) {
-                done();
-                if (e) { return res.status(500).json({ error: e }); }
-                if (ty !== '2') { return res.status(400).json({ error: '부모는 AE 여야 한다 (잠금 단위는 AE 하나다)' }); }
-                cse.create(b.parentRi, 1, 'm2m:acp', { rn: b.rn, pv: b.pv, pvs: b.pvs }, function (r) {
-                    audit(req, 'acp_create', b.parentRi + '/' + b.rn, result_of(r), function () {
-                        if (!r.ok) { return cse_failure(res, r); }
-                        res.status(201).json({ ok: true, ri: b.parentRi + '/' + b.rn, status: r.status, rsc: r.rsc });
+                if (e) { done(); return res.status(500).json({ error: e }); }
+                if (ty !== '2') { done(); return res.status(400).json({ error: '부모는 AE 여야 한다 (잠금 단위는 AE 하나다)' }); }
+                links.address_of(conn, b.parentRi, function (aerr, addr) {
+                    done();
+                    if (aerr) { return res.status(500).json({ error: 'DB 조회 실패' }); }
+                    if (addr === null) { return res.status(400).json({ error: BAD_PATH }); }
+                    cse.create(addr, 1, 'm2m:acp', { rn: b.rn, pv: b.pv, pvs: b.pvs }, function (r) {
+                        audit(req, 'acp_create', b.parentRi + '/' + b.rn, result_of(r), function () {
+                            if (!r.ok) { return cse_failure(res, r); }
+                            res.status(201).json({ ok: true, ri: b.parentRi + '/' + b.rn, status: r.status, rsc: r.rsc });
+                        });
                     });
                 });
             });
@@ -623,11 +636,15 @@ exports.install = function (app, ctx) {
                 }());
 
                 function put() {
-                    done();
-                    cse.update(b.targetRi, 'm2m:ae', { acpi: b.acpi }, function (r) {
-                        audit(req, 'acp_attach', b.targetRi, result_of(r), function () {
-                            if (!r.ok) { return cse_failure(res, r); }
-                            res.json({ ok: true, status: r.status, rsc: r.rsc });
+                    links.address_of(conn, b.targetRi, function (aerr, addr) {
+                        done();
+                        if (aerr) { return res.status(500).json({ error: 'DB 조회 실패' }); }
+                        if (addr === null) { return res.status(400).json({ error: BAD_PATH }); }
+                        cse.update(addr, 'm2m:ae', { acpi: b.acpi }, function (r) {
+                            audit(req, 'acp_attach', b.targetRi, result_of(r), function () {
+                                if (!r.ok) { return cse_failure(res, r); }
+                                res.json({ ok: true, status: r.status, rsc: r.rsc });
+                            });
                         });
                     });
                 }
@@ -819,7 +836,9 @@ exports.install = function (app, ctx) {
                     guard(conn, row, function (reason, category) {
                         done();
                         if (reason) { return cb('skipped', reason, category); }
-                        cse.remove(ri, function (r) {
+                        var addr = require('./cse').address(ri, row.sri);
+                        if (addr === null) { return cb('failed', BAD_PATH); }
+                        cse.remove(addr, function (r) {
                             if (r.ok) { return cb('ok'); }
                             if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
                             cb('failed', describe(r));
@@ -1017,7 +1036,9 @@ exports.install = function (app, ctx) {
                             var nm = responder.typeRsrc[ty] || ('ty' + ty);
                             return cb('skipped', nm.toUpperCase() + ' — et 를 수정할 수 없는 타입', 'excluded');
                         }
-                        cse.setExpiry(ri, 'm2m:' + responder.typeRsrc[ty], et, function (r) {
+                        var addr = require('./cse').address(ri, rows[0].sri);
+                        if (addr === null) { return cb('failed', BAD_PATH); }
+                        cse.setExpiry(addr, 'm2m:' + responder.typeRsrc[ty], et, function (r) {
                             if (r.ok) { return cb('ok'); }
                             if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
                             cb('failed', describe(r));

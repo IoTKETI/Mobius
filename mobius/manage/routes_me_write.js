@@ -12,6 +12,10 @@ var attach_check = require('./attach_check');
 
 var fail = http_util.fail;
 
+// 주소를 정하지 못한 요청의 응답 — 이름에 ASCII 밖의 글자 · '?' · '#' · '%' 가 있고 sri 로도 보낼 수 없을 때
+var BAD_PATH_MESSAGE = '이 리소스의 주소에 쓸 수 없는 글자가 있어 포털에서 다룰 수 없다. 관리자에게 요청하세요';
+exports.BAD_PATH_MESSAGE = BAD_PATH_MESSAGE;
+
 var RN_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 var HINTS = {
@@ -101,6 +105,10 @@ function as_owner(cse, aei, ctx) {
 }
 exports.as_owner = as_owner;
 
+
+// select_lookup 이 읽은 행(sri 를 가진다)으로 보낼 주소를 정한다 — links.address_of 의 질의 없는 판
+function cse_address(ri, row) { return require('./cse').address(ri, row && row.sri); }
+exports.cse_address = cse_address;
 
 function csebase_of(ctx) { return '/' + (ctx.cseBase || global.usecsebase || 'Mobius'); }
 exports.csebase_of = csebase_of;
@@ -268,7 +276,7 @@ exports.install = function (app, ctx) {
     app.post('/api/me/resources', function (req, res) {
         var b = req.body || {};
         if (typeof b.parent !== 'string' || b.parent.charAt(0) !== '/') { return fail(res, 400, 'BAD_REQUEST', 'parent 가 필요하다'); }
-        var spec = CREATE[b.ty];
+        var spec = Object.prototype.hasOwnProperty.call(CREATE, b.ty) ? CREATE[b.ty] : null;
         if (!spec) { return fail(res, 400, 'NOT_ALLOWED', '만들 수 없는 타입이다'); }
         var bad = check_attrs(b.attrs, spec.attrs);
         if (bad) { return fail(res, 400, bad.code, bad.message); }
@@ -276,10 +284,14 @@ exports.install = function (app, ctx) {
             links.owner_check(conn, acct, b.parent, ctx, function (err, who) {
                 if (err) { return denied(res, done, err); }
                 if (spec.parent_ae && b.parent !== who.ae.ri) { done(); return fail(res, 400, 'NOT_ALLOWED', 'ACP 는 AE 아래에만 만든다'); }
-                done();
-                as_owner(ctx.cse, who.aei, ctx).create(b.parent, Number(b.ty), spec.root, b.attrs, function (r) {
-                    finish(req, res, 'resource_create', b.parent + (b.attrs.rn ? '/' + b.attrs.rn : ''), r, function () {
-                        res.status(201).json({ ok: true, rsc: r.rsc });
+                links.address_of(conn, b.parent, function (aerr, addr) {
+                    done();
+                    if (aerr) { return internal(res, null, aerr); }
+                    if (addr === null) { return fail(res, 400, 'BAD_PATH', BAD_PATH_MESSAGE); }
+                    as_owner(ctx.cse, who.aei, ctx).create(addr, Number(b.ty), spec.root, b.attrs, function (r) {
+                        finish(req, res, 'resource_create', b.parent + (b.attrs.rn ? '/' + b.attrs.rn : ''), r, function () {
+                            res.status(201).json({ ok: true, rsc: r.rsc });
+                        });
                     });
                 });
             });
@@ -305,12 +317,14 @@ exports.install = function (app, ctx) {
         with_account(req, res, function (conn, done, acct) {
             owned(conn, acct, b.ri, function (err, who, row) {
                 if (err) { return denied(res, done, err); }
-                var spec = UPDATE[Number(row.ty)];
+                var spec = Object.prototype.hasOwnProperty.call(UPDATE, Number(row.ty)) ? UPDATE[Number(row.ty)] : null;
                 if (!spec) { done(); return fail(res, 400, 'NOT_ALLOWED', '고칠 수 없는 타입이다'); }
                 var bad = check_attrs(b.attrs, spec.attrs);
                 if (bad) { done(); return fail(res, 400, bad.code, bad.message); }
                 done();
-                as_owner(ctx.cse, who.aei, ctx).update(b.ri, spec.root, b.attrs, function (r) {
+                var addr = cse_address(b.ri, row);
+                if (addr === null) { return fail(res, 400, 'BAD_PATH', BAD_PATH_MESSAGE); }
+                as_owner(ctx.cse, who.aei, ctx).update(addr, spec.root, b.attrs, function (r) {
                     finish(req, res, 'resource_update', b.ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
                 });
             });
@@ -330,7 +344,9 @@ exports.install = function (app, ctx) {
                     return fail(res, 400, 'CONFIRM_AEI', 'AE 를 지우려면 confirmAei 에 그 aei 를 적는다');
                 }
                 done();
-                as_owner(ctx.cse, who.aei, ctx).remove(ri, function (r) {
+                var addr = cse_address(ri, row);
+                if (addr === null) { return fail(res, 400, 'BAD_PATH', BAD_PATH_MESSAGE); }
+                as_owner(ctx.cse, who.aei, ctx).remove(addr, function (r) {
                     finish(req, res, 'resource_delete', ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
                 });
             });
@@ -378,7 +394,9 @@ exports.install = function (app, ctx) {
 
                 function put() {
                     done();
-                    as_owner(ctx.cse, who.aei, ctx).update(b.ri, root, { acpi: b.acpi }, function (r) {
+                    var addr = cse_address(b.ri, row);
+                    if (addr === null) { return fail(res, 400, 'BAD_PATH', BAD_PATH_MESSAGE); }
+                    as_owner(ctx.cse, who.aei, ctx).update(addr, root, { acpi: b.acpi }, function (r) {
                         finish(req, res, 'acpi_set', b.ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
                     });
                 }

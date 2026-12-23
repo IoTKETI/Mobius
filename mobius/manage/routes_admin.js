@@ -420,9 +420,13 @@ exports.install = function (app, ctx) {
         var ri = one(req.query.ri);
         if (ri.charAt(0) !== '/') { return fail(res, 400, 'BAD_REQUEST', 'ri 가 필요하다'); }
         cleanup(req, res, ri, function (conn, done) {
-            done();
-            ctx.cse.remove(ri, function (r) {
-                finish_admin(req, res, 'resource_delete', ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
+            links.address_of(conn, ri, function (aerr, addr) {
+                done();
+                if (aerr) { return internal(res, null, aerr); }
+                if (addr === null) { return fail(res, 400, 'BAD_PATH', routes_me_write.BAD_PATH_MESSAGE); }
+                ctx.cse.remove(addr, function (r) {
+                    finish_admin(req, res, 'resource_delete', ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
+                });
             });
         });
     });
@@ -441,7 +445,9 @@ exports.install = function (app, ctx) {
                 if (ctx.expiry_policy.etExtendableTypes().indexOf(ty) < 0 || !ctx.responder.typeRsrc[String(ty)]) {
                     return fail(res, 400, 'NOT_ALLOWED', 'et 를 고칠 수 없는 타입이다');
                 }
-                ctx.cse.setExpiry(b.ri, 'm2m:' + ctx.responder.typeRsrc[String(ty)], b.et, function (r) {
+                var addr = routes_me_write.cse_address(b.ri, rows[0]);
+                if (addr === null) { return fail(res, 400, 'BAD_PATH', routes_me_write.BAD_PATH_MESSAGE); }
+                ctx.cse.setExpiry(addr, 'm2m:' + ctx.responder.typeRsrc[String(ty)], b.et, function (r) {
                     finish_admin(req, res, 'expiry_extend', b.ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
                 });
             });
@@ -475,7 +481,9 @@ exports.install = function (app, ctx) {
                 }());
                 function put() {
                     done();
-                    ctx.cse.update(b.ri, root, { acpi: b.acpi }, function (r) {
+                    var addr = routes_me_write.cse_address(b.ri, rows[0]);
+                    if (addr === null) { return fail(res, 400, 'BAD_PATH', routes_me_write.BAD_PATH_MESSAGE); }
+                    ctx.cse.update(addr, root, { acpi: b.acpi }, function (r) {
                         finish_admin(req, res, 'acpi_set', b.ri, r, function () { res.json({ ok: true, rsc: r.rsc }); });
                     });
                 }
