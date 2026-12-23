@@ -78,6 +78,16 @@ test('코어는 HTTP 바인딩(mobius/http/)을 require 하지 않는다', funct
         '코어가 바인딩을 부른다 — 의존은 바인딩 → 코어 한 방향이다:\n  ' + bad.join('\n  '));
 });
 
+// 4번 2단계(2026-12-24) — 요청도 바인딩이 만든 일반 객체다(mobius/http/routes.js 의 plain_request). 코어가 Express
+// 요청에서 읽던 것은 소켓 주소 하나(security.js 의 acip — request.connection.remoteAddress)였고, 이제 바인딩이
+// remote_address 로 넘긴다. 단계 · 정산기가 일반 객체를 받는지는 test/route-steps 가 동작으로 본다.
+test('코어는 요청의 소켓 · 스트림 · Express 도움 함수를 보지 않는다', function () {
+    const bad = hits(/\brequest\.(connection|socket|ip|ips|originalUrl|baseUrl|params|path|protocol|hostname|secure|get|header|is|accepts|on|once|removeListener|pipe|destroy|resume|pause|httpVersion|rawHeaders)\b/);
+    assert.deepStrictEqual(bad, [],
+        '코어가 Express 요청에만 있는 것을 읽는다:\n  ' + bad.join('\n  ') +
+        '\n  필요한 값은 바인딩(mobius/http/routes.js 의 plain_request)이 일반 객체에 옮겨 넘길 것');
+});
+
 test('rt=2 의 대역 응답(sink)이 되살아나지 않는다', function () {
     // 코어가 응답 객체를 들고 다니던 때, rt=2 는 연산에 가짜 응답을 넘겨 discovery 가 거는 헤더를 받아 냈다.
     // 이제 결과 필드로 올라오므로 대역이 필요 없다 — 되살아나면 코어가 다시 응답 객체를 기대하는 것이다.

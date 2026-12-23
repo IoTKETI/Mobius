@@ -52,11 +52,12 @@ function parse_acpi(v) {
     catch (e) { return []; }
 }
 
-// security.js 가 request 에서 읽는 것만 채운 합성 객체. acip 는 소켓 주소만 보므로 ip 는 그 자리에 넣는다.
+// security.js 가 request 에서 읽는 것만 채운 합성 객체. acip 는 소켓 주소(remote_address — 바인딩이 넘기는 자리)만
+// 보므로 ip 는 그 자리에 넣는다.
 function fake_request(connection, params, ri) {
     return {
         headers: { 'x-m2m-origin': params.origin },
-        connection: { remoteAddress: params.ip || '127.0.0.1' },
+        remote_address: params.ip || '127.0.0.1',
         url: ri,
         db_connection: connection
     };

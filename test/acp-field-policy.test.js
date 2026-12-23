@@ -116,7 +116,7 @@ global.make_internal_ri = function () { /* 시험 입력은 이미 내부형이�
 function req(from, url, opts) {
     opts = opts || {};
     return { headers: Object.assign({ 'x-m2m-origin': from }, opts.headers || {}), url: url || '/Mobius/ae1/c1',
-             connection: { remoteAddress: opts.addr || '127.0.0.1' }, db_connection: {} };
+             remote_address: opts.addr || '127.0.0.1', db_connection: {} };
 }
 function check(ty, acpi, access, cr, r) {
     return new Promise((resolve) => security.check(r, ty, acpi, access, cr, (code, trace) => resolve({ code, trace })));

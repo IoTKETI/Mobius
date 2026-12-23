@@ -44,7 +44,7 @@ function tapBy(answer) {
 }
 
 const req = (origin) => ({ headers: { 'x-m2m-origin': origin },
-                           connection: { remoteAddress: '127.0.0.1' }, url: '/Mobius/ae' });
+                           remote_address: '127.0.0.1', url: '/Mobius/ae' });
 const row = (ri, extra) => Object.assign({ ri: ri, ty: 3, pi: '/Mobius/ae', cr: 'Cteam', acpi: '[]' }, extra || {});
 const allow = (who) => JSON.stringify({ acr: [{ acor: [who], acop: 63 }] });
 

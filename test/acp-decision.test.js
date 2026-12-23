@@ -173,7 +173,7 @@ function req(opts) {
     opts = opts || {};
     return {
         headers: opts.headers || {},
-        connection: { remoteAddress: opts.addr || '127.0.0.1' }
+        remote_address: opts.addr || '127.0.0.1'
     };
 }
 
@@ -194,7 +194,7 @@ test('ipv4 가 일치하면 허용, 아니면 거부', function () {
     assert.strictEqual(security._acip_allows({ ipv4: ['10.0.0.9'] }, r), false);
 });
 
-test('remoteaddress 헤더는 보지 않는다 — 소켓 주소만 본다', function () {
+test('remoteaddress 헤더는 보지 않는다 — 바인딩이 넘긴 소켓 주소(remote_address)만 본다', function () {
     // 이 헤더는 CoAP 프록시가 넣던 것이다. 프록시가 없어진 뒤로는 클라이언트가 직접 적을 수 있어
     // 2026-12-23 에 뺐다(test/acp-field-policy 가 pv·pvs 끝단을 본다).
     const r = req({ addr: '::ffff:1.1.1.1', headers: { remoteaddress: '10.0.0.5' } });

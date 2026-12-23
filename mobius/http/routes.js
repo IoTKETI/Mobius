@@ -609,7 +609,31 @@ var DELETE_STEPS = [
 ];
 
 /**
+ * Express 요청을 단계 · 정산기 · 코어가 받을 일반 객체로 옮긴다(3단계 구조 개편 4번 2단계, 2026-12-24).
+ * 소켓 · 스트림 · Express 도움 함수는 따라가지 않는다 — 코어가 그것에서 읽던 것은 소켓 주소 하나(acip)였다.
+ *
+ *   method · url · body   그대로. body 는 body.collect 가 모은 문자열이다
+ *   headers · query       사본이다. 파이프라인이 고친다(X-M2M-RVI 를 1 로 채우기 · rcn 기본값). 접근 로그(morgan)는
+ *                         Express 요청(originalUrl · user-agent …)을 읽으므로 고친 값과 상관없다
+ *   remote_address        소켓 주소 — security.js 의 acip 판정이 쓴다. 요청 헤더로는 받지 않는다
+ *
+ * ty · bodyObj · targetObject · db_connection · deliver 같은 그 밖의 필드는 파이프라인이 붙인다.
+ * 바인딩이 옮기는 필드는 test/route-steps.test.js 가 잠근다.
+ */
+function plain_request(req) {
+    return {
+        method: req.method,
+        url: req.url,
+        headers: Object.assign({}, req.headers),
+        query: Object.assign({}, req.query),
+        body: req.body,
+        remote_address: req.socket.remoteAddress
+    };
+}
+
+/**
  * json 관문과 네 라우트를 app 에 건다. app.js 가 기동 때 한 번 부른다.
+ * 라우트는 Express 요청(req)을 plain_request 로 옮긴 뒤 그것만 아래로 넘긴다.
  */
 exports.install = function (app) {
     app.use((req, res, next) => {
@@ -671,7 +695,8 @@ exports.install = function (app) {
     // }));
 
     // remoteCSE, ae, cnt
-    app.post('*', onem2mParser, (request, response) => {
+    app.post('*', onem2mParser, (req, response) => {
+        var request = plain_request(req);
         with_connection(request, response, (settle) => { step_runner.run(POST_STEPS, request, response, settle); });
     });
 
@@ -679,15 +704,18 @@ exports.install = function (app) {
     // 관리 콘솔의 /api/stats/hit·total-ae·total-cbs 로 옮겼다 — 헤더·ACP 검사 **앞에서** 인증 없이
     // 호출 건수·AE 수·CIN 바이트 총합을 내보내던 경로였다(인수인계 §7, 외부에서
     // 닿는 것을 실측). 세 URL 은 이제 일반 리소스 조회로 떨어져 404 다.
-    app.get('*', onem2mParser, (request, response) => {
+    app.get('*', onem2mParser, (req, response) => {
+        var request = plain_request(req);
         with_connection(request, response, (settle) => { step_runner.run(GET_STEPS, request, response, settle); });
     });
 
-    app.put('*', onem2mParser, (request, response) => {
+    app.put('*', onem2mParser, (req, response) => {
+        var request = plain_request(req);
         with_connection(request, response, (settle) => { step_runner.run(PUT_STEPS, request, response, settle); });
     });
 
-    app.delete('*', onem2mParser, (request, response) => {
+    app.delete('*', onem2mParser, (req, response) => {
+        var request = plain_request(req);
         with_connection(request, response, (settle) => { step_runner.run(DELETE_STEPS, request, response, settle); });
     });
 };

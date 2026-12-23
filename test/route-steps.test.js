@@ -16,6 +16,7 @@ const M = (rel) => path.join(ROOT, 'mobius', rel);
 
 let trace = [];
 let plan = {};
+let seen = {};      // 단계(헤더 관문)와 정산기가 받은 요청 객체
 const rec = (label) => { trace.push(label); };
 const code_of = (label, dflt) => (Object.prototype.hasOwnProperty.call(plan, label) ? plan[label] : (dflt === undefined ? '200' : dflt));
 
@@ -33,8 +34,9 @@ const TARGET = () => ({ cb: { ty: 5, ri: '/Mobius', pi: '', acpi: [], cr: '' } }
 const GROUP = () => ({ grp: { ty: 9, ri: '/Mobius/g', pi: '/Mobius', mid: ['/Mobius/a'], acpi: [], macp: [], cr: 'Cg' } });
 
 stub(M('http/request_check.js'), {
-    check_xm2m_headers: (request, cb) => { rec('headers'); cb(code_of('headers')); },
-    check_resource_supported: (request, cb) => { rec('supported'); cb(code_of('supported')); },
+    check_xm2m_headers: (request, cb) => { rec('headers'); seen.step = request; seen.step_keys = Object.keys(request).sort(); seen.step_url = request.url; cb(code_of('headers')); },
+    // 실물은 본문의 최상위 이름으로 ty 를 정한다(type_resolver) — 생성의 부모-자식 검사가 그것을 본다
+    check_resource_supported: (request, cb) => { rec('supported'); request.ty = 3; cb(code_of('supported')); },
     check_allowed_app_ids: (request, cb) => { rec('app_ids'); cb(code_of('app_ids')); },
     check_post_content_type: (request, cb) => { rec('content_type'); cb(code_of('content_type')); },
     check_type_update_resource: (request, cb) => { rec('type_update'); cb(code_of('type_update')); },
@@ -42,7 +44,7 @@ stub(M('http/request_check.js'), {
     check_request_query_rt: (request, cb) => { rec('rt'); cb(code_of('rt')); }
 });
 stub(M('http/request_body.js'), {
-    parse_body_format: (request, cb) => { rec('body_format'); cb(code_of('body_format')); },
+    parse_body_format: (request, cb) => { rec('body_format'); request.bodyObj = { cnt: { lbl: ['a'] } }; cb(code_of('body_format')); },
     parse_to_json: (request, cb) => { cb('200'); }
 });
 stub(M('http/target_url.js'), {
@@ -64,6 +66,7 @@ stub(M('hit_counter.js'), { add: (binding) => { rec('hit:' + binding); } });
 stub(M('http/settle.js'), {
     make: (request, response, connection) => {
         rec('settler:' + (connection ? 'conn' : 'null'));
+        seen.settle = request;
         return {
             error: (c) => { rec('error:' + c); },
             done: (c) => { rec('done:' + c); },
@@ -102,19 +105,25 @@ require(M('http/routes.js')).install({
     delete: (p, mw, h) => { handlers.DELETE = h; }
 });
 
+// Express 가 라우트 핸들러에 넘기는 요청의 모양 — 본문은 body.collect 가 문자열로 넣었고, 소켓이 달려 있다
+function express_request(method, o) {
+    return {
+        method: method,
+        url: '/Mobius?rcn=1',
+        headers: o.headers || {},
+        query: o.query || {},
+        body: o.body === undefined ? '{"m2m:cnt":{"lbl":["a"]}}' : o.body,
+        socket: { remoteAddress: '::ffff:10.0.0.7' },
+        on: () => {}
+    };
+}
+
 function run(method, opts) {
     const o = opts || {};
     trace = [];
     plan = o.plan || {};
-    const request = {
-        method: method,
-        headers: {},
-        query: o.query || {},
-        body: o.body === undefined ? '{"m2m:cnt":{"lbl":["a"]}}' : o.body,
-        bodyObj: { cnt: { lbl: ['a'] } },
-        ty: 3
-    };
-    handlers[method](request, {});
+    seen = {};
+    handlers[method](express_request(method, o), {});
     return trace;
 }
 
@@ -208,8 +217,47 @@ test('HEAD 는 GET 라우트를 GET 으로 지난다 — 게이트에 request.me
     // 그것을 넘기면 던지고 워커가 죽었다(2026-09-05). 라우트가 아는 이름을 넘겨야 한다.
     trace = [];
     plan = {};
-    handlers.GET({ method: 'HEAD', headers: {}, query: {}, body: '', bodyObj: {}, ty: 3 }, {});
+    handlers.GET(express_request('HEAD', { body: '' }), {});
     assert.deepStrictEqual(trace, FULL.GET);
+});
+
+// 3단계 구조 개편 4번 2단계(2026-12-24) — 라우트 입구에서 Express 요청을 일반 객체로 옮기고, 단계 · 정산기 · 코어는
+// 그것만 받는다. 코어가 Express 에서 읽던 것은 소켓 주소(acip) 하나였고, 그것도 바인딩이 remote_address 로 넘긴다.
+test('단계와 정산기가 받는 요청은 바인딩이 만든 일반 객체다 — Express 요청이 아니다', () => {
+    METHODS.forEach((m) => {
+        trace = [];
+        plan = {};
+        seen = {};
+        const ex = express_request(m, { headers: { 'x-m2m-origin': 'Ca', 'x-m2m-ri': 'r1' }, query: { rcn: '1' } });
+        handlers[m](ex, {});
+        const r = seen.step;
+        assert.ok(r, m + ' 헤더 관문까지 오지 않았다');
+        assert.notStrictEqual(r, ex, m + ' Express 요청을 그대로 넘겼다');
+        assert.strictEqual(Object.getPrototypeOf(r), Object.prototype, m);
+        assert.strictEqual(seen.settle, r, m + ' 정산기와 단계가 다른 객체를 받았다');
+        // 바인딩이 옮기는 것은 이것뿐이다 — db_connection 은 커넥션을 빌린 뒤에 붙는다
+        assert.deepStrictEqual(seen.step_keys, ['body', 'db_connection', 'headers', 'method', 'query', 'remote_address', 'url'], m);
+        assert.strictEqual(r.method, m);
+        assert.strictEqual(seen.step_url, '/Mobius?rcn=1', m + ' 헤더 관문이 본 url');
+        assert.strictEqual(r.body, ex.body);
+        assert.strictEqual(r.remote_address, '::ffff:10.0.0.7', m + ' 소켓 주소');
+        // 헤더 · 쿼리는 사본이다 — 파이프라인이 고쳐도(rvi 채우기 · rcn 기본값) Express 요청은 그대로다
+        assert.deepStrictEqual(r.headers, ex.headers);
+        assert.notStrictEqual(r.headers, ex.headers, m + ' 헤더를 같은 객체로 넘겼다');
+        assert.deepStrictEqual(r.query, ex.query);
+        assert.notStrictEqual(r.query, ex.query, m + ' 쿼리를 같은 객체로 넘겼다');
+    });
+});
+
+test('커넥션을 못 빌린 정산기도 일반 객체를 받는다', () => {
+    trace = [];
+    plan = { conn: '500-5' };
+    seen = {};
+    const ex = express_request('GET', {});
+    handlers.GET(ex, {});
+    assert.ok(seen.settle);
+    assert.notStrictEqual(seen.settle, ex);
+    assert.strictEqual(seen.settle.remote_address, '::ffff:10.0.0.7');
 });
 
 test('권한이 있으면 그 메서드의 연산으로 간다', () => {

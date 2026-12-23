@@ -145,12 +145,13 @@ exports.INHERITS_ACPI = INHERITS_ACPI;
 
 /**
  * 요청을 보낸 쪽의 IPv4 주소 — 소켓 주소다. 요청 헤더는 보지 않는다(위 FIELD 앞 주석).
+ * 소켓 주소는 바인딩이 request.remote_address 로 넘긴다(mobius/http/routes.js 의 plain_request).
  */
 function client_ipv4_of(request) {
-    if (request.connection.remoteAddress == '::1') {
+    if (request.remote_address == '::1') {
         return local_ip.address();
     }
-    return request.connection.remoteAddress.replace('::ffff:', '');
+    return request.remote_address.replace('::ffff:', '');
 }
 
 /**
@@ -183,7 +184,7 @@ function acip_allows(acip, request) {
             return true;
         }
         for (var j = 0; j < keys6.length; j++) {
-            if (list6[keys6[j]] == request.connection.remoteAddress) { return true; }
+            if (list6[keys6[j]] == request.remote_address) { return true; }
         }
         return false;
     }

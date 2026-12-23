@@ -414,7 +414,7 @@ test('ip 를 주면 그 주소로, 주지 않으면 127.0.0.1 로 acip 를 판�
 
 test('simulate 와 security 의 판정이 같다 — 사본이 아니라는 회귀', function (t, done) {
     const rows = [acpRow('/Mobius/acp1', 'Cteam')];
-    const req = { headers: { 'x-m2m-origin': 'Cother' }, connection: { remoteAddress: '127.0.0.1' },
+    const req = { headers: { 'x-m2m-origin': 'Cother' }, remote_address: '127.0.0.1',
                   url: '/Mobius/c1' };
     const direct = security._evaluate_acp_rows(rows, req, 'Cowner', '4', 'pv', true);
 
