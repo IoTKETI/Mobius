@@ -14,6 +14,7 @@ var moment = require('moment');
 var routes_auth = require('./routes_auth');
 var routes_me = require('./routes_me');
 var routes_admin = require('./routes_admin');
+var routes_read = require('./routes_read');
 
 /** 한 작업이 다룰 수 있는 대상 수. 넘으면 나눠서 돌린다. */
 var MAX_TARGETS = 5000;
@@ -38,6 +39,9 @@ exports.install = function (app, ctx) {
     // 사용자(/api/me/*)와 관리자(/api/admin/*) 라우트 — 게이트가 이미 역할을 갈랐다.
     routes_me.install(app, ctx);
     routes_admin.install(app, ctx);
+    // 조회(tree · resource · cin) — 같은 라우트를 두 접두로. 다른 것은 소유 확인뿐이다.
+    routes_read.install(app, ctx, { prefix: '/api/me', authorize: routes_read.user_authorize(ctx) });
+    routes_read.install(app, ctx, { prefix: '/api/admin', authorize: routes_read.admin_authorize(ctx) });
 
     // DB 커넥션을 하나 빌려 핸들러에 넘기고, 끝나면 반드시 반납한다.
     function with_connection(res, fn) {

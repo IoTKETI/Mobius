@@ -141,6 +141,21 @@ async function explainMatching(re, label, tables, goodKeys) {
             dp.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
         if (dbad) { problems.push('숨긴 cin 정리 삭제 (한 문장, 026)'); }
 
+        // 사용자 화면의 조회(mobius/manage/routes_read.js) — 자식 목록과 cin 목록의 열쇠 쪽 나누기. 둘 다 (pi, ty, ct) 인덱스를
+        // 정렬 없이 타야 한다(filesort 면 컨테이너의 자식을 전부 읽는다). 표본은 위와 같은 가장 큰 컨테이너다.
+        seen.length = 0;
+        await p((cb) => sql.select_children_page(conn, epi, { limit: 50 }, cb));
+        await edge_plan('사용자 화면: 자식 목록 (첫 쪽)', /from `lookup` where `pi` = \?/);
+        seen.length = 0;
+        await p((cb) => sql.select_children_page(conn, epi, { after: [3, '20000101T000000', epi + '/'], limit: 50 }, cb));
+        await edge_plan('사용자 화면: 자식 목록 (열쇠 다음 쪽)', /from `lookup` where `pi` = \?/);
+        seen.length = 0;
+        await p((cb) => sql.select_cin_page(conn, epi, { limit: 50 }, cb));
+        await edge_plan('사용자 화면: cin 목록 (첫 쪽)', /from `lookup` where `pi` = \?/);
+        seen.length = 0;
+        await p((cb) => sql.select_cin_page(conn, epi, { before: newest ? [newest.ct, newest.ri] : ['99991231T235959', '~'], upto: ['00000000T000000', ''], limit: 50 }, cb));
+        await edge_plan('사용자 화면: cin 목록 (경계 · 열쇠)', /from `lookup` where `pi` = \?/);
+
         // 정합·스윕의 실측 — 실제 컨테이너로 돌리면 자식 전부를 센다(운영에서 무거울 수 있다). 없는 ri 로 한 번 돌려
         // 문장 모양만 얻고, 바인딩을 가장 큰 컨테이너로 바꿔 EXPLAIN 한다. 모든 컨테이너가 지나는 문장 하나다(cnt 와 cin 만).
         {

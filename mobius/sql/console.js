@@ -213,3 +213,71 @@ exports.delete_console_link_requests_by_aid = function (connection, aid, opts, c
     if (opts && opts.status) { qb = qb.where({ status: opts.status }); }
     facade.run(qb.del(), connection, wrap(callback));
 };
+
+// ── 사용자 화면의 조회 (mobius/manage/routes_read.js) ─────────────────────────
+// 둘 다 열쇠 쪽 나누기다(offset 이 아니다) — 컨테이너 하나에 cin 이 수백만 건일 수 있다.
+// 읽는 것은 (pi, ty, ct) 인덱스의 범위이고, 인덱스가 PK ri 까지 담아 (ct, ri) 순서가 곧 인덱스 순서다.
+
+var PAGE_DEFAULT = 50;
+var PAGE_MAX = 200;
+
+function page_limit(n) {
+    var x = parseInt(n, 10);
+    if (!(x >= 1)) { return PAGE_DEFAULT; }
+    return Math.min(x, PAGE_MAX);
+}
+
+// 한 건 더 읽어 다음 쪽이 있는지 안다. next 는 마지막으로 낸 행의 열쇠다.
+function paged(rows, limit, key_of) {
+    var more = rows.length > limit;
+    var out = more ? rows.slice(0, limit) : rows;
+    return { rows: out, more: more, next: more ? key_of(out[out.length - 1]) : null };
+}
+
+// 한 부모의 cin 이 아닌 자식 — 순서 ty, ct, ri. after = [ty, ct, ri] 다음부터.
+// callback(err, { rows, more, next }) — rows 는 ri, rn, ty, ct, lt, et, sri.
+exports.select_children_page = function (connection, pi, opts, callback) {
+    var o = opts || {};
+    var limit = page_limit(o.limit);
+    var qb = facade.k('lookup').select('ri', 'rn', 'ty', 'ct', 'lt', 'et', 'sri').where('pi', pi).andWhere('ty', '<>', 4);
+    if (o.after) {
+        var a = o.after;
+        qb = qb.andWhere(function () {
+            this.where('ty', '>', a[0]).orWhere(function () {
+                this.where('ty', a[0]).andWhere(function () {
+                    this.where('ct', '>', a[1]).orWhere(function () {
+                        this.where('ct', a[1]).andWhere('ri', '>', a[2]);
+                    });
+                });
+            });
+        });
+    }
+    qb = qb.orderBy([{ column: 'ty', order: 'asc' }, { column: 'ct', order: 'asc' }, { column: 'ri', order: 'asc' }]).limit(limit + 1);
+    facade.run(qb, connection, wrap(callback, function (rows) {
+        return paged(rows || [], limit, function (r) { return [Number(r.ty), r.ct, r.ri]; });
+    }));
+};
+
+// 한 컨테이너의 cin — 순서 ct desc, ri desc(최신부터). before = [ct, ri] 보다 오래된 것(다음 쪽),
+// upto = [ct, ri](숨는 경계, cin_window 의 w) 보다 뒤(더 새것)만. callback(err, { rows, more, next }) — rows 는 ri, rn, ct, cs.
+exports.select_cin_page = function (connection, pi, opts, callback) {
+    var o = opts || {};
+    var limit = page_limit(o.limit);
+    var qb = facade.k('lookup').select('ri', 'rn', 'ct', 'cs').where('pi', pi).andWhere('ty', 4);
+    if (o.before) {
+        var b = o.before;
+        qb = qb.andWhere(function () {
+            this.where('ct', '<', b[0]).orWhere(function () { this.where('ct', b[0]).andWhere('ri', '<', b[1]); });
+        });
+    }
+    if (o.upto) {
+        var u = o.upto;
+        qb = qb.andWhere(function () {
+            this.where('ct', '>', u[0]).orWhere(function () { this.where('ct', u[0]).andWhere('ri', '>', u[1]); });
+        });
+    }
+    qb = qb.orderBy([{ column: 'ct', order: 'desc' }, { column: 'ri', order: 'desc' }]).limit(limit + 1);
+    facade.run(qb, connection, wrap(callback, function (rows) {
+        return paged(rows || [], limit, function (r) { return [r.ct, r.ri]; });
+    }));
+};
