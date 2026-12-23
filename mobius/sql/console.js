@@ -113,3 +113,103 @@ exports.select_console_accounts = function (connection, callback) {
         .orderBy('a.aid', 'asc');
     facade.run(qb, connection, wrap(callback, function (rows) { return rows || []; }));
 };
+
+// ── 소유 확인 (ownership.js 가 쓴다) ──────────────────────────────────────
+
+// ri 를 `/` 마다 자른 접두 전부(자기 포함)를 한 번에 읽는다. 컬럼은 ri · pi · ty · sri.
+exports.select_ancestor_rows = function (connection, ri, callback) {
+    var paths = require('../manage/ownership').ancestor_paths(ri);
+    if (paths.length === 0) { return callback(null, []); }
+    facade.run(facade.k('lookup').select('ri', 'pi', 'ty', 'sri').whereIn('ri', paths), connection,
+        wrap(callback, function (rows) { return rows || []; }));
+};
+
+// aei(= lookup.sri) 로 AE 행을 읽는다.
+exports.select_ae_rows_by_aei = function (connection, aeis, callback) {
+    if (!aeis || aeis.length === 0) { return callback(null, []); }
+    facade.run(facade.k('lookup').select('ri', 'rn', 'sri', 'lbl', 'ct', 'lt', 'et', 'acpi').where({ ty: 2 }).whereIn('sri', aeis),
+        connection, wrap(callback, function (rows) { return rows || []; }));
+};
+
+// ── AE 연결 (console_ae_link) ─────────────────────────────────────────────
+
+exports.select_console_links_by_aid = function (connection, aid, callback) {
+    facade.run(facade.k('console_ae_link').where({ aid: aid }).orderBy('linked_at', 'asc').orderBy('aei', 'asc'),
+        connection, wrap(callback, function (rows) { return rows || []; }));
+};
+
+exports.select_console_link = function (connection, aei, callback) {
+    facade.run(facade.k('console_ae_link').where({ aei: aei }).limit(1), connection, wrap(callback, function (rows) {
+        return rows && rows.length ? rows[0] : null;
+    }));
+};
+
+// 같은 aei 가 이미 있으면 중복 키 오류(code DUPLICATE_KEY)다.
+exports.insert_console_link = function (connection, row, callback) {
+    facade.run(facade.k('console_ae_link').insert(row), connection, wrap(callback));
+};
+
+exports.delete_console_link = function (connection, aei, callback) {
+    facade.run(facade.k('console_ae_link').where({ aei: aei }).del(), connection, wrap(callback));
+};
+
+exports.delete_console_links_by_aid = function (connection, aid, callback) {
+    facade.run(facade.k('console_ae_link').where({ aid: aid }).del(), connection, wrap(callback));
+};
+
+// ── 연결 요청 (console_link_request) ──────────────────────────────────────
+
+var REQUEST_UPDATABLE = ['status', 'decided_at', 'decided_by'];
+
+exports.insert_console_link_request = function (connection, row, callback) {
+    facade.run(facade.k('console_link_request').insert(row), connection, wrap(callback, function (res) {
+        return res && res.insertId !== undefined ? Number(res.insertId) : undefined;
+    }));
+};
+
+exports.select_console_link_request = function (connection, rid, callback) {
+    facade.run(facade.k('console_link_request').where({ rid: rid }).limit(1), connection, wrap(callback, function (rows) {
+        return rows && rows.length ? rows[0] : null;
+    }));
+};
+
+// 관리자 목록 — 요청자 login 을 붙인다. opts.status 가 있으면 그 상태만.
+exports.select_console_link_requests = function (connection, opts, callback) {
+    var qb = facade.k('console_link_request as r')
+        .join('console_account as a', 'a.aid', 'r.aid')
+        .select('r.rid', 'r.aid', 'r.aei', 'r.memo', 'r.status', 'r.requested_at', 'r.decided_at', 'r.decided_by', 'a.login')
+        .orderBy('r.rid', 'asc');
+    if (opts && opts.status) { qb = qb.where('r.status', opts.status); }
+    facade.run(qb, connection, wrap(callback, function (rows) { return rows || []; }));
+};
+
+exports.select_console_link_requests_by_aid = function (connection, aid, opts, callback) {
+    var qb = facade.k('console_link_request').where({ aid: aid }).orderBy('rid', 'asc');
+    if (opts && opts.status) { qb = qb.where({ status: opts.status }); }
+    facade.run(qb, connection, wrap(callback, function (rows) { return rows || []; }));
+};
+
+exports.update_console_link_request = function (connection, rid, fields, callback) {
+    var set = {};
+    var bad = null;
+    Object.keys(fields || {}).forEach(function (k) {
+        if (REQUEST_UPDATABLE.indexOf(k) < 0) { bad = k; return; }
+        set[k] = fields[k];
+    });
+    if (bad !== null) { return callback(new Error('update_console_link_request: 바꿀 수 없는 컬럼 ' + bad)); }
+    if (Object.keys(set).length === 0) { return callback(null); }
+    facade.run(facade.k('console_link_request').where({ rid: rid }).update(set), connection, wrap(callback));
+};
+
+// 같은 aei 의 다른 대기 요청을 모두 반려한다.
+exports.reject_other_link_requests = function (connection, aei, except_rid, decided_by, at, callback) {
+    facade.run(facade.k('console_link_request').where({ aei: aei, status: 'pending' }).whereNot({ rid: except_rid })
+        .update({ status: 'rejected', decided_at: at, decided_by: decided_by }), connection, wrap(callback));
+};
+
+// opts.status 가 있으면 그 상태의 요청만 지운다.
+exports.delete_console_link_requests_by_aid = function (connection, aid, opts, callback) {
+    var qb = facade.k('console_link_request').where({ aid: aid });
+    if (opts && opts.status) { qb = qb.where({ status: opts.status }); }
+    facade.run(qb.del(), connection, wrap(callback));
+};

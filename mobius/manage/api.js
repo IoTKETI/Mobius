@@ -12,6 +12,8 @@
 var express = require('express');
 var moment = require('moment');
 var routes_auth = require('./routes_auth');
+var routes_me = require('./routes_me');
+var routes_admin = require('./routes_admin');
 
 /** 한 작업이 다룰 수 있는 대상 수. 넘으면 나눠서 돌린다. */
 var MAX_TARGETS = 5000;
@@ -33,6 +35,9 @@ exports.install = function (app, ctx) {
     // 로그인 · 가입 · 세션 · /api 의 게이트는 routes_auth.js 가 맨 앞에서 건다.
     // 아래 라우트는 이미 로그인한 관리자(또는 /me/*)만 닿는다.
     routes_auth.install(app, ctx);
+    // 사용자(/api/me/*)와 관리자(/api/admin/*) 라우트 — 게이트가 이미 역할을 갈랐다.
+    routes_me.install(app, ctx);
+    routes_admin.install(app, ctx);
 
     // DB 커넥션을 하나 빌려 핸들러에 넘기고, 끝나면 반드시 반납한다.
     function with_connection(res, fn) {
