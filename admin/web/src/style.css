@@ -170,3 +170,47 @@ th {
 tbody tr:hover {
   background: var(--accent-wash);
 }
+
+/* ── 로그인·사용자 화면·운영 화면이 같이 쓰는 조각 (pg- 접두: 기존 화면의 범위 스타일과 겹치지 않게) ── */
+.auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 1.5rem; }
+.auth-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
+  padding: 2.2rem; width: min(440px, 100%); display: grid; gap: 1rem;
+}
+.auth-card h1 { margin: 0; font-size: 1.4rem; letter-spacing: -0.01em; color: var(--text-strong); }
+.pg-head { display: flex; align-items: baseline; gap: 0.8rem; margin-bottom: 0.6rem; flex-wrap: wrap; }
+.pg-head h2 { margin: 0; font-size: 1.6rem; letter-spacing: -0.02em; color: var(--text-strong); }
+.pg-spacer { flex: 1; }
+.pg-muted { color: var(--muted); font-size: 0.92rem; margin: 0.3rem 0; }
+.pg-err { color: var(--danger); margin: 0.4rem 0; }
+.pg-ok { color: var(--ok); margin: 0.4rem 0; }
+.pg-small { font-size: 0.85rem; }
+.pg-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow);
+  padding: 1.1rem 1.3rem; margin: 1rem 0;
+}
+.pg-card h3 { margin: 0 0 0.6rem; font-size: 1.05rem; color: var(--text-strong); }
+.pg-card.danger { border-color: var(--danger); background: var(--danger-wash); }
+.pg-banner { padding: 0.8rem 1.1rem; border-radius: 0 8px 8px 0; margin: 0.9rem 0; font-size: 0.95rem; max-width: 88ch; background: var(--warn-wash); border-left: 3px solid var(--warn); }
+.pg-banner.danger { background: var(--danger-wash); border-left-color: var(--danger); }
+.pg-form { display: grid; gap: 0.6rem; max-width: 560px; }
+.pg-field { display: grid; gap: 0.3rem; }
+.pg-field > span { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
+.pg-field input, .pg-field select, .pg-field textarea {
+  font: inherit; padding: 0.45rem 0.65rem; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text);
+}
+.pg-check { display: flex; align-items: center; gap: 0.5rem; }
+.pg-actions { display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; margin-top: 0.6rem; }
+.pg-actions .primary { font-weight: 600; }
+button.danger { border-color: var(--danger); color: var(--danger); }
+button.danger:hover:not(:disabled) { background: var(--danger); color: #fff; border-color: var(--danger); }
+.pg-pill { font-size: 0.78rem; padding: 0.12rem 0.55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); white-space: nowrap; }
+.pg-pill.ok { border-color: var(--ok); color: var(--ok); }
+.pg-pill.warn { border-color: var(--warn); color: var(--warn); }
+.pg-pill.bad { border-color: var(--danger); color: var(--danger); }
+.pg-table-wrap { overflow-x: auto; }
+.pg-kv th { width: 12rem; text-transform: none; letter-spacing: 0; font-size: 0.88rem; position: static; }
+.pg-kv td { word-break: break-all; }
+.pg-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.pg-link { color: var(--accent-strong); text-decoration: none; }
+.pg-link:hover { text-decoration: underline; }

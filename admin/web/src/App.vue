@@ -1,105 +1,85 @@
 <script setup lang="ts">
-import { ref, onMounted, provide } from 'vue'
-import { RouterLink, RouterView, useRoute } from 'vue-router'
-import { session, login, logout, AuthError } from './api'
-import type { AcpConfig, WriteInfo } from './types'
-import { GROUPS, NAV } from './router'
+import { computed, provide, watch } from 'vue'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { logout } from './api'
+import { GROUPS, NAV, USER_NAV } from './router'
+import { state, signedIn, clear, backend, write, acpCfg } from './session'
 
 const route = useRoute()
+const router = useRouter()
 
-const authed = ref(false)
-const backend = ref('')
-const password = ref('')
-const loginError = ref('')
-const busy = ref(false)
-
-const OFFLINE: WriteInfo = { enabled: false, target: null, superuser: false }
-const write = ref<WriteInfo>(OFFLINE)
-const acpCfg = ref<AcpConfig | null>(null)
-const target = ref<string | null>(null) // probe 에서 write.target 을 넣는다
-
-async function probe() {
-  try {
-    const s = await session()
-    authed.value = s.ok
-    backend.value = s.backend
-    write.value = s.write ?? OFFLINE
-    acpCfg.value = s.acp ?? null
-    target.value = s.write?.target ?? null
-  } catch (e) {
-    authed.value = !(e instanceof AuthError)
-  }
-}
-
-async function doLogin() {
-  loginError.value = ''
-  busy.value = true
-  try {
-    await login(password.value)
-    password.value = ''
-    await probe()
-  } catch (e) {
-    loginError.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    busy.value = false
-  }
-}
+// 로그인했고 자격 변경도 끝났을 때만 틀(내비)을 보인다. 로그인·가입·자격 변경 화면은 틀 없이 가운데에 뜬다.
+const framed = computed(() => signedIn() && !state.mustChange && route.meta.public !== true)
+const isAdmin = computed(() => state.role === 'admin')
+const target = computed(() => write.value.target)
+// 기존 관리 화면만 write·acp 를 받는다(선언하지 않은 화면에 속성으로 새지 않게)
+const legacyProps = computed(() => (route.meta.legacy === true ? { write: write.value, acp: acpCfg.value } : {}))
 
 async function doLogout() {
   await logout()
-  authed.value = false
+  clear()
+  await router.push({ name: 'login' })
 }
+
+// 다른 요청이 401 을 받아 세션이 비워졌으면 로그인으로
+watch(
+  () => state.login,
+  (v) => {
+    if (v === '' && state.loaded && route.meta.public !== true) void router.push({ name: 'login' })
+  },
+)
 
 provide('write', write)
 provide('acpCfg', acpCfg)
 
-onMounted(probe)
+const GROUP_OF_ROUTE: Record<string, string> = { 'ops-ae': 'ops-aes', 'ops-r': 'ops-aes', 'ops-cin': 'ops-aes' }
+const USER_GROUP_OF_ROUTE: Record<string, string> = { 'me-ae': 'me-aes', 'me-r': 'me-aes', 'me-cin': 'me-aes', 'me-guide': 'me-aes' }
+function on(name: string): boolean {
+  const cur = String(route.name ?? '')
+  return (
+    cur === name ||
+    cur.startsWith(name + '-') ||
+    GROUP_OF_ROUTE[cur] === name ||
+    USER_GROUP_OF_ROUTE[cur] === name ||
+    (name === 'judge-acp-list' && ['judge-acp-edit', 'judge-acp-create', 'judge-acp-attach'].includes(cur))
+  )
+}
 </script>
 
 <template>
-  <div v-if="!authed" class="login-wrap">
-    <form class="login" @submit.prevent="doLogin">
-      <h1>Mobius 관리 콘솔</h1>
-      <p class="muted">만료·미연결 리소스를 확인하고 정리합니다.</p>
-      <input
-        v-model="password"
-        type="password"
-        placeholder="관리자 비밀번호"
-        autocomplete="current-password"
-        autofocus
-      />
-      <button class="primary" type="submit" :disabled="busy || !password">
-        {{ busy ? '확인 중…' : '로그인' }}
-      </button>
-      <p v-if="loginError" class="err">{{ loginError }}</p>
-    </form>
+  <div v-if="!framed">
+    <!-- 로그아웃·401 직후 한 틱 동안 옛 관리 화면이 아직 떠 있으므로 여기서도 legacyProps 를 넘긴다 -->
+    <RouterView v-slot="{ Component }">
+      <component :is="Component" v-bind="legacyProps" />
+    </RouterView>
   </div>
 
   <template v-else>
     <div class="frame">
       <aside>
         <div class="brand">
-          <strong>Mobius 관리 콘솔</strong>
-          <span class="muted small">{{ backend }} · {{ target ?? '조회 전용' }}</span>
+          <strong>Mobius 콘솔</strong>
+          <span v-if="isAdmin" class="muted small">{{ backend }} · {{ target ?? '조회 전용' }}</span>
+          <span v-else class="muted small">{{ state.login }}</span>
         </div>
-        <nav>
+        <nav v-if="isAdmin">
           <template v-for="g in GROUPS" :key="g.id">
             <div class="group">{{ g.label }}</div>
-            <RouterLink
-              v-for="n in NAV.filter((x) => x.group === g.id)"
-              :key="n.name"
-              :to="{ name: n.name }"
-              class="tab"
-              :class="{ on: route.name === n.name || String(route.name ?? '').startsWith(n.name + '-') || (n.name === 'judge-acp-list' && ['judge-acp-edit', 'judge-acp-create', 'judge-acp-attach'].includes(String(route.name))) }"
-            >
+            <RouterLink v-for="n in NAV.filter((x) => x.group === g.id)" :key="n.name" :to="{ name: n.name }" class="tab" :class="{ on: on(n.name) }">
               {{ n.label }}
             </RouterLink>
           </template>
         </nav>
+        <nav v-else>
+          <RouterLink v-for="n in USER_NAV" :key="n.name" :to="{ name: n.name }" class="tab" :class="{ on: on(n.name) }">{{ n.label }}</RouterLink>
+        </nav>
         <div class="foot">
-          <span v-if="!write.enabled" class="pill readonly">조회 전용</span>
-          <span v-else-if="write.superuser" class="pill super" :title="`쓰기 대상 ${write.target}`">쓰기 · superuser</span>
-          <span v-else class="pill write" :title="`쓰기 대상 ${write.target}`">쓰기</span>
+          <template v-if="isAdmin">
+            <span v-if="!write.enabled" class="pill readonly">조회 전용</span>
+            <span v-else-if="write.superuser" class="pill super" :title="`쓰기 대상 ${write.target}`">쓰기 · superuser</span>
+            <span v-else class="pill write" :title="`쓰기 대상 ${write.target}`">쓰기</span>
+            <RouterLink :to="{ name: 'account' }" class="tab" :class="{ on: on('account') }">계정 ({{ state.login }})</RouterLink>
+          </template>
           <button @click="doLogout">로그아웃</button>
         </div>
       </aside>
@@ -107,7 +87,7 @@ onMounted(probe)
       <div class="content">
         <!-- 관찰 모드는 거부를 허용으로 내보낸다. 켠 채로 잊으면 ACP 가 통째로
              무력하므로 화면 맨 위에 항상 띄운다. -->
-        <div v-if="acpCfg && acpCfg.observeMode === 'observe'" class="alertbar">
+        <div v-if="isAdmin && acpCfg && acpCfg.observeMode === 'observe'" class="alertbar">
           <strong>ACP 관찰 모드가 켜져 있습니다</strong> —
           <strong>ACP 평가로 난 거부가 허용으로 나갑니다</strong>.
           규칙에 안 맞아 막혔을 요청이 그대로 통과하므로, 잠그기 전 하루만 켜는 설정입니다.
@@ -118,9 +98,9 @@ onMounted(probe)
         </div>
 
         <main>
-          <!-- write·acp 는 defineProps 로 선언한 뷰만 받는다 — 선언하지 않으면
-               fallthrough attribute 로 떨어지고 무해하다. -->
-          <RouterView :write="write" :acp="acpCfg" />
+          <RouterView v-slot="{ Component }">
+            <component :is="Component" v-bind="legacyProps" />
+          </RouterView>
         </main>
       </div>
     </div>
