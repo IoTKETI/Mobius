@@ -68,3 +68,20 @@ test('create 는 POST 에 ty 를 Content-Type 으로 싣고 루트 이름으로 
                                   body: { 'm2m:acp': { rn: 'acp1', pv: { acr: [] } } } });
     srv.close();
 });
+
+test('opts.origin 이 X-M2M-Origin 을 바꾸고, 없으면 생성자 값', async function () {
+    const seen = [];
+    const { srv, port } = await serve((req, res) => { seen.push(req.headers['x-m2m-origin']); res.setHeader('X-M2M-RSC', '2000'); res.end('{}'); });
+    const c = new Client({ host: '127.0.0.1', port, origin: 'Sponde' });
+    const w = (fn) => new Promise((r) => fn(r));
+    await w((r) => c.retrieve('/M/a', r, { origin: 'Ca' }));
+    await w((r) => c.remove('/M/a', r, { origin: 'Cb' }));
+    await w((r) => c.update('/M/a', 'm2m:ae', { lbl: [] }, r, { origin: 'Cc' }));
+    await w((r) => c.setExpiry('/M/a', 'm2m:ae', '20990101T000000', r, { origin: 'Cd' }));
+    await w((r) => c.create('/M', 2, 'm2m:ae', { rn: 'x' }, r, { origin: 'Ce' }));
+    await w((r) => c.request('GET', '/M', null, r, { origin: 'Cf' }));
+    await w((r) => c.retrieve('/M/a', r));
+    await w((r) => c.create('/M', 2, 'm2m:ae', { rn: 'x' }, r));
+    assert.deepStrictEqual(seen, ['Ca', 'Cb', 'Cc', 'Cd', 'Ce', 'Cf', 'Sponde', 'Sponde']);
+    srv.close();
+});

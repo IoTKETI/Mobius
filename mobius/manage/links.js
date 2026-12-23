@@ -38,6 +38,12 @@ exports.blocked_aei = function (aei, ctx) {
     return (!!c.superUser && aei === c.superUser) || (!!c.cseOrigin && aei === c.cseOrigin);
 };
 
+// 계정의 AE 상한 — 컬럼 값이 없거나 음수면 기본값
+exports.quota_of = function (account) {
+    var quota = Number(account && account.ae_quota);
+    return (quota >= 0) ? quota : accounts.DEFAULT_QUOTA;
+};
+
 // 연결 수 + 대기 요청 수
 exports.usage = function (conn, aid, callback) {
     db_sql.select_console_links_by_aid(conn, aid, function (err, links) {
@@ -67,9 +73,7 @@ exports.request_link = function (conn, account, aei, memo, ctx, callback) {
                 if (mine.some(function (r) { return r.aei === aei; })) { return callback(coded('ALREADY_REQUESTED', 409)); }
                 db_sql.select_console_links_by_aid(conn, account.aid, function (err4, links) {
                     if (err4) { return callback(err4); }
-                    var quota = Number(account.ae_quota);
-                    if (!(quota >= 0)) { quota = accounts.DEFAULT_QUOTA; }
-                    if (links.length + mine.length >= quota) { return callback(coded('QUOTA', 409)); }
+                    if (links.length + mine.length >= exports.quota_of(account)) { return callback(coded('QUOTA', 409)); }
                     db_sql.insert_console_link_request(conn, {
                         aid: account.aid, aei: aei, memo: m, status: 'pending', requested_at: now(), decided_at: null, decided_by: null
                     }, callback);

@@ -59,6 +59,8 @@ Client.prototype._ri = function () {
  * 한 건 요청한다. **예외를 던지지 않는다** — 실패도 결과의 한 종류다.
  * 일괄 작업에서 한 건의 실패가 나머지를 멈추면 안 된다.
  *
+ * @param opts.origin   이 요청만 X-M2M-Origin 을 이 값으로 보낸다(없으면 생성자의 origin).
+ *                      사용자 경로가 소유 AE 의 aei 로 보낼 때 쓴다 — routes_me_write.as_owner 만 넣는다.
  * @param opts.headers  기본 헤더를 덮어쓴다. 종합 테스트가 케이스마다 X-M2M-Origin
  *                      을 바꾸고, 헤더 누락 케이스는 빈 문자열이 아니라 undefined 로
  *                      지운다(값이 undefined 인 키는 헤더에서 뺀다).
@@ -74,7 +76,7 @@ Client.prototype.request = function (method, path, body, callback, opts) {
 
     var headers = {
         'X-M2M-RI': this._ri(),
-        'X-M2M-Origin': this.origin,
+        'X-M2M-Origin': (opts && opts.origin) || this.origin,
         'X-M2M-RVI': this.rvi,
         'Accept': 'application/json'
     };
@@ -184,13 +186,13 @@ Client.prototype.request = function (method, path, body, callback, opts) {
 };
 
 /** 리소스 하나 삭제. */
-Client.prototype.remove = function (ri, callback) {
-    this.request('DELETE', ri, null, callback);
+Client.prototype.remove = function (ri, callback, opts) {
+    this.request('DELETE', ri, null, callback, opts);
 };
 
 /** 리소스 하나 조회. 실행 직전 프리플라이트에 쓴다. */
-Client.prototype.retrieve = function (ri, callback) {
-    this.request('GET', ri, null, callback);
+Client.prototype.retrieve = function (ri, callback, opts) {
+    this.request('GET', ri, null, callback, opts);
 };
 
 /**
@@ -200,15 +202,15 @@ Client.prototype.retrieve = function (ri, callback) {
  * oneM2M UPDATE 는 **보낸 속성만** 바꾼다. 통째로 덮어쓰지 않으므로 pv 만
  * 보내면 pvs 는 그대로 남는다.
  */
-Client.prototype.update = function (ri, rootName, attrs, callback) {
+Client.prototype.update = function (ri, rootName, attrs, callback, opts) {
     var content = {};
     content[rootName] = attrs;
-    this.request('PUT', ri, { content: content }, callback);
+    this.request('PUT', ri, { content: content }, callback, opts);
 };
 
 /** et 를 바꾼다. */
-Client.prototype.setExpiry = function (ri, rootName, et, callback) {
-    this.update(ri, rootName, { et: et }, callback);
+Client.prototype.setExpiry = function (ri, rootName, et, callback, opts) {
+    this.update(ri, rootName, { et: et }, callback, opts);
 };
 
 /**

@@ -15,6 +15,8 @@ var routes_auth = require('./routes_auth');
 var routes_me = require('./routes_me');
 var routes_admin = require('./routes_admin');
 var routes_read = require('./routes_read');
+var routes_me_write = require('./routes_me_write');
+var attach_check = require('./attach_check');
 
 /** 한 작업이 다룰 수 있는 대상 수. 넘으면 나눠서 돌린다. */
 var MAX_TARGETS = 5000;
@@ -38,6 +40,7 @@ exports.install = function (app, ctx) {
     routes_auth.install(app, ctx);
     // 사용자(/api/me/*)와 관리자(/api/admin/*) 라우트 — 게이트가 이미 역할을 갈랐다.
     routes_me.install(app, ctx);
+    routes_me_write.install(app, ctx);
     routes_admin.install(app, ctx);
     // 조회(tree · resource · cin) — 같은 라우트를 두 접두로. 다른 것은 소유 확인뿐이다.
     routes_read.install(app, ctx, { prefix: '/api/me', authorize: routes_read.user_authorize(ctx) });
@@ -586,7 +589,7 @@ exports.install = function (app, ctx) {
                 (function check() {
                     if (idx >= b.acpi.length) {
                         if (b.confirm === true) { return put(); }
-                        return acp_simulate.attach_check(conn, { ri: b.targetRi, acpi: b.acpi }, function (e3, r) {
+                        return attach_check.attach_check(conn, ctx, b.targetRi, b.acpi, function (e3, r) {
                             if (e3) { done(); return res.status(500).json({ error: '붙이기 전 점검 실패: ' + String((r && r.message) || e3) }); }
                             if (!r.blocked.length && !r.unchecked) { return put(); }
                             done();

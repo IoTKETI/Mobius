@@ -385,10 +385,12 @@ var ATTACH_ORIGINS = 300;
  */
 exports.attach_check = function (connection, params, callback) {
     var p = params || {};
-    db_sql.select_ae(connection, p.ri, function (err, rows) {
+    // p.aei — AE 가 아닌 대상(컨테이너)을 점검할 때 그 소유 AE 의 aei. 사용자 콘솔이 쓴다(관리자 경로는 AE 만).
+    var target_query = p.aei ? db_sql.select_lookup : db_sql.select_ae;
+    target_query(connection, p.ri, function (err, rows) {
         if (err) { return callback(err, rows); }
         if (!rows || rows.length === 0) { return callback(true, { code: 'NOT_AE', message: 'AE 가 아니거나 없다: ' + p.ri }); }
-        var aei = rows[0].aei;
+        var aei = p.aei || rows[0].aei;
         var out = { ri: p.ri, aei: aei, ops: ATTACH_OPS.slice(), checked: 0, unchecked: 0, blocked: [] };
         if (!Array.isArray(p.acpi) || p.acpi.length === 0) { return callback(null, out); }
 

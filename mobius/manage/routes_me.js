@@ -2,7 +2,6 @@
 // 사용자 라우트 — /api/me/*. 게이트(routes_auth.js)가 로그인한 모든 역할을 통과시킨다.
 // 여기서는 언제나 세션의 계정 것만 다룬다 — 남의 aid 를 받는 자리가 없다.
 
-var accounts = require('./accounts');
 var links = require('./links');
 var console_log = require('./console_log');
 var http_util = require('./http_util');
@@ -46,8 +45,7 @@ exports.install = function (app, ctx) {
                                 return { rid: r.rid, aei: r.aei, status: r.status, requested_at: r.requested_at };
                             });
                             var pending = reqs.filter(function (r) { return r.status === 'pending'; }).length;
-                            var quota = Number(acct.ae_quota);
-                            if (!(quota >= 0)) { quota = accounts.DEFAULT_QUOTA; }
+                            var quota = links.quota_of(acct);
                             res.json({ aes: aes, requests: mine, quota: quota, used: lks.length + pending });
                         });
                     });

@@ -82,7 +82,8 @@ async function boot(opts) {
         acp_rules: require(path.join(ROOT, 'mobius', 'acp')),
         expiry_policy: require(path.join(ROOT, 'mobius', 'expiry_policy')),
         jobs: require(path.join(ROOT, 'mobius', 'manage', 'jobs.js')),
-        cse: null, cseHost: '127.0.0.1', csePort: csePort, cseOrigin: 'Sponde', superUser: 'Sponde',
+        cse: csePort > 0 ? new (require(path.join(ROOT, 'mobius', 'manage', 'cse.js')).Client)({ host: '127.0.0.1', port: csePort, origin: 'Sponde', timeoutMs: 2000 }) : null,
+        cseHost: '127.0.0.1', csePort: csePort, cseOrigin: 'Sponde', superUser: 'Sponde',
         dataDir: os.tmpdir()
     };
     const app = express();
