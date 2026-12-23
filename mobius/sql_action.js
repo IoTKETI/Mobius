@@ -60,7 +60,7 @@ global.max_lim = 2000;
 // 어댑터 선언은 남겨 둔다 — 서버 파라미터를 바꿀 일이 또 생기면 같은
 // 관문을 쓰면 되고, 지금 지우면 그 관문이 있었다는 사실이 사라진다.
 
-var PARTS = ['hit', 'ids', 'create', 'read', 'discovery', 'edge', 'acp', 'update', 'counters', 'delete', 'expiry', 'orphan', 'audit'];
+var PARTS = ['hit', 'ids', 'create', 'read', 'discovery', 'edge', 'acp', 'update', 'counters', 'delete', 'expiry', 'orphan', 'audit', 'console'];
 
 ['common'].concat(PARTS).forEach(function (p) {
     delete require.cache[require.resolve('./sql/' + p)];
