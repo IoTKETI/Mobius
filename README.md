@@ -239,7 +239,7 @@ DELETE FROM schema_migrations WHERE id = '026-cnt-counter-triggers';
 ## What's New in 3.1
 
 ### Admin console
-- The console can run together with Mobius. With `adminAutoStart` set to `on`, `node mobius.js` starts `mobius/manage/server.js` as a child process of the master, starts it again when it dies and stops it when Mobius stops. A console that fails right after starting (no `adminPassword`, port in use) is not restarted, and Mobius keeps running.
+- The console runs together with Mobius: the master starts `mobius/manage/server.js` as a child process, starts it again when it dies and stops it when Mobius stops. This used to depend on the key `adminAutoStart`; the management process now always starts and that key is no longer read (see Run, Admin console).
 - The screens are reorganised under one navigation: status, resource management, access control, subscriptions and verification.
 - Access control: create an ACP under an AE and attach or detach `acpi` by picking from a list, with the verdict matrix previewed before saving.
 - Subscriptions are grouped by notification endpoint with the core's reachability verdict; broken subscriptions can be deleted as a batch.
@@ -252,7 +252,7 @@ DELETE FROM schema_migrations WHERE id = '026-cnt-counter-triggers';
 - The attribute lists per resource type moved from `mobius/resource.js` to `mobius/attr_lists.js`. `mobius/expiry_policy.js` derives from them which types accept an `et` update, and the console's expiry screen reads that instead of keeping its own constants.
 
 ### Configuration
-- New key `adminAutoStart` (`on` / `off`, default `off`).
+- New key `adminAutoStart` (`on` / `off`, default `off`); no longer read.
 - A port written as a JSON number in `conf.json` (`"csebaseport": 7579`) is accepted by `npm run conf` the same way the server accepts it.
 
 ### Upgrading from 3.0
@@ -504,6 +504,13 @@ forever.
 
 Once it is up, `npm run status` reports the master process, the port it is listening on and any
 setting that is waiting for a restart.
+
+### Admin console
+`node mobius.js` also starts the management process, which serves the admin console on `127.0.0.1:7580`. The console is a web portal with accounts: a user who signs up sees and edits the resources under the AEs linked to the account, and an administrator also gets the operator screens (expired and unconnected resources, access control policies, subscriptions, AE and user management). Requests that devices send to the oneM2M API on the HTTP port are judged and answered as before.
+
+The screens are built once with `cd admin/web && npm install && npm run build`. On the first start with no administrator, an account `admin` with the password `admin` is created. It can sign in only from the server itself (a browser on the server, or `ssh -L 7580:127.0.0.1:7580`), and it has to change its name and password before anything else works. To reach the console from outside, put nginx with HTTPS in front of it. The server block, the accounts and the roles are described in [admin/README.md](admin/README.md).
+
+The keys of the console are `adminPort`, `adminHost`, `adminCseHost`, `adminCsePort`, `adminCsePublicUrl` (the address devices use to reach Mobius, shown in the device guide of the console) and `adminOrigin`. The keys `adminPassword` and `adminAutoStart` are no longer read, and `npm run conf` reports them as unknown. If every administrator forgets the password, reset one on the server with `node tools/console-account.js reset <login>`.
 
 ## Library Dependencies
 `npm install` brings in everything listed in `package.json`, and nothing has to be installed by

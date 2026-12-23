@@ -8,8 +8,8 @@
  *   npm run setup -- --superuser  수퍼유저 Origin 만 다시 받는다 (파일이 있어도)
  *
  * 뒤의 둘이 "비밀 키는 CLI 로 변경 불가" 의 **유일한 예외**다. 명령줄 인자로 값을 받지
- * 않고 프롬프트로만 받으므로 셸 히스토리에 안 남는다. 콘솔의 비밀(adminPassword·
- * adminOrigin)은 여기서 다루지 않는다.
+ * 않고 프롬프트로만 받으므로 셸 히스토리에 안 남는다. 콘솔의 비밀(adminOrigin)은
+ * 여기서 다루지 않는다.
  *
  * 로드 순서가 mobius.js 와 다르다 — conf.json 이 없기 때문이다.
  *   1. require('./db').backends() 만 먼저 부른다 (pick() 을 부르지 않는다)

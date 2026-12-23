@@ -403,7 +403,7 @@
         <tr><td><code>mobius/settle.js</code></td><td>요청 하나의 정산기입니다. 응답 전송과 커넥션 반납이 한 번만 일어나도록 보장합니다</td></tr>
         <tr><td><code>mobius/conf_load.js</code> · <code>conf_schema.js</code></td><td>설정을 읽어 들이는 곳과, 어떤 설정 항목이 있는지에 대한 단일 기준입니다</td></tr>
         <tr><td><code>tools/</code></td><td>첫 설치 마법사와 설정 명령, 스키마 마이그레이션 러너가 들어 있습니다</td></tr>
-        <tr><td><code>admin/</code></td><td>관리 콘솔입니다. 별도 프로세스로 실행되며, Mobius가 자식 프로세스로 함께 띄우게 할 수도 있습니다</td></tr>
+        <tr><td><code>mobius/manage/</code> · <code>admin/</code></td><td>관리 콘솔입니다. 관리 API는 Mobius의 관리 프로세스(<code>mobius/manage/</code>)가 내고, 화면은 <code>admin/web/</code>에 있습니다</td></tr>
       </tbody>
     </table>
   </div>
@@ -412,7 +412,7 @@
   <p>
     Mobius는 CPU 코어 수만큼 워커 프로세스를 띄워 요청을 나누어 처리합니다. 마스터 프로세스는
     요청 처리에 참여하지 않고 워커를 띄우고 관리합니다. 주기적으로 도는 두 가지 작업은 따로 띄운
-    프로세스 하나가 담당합니다.
+    프로세스 하나가 담당하고, 관리 콘솔의 API를 내는 관리 프로세스도 마스터가 따로 띄웁니다.
   </p>
   <ul>
     <li><strong>보관 한도 정리</strong>: 컨테이너에 지정한 개수나 용량 한도를 넘어선 오래된 데이터를 삭제합니다. 한도를 넘어선 데이터는 그 순간부터 조회와 탐색에 나타나지 않으며, 이 작업은 그렇게 가려진 데이터만 지웁니다.</li>
@@ -427,6 +427,9 @@
   <p>
     주기 작업 프로세스는 종료되면 언제나 다시 띄웁니다. 작업이 한동안 진전되지 않으면 그
     프로세스가 스스로 종료하고 새로 시작하므로, 요청을 처리하는 워커는 영향을 받지 않습니다.
+    관리 프로세스도 같은 방식으로 다시 띄우며, 뜨지 못하는 동안에도 워커는 요청을 계속 처리합니다.
+    요청 수 집계(hit)는 워커가 세어 마스터를 거쳐 관리 프로세스에 넘기고, 데이터베이스에 쓰는 일은
+    관리 프로세스가 합니다.
   </p>
 
   <h3 id="arch-db">데이터베이스 계층</h3>
@@ -466,7 +469,7 @@
     mobiusdb_sqlite.sql
 
 <span class="k">tools/</span>               <span class="c"># 설치 마법사 · 설정 명령</span>
-<span class="k">admin/</span>               <span class="c"># 관리 콘솔 (별도 프로세스)</span>
+<span class="k">admin/</span>               <span class="c"># 관리 콘솔 화면 (서버 쪽은 mobius/manage/)</span>
 <span class="k">log/</span>                 <span class="c"># 액세스 로그와 부팅 기록</span></pre>
   </div>
 </section>
@@ -812,53 +815,50 @@ Content-Type: application/json
 
   <h3 id="run-admin">관리 콘솔</h3>
   <p>
-    관리 콘솔은 Mobius와 같은 저장소에 들어 있지만 별도의 프로세스로 동작하는 운영자용
-    화면입니다. 화면은 아래 메뉴로 나뉩니다.
+    관리 콘솔은 계정으로 로그인하는 웹 화면입니다. 사용자는 가입한 뒤 자기에게 연결된 AE와 그 아래
+    리소스를 보고 만들고 고치고 지울 수 있고, 관리자는 여기에 더해 아래 운영 화면을 씁니다.
   </p>
   <div class="table-scroll">
     <table class="wrap-first">
       <thead><tr><th>메뉴</th><th>화면</th><th>하는 일</th></tr></thead>
       <tbody>
+        <tr><td>내 AE (사용자)</td><td>AE 목록 · 리소스 · cin · 기기 연동 안내</td><td>연결된 AE 아래의 리소스를 단계별로 펼쳐 보고, 컨테이너·구독·접근 정책·cin을 만들거나 고치거나 지웁니다. 기기 연동 안내는 그 AE로 데이터를 보낼 주소와 <code>X-M2M-Origin</code> 헤더 예시를 보여 줍니다</td></tr>
         <tr><td>현황</td><td>통계 · 작업</td><td>날짜별 요청 수와 AE 수, 저장된 contentInstance 용량을 보여 주고, 일괄 작업의 진행 상황과 결과를 보여 줍니다</td></tr>
         <tr><td>리소스 관리</td><td>만료 리소스 · 미연결 리소스</td><td>만료 시각이 지난 리소스와 부모가 사라진 리소스를 찾아 정리합니다. 미연결 리소스는 백그라운드 작업이 나누어 훑으며, 중단된 곳부터 이어서 찾을 수 있습니다</td></tr>
         <tr><td>접근권한</td><td>ACP 문제 · ACP 목록 · ACP 테스트</td><td>접근 정책을 검토하고, AE 아래에 정책을 만들거나 리소스에 붙이고 뗍니다. 저장하기 전에 누가 어떤 동작을 할 수 있게 되는지 미리 확인할 수 있고, 붙이면 막히게 될 요청자가 있으면 먼저 알려 줍니다</td></tr>
         <tr><td>구독</td><td>엔드포인트</td><td>구독을 알림 주소별로 묶어 도달 여부와 함께 보여 줍니다. 알림이 닿지 않는 구독은 한꺼번에 지울 수 있습니다</td></tr>
+        <tr><td>운영</td><td>AE 관리 · 연결 요청 · 사용자 · 콘솔 기록</td><td>전체 AE를 찾아 소유자를 지정하고 정리하며, 사용자가 보낸 연결 요청을 승인하거나 거절합니다. 사용자의 역할과 상태를 바꾸고, 관리자와 사용자가 한 쓰기를 기록으로 확인합니다</td></tr>
         <tr><td>검증</td><td>종합 테스트</td><td>표준 케이스로 Mobius를 검증하는 화면이며, 아직 준비 중입니다</td></tr>
       </tbody>
     </table>
   </div>
   <p>
-    콘솔은 비밀번호가 없으면 실행되지 않습니다. 비밀번호는 비밀 값이라 <code>npm run conf</code>로는
-    쓸 수 없으므로, <code>conf.json</code>을 편집기로 열어 직접 넣습니다. 봉인 대상은 데이터베이스
-    비밀번호와 수퍼유저 값 둘뿐이어서, 이 값은 손으로 고쳐도 실행이 거부되지 않습니다.
+    관리 프로세스는 <code>node mobius.js</code>를 실행하면 마스터가 항상 함께 띄우고, 죽으면 다시 띄웁니다.
+    화면은 한 번 빌드해 두어야 합니다. 관리 프로세스가 뜨지 못해도 기기가 보내는 요청은 그대로
+    처리됩니다.
   </p>
-  <div class="code">
-    <div class="code__head"><span class="dot"></span>conf.json</div>
-<pre>{
-  <span class="s">"adminPassword"</span>: <span class="s">"사용할-비밀번호"</span>
-}</pre>
-  </div>
   <div class="code">
     <div class="code__head"><span class="dot"></span>터미널</div>
-<pre><span class="c"># 콘솔만 따로 실행한다</span>
-<span class="k">node</span> admin/server.js
-
-<span class="c"># 또는 Mobius 가 함께 띄우게 한다 (Mobius 를 재시작하면 적용된다)</span>
-<span class="k">npm</span> run conf -- set adminAutoStart on</pre>
+<pre><span class="c"># 화면을 한 번 빌드한다</span>
+<span class="k">cd</span> admin/web &amp;&amp; <span class="k">npm</span> install &amp;&amp; <span class="k">npm</span> run build</pre>
   </div>
   <p>
-    콘솔은 <code>http://127.0.0.1:7580</code>에서 열립니다. 조회만 해도 운영 중인 리소스 트리가
-    그대로 보이기 때문에, 기본값은 서버 안에서만 접속할 수 있는 루프백 주소입니다. 주소와 포트는
-    <code>adminHost</code>와 <code>adminPort</code>로 바꿀 수 있습니다.
+    콘솔은 <code>http://127.0.0.1:7580</code>에서 열립니다. 처음 실행할 때 관리자가 한 명도 없으면
+    아이디와 비밀번호가 모두 <code>admin</code>인 관리자 계정이 만들어지고, 이 계정은 아이디와 비밀번호를
+    바꾸기 전에는 다른 화면을 쓸 수 없으며 가입도 열리지 않습니다. 기본 비밀번호는 서버에서 직접
+    접속한 요청에서만 로그인되므로, 서버의 브라우저나 <code>ssh -L 7580:127.0.0.1:7580</code>으로 연
+    터널을 통해 들어가 바꿉니다. 주소와 포트는 <code>adminHost</code>와 <code>adminPort</code>로 바꿀 수
+    있습니다.
   </p>
   <p>
-    <code>adminAutoStart</code>를 <code>on</code>으로 두면 Mobius의 마스터가 콘솔을 자식 프로세스로
-    띄웁니다. 콘솔이 종료되면 1초 뒤에 다시 띄우고, Mobius가 끝나면 콘솔도 함께 끝납니다. 다만
-    비밀번호가 없거나 포트가 이미 쓰이고 있어 실행 직후 5초 안에 종료되었다면 다시 띄우지 않고
-    로그만 남기며, Mobius는 그대로 실행됩니다.
+    바깥에서 접속하려면 nginx가 HTTPS를 받아 관리 프로세스로 넘기게 합니다. Mobius의 oneM2M 포트는
+    HTTP 그대로 둡니다. 서버 블록 예시와 계정, 역할, 연결 요청에 대한 설명은 저장소의
+    <code>admin/README.md</code>에 있습니다. 사용자 화면의 기기 연동 안내에 쓸 주소는
+    <code>adminCsePublicUrl</code>에 넣고, 모든 관리자가 비밀번호를 잊었다면 서버에서
+    <code>node tools/console-account.js reset &lt;아이디&gt;</code>로 재설정합니다.
   </p>
   <p>
-    설정 변경과 프로세스 제어 기능은 콘솔에 넣지 않았습니다. 이 두 가지는 앞서 설명한 명령으로만
+    설정 변경과 프로세스 제어 기능은 콘솔에 넣지 않았습니다. 둘 다 앞서 설명한 명령으로만
     다룹니다.
   </p>
 
