@@ -134,20 +134,23 @@ test('mgmtObj 의 mgd 분기가 형제와 같게 코드만 돌려준다', functi
     // 없어서 type_resolver 가 400-3 으로 먼저 끊는다(일부러 막아 둔 것).
     // 그래도 못박아 두는 이유는, mgmtObj 를 여는 날 이 자리가 처음 밟히는데
     // 그때 [object Object] 헤더와 워커 사망이 기다리고 있으면 안 되기 때문이다.
-    const src = code('mobius/resource.js');
+    //
+    // 2026-12-24 에 생성의 타입 분기를 표(mobius/type_writers.js 의 CREATE)로 옮겼다 — 그 표의 '13' 항목을 본다.
+    // 동작(모르는 mgd 는 쓰지 않고 400-53)은 test/type-writers.test.js 가 본다.
+    const src = code('mobius/type_writers.js');
 
-    // ty=13 분기만 잘라서 본다. 다른 분기의 문자열에 걸리면 헛돈다.
-    const at = src.indexOf("else if (ty == '13')");
-    assert.ok(at > 0, "create_action 의 ty=13 분기를 못 찾았다 — 이 시험의 전제가 바뀌었다");
+    // 생성 표의 '13' 항목만 잘라서 본다. 다른 항목의 문자열에 걸리면 헛돈다.
+    const table = src.indexOf('var CREATE = {');
+    const at = src.indexOf("'13':", table);
+    assert.ok(table > 0 && at > 0, "생성 표의 '13' 항목을 못 찾았다 — 이 시험의 전제가 바뀌었다");
 
-    // 끝은 **다음 ty 분기가 무엇이든** 거기까지다. 특정 타입 번호를 경계로
-    // 박아 두면 그 분기를 손대는 무관한 편집에 이 시험이 부서진다.
+    // 끝은 **다음 항목이 무엇이든** 거기까지다.
     const rest = src.slice(at + 1);
-    const m = rest.match(/else if \(ty == '\d+'/);
+    const m = rest.match(/\n\s*'\d+':/);
     const end = m ? at + 1 + m.index : src.length;
     const branch = src.slice(at, end);
 
-    assert.ok(branch.indexOf("callback('400-53')") >= 0,
+    assert.ok(branch.indexOf("'400-53'") >= 0,
         'mgmtObj 의 알 수 없는 mgd 갈래가 400-53 으로 답하지 않는다');
     assert.strictEqual(/responder\./.test(branch), false,
         'mgmtObj 분기가 responder 를 직접 부른다 — 응답은 라우트의 정산기가 한다');
@@ -175,7 +178,8 @@ test('resource.js 는 응답을 직접 보내지 않는다', function () {
     // responder.respond 는 CLAUDE.md 가 **단일 응답 진입점**이라 부르는
     // 바로 그것인데, 금지 목록에서 빠뜨리기 쉽다. 그래서 **응답을 만드는
     // 것이 아니라 데이터를 읽는 것만 허용**하는 반대 방향으로 잠근다.
-    const src = code('mobius/resource.js');
+    // 생성 · 갱신의 타입별 쓰기 표(type_writers.js)도 같은 계층이다 — 함께 본다(2026-12-24).
+    const src = code('mobius/resource.js') + '\n' + code('mobius/type_writers.js');
 
     // 데이터 조회용 — 표를 읽을 뿐 응답을 만들지 않는다.
     // is_no_value 는 값 하나를 판정만 한다(응답에서 뺄 "값 없음"인가) — remove_no_value 가 쓴다.

@@ -49,9 +49,13 @@ test('mms 는 타입 46 이다 — ty_list · 응답 루트 표 · 생성·빌�
     assert.strictEqual(shape.typeRsrc['46'], 'mms');
     assert.strictEqual(shape.typeRsrc['27'], undefined, 'typeRsrc 에 27 이 남았다');
     const src = code(M('resource.js'));
-    assert.strictEqual((src.match(/ty == '46'/g) || []).length, 2, '생성·갱신 분기');
+    // 생성 · 갱신의 쓰기는 타입별 표(type_writers.js)에 있다(2026-12-24)
+    const tw = code(M('type_writers.js'));
+    assert.match(tw, /'46': insert\('insert_mms'\)/, '생성 표');
+    assert.match(tw, /'46': update\('update_mms'\)/, '갱신 표');
     assert.match(src, /case '46':\s*\n\s*mms\.build_mms/);
     assert.doesNotMatch(src, /'27'/);
+    assert.doesNotMatch(tw, /'27'/);
 });
 
 test('부모-자식 표 — mms 는 ae·csr 아래, sub 는 mms(46) 아래에 만든다', function () {

@@ -12,6 +12,8 @@
  * 생성(create_action)은 쓰기를 트랜잭션 하나로 묶는다(2026-12-21) — 그 안의 부모 갱신은 트랜잭션의 finisher
  * `done` 을 마지막 인자로 넘기고, 응답은 트랜잭션의 콜백(커밋 뒤)에서 한다. 그 모양도 통과다.
  * cin 삭제의 update_parent_by_delete 도 같은 규칙이다 — 빈 콜백을 주고 바로 응답하던 자리였다(2026-12-21 고침).
+ *
+ * 생성 · 갱신의 타입별 쓰기는 mobius/type_writers.js 의 표로 옮겼다(2026-12-24) — 그 파일도 같이 본다.
  */
 'use strict';
 const test = require('node:test');
@@ -19,8 +21,17 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'resource.js'), 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
+const FILES = ['resource.js', 'type_writers.js'];
+const src = FILES.map((f) => '// @@file ' + f + '\n' + fs.readFileSync(path.join(__dirname, '..', 'mobius', f), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/(?! @@file).*$/mg, '')).join('\n');
+
+// 위치가 어느 파일의 몇째 줄인가
+function where(at) {
+    const before = src.slice(0, at);
+    const mark = before.lastIndexOf('// @@file ');
+    const file = before.slice(mark + 10, before.indexOf('\n', mark));
+    return file + ':' + (before.slice(mark).split('\n').length - 1);
+}
 
 // 호출 시작 위치에서 괄호가 닫히는 자리까지 잘라 준다
 function callText(at) {
@@ -40,15 +51,15 @@ test('부모 st/카운터 갱신의 콜백 안에서 응답한다 — 빈 콜백
     while ((m = re.exec(src)) !== null) {
         n++;
         const call = callText(m.index);
-        const line = src.slice(0, m.index).split('\n').length;
+        const line = where(m.index);
         // 콜백 본문(마지막 인자)에 상위 callback 호출이 있어야 한다
         // 트랜잭션 안의 쓰기는 finisher done 을 그대로 넘긴다 — 응답은 트랜잭션 콜백(커밋 뒤)이 한다
         if (!/function\s*\([^)]*\)\s*\{[\s\S]*callback\(/.test(call) && !/,\s*done\s*\)$/.test(call)) {
-            bad.push('resource.js:' + line + ' ' + m[0] + ' 콜백 안에서 callback 을 부르지 않는다');
+            bad.push(line + ' ' + m[0] + ' 콜백 안에서 callback 을 부르지 않는다');
         }
         // 빈 콜백(function () { }) 은 그 자체로 금지
         if (/function\s*\([^)]*\)\s*\{\s*\}/.test(call)) {
-            bad.push('resource.js:' + line + ' ' + m[0] + ' 빈 콜백');
+            bad.push(line + ' ' + m[0] + ' 빈 콜백');
         }
     }
     assert.ok(n >= 4, 'update_parent_* 호출을 ' + n + '곳만 찾았다 — 이 시험의 전제가 바뀌었다');

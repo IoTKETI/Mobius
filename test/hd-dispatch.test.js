@@ -5,7 +5,8 @@
  * `(rootnm == 'hd_X' && cnd == 'org.onem2m.home.moduleclass.Y')` 를 24번 적었다.
  * 그 사이 `insert_hd_dooLK`(대문자 K) / `update_hd_dooLk`(소문자 k) 가 갈려
  * 있었다. 지금은 cnd -> 약칭이 shape.MODULE_CLASS 한 곳이고, 두 파일은
- * 약칭 -> (속성 / DB 함수 이름) 표만 갖는다.
+ * 약칭 -> (속성 / DB 함수 이름) 표만 갖는다. DB 함수 이름 표(HD_INSERT · HD_UPDATE)는 2026-12-24 에
+ * resource.js 에서 생성 · 갱신의 타입별 쓰기 표(mobius/type_writers.js)로 옮겼다.
  *
  * 여기서 지키는 것:
  *   1. shape.cnd_short / hd_short 의 값 — 프로토타입 키와 짝 불일치를 거른다
@@ -57,32 +58,38 @@ test('hd_short: rootnm 과 cnd 가 짝이어야 약칭이다', () => {
     assert.strictEqual(shape.hd_short('hd_bat', undefined), null);
 });
 
-test('fcnt.js / resource.js 에 moduleclass 문자열이 없다 — 판정은 shape 로 간다', () => {
+test('fcnt.js / resource.js / type_writers.js 에 moduleclass 문자열이 없다 — 판정은 shape 로 간다', () => {
     const f = stripComments(src('fcnt.js'));
     const r = stripComments(src('resource.js'));
+    const w = stripComments(src('type_writers.js'));
     assert.strictEqual(count(f, 'org.onem2m.home.moduleclass'), 0, 'fcnt.js');
     assert.strictEqual(count(r, 'org.onem2m.home.moduleclass'), 0, 'resource.js');
+    assert.strictEqual(count(w, 'org.onem2m.home.moduleclass'), 0, 'type_writers.js');
     assert.ok(count(f, 'shape.hd_short(') >= 1, 'fcnt.js 가 hd_short 를 쓴다');
-    assert.ok(count(r, 'shape.hd_short(') >= 1, 'resource.js 생성이 hd_short 를 쓴다');
-    assert.ok(count(r, 'shape.cnd_short(') >= 1, 'resource.js 갱신이 cnd_short 를 쓴다');
-    // 여덟 갈래의 직접 호출이 되살아나지 않는다
-    assert.strictEqual(count(r, 'db_sql.insert_hd_'), 0);
-    assert.strictEqual(count(r, 'db_sql.update_hd_'), 0);
-    assert.strictEqual(count(r, 'db_sql[HD_INSERT['), 1);
-    assert.strictEqual(count(r, 'db_sql[HD_UPDATE['), 1);
+    assert.ok(count(w, 'shape.hd_short(') >= 1, 'type_writers.js 생성이 hd_short 를 쓴다');
+    assert.ok(count(w, 'shape.cnd_short(') >= 1, 'type_writers.js 갱신이 cnd_short 를 쓴다');
+    // 여덟 갈래의 직접 호출이 되살아나지 않는다 — 두 파일 어디에도
+    [r, w].forEach((t) => {
+        assert.strictEqual(count(t, 'db_sql.insert_hd_'), 0);
+        assert.strictEqual(count(t, 'db_sql.update_hd_'), 0);
+    });
+    assert.strictEqual(count(r, 'HD_INSERT'), 0, 'resource.js 에 표가 되살아났다');
+    assert.strictEqual(count(r, 'HD_UPDATE'), 0, 'resource.js 에 표가 되살아났다');
+    assert.strictEqual(count(w, 'insert(HD_INSERT[hd])'), 1);
+    assert.strictEqual(count(w, 'update(HD_UPDATE[hd])'), 1);
 });
 
 test('세 표의 키가 MODULE_CLASS 의 약칭 집합과 같다', () => {
-    assert.deepStrictEqual(Object.keys(tableOf('resource.js', 'HD_INSERT')).sort(), SHORTS);
-    assert.deepStrictEqual(Object.keys(tableOf('resource.js', 'HD_UPDATE')).sort(), SHORTS);
+    assert.deepStrictEqual(Object.keys(tableOf('type_writers.js', 'HD_INSERT')).sort(), SHORTS);
+    assert.deepStrictEqual(Object.keys(tableOf('type_writers.js', 'HD_UPDATE')).sort(), SHORTS);
     assert.deepStrictEqual(Object.keys(tableOf('fcnt.js', 'HD_ATTRS')).sort(), SHORTS);
     assert.strictEqual(SHORTS.length, 8);
 });
 
 test('표에 적힌 함수 이름이 sql_action.js 에 export 된다', () => {
     const sql = stripComments(require('./lib/sql_source').read());
-    const ins = tableOf('resource.js', 'HD_INSERT');
-    const upd = tableOf('resource.js', 'HD_UPDATE');
+    const ins = tableOf('type_writers.js', 'HD_INSERT');
+    const upd = tableOf('type_writers.js', 'HD_UPDATE');
     Object.keys(ins).forEach((k) => {
         // insert_hd_* 는 BODY_TABLES 의 키가 곧 export 이름이다
         assert.ok(count(sql, '    ' + ins[k] + ':') === 1, ins[k] + ' 이 BODY_TABLES 에 한 번 있어야 한다');

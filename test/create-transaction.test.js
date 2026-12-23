@@ -69,14 +69,20 @@ function body_of(src, name) {
     throw new Error(name + ' 를 찾지 못했다');
 }
 
+// 타입별 쓰기는 mobius/type_writers.js 의 생성 표(CREATE)에 있다(2026-12-24). 어느 타입이 어느 함수로 가는지와 그 쓰기가
+// 트랜잭션의 커넥션으로 가는지는 test/type-writers.test.js 가 동작으로 본다 — 여기서는 소스의 모양을 본다.
 test('create_action 은 db.transaction 을 한 곳에서 부르고, 쓰기 문장은 모두 그 트랜잭션의 커넥션으로 보낸다', () => {
-    const code = body_of(fs.readFileSync(M('resource.js'), 'utf8'), 'create_action')
-        .split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+    const strip = (t) => t.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+    const code = strip(body_of(fs.readFileSync(M('resource.js'), 'utf8'), 'create_action'));
     assert.strictEqual((code.match(/db_facade\.transaction\(/g) || []).length, 1, '트랜잭션을 여는 자리가 하나가 아니다');
-    const writes = code.match(/db_sql(\.\w+|\[[^\]]+\])\(([^,]+),/g) || [];
-    const by_req = writes.filter((w) => /insert_|update_parent/.test(w) && !/\(conn,$/.test(w));
-    assert.deepStrictEqual(by_req, [], '트랜잭션 밖의 커넥션으로 쓴다');
-    assert.ok(writes.filter((w) => /insert_/.test(w)).length >= 15, '쓰기 자리를 다 보지 못했다: ' + writes.length);
+    assert.deepStrictEqual(code.match(/db_sql(\.\w+|\[[^\]]+\])\(/g) || [], [], 'create_action 이 표를 거치지 않고 직접 쓴다');
+    assert.match(code, /type_writers\.create_write\(/);
+
+    const tw = fs.readFileSync(M('type_writers.js'), 'utf8');
+    const table = strip(tw.slice(tw.indexOf('function insert('), tw.indexOf('exports.create_write')));
+    const writes = table.match(/db_sql(\.\w+|\[[^\]]+\])\(([^,]+),/g) || [];
+    assert.ok(writes.length >= 4, '생성 표의 쓰기 자리를 다 보지 못했다: ' + writes.length);
+    assert.deepStrictEqual(writes.filter((w) => !/\(conn,$/.test(w)), [], '트랜잭션 밖의 커넥션으로 쓴다');
 });
 
 // ── 동작 — 문장과 트랜잭션 ──────────────────────────────────────────────────────
