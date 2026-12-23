@@ -103,6 +103,22 @@ exports.install = function (app, ctx) {
         if (lim.login_account.locked(key)) {
             return fail(res, 423, 'LOCKED', '실패가 많아 잠겼다. 잠시 뒤에 다시 한다');
         }
+        // 시도를 비동기 일(DB · scrypt) **앞에서** 센다 — 뒤에서 세면 동시에 보낸 추측이 모두 한도 앞을 통과한다.
+        // 맞으면 아래에서 clear 한다.
+        var n = lim.login_account.hit(key);
+        var became_locked = (n === lim.login_account.max);
+        function bad_credentials(row) {
+            if (became_locked) {
+                console_log.record(ctx, { aid: row ? row.aid : null, login: login, role: row ? row.role : '' },
+                    'login_locked', login, 'locked');
+            }
+            return fail(res, 401, 'BAD_CREDENTIALS', '아이디 또는 비밀번호가 맞지 않다');
+        }
+        // 규칙에 맞지 않는 아이디는 DB 에 묻지 않는다 — 어떤 계정도 이 규칙을 못 넘는다. MySQL 의 utf8_bin 은
+        // 끝 공백을 무시하고 비교해('alice ' 가 alice 행에 맞는다) 한도 장부의 키만 늘려 시도 수를 부풀리게 된다.
+        if (accounts.check_login(login)) {
+            return accounts.verify_password(password, DUMMY_STORED, function () { bad_credentials(null); });
+        }
         with_connection(res, function (conn, done) {
             db_sql.select_console_account_by_login(conn, login, function (err, row) {
                 if (err) { return internal(res, done, err); }
@@ -110,13 +126,10 @@ exports.install = function (app, ctx) {
                     if (err2) { return internal(res, done, err2); }
                     if (!row || !ok) {
                         done();
-                        var n = lim.login_account.hit(key);
-                        if (n >= lim.login_account.max) {
-                            console_log.record(ctx, { aid: row ? row.aid : null, login: login, role: row ? row.role : '' },
-                                'login_locked', login, 'locked');
-                        }
-                        return fail(res, 401, 'BAD_CREDENTIALS', '아이디 또는 비밀번호가 맞지 않다');
+                        return bad_credentials(row);
                     }
+                    // 비밀번호가 맞았다 — 아래의 거절(기본 비밀번호 · 정지)은 추측이 아니므로 센 몫을 지운다
+                    lim.login_account.clear(key);
                     if (password === accounts.DEFAULT_PASSWORD && kind !== 'local') {
                         done();
                         return fail(res, 403, 'DEFAULT_PASSWORD_LOCAL_ONLY',
@@ -131,7 +144,6 @@ exports.install = function (app, ctx) {
                         function (err3) {
                             done();
                             if (err3) { console.error('[manage] last_login 을 못 남겼다: ' + (err3.message || err3)); }
-                            lim.login_account.clear(key);
                             start_session(req, res, row);
                             res.json({ login: row.login, role: row.role, mustChange: !!row.must_change });
                         });
@@ -201,6 +213,8 @@ exports.install = function (app, ctx) {
         if (lim.login_account.locked(key)) {
             return fail(res, 423, 'LOCKED', '실패가 많아 잠겼다. 잠시 뒤에 다시 한다');
         }
+        // 시도를 먼저 센다(로그인과 같은 까닭). 맞으면 아래에서 clear 한다.
+        lim.login_account.hit(key);
         with_connection(res, function (conn, done) {
             db_sql.select_console_account(conn, s.aid, function (err, row) {
                 if (err) { return internal(res, done, err); }
@@ -213,9 +227,9 @@ exports.install = function (app, ctx) {
                     if (err2) { return internal(res, done, err2); }
                     if (!ok) {
                         done();
-                        lim.login_account.hit(key);
                         return fail(res, 401, 'BAD_CREDENTIALS', '현재 비밀번호가 맞지 않다');
                     }
+                    lim.login_account.clear(key);
                     if (accounts.check_password(b.password)) {
                         done();
                         return fail(res, 400, 'BAD_PASSWORD', '비밀번호는 ' + accounts.PASSWORD_MIN + '자 이상이다');
@@ -242,7 +256,6 @@ exports.install = function (app, ctx) {
                                 if (duplicate(err4)) { return fail(res, 409, 'LOGIN_TAKEN', '이미 있는 아이디다'); }
                                 return internal(res, null, err4);
                             }
-                            lim.login_account.clear(key);
                             // 이 계정의 다른 세션은 모두 끊고, 이 요청에만 새 세션을 준다
                             sessions.drop_account(row.aid);
                             var login = fields.login || row.login;

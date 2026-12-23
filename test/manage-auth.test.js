@@ -462,3 +462,45 @@ test('기동 — 활성 관리자가 없으면 ensure_default_admin 이 admin/ad
         assert.strictEqual(r.body.mustChange, true);
     } finally { await h.close(); }
 });
+
+test('동시에 보낸 틀린 로그인도 5번까지만 판정한다 — 나머지는 423, login_locked 는 한 줄', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await h.seed('alice', 'password1', 'admin');
+        const rs = await Promise.all(Array.from({ length: 10 }, () =>
+            h.request('POST', '/api/login', { login: 'alice', password: 'wrong-wrong' })));
+        const n401 = rs.filter((r) => r.status === 401).length;
+        const n423 = rs.filter((r) => r.status === 423).length;
+        assert.ok(n401 <= 5, '401 이 ' + n401 + '번이다');
+        assert.strictEqual(n401 + n423, 10);
+        const right = await h.request('POST', '/api/login', { login: 'alice', password: 'password1' });
+        assert.strictEqual(right.status, 423);
+        const rows = await wait_logs(h, 1);
+        await new Promise((r) => setTimeout(r, 100));
+        assert.strictEqual((await logs(h)).filter((r) => r.action === 'login_locked').length, 1);
+    } finally { await h.close(); }
+});
+
+test('자격 변경의 현재 비밀번호 추측도 동시에 보내도 5번까지만 판정한다', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await h.seed('alice', 'password1', 'admin');
+        const c = { Cookie: await h.login('alice', 'password1') };
+        const rs = await Promise.all(Array.from({ length: 10 }, () =>
+            h.request('POST', '/api/account/credentials', { current: 'wrong-wrong', password: 'brand-new-pw' }, c)));
+        assert.ok(rs.filter((r) => r.status === 401).length <= 5);
+        assert.strictEqual(rs.filter((r) => r.status === 401 || r.status === 423).length, 10);
+    } finally { await h.close(); }
+});
+
+test('끝 공백이 붙은 아이디는 맞는 비밀번호여도 401 — DB 에 묻지 않는다', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await h.seed('alice', 'password1', 'admin');
+        const r = await h.request('POST', '/api/login', { login: 'alice ', password: 'password1' });
+        assert.strictEqual(r.status, 401);
+        assert.strictEqual(r.body.error, 'BAD_CREDENTIALS');
+        assert.ok(!r.cookie);
+        assert.strictEqual((await h.request('POST', '/api/login', { login: 'Alice', password: 'password1' })).status, 401);
+    } finally { await h.close(); }
+});
