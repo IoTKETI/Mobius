@@ -389,11 +389,34 @@ test('조합이 너무 많으면 거부한다 — 조용히 자르지 않는다'
         });
 });
 
+// acip 판정의 주소는 params.ip(없으면 127.0.0.1)다. 시뮬레이터는 그 값을 소켓 주소 자리에 넣고, security 가
+// 소켓 주소만 본다(remoteaddress 헤더는 2026-12-23 에 뺐다). 헤더로 넣던 때는 ip 를 주지 않으면 pv 의 주소가
+// undefined 라 127.0.0.1 규칙에도 거부로 답했다.
+const ipRow = (ri, who, ip) => ({ ri: ri,
+    pv: JSON.stringify({ acr: [{ acor: [who], acop: 63, acco: [{ acip: { ipv4: [ip] } }] }] }),
+    pvs: JSON.stringify({ acr: [{ acor: ['Sponde'], acop: 63 }] }) });
+
+test('ip 를 주면 그 주소로, 주지 않으면 127.0.0.1 로 acip 를 판정한다', function (t, done) {
+    const run = (ip, rowIp, cb) => {
+        const h = tap(target(cnt('c1', ['/Mobius/acp1'])).concat([[ipRow('/Mobius/acp1', 'Cteam', rowIp)]]));
+        h.sim.simulate(null, { ri: '/Mobius/c1', origin: 'Cteam', op: 'RETRIEVE', ip: ip }, cb);
+    };
+    run('10.0.0.5', '10.0.0.5', function (e1, a) {
+        run('10.0.0.6', '10.0.0.5', function (e2, b) {
+            run(null, '127.0.0.1', function (e3, c) {
+                assert.ok(!e1 && !e2 && !e3);
+                assert.deepStrictEqual([a.allowed, b.allowed, c.allowed], [true, false, true]);
+                done();
+            });
+        });
+    });
+});
+
 test('simulate 와 security 의 판정이 같다 — 사본이 아니라는 회귀', function (t, done) {
     const rows = [acpRow('/Mobius/acp1', 'Cteam')];
     const req = { headers: { 'x-m2m-origin': 'Cother' }, connection: { remoteAddress: '127.0.0.1' },
                   url: '/Mobius/c1' };
-    const direct = security._evaluate_acp_rows(rows, req, 'Cowner', '4', 'pv', true, true);
+    const direct = security._evaluate_acp_rows(rows, req, 'Cowner', '4', 'pv', true);
 
     const h = tap(target(cnt('c1', ['/Mobius/acp1'], 'Cowner')).concat([rows]));
     h.sim.simulate(null, { ri: '/Mobius/c1', origin: 'Cother', op: 'UPDATE' }, function (err, r) {

@@ -53,6 +53,8 @@ const INVARIANTS = [
       re: /creator_bypasses|decided_by\s*:\s*'creator'/, scope: 'runtime' },
     { name: '콘솔 자동 기동 스위치(adminAutoStart) — 관리 프로세스는 늘 뜬다',
       re: /admin_child|admin_auto_start|adminAutoStart/, scope: 'runtime' },
+    { name: '클라이언트 IP 를 요청 헤더 remoteaddress 에서 읽음 (use_ra) — 아무나 IP 를 적어 acip 를 통과한다 (2026-12-23, test/acp-field-policy)',
+      re: /remoteaddress|use_ra/, scope: 'runtime' },
 
     // ── 값이 오면 안 되는 곳 (보안·계약) ─────────────────────────────────
     { name: '생성자(cr)를 요청 본문에서 받음 — test/creator-assignment · body-insert-table',

@@ -110,21 +110,24 @@ exports._evaluate_acp_rows = evaluate_acp_rows;
 //
 // 이제 평가는 evaluate_acr() 한 곳에서만 한다. 고칠 일이 생기면 한 번만 고친다.
 //
-// 두 경로의 진짜 차이는 셋뿐이고, 그것을 아래 표 FIELD 가 갖는다(남은 일 §5.4).
+// 두 경로의 진짜 차이는 둘이고, 그것을 아래 표 FIELD 가 갖는다(남은 일 §5.4).
 //   field        'pv' 는 일반 리소스 접근, 'pvs' 는 ACP 자신에 대한 접근
-//   use_ra       클라이언트 IPv4 를 remoteaddress 헤더에서 먼저 볼 것인가.
-//                이 헤더는 CoAP 프록시가 넣었다(지금은 프록시가 없다). pv 만 보고
-//                있었다 — pvs 도 봐야 맞을 것 같지만 동작을 바꾸지 않으려고 그대로 둔다.
 //   cr_fallback  acr 이 없는 규칙을 만났을 때 cr(생성자)과 비교하고 즉시 끝낼
 //                것인가. pv 만 그렇게 한다. pvs 는 그냥 다음 acp 로 넘어간다.
+//
+// 셋째 차이(pv 만 클라이언트 IPv4 를 요청 헤더 remoteaddress 에서 먼저 보던 것)는
+// 2026-12-23 에 뺐다. 그 헤더는 CoAP 프록시가 넣던 것인데 프록시는 2026-09-04 에
+// 지웠고, 그 뒤로는 클라이언트가 직접 적어 acip 를 통과할 수 있었다. acip 는
+// pv·pvs 모두 소켓 주소만 본다 — 앞에 리버스 프록시를 두게 되면 그 프록시에서 온
+// 연결일 때만 그 프록시가 넣은 헤더를 믿도록 따로 만든다.
 //
 // 이 표와 field_of · INHERITS_ACPI 는 **여기에만** 있다. 시뮬레이터(acp_simulate)가
 // 한때 ty 로부터 같은 값을 자기가 다시 계산했고, 실제로 갈라졌다 — 없는 타입 '33' 을
 // 여기서 뺀 뒤에도 시뮬레이터의 상속 타입 사본에는 남아 있었다. 정책을 베껴 적지 않는다.
 
 var FIELD = Object.freeze({
-    pv:  Object.freeze({ use_ra: true,  cr_fallback: true }),
-    pvs: Object.freeze({ use_ra: false, cr_fallback: false })
+    pv:  Object.freeze({ cr_fallback: true }),
+    pvs: Object.freeze({ cr_fallback: false })
 });
 
 // 어느 필드로 판정하나 — ACP 자신(ty 1)은 자기 pvs(selfPrivileges), 나머지는 pv.
@@ -141,14 +144,9 @@ exports.field_of = field_of;
 exports.INHERITS_ACPI = INHERITS_ACPI;
 
 /**
- * 요청을 보낸 쪽의 IPv4 주소.
- *
- * @param use_ra  remoteaddress 헤더를 먼저 볼 것인가 (CoAP 프록시가 넣는다)
+ * 요청을 보낸 쪽의 IPv4 주소 — 소켓 주소다. 요청 헤더는 보지 않는다(위 FIELD 앞 주석).
  */
-function client_ipv4_of(request, use_ra) {
-    if (use_ra && request.headers.hasOwnProperty('remoteaddress')) {
-        return request.headers.remoteaddress;
-    }
+function client_ipv4_of(request) {
     if (request.connection.remoteAddress == '::1') {
         return local_ip.address();
     }
@@ -162,7 +160,7 @@ function client_ipv4_of(request, use_ra) {
  * 보고 있어서 이 기본 통과가 죽어 있었다 — var 호이스팅으로 첫 평가에서
  * undefined 였고, 앞선 항목이 ipv6 분기를 탔다면 그 값에 오염됐다.
  */
-function acip_allows(acip, request, use_ra) {
+function acip_allows(acip, request) {
     if (acip == null) {
         return true;                    // acip 자체가 없으면 IP 제한이 없다
     }
@@ -172,7 +170,7 @@ function acip_allows(acip, request, use_ra) {
         if (keys4.length === 0) {
             return true;                // 빈 목록 = 제한 없음
         }
-        var mine = client_ipv4_of(request, use_ra);
+        var mine = client_ipv4_of(request);
         for (var i = 0; i < keys4.length; i++) {
             if (list4[keys4[i]] == mine) { return true; }
         }
@@ -282,8 +280,8 @@ function acop_allows(rule, access_value) {
  * acco(컨텍스트 제약)가 여러 개면 그중 하나라도 acip·actw 를 함께 만족하면
  * 된다. acco 가 없거나 비어 있으면 컨텍스트 제약이 없다는 뜻이다.
  */
-function evaluate_acr(rule, request, from, access_value, use_ra) {
-    return evaluate_acr_traced(rule, request, from, access_value, use_ra).allow;
+function evaluate_acr(rule, request, from, access_value) {
+    return evaluate_acr_traced(rule, request, from, access_value).allow;
 }
 
 /**
@@ -293,7 +291,7 @@ function evaluate_acr(rule, request, from, access_value, use_ra) {
  * acop 을 건드리지 않고, acop 이 없는 규칙은 그때 던지지 않는다.
  * 아직 보지 않은 관문은 null 이다(false 가 아니다).
  */
-function evaluate_acr_traced(rule, request, from, access_value, use_ra) {
+function evaluate_acr_traced(rule, request, from, access_value) {
     var acco_ok = true;
 
     if (rule.hasOwnProperty('acco')) {
@@ -306,7 +304,7 @@ function evaluate_acr_traced(rule, request, from, access_value, use_ra) {
             acco_ok = false;
             for (var i = 0; i < keys.length; i++) {
                 var one = acco[keys[i]];
-                if (acip_allows(one.acip, request, use_ra) && actw_allows(one.actw)) {
+                if (acip_allows(one.acip, request) && actw_allows(one.actw)) {
                     acco_ok = true;
                     break;
                 }
@@ -340,11 +338,10 @@ function evaluate_acr_traced(rule, request, from, access_value, use_ra) {
  *
  * @param rows         [{ri, pv, pvs}] — select_acp_in 이 돌려준 그대로
  * @param field        'pv' 또는 'pvs'
- * @param use_ra       client IPv4 를 remoteaddress 헤더에서 먼저 볼 것인가
  * @param cr_fallback  acr 없는 규칙에서 cr 비교로 즉시 끝낼 것인가
  * @returns { code: '1'|'0'|'500-1', trace: {...} }
  */
-function evaluate_acp_rows(rows, request, cr, access_value, field, use_ra, cr_fallback) {
+function evaluate_acp_rows(rows, request, cr, access_value, field, cr_fallback) {
     var from = request.headers['x-m2m-origin'];
     var trace = {
         decided_by: null,
@@ -400,7 +397,7 @@ function evaluate_acp_rows(rows, request, cr, access_value, field, use_ra, cr_fa
         for (var j = 0; j < acr_keys.length; j++) {
             var rule = ruleObj.acr[acr_keys[j]];
             try {
-                var detail = evaluate_acr_traced(rule, request, from, access_value, use_ra);
+                var detail = evaluate_acr_traced(rule, request, from, access_value);
                 seen.rules.push({
                     i: j,
                     acor_ok: detail.acor_ok,
@@ -439,13 +436,12 @@ function evaluate_acp_rows(rows, request, cr, access_value, field, use_ra, cr_fa
 /**
  * acpiList 가 가리키는 ACP 들의 field(pv|pvs)로 접근을 판정한다.
  *
- * use_ra · cr_fallback 은 FIELD[field] 에서 꺼낸다. 예전에는 이 위에 pv 용·pvs 용
+ * cr_fallback 은 FIELD[field] 에서 꺼낸다. 예전에는 이 위에 pv 용·pvs 용
  * 래퍼가 하나씩 있었고 pvs 쪽은 cr 과 access_value 의 자리가 뒤바뀌어 있었다.
  *
  * @param field  'pv' 또는 'pvs' — field_of(ty) 로 정한다
  */
 function security_check_action(request, response, acpiList, cr, access_value, field, callback) {
-    var use_ra = FIELD[field].use_ra;
     var cr_fallback = FIELD[field].cr_fallback;
     make_internal_ri(acpiList);
     // ── 2단(sri→ri 치환, get_ri_list_sri)은 뺐다 (2026-09-06, 요청 흐름 남은 일 §5.3) ──
@@ -464,7 +460,7 @@ function security_check_action(request, response, acpiList, cr, access_value, fi
             return;
         }
         var verdict = evaluate_acp_rows(results_acp, request, cr, access_value,
-                                        field, use_ra, cr_fallback);
+                                        field, cr_fallback);
         verdict.trace.acpi = ri_list;
         results_acp = null;
         callback(verdict.code, verdict.trace);

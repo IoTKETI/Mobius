@@ -180,34 +180,34 @@ function req(opts) {
 // ── acip ─────────────────────────────────────────────────────────────
 
 test('acip 이 없으면 IP 제한이 없다', function () {
-    assert.strictEqual(security._acip_allows(undefined, req(), false), true);
-    assert.strictEqual(security._acip_allows(null, req(), false), true);
+    assert.strictEqual(security._acip_allows(undefined, req()), true);
+    assert.strictEqual(security._acip_allows(null, req()), true);
 });
 
 test('ipv4 목록이 비면 허용한다 — 예전에 죽어 있던 기본 분기', function () {
-    assert.strictEqual(security._acip_allows({ ipv4: [] }, req(), false), true);
+    assert.strictEqual(security._acip_allows({ ipv4: [] }, req()), true);
 });
 
 test('ipv4 가 일치하면 허용, 아니면 거부', function () {
     const r = req({ addr: '::ffff:10.0.0.5' });
-    assert.strictEqual(security._acip_allows({ ipv4: ['10.0.0.5'] }, r, false), true);
-    assert.strictEqual(security._acip_allows({ ipv4: ['10.0.0.9'] }, r, false), false);
+    assert.strictEqual(security._acip_allows({ ipv4: ['10.0.0.5'] }, r), true);
+    assert.strictEqual(security._acip_allows({ ipv4: ['10.0.0.9'] }, r), false);
 });
 
-test('use_ra 면 remoteaddress 헤더를 먼저 본다 — pv 만 그렇다', function () {
-    // 이 헤더는 CoAP 프록시가 넣는다. pvs 는 보지 않는 것이 현재 동작이다.
+test('remoteaddress 헤더는 보지 않는다 — 소켓 주소만 본다', function () {
+    // 이 헤더는 CoAP 프록시가 넣던 것이다. 프록시가 없어진 뒤로는 클라이언트가 직접 적을 수 있어
+    // 2026-12-23 에 뺐다(test/acp-field-policy 가 pv·pvs 끝단을 본다).
     const r = req({ addr: '::ffff:1.1.1.1', headers: { remoteaddress: '10.0.0.5' } });
-    assert.strictEqual(security._acip_allows({ ipv4: ['10.0.0.5'] }, r, true), true);
-    assert.strictEqual(security._acip_allows({ ipv4: ['10.0.0.5'] }, r, false), false,
-        'use_ra 가 false 면 소켓 주소를 본다');
+    assert.strictEqual(security._acip_allows({ ipv4: ['10.0.0.5'] }, r), false, '헤더에 적은 주소로 통과했다');
+    assert.strictEqual(security._acip_allows({ ipv4: ['1.1.1.1'] }, r), true, '소켓 주소로 판정한다');
 });
 
 test('ipv6 목록이 비면 허용한다', function () {
-    assert.strictEqual(security._acip_allows({ ipv6: [] }, req(), false), true);
+    assert.strictEqual(security._acip_allows({ ipv6: [] }, req()), true);
 });
 
 test('ipv4 도 ipv6 도 없는 acip 은 제한이 없다', function () {
-    assert.strictEqual(security._acip_allows({}, req(), false), true);
+    assert.strictEqual(security._acip_allows({}, req()), true);
 });
 
 // ── actw ─────────────────────────────────────────────────────────────
@@ -308,12 +308,12 @@ test('acor 쪽 패턴은 원래도 동작하지 않았고 지금도 안 한다',
 
 test('acco 가 없으면 컨텍스트 제약이 없다', function () {
     const rule = { acor: ['Reader'], acop: 63 };
-    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2', false), true);
+    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2'), true);
 });
 
 test('acco 가 빈 배열이어도 제약이 없다', function () {
     const rule = { acor: ['Reader'], acop: 63, acco: [] };
-    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2', false), true);
+    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2'), true);
 });
 
 test('acco 는 하나라도 만족하면 통과 (OR)', function () {
@@ -321,19 +321,19 @@ test('acco 는 하나라도 만족하면 통과 (OR)', function () {
         { acip: { ipv4: ['10.9.9.9'] } },     // 안 맞음
         { actw: ['* * * * * *'] }             // 맞음
     ]};
-    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2', false), true);
+    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2'), true);
 });
 
 test('acco 안에서는 acip 과 actw 를 함께 만족해야 한다 (AND)', function () {
     const rule = { acor: ['Reader'], acop: 63, acco: [
         { acip: { ipv4: ['10.9.9.9'] }, actw: ['* * * * * *'] }   // ip 가 안 맞음
     ]};
-    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2', false), false);
+    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2'), false);
 });
 
 test('컨텍스트를 통과해도 acor 이 막으면 거부', function () {
     const rule = { acor: ['Other'], acop: 63, acco: [{ actw: ['* * * * * *'] }] };
-    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2', false), false);
+    assert.strictEqual(security._evaluate_acr(rule, req(), 'Reader', '2'), false);
 });
 
 // 생성자 통과(creator_bypasses)는 2026-12-18 에 지웠다 — ACP 가 걸리면 생성자도 ACP 로만 판정한다.

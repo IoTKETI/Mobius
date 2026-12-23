@@ -40,7 +40,7 @@ const allow = (who) => JSON.stringify({ acr: [{ acor: [who], acop: 63 }] });
 const rows = (...pairs) => pairs.map(([ri, pv]) => ({ ri: ri, pv: pv, pvs: pv }));
 
 function evalPv(rowList, origin, cr, access) {
-    return security._evaluate_acp_rows(rowList, req(origin), cr, access || '2', 'pv', true, true);
+    return security._evaluate_acp_rows(rowList, req(origin), cr, access || '2', 'pv', true);
 }
 
 test('허용되면 어느 ACP 의 몇 번째 규칙이었는지 남는다', function () {
@@ -88,7 +88,7 @@ test('순서만 바꾸면 같은 구성이 통과한다 — 순서가 결과를 
 test('pvs 경로는 acr 없는 행에서 끝내지 않고 다음으로 넘어간다', function () {
     const r = security._evaluate_acp_rows(
         rows(['/M/a_empty', '{}'], ['/M/z_dev', allow('Dev')]),
-        req('Dev'), 'Cowner', '2', 'pvs', false, false);
+        req('Dev'), 'Cowner', '2', 'pvs', false);
     assert.strictEqual(r.code, '1');
     assert.strictEqual(r.trace.decided_by, 'acr');
     assert.strictEqual(r.trace.acp_ri, '/M/z_dev');
@@ -140,7 +140,7 @@ test('규칙별로 acor 과 acop 중 무엇이 막았는지 구분된다', funct
 
 test('acco 에서 막히면 acor 도 acop 도 보지 않는다', function () {
     const rule = { acor: ['Reader'], acop: 63, acco: [{ acip: { ipv4: ['10.9.9.9'] } }] };
-    const d = security._evaluate_acr_traced(rule, req('Reader'), 'Reader', '2', false);
+    const d = security._evaluate_acr_traced(rule, req('Reader'), 'Reader', '2');
     assert.deepStrictEqual(d, { allow: false, acco_ok: false, acor_ok: null, acop_ok: null });
 });
 

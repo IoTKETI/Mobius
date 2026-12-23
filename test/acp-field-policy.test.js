@@ -37,11 +37,12 @@ function live(rel) {
 
 // ── 정책 표 ──────────────────────────────────────────────────────────────
 
-test('FIELD — pv 는 remoteaddress 를 보고 acr 없는 규칙에서 생성자로 끝내며, pvs 는 둘 다 아니다', () => {
+test('FIELD — pv 는 acr 없는 규칙에서 생성자로 끝내고, pvs 는 아니다', () => {
     // 옛 래퍼 둘의 리터럴 그대로다. 값을 바꾸면 판정이 바뀐다 — 그건 별건이다.
+    // use_ra(remoteaddress 헤더를 먼저 볼 것인가)는 2026-12-23 에 뺐다 — 아래 remoteaddress 시험.
     assert.deepStrictEqual(security.FIELD, {
-        pv: { use_ra: true, cr_fallback: true },
-        pvs: { use_ra: false, cr_fallback: false }
+        pv: { cr_fallback: true },
+        pvs: { cr_fallback: false }
     });
     assert.ok(Object.isFrozen(security.FIELD) && Object.isFrozen(security.FIELD.pv) && Object.isFrozen(security.FIELD.pvs));
 });
@@ -65,13 +66,13 @@ test('security.js 에 pv/pvs 래퍼가 없고 check() 는 표를 본다', () => 
     assert.strictEqual(src.indexOf('security_check_action_pv'), -1, '래퍼가 되살아났다');
     assert.strictEqual(src.indexOf("ty == '23' || ty == '4' || ty == '3'"), -1, '상속 타입 조건식이 표 밖에 남아 있다');
     assert.match(src, /INHERITS_ACPI\[/, 'check() 가 INHERITS_ACPI 를 본다');
-    assert.match(src, /FIELD\[field\]/, 'security_check_action 이 표에서 use_ra·cr_fallback 을 꺼낸다');
+    assert.match(src, /FIELD\[field\]/, 'security_check_action 이 표에서 cr_fallback 을 꺼낸다');
 });
 
-test('시뮬레이터는 자기 정책을 갖지 않는다 — field·use_ra·cr_fallback·상속 타입 전부 security 것', () => {
+test('시뮬레이터는 자기 정책을 갖지 않는다 — field·cr_fallback·상속 타입 전부 security 것', () => {
     const src = live('mobius/acp_simulate.js');
     assert.strictEqual(src.indexOf("? 'pvs'"), -1, '필드를 ty 로 직접 정한다');
-    assert.strictEqual(src.indexOf("ty !== '1'"), -1, 'use_ra/cr_fallback 을 ty 로 직접 정한다');
+    assert.strictEqual(src.indexOf("ty !== '1'"), -1, 'cr_fallback 을 ty 로 직접 정한다');
     assert.doesNotMatch(src, /var INHERITS\s*=/, '상속 타입 사본이 있다');
     assert.match(src, /security\.field_of\(/);
     assert.match(src, /security\.FIELD\[/);
@@ -211,13 +212,20 @@ test('그 밖의 타입은 acpi 가 비면 조상을 찾지 않고 곧장 기본
     finally { global.useaccesscontrolpolicy = 'disable'; }
 });
 
-test('remoteaddress 헤더는 pv 만 본다 — 같은 acip 규칙이 pvs 에서는 소켓 주소로 판정된다', async () => {
-    const o = { addr: '::ffff:1.1.1.1', headers: { remoteaddress: '10.0.0.5' } };
-    const pv = await check('3', ['/M/ip'], '2', 'Cowner', req('Reader', '/Mobius/x', o));
-    const pvs = await check('1', ['/M/ip'], '2', 'Cowner', req('Reader', '/Mobius/x', o));
-    assert.strictEqual(pv.code, '1', 'pv: 헤더의 10.0.0.5 가 맞아 허용');
+// remoteaddress 헤더는 CoAP 프록시가 넣던 것이다(프록시는 2026-09-04 에 지웠다). 그 뒤로는 아무 클라이언트나
+// 이 헤더에 IP 를 적어 acip 를 통과할 수 있었다 — 2026-12-23 에 pv 도 보지 않게 했다. acip 는 소켓 주소만 본다.
+test('remoteaddress 헤더는 보지 않는다 — pv 도 pvs 도 acip 를 소켓 주소로 판정한다', async () => {
+    const forged = { addr: '::ffff:1.1.1.1', headers: { remoteaddress: '10.0.0.5' } };
+    const pv = await check('3', ['/M/ip'], '2', 'Cowner', req('Reader', '/Mobius/x', forged));
+    const pvs = await check('1', ['/M/ip'], '2', 'Cowner', req('Reader', '/Mobius/x', forged));
+    assert.strictEqual(pv.code, '0', 'pv: 헤더에 적은 10.0.0.5 로 acip 를 통과했다');
     assert.strictEqual(pvs.code, '0', 'pvs: 소켓 1.1.1.1 이라 거부');
-    assert.deepStrictEqual(pvs.trace.evaluated[0].rules[0].acco_ok, false);
+    assert.deepStrictEqual([pv.trace.evaluated[0].rules[0].acco_ok, pvs.trace.evaluated[0].rules[0].acco_ok], [false, false]);
+
+    const real = { addr: '::ffff:10.0.0.5' };
+    const pv2 = await check('3', ['/M/ip'], '2', 'Cowner', req('Reader', '/Mobius/x', real));
+    const pvs2 = await check('1', ['/M/ip'], '2', 'Cowner', req('Reader', '/Mobius/x', real));
+    assert.deepStrictEqual([pv2.code, pvs2.code], ['1', '1'], '소켓 주소가 10.0.0.5 면 둘 다 허용');
 });
 
 test('acop 없는 규칙은 500-1 — 예전부터 그랬고 고치지 않는다', async () => {

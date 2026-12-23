@@ -21,7 +21,7 @@ var OPS = {
     DELETE: '8', NOTIFY: '16', DISCOVERY: '32'
 };
 
-// 상속 탐색이 올라가는 타입 · 필드 · use_ra/cr_fallback 은 전부 security 것을 쓴다
+// 상속 탐색이 올라가는 타입 · 필드 · cr_fallback 은 전부 security 것을 쓴다
 // (security.INHERITS_ACPI · field_of · FIELD). 여기 사본을 두었더니 실제로 갈라졌다 —
 // security.js 에서 없는 타입 '33' 을 뺀 뒤에도 이 파일의 사본에는 남아 있었다(§5.4).
 
@@ -52,10 +52,10 @@ function parse_acpi(v) {
     catch (e) { return []; }
 }
 
-// security.js 가 request 에서 읽는 것만 채운 합성 객체.
+// security.js 가 request 에서 읽는 것만 채운 합성 객체. acip 는 소켓 주소만 보므로 ip 는 그 자리에 넣는다.
 function fake_request(connection, params, ri) {
     return {
-        headers: { 'x-m2m-origin': params.origin, remoteaddress: params.ip || undefined },
+        headers: { 'x-m2m-origin': params.origin },
         connection: { remoteAddress: params.ip || '127.0.0.1' },
         url: ri,
         db_connection: connection
@@ -236,7 +236,7 @@ exports.simulate = function (connection, params, callback) {
 
                 var verdict = security._evaluate_acp_rows(
                     use_rows, fake_request(connection, p, target.ri),
-                    cr, access_value, field, opt.use_ra, opt.cr_fallback);
+                    cr, access_value, field, opt.cr_fallback);
 
                 callback(null, Object.assign(base, {
                     source: source, inherited_from: from,
