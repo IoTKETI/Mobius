@@ -40,7 +40,7 @@ const get_target_url = app_fn('get_target_url');
 function target(method, u) {
     const out = { code: null, ri: null, sri: null, option: null };
     global.get_resource_from_url = (conn, ri, sri, option) => { out.ri = ri; out.sri = sri; out.option = option; };
-    get_target_url({ method: method, url: u, headers: {}, query: {} }, {}, (code) => { out.code = code; });
+    get_target_url({ method: method, url: u, headers: {}, query: {} }, (code) => { out.code = code; });
     return out;
 }
 

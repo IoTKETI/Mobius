@@ -23,7 +23,7 @@ var con_value = require('./con_value');   // con 의 타입 — JSON 모양 문�
 
 
 
-exports.build_cin = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_cin = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body

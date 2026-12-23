@@ -71,7 +71,7 @@ function run(action, ty, rootnm, obj, extra) {
     }, extra || {});
     request.resourceObj[rootnm] = Object.assign({ cr: 'Ctest', ri: '/Mobius/ae/x' }, obj || {});
     let code;
-    quietly(() => action(request, {}, function (c) { code = c; }));
+    quietly(() => action(request, function (c) { code = c; }));
     return { code: code, names: calls.map((c) => c.name), calls: calls, request: request };
 }
 

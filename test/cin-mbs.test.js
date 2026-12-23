@@ -22,7 +22,7 @@ function build(con, mbs) {
         }
         const request = { headers };
         const resource_Obj = { cin: {} };
-        cin.build_cin(request, {}, resource_Obj, { cin: { con } }, (code) => resolve({
+        cin.build_cin(request, resource_Obj, { cin: { con } }, (code) => resolve({
             code,
             cs: request.resourceObj && request.resourceObj.cin.cs,
         }));

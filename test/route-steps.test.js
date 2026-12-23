@@ -34,19 +34,19 @@ const GROUP = () => ({ grp: { ty: 9, ri: '/Mobius/g', pi: '/Mobius', mid: ['/Mob
 
 stub(M('http/request_check.js'), {
     check_xm2m_headers: (request, cb) => { rec('headers'); cb(code_of('headers')); },
-    check_resource_supported: (request, response, cb) => { rec('supported'); cb(code_of('supported')); },
+    check_resource_supported: (request, cb) => { rec('supported'); cb(code_of('supported')); },
     check_allowed_app_ids: (request, cb) => { rec('app_ids'); cb(code_of('app_ids')); },
     check_post_content_type: (request, cb) => { rec('content_type'); cb(code_of('content_type')); },
     check_type_update_resource: (request, cb) => { rec('type_update'); cb(code_of('type_update')); },
     check_type_delete_resource: (request, cb) => { rec('type_delete'); cb(code_of('type_delete')); },
-    check_request_query_rt: (request, response, cb) => { rec('rt'); cb(code_of('rt')); }
+    check_request_query_rt: (request, cb) => { rec('rt'); cb(code_of('rt')); }
 });
 stub(M('http/request_body.js'), {
-    parse_body_format: (request, response, cb) => { rec('body_format'); cb(code_of('body_format')); },
-    parse_to_json: (request, response, cb) => { cb('200'); }
+    parse_body_format: (request, cb) => { rec('body_format'); cb(code_of('body_format')); },
+    parse_to_json: (request, cb) => { cb('200'); }
 });
 stub(M('http/target_url.js'), {
-    get_target_url: (request, response, cb) => {
+    get_target_url: (request, cb) => {
         rec('target');
         request.targetObject = plan.fopt ? GROUP() : TARGET();
         request.option = plan.fopt ? '/fopt' : '';
@@ -61,7 +61,7 @@ stub(M('db'), {
     release: () => { rec('release'); }
 });
 stub(M('hit_counter.js'), { add: (binding) => { rec('hit:' + binding); } });
-stub(M('settle.js'), {
+stub(M('http/settle.js'), {
     make: (request, response, connection) => {
         rec('settler:' + (connection ? 'conn' : 'null'));
         return {
@@ -77,19 +77,19 @@ stub(M('route_gate.js'), {
 });
 stub(M('security.js'), {
     ACOP: { CREATE: 'C', SUB_CREATE: 'SC', RETRIEVE: 'R', UPDATE: 'U', DELETE: 'D', DISCOVERY: 'DISC' },
-    check: (request, response, ty, acpi, access_value, cr, cb) => { rec('security:' + access_value); cb(code_of('security', '0')); }
+    check: (request, ty, acpi, access_value, cr, cb) => { rec('security:' + access_value); cb(code_of('security', '0')); }
 });
 stub(M('fanout.js'), { members_acpi: () => [], read_path: () => [] });
 stub(M('fopt.js'), {
-    check: (request, response, grp, body, cb) => { rec('fopt'); cb(null, {}); }
+    check: (request, grp, body, cb) => { rec('fopt'); cb(null, {}); }
 });
-const op = (name) => (request, response, cb) => { rec('resource.' + name); cb(null, {}); };
+const op = (name) => (request, cb) => { rec('resource.' + name); cb(null, {}); };
 stub(M('resource.js'), { create: op('create'), retrieve: op('retrieve'), update: op('update'), delete: op('delete') });
 stub(M('disable_retrieval.js'), { guard: (fn) => fn });
 stub(M('nonblocking.js'), {});
 stub(M('nu_resolve.js'), {});
 stub(M('sgn_man.js'), {});
-stub(M('responder.js'), {});
+stub(M('http/reply.js'), {});
 
 global.usecseid = '/Mobius';
 

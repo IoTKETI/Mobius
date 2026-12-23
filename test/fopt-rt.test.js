@@ -81,22 +81,22 @@ const run_fanout = app_fn('run_fanout');
 global.check_request_query_rt = app_fn('check_request_query_rt');
 global.accept_nonblocking = app_fn('accept_nonblocking');   // 진짜 — rtu 판정이 여기 있다
 global.nu_resolve = { resolve: function () {} };
-global.responder = { respond: function () {} };
+global.reply = { respond: function () {} };
 global.sgn_man = { post: function () {} };
 global.fanout = fanout;          // 순환 판정(read_path) — test/fopt-cycle.test.js
 global.usecseid = '/Mobius2';
 
 function fan(rt, grp_code, headers) {
     const log = [];
-    global.check_grp = (req, res, cb) => cb(grp_code || '1', { ri: '/Mobius/g1', macp: [], cr: 'Cowner', mid: ['m'] });
-    global.security = { check: (req, res, ty, macp, acc, cr, cb) => cb('1') };
-    global.parse_body_format = (req, res, cb) => cb('200');
-    global.fopt = { check: (req, res, grp, body, cb) => {
-        log.push(['fopt', res.real ? 'real' : 'sink']);
+    global.check_grp = (req, cb) => cb(grp_code || '1', { ri: '/Mobius/g1', macp: [], cr: 'Cowner', mid: ['m'] });
+    global.security = { check: (req, ty, macp, acc, cr, cb) => cb('1') };
+    global.parse_body_format = (req, cb) => cb('200');
+    global.fopt = { check: (req, grp, body, cb) => {
+        log.push(['fopt']);
         cb(null, { rsc: 'OK', shape: 'grouped', rootnm: 'agr', body: {} });
     } };
     global.nonblocking = { targets: require('../mobius/nonblocking').targets,
-        accept: (req, res, run) => { log.push(['accept']); run({ sink: true }); } };
+        accept: (req, run) => { log.push(['accept']); run(); } };
     const settle = { error: (c) => log.push(['error', c]), done: (c, out) => log.push(['done', c, out && out.rsc]) };
     const request = { query: { rt: rt }, headers: headers || {}, targetObject: { 'm2m:grp': { ty: 9 } } };
     run_fanout(request, { real: true }, settle, '2', false);
@@ -112,12 +112,12 @@ test('모르는 rt 는 다른 라우트와 같이 405-4', function () {
     assert.deepStrictEqual(fan('4'), [['error', '405-4']]);
 });
 
-test('rt=3 은 블로킹 — 진짜 응답으로 팬아웃하고 정산한다', function () {
-    assert.deepStrictEqual(fan('3'), [['fopt', 'real'], ['done', null, 'OK']]);
+test('rt=3 은 블로킹 — 확인 응답 없이 팬아웃하고 정산한다', function () {
+    assert.deepStrictEqual(fan('3'), [['fopt'], ['done', null, 'OK']]);
 });
 
-test('rt=2 는 확인 응답 뒤 대역 응답으로 팬아웃하고, 집계 결과를 같은 정산 자리로 넘긴다', function () {
-    assert.deepStrictEqual(fan('2', '1', RTU), [['accept'], ['fopt', 'sink'], ['done', null, 'OK']]);
+test('rt=2 는 확인 응답 뒤 팬아웃하고, 집계 결과를 같은 정산 자리로 넘긴다', function () {
+    assert.deepStrictEqual(fan('2', '1', RTU), [['accept'], ['fopt'], ['done', null, 'OK']]);
 });
 
 test('rt=2 에 X-M2M-RTU 가 없으면 확인 응답 없이 501-7 — 팬아웃하지 않는다', function () {

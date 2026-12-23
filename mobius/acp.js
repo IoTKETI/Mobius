@@ -163,7 +163,7 @@ exports.validate_privileges = function (obj, attr) {
     return { code: null, path: null, warnings: warnings };
 };
 
-exports.build_acp = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_acp = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // 잘못된 pv/pvs 는 조용히 저장됐다가 나중에 403 이나 500 으로 나타난다.

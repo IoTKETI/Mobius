@@ -67,19 +67,23 @@ function arity(call) {
 // 2단계 10번에서 response_result / response_rcn3_result / search_result 셋을
 // 지웠다 — 정산기(settle.done)가 결과 객체를 받아 body_of 와 respond 로 간다.
 // 남은 것은 배출구 respond 와 본문 조립 body_of 둘이고, 위치 인자가 넷 이하다.
+// 3단계 구조 개편 4번(2026-12-24)에 배출구 respond 를 mobius/http/reply.js 로 옮겼다 — 본문 조립 body_of 는
+// responder.js 에 남았다. 함수마다 사는 파일(HOME)과 부르는 이름(PREFIX)을 따로 둔다.
 const EXPECTED = {
     respond: 4,
     body_of: 2
 };
+const HOME = { respond: 'mobius/http/reply.js', body_of: 'mobius/responder.js' };
+const PREFIX = { respond: 'reply.', body_of: 'responder.' };
 
 test('responder 의 응답 함수는 선언한 인자 개수를 그대로 받는다', function () {
-    const src = code('mobius/responder.js');
     Object.keys(EXPECTED).forEach(function (name) {
+        const src = code(HOME[name]);
         const m = src.match(new RegExp('exports\\.' + name + '\\s*=\\s*function\\s*\\(([^)]*)\\)'));
-        assert.ok(m, 'responder.' + name + ' 선언을 못 찾았다 — 이 시험의 전제가 바뀌었다');
+        assert.ok(m, HOME[name] + ' 의 ' + name + ' 선언을 못 찾았다 — 이 시험의 전제가 바뀌었다');
         const n = m[1].split(',').filter(function (s) { return s.trim(); }).length;
         assert.strictEqual(n, EXPECTED[name],
-            'responder.' + name + ' 이 인자 ' + n + '개를 받는다 — 아래 호출부 검사의 기준값도 같이 고칠 것');
+            PREFIX[name] + name + ' 이 인자 ' + n + '개를 받는다 — 아래 호출부 검사의 기준값도 같이 고칠 것');
     });
 });
 
@@ -99,8 +103,9 @@ test('responder 응답 함수를 인자 개수 맞게 부른다', function () {
     // 목록은 **줄어들기만 해야 한다.**
     const KNOWN_BAD = [];
 
+    // 정산기(settle.js)와 배출구(reply.js)는 mobius/http/ 에 있어 app_source.files() 에 든다
     const files = [...app_source.files(), 'mobius/resource.js', 'mobius/responder.js',
-                   'mobius/settle.js', 'mobius/fopt.js', 'mobius/sgn.js'];
+                   'mobius/body.js', 'mobius/fopt.js', 'mobius/sgn.js'];
     const bad = [];      // 'response_result:7' 형태
     const where = [];    // 사람이 읽을 위치
 
@@ -108,7 +113,7 @@ test('responder 응답 함수를 인자 개수 맞게 부른다', function () {
         const lines = code(rel).split(/\r?\n/);
         lines.forEach(function (l, i) {
             Object.keys(EXPECTED).forEach(function (name) {
-                const at = l.indexOf('responder.' + name + '(');
+                const at = l.indexOf(PREFIX[name] + name + '(');
                 if (at < 0) { return; }
                 const n = arity(l.slice(at));
                 // 한 줄에 안 담긴 호출은 0 이 나온다 — 그건 이 검사의 대상이 아니다.

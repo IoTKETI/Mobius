@@ -35,7 +35,7 @@ function parent_lacks_scp(request) {
     return !Array.isArray(parent.scp) || parent.scp.length === 0;
 }
 
-exports.build_mms = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_mms = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     if (parent_lacks_scp(request)) {

@@ -24,7 +24,7 @@ const app_source = require('./lib/app_source');
 
 const ROOT = path.join(__dirname, '..');
 global.NOPRINT = 'true';
-const settle_mod = require('../mobius/settle');
+const settle_mod = require('../mobius/http/settle');
 
 // ── 정산기 ────────────────────────────────────────────────────────────────
 
@@ -74,7 +74,7 @@ global.usecsebase = 'Mobius';
 global.usecsebaseport = '7579';
 global.make_internal_ri = (arr) => arr;
 global.update_route = (conn, cse_poa, cb) => { order.push('update_route'); cb(fail_at === 'route' ? '500-1' : '200'); };
-global.get_ri_list_sri = (req, res, list, out, i, cb) => {
+global.get_ri_list_sri = (req, list, out, i, cb) => {
     order.push('get_ri_list_sri');
     list.forEach((r, k) => { out[k] = r; });
     cb(fail_at === 'list' ? '500-1' : '200');
@@ -86,7 +86,7 @@ function check(fail) {
     fail_at = fail || null;
     const request = { headers: {}, db_connection: { id: 'c' } };
     let result = null;
-    fopt.check(request, {}, { mid: ['Mobius/ae/c0'] }, {}, (code, out) => { result = [code, out && out.rsc]; },
+    fopt.check(request, { mid: ['Mobius/ae/c0'] }, {}, (code, out) => { result = [code, out && out.rsc]; },
         () => order.push('release'));
     return { order: order.slice(), result };
 }
@@ -116,21 +116,21 @@ test('run_fanout 은 정산기의 release_now 를 fopt.check 에 넘긴다 — �
     global.check_request_query_rt = app_fn('check_request_query_rt');
     global.accept_nonblocking = app_fn('accept_nonblocking');
     global.nu_resolve = { resolve: function () {} };
-    global.responder = { respond: function () {} };
+    global.reply = { respond: function () {} };
     global.sgn_man = { post: function () {} };
     global.fanout = { read_path: () => [], members_acpi: (grp) => grp.macp };   // 권한 목록은 test/fopt-macp-fallback
     global.usecseid = '/Mobius2';
-    global.check_grp = (req, res, cb) => cb('1', { ri: '/Mobius/g1', macp: [], cr: 'Cowner', mid: ['m'] });
-    global.security = { check: (req, res, ty, macp, acc, cr, cb) => cb('1') };
-    global.parse_body_format = (req, res, cb) => cb('200');
+    global.check_grp = (req, cb) => cb('1', { ri: '/Mobius/g1', macp: [], cr: 'Cowner', mid: ['m'] });
+    global.security = { check: (req, ty, macp, acc, cr, cb) => cb('1') };
+    global.parse_body_format = (req, cb) => cb('200');
     global.nonblocking = { targets: require('../mobius/nonblocking').targets,
-        accept: (req, res, run) => run({ sink: true }) };
+        accept: (req, run) => run() };
 
     [['3', {}], ['2', { 'x-m2m-rtu': 'http://n.test/x' }]].forEach(([rt, headers]) => {
         const log = [];
         const settle = { error: (c) => log.push(['error', c]), done: (c) => log.push(['done', c]),
             release_now: () => log.push(['release_now']) };
-        global.fopt = { check: (req, res, grp, body, cb, release_db) => {
+        global.fopt = { check: (req, grp, body, cb, release_db) => {
             release_db();
             cb(null, { rsc: 'OK' });
         } };

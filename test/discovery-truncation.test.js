@@ -180,9 +180,10 @@ test('resource.js 가 상수가 아니라 search_info 로 판정한다', functio
         .exec(src);
     assert.ok(m, 'CTS 판정이 search_info 를 안 본다');
 
-    // 그 블록 안에서 CTO 는 offset + rows 여야 한다
-    const idx = src.indexOf("response.header('X-M2M-CTO'");
-    assert.ok(idx > 0, 'CTO 헤더가 없다');
+    // 그 블록 안에서 CTO 는 offset + rows 여야 한다. 코어는 응답 객체를 모른다 — 결과의 cnot 로 올리고
+    // HTTP 바인딩(mobius/http/settle.js 의 out_headers)이 X-M2M-CTO 로 낸다(test/settle-done, 3단계 구조 개편 4번)
+    const idx = src.indexOf('params.cnot =');
+    assert.ok(idx > 0, 'CTO(결과의 cnot)가 없다');
     const near = src.slice(idx, idx + 160);
     assert.match(near, /search_info\.offset \+ search_info\.rows/,
         'CTO 가 offset + rows 가 아니다 — 고아 행만큼 어긋난다');
@@ -190,7 +191,7 @@ test('resource.js 가 상수가 아니라 search_info 로 판정한다', functio
     // 예전 판정식이 남아 있으면 안 된다
     assert.ok(!/Object\.keys\(foundObj\)\.length >= max_lim/.test(src),
         '상수 max_lim 과 비교하던 판정식이 남아 있다');
-    assert.ok(!/X-M2M-CTO'[\s\S]{0,120}Object\.keys\(foundObj\)\.length/.test(src),
+    assert.ok(!/(X-M2M-CTO'|cnot =)[\s\S]{0,120}Object\.keys\(foundObj\)\.length/.test(src),
         'CTO 를 응답 건수로 계산하던 코드가 남아 있다');
 });
 

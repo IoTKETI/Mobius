@@ -10,7 +10,8 @@
  */
 'use strict';
 
-var responder = require('./responder');
+// 413 응답은 HTTP 쓰기 자리(mobius/http/reply.js)로 낸다 — 이 수집기는 HTTP 바인딩의 일이다
+var reply = require('./http/reply');
 var reason = require('./reason');
 var log_safe = require('./log_safe');
 /**
@@ -106,7 +107,7 @@ function too_large(request, response, size) {
                   '  ' + size + ' > ' + limit() + ' bytes' +
                   '  origin=' + log_safe.origin(request.headers['x-m2m-origin']));
     var r = reason.get('413-1');
-    responder.respond(request, response, { code: r.code, dbg: r.msg }, function () {});
+    reply.respond(request, response, { code: r.code, dbg: r.msg }, function () {});
 }
 
 function collect(request, response, next) {

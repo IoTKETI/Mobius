@@ -20,7 +20,7 @@ var responder = require('./responder');
 var attr_defaults = require('./attr_defaults');
 
 
-exports.build_nod = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_nod = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body

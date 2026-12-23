@@ -93,14 +93,14 @@ test('guard — 막히면 연산을 부르지 않고, 통과하면 같은 콜백
     const request = { db_connection: {}, targetObject: { cin: CIN } };
     with_disr([{ disr: 'true' }], function () {
         let ran = 0, code = null;
-        dr.guard(function () { ran++; })(request, {}, function (c) { code = c; });
+        dr.guard(function () { ran++; })(request, function (c) { code = c; });
         assert.strictEqual(ran, 0);
         assert.strictEqual(code, '405-6');
     });
     with_disr([{ disr: 'false' }], function () {
         const cb = function () {};
         let seen = null;
-        dr.guard(function (req, res, callback) { seen = callback; })(request, {}, cb);
+        dr.guard(function (req, callback) { seen = callback; })(request, cb);
         assert.strictEqual(seen, cb, '콜백을 감싸지 않는다 — (null, out) 이 그대로 올라가야 한다');
     });
 });
@@ -129,7 +129,7 @@ function fn_body(name) {
 test('app.js: lookup_retrieve 는 discovery 가 아닐 때 guard 를 지난다', function () {
     const b = fn_body('lookup_retrieve');
     assert.ok(b.includes("(request.query.fu == 1) ? resource.retrieve : disable_retrieval.guard(resource.retrieve)"), b);
-    assert.ok(b.includes('authorize_and_run(request, response, resultObj, access_value, run, callback)'), b);
+    assert.ok(b.includes('authorize_and_run(request, resultObj, access_value, run, callback)'), b);
 });
 
 test('app.js: lookup_delete 는 guard 를 지난다', function () {

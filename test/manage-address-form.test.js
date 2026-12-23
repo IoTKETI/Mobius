@@ -33,7 +33,7 @@ test("요청 줄 '/<sri>' 는 비구조 주소로 읽혀 한글 이름의 행을
 
         const seen = {};
         global.get_resource_from_url = (conn, ri, sri, option) => { seen.ri = ri; seen.sri = sri; seen.option = option; };
-        get_target_url({ method: 'DELETE', url: '/sKo1', headers: {}, query: {} }, {}, () => {});
+        get_target_url({ method: 'DELETE', url: '/sKo1', headers: {}, query: {} }, () => {});
         assert.deepStrictEqual(seen, { ri: '/sKo1', sri: 'sKo1', option: '' });
 
         const rows = await new Promise((res, rej) => h.db_sql.select_resource_from_url(h.conn, seen.ri, seen.sri, (e, r) => (e ? rej(new Error('q')) : res(r))));

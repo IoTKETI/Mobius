@@ -31,7 +31,7 @@ function create(body, parent_ty) {
         targetObject: { 'm2m:x': { ri: '/Mobius/p', ty: parent_ty } } };
     const resource_Obj = { sub: { ri: '/Mobius/p/s', pi: '/Mobius/p', ty: 23 } };
     let got = '콜백 없음';
-    sub.build_sub(request, {}, resource_Obj, { sub: Object.assign({ nu: ['http://h/x'] }, body) }, (c) => { got = c; });
+    sub.build_sub(request, resource_Obj, { sub: Object.assign({ nu: ['http://h/x'] }, body) }, (c) => { got = c; });
     return { code: got, made: request.resourceObj };
 }
 
@@ -78,7 +78,7 @@ function update(stored, body) {
         nu: ['http://h/x'], enc: '{"net":[3]}', nct: '1', cr: 'Cs' }, stored);
     const request = { ty: 23, method: 'PUT', url: '/Mobius/p/s', headers: { rootnm: 'sub', 'x-m2m-origin': 'Cs' },
         bodyObj: { sub: body }, targetObject: { 'm2m:sub': row }, db_connection: {} };
-    return new Promise((resolve) => resource._update_resource(request, {}, resolve));
+    return new Promise((resolve) => resource._update_resource(request, resolve));
 }
 
 test('갱신 — chty 는 구독한 리소스(부모)의 타입으로 본다', async function () {

@@ -24,14 +24,15 @@ var nu_resolve = require('../nu_resolve');
 
 var resource = require('../resource');
 
-var responder = require('../responder');
+// HTTP 응답 쓰기(헤더 · 상태 · 본문) — 코어는 HTTP 를 모른다
+var reply = require('./reply');
 
 var route_gate = require('../route_gate');
 
 var security = require('../security');
 
 // 응답 전송과 커넥션 반납을 한 번만 하도록 모은다
-var settle_mod = require('../settle');
+var settle_mod = require('./settle');
 
 var db = require('../db');
 var hit_counter = require('../hit_counter');
@@ -92,10 +93,10 @@ var get_target_url = target_url.get_target_url;
  * 멤버에게는 블로킹으로 묻는다 — rt 와 X-M2M-RTU 는 fanout.js 가 멤버 요청에서 뺀다.
  */
 function run_fanout(request, response, settle, access_value, parse_body) {
-    check_request_query_rt(request, response, (rt_code) => {
+    check_request_query_rt(request, (rt_code) => {
         if (rt_code !== '200') { settle.error(rt_code); return; }
 
-        check_grp(request, response, (rsc, result_grp) => {
+        check_grp(request, (rsc, result_grp) => {
             if (rsc !== '1') {
                 // '2' 는 그룹이지만 mid 가 비었다는 뜻, 그 밖은 그룹이 아니다.
                 settle.error(rsc === '2' ? '403-6' : '404-4');
@@ -106,7 +107,7 @@ function run_fanout(request, response, settle, access_value, parse_body) {
             var target_ty = request.targetObject[Object.keys(request.targetObject)[0]].ty;
 
             // macp 가 없으면 그룹의 acpi 로 본다(TS-0004 7.4.14.2.1~4, fanout.members_acpi).
-            security.check(request, response, target_ty, fanout.members_acpi(result_grp), access_value, result_grp.cr, (code) => {
+            security.check(request, target_ty, fanout.members_acpi(result_grp), access_value, result_grp.cr, (code) => {
                 if (code === '0') { settle.error('403-5'); return; }
                 if (code !== '1') { settle.error(code); return; }
 
@@ -123,20 +124,20 @@ function run_fanout(request, response, settle, access_value, parse_body) {
                         accept_nonblocking(request, response, settle, run);
                         return;
                     }
-                    run(response);
+                    run();
                 }
 
-                // 블로킹이면 진짜 응답, rt=2 면 nonblocking 의 대역이다. 정산은 이 한 자리다.
+                // 결과는 블로킹이면 응답으로, rt=2 면 알림으로 나간다(request.deliver). 정산은 이 한 자리다.
                 // 멤버 요청 전에 커넥션을 반납한다 — fopt.check 가 질의 둘을 마치고 settle.release_now 를 부른다.
-                function run(response) {
-                    fopt.check(request, response, result_grp, body_Obj, (code, out) => {
+                function run() {
+                    fopt.check(request, result_grp, body_Obj, (code, out) => {
                         settle.done(code, out);
                     }, settle.release_now);
                 }
 
                 if (!parse_body) { fan_out(); return; }
 
-                parse_body_format(request, response, (code) => {
+                parse_body_format(request, (code) => {
                     if (code !== '200') { settle.error(code); return; }
                     fan_out();
                 });
@@ -145,7 +146,7 @@ function run_fanout(request, response, settle, access_value, parse_body) {
     });
 }
 
-function check_grp(request, response, callback) {
+function check_grp(request, callback) {
     var result_Obj = request.targetObject;
     var rootnm = Object.keys(result_Obj)[0];
 
@@ -214,16 +215,16 @@ function run_operation(request, response, settle, method, lookup) {
         accept_nonblocking(request, response, settle, run);
         return;
     }
-    run(response);
+    run();
 
-    // 연산이 쓰는 응답 — 블로킹이면 진짜 응답, rt=2 면 nonblocking 의 대역이다. 정산은 이 한 자리다.
-    function run(response) {
-        lookup(request, response, (code, out) => { settle.done(code, out); });
+    // 연산 — 결과는 블로킹이면 응답으로, rt=2 면 알림으로 나간다(request.deliver). 정산은 이 한 자리다.
+    function run() {
+        lookup(request, (code, out) => { settle.done(code, out); });
     }
 }
 
 /**
- * rt=2 — 확인 응답(1002/202)을 내고 run(대역 응답)으로 연산을 돌려 결과를 m2m:rsp 로 알린다.
+ * rt=2 — 확인 응답(1002/202)을 내고 run() 으로 연산을 돌려 결과를 m2m:rsp 로 알린다.
  * run_operation 과 run_fanout(그룹이면 집계 결과를 알린다, TS-0004 7.4.14.2.5)이 같이 쓴다.
  *
  * X-M2M-RTU 가 없으면 확인 응답 없이 501-7 이다(5001 NOT_IMPLEMENTED, 사용자 결정 2026-12-16). 원문은 결과를
@@ -233,7 +234,11 @@ function run_operation(request, response, settle, method, lookup) {
  */
 function accept_nonblocking(request, response, settle, run) {
     if (nonblocking.targets(request.headers['x-m2m-rtu']) === null) { settle.error('501-7'); return; }
-    nonblocking.accept(request, response, run, { resolve: nu_resolve.resolve, respond: responder.respond, post: sgn_man.post });
+    nonblocking.accept(request, run, {
+        resolve: nu_resolve.resolve,
+        ack: function () { reply.ack(request, response); },
+        post: sgn_man.post
+    });
 }
 
 /**
@@ -257,8 +262,8 @@ function count_hit(binding) {
 // 예전에는 호출부마다 resultStatusCode[code][0], [1], [2] 를 직접 펼쳐 넘겼다.
 // 표의 3원소 배열 구조가 47곳에 새어 나가 있어서, 표에 필드를 하나 더하려면
 // 그 47곳을 전부 봐야 했다.
-// 정산기는 mobius/settle.js 에 있다. 여기서는 response_error_result 를 엮어
-// 넘기기만 한다 — 그 함수가 reason 카탈로그와 responder.respond 를 잇고 있다.
+// 정산기는 mobius/http/settle.js 에 있다. 여기서는 response_error_result 를 엮어
+// 넘기기만 한다 — 그 함수가 reason 카탈로그와 reply.respond 를 잇고 있다.
 function make_settler(request, response, connection) {
     // 반납하는 법을 주입한다 — settle.js 가 db_action 을 알면 파사드를
     // 우회하는 파일이 하나 늘고, 커넥션 원천을 옮길 때 같이 고칠 곳이 늘어난다.
@@ -271,7 +276,7 @@ function response_error_result(request, response, code, callback) {
         // 표에 없는 코드. 예전에는 resultStatusCode[code][0] 에서 TypeError 가 나
         // 워커가 죽었다. 500 으로 응답하고 로그에 남긴다.
         console.error('[response_error_result] 정의되지 않은 코드: ' + code);
-        responder.respond(request, response, {
+        reply.respond(request, response, {
             code: RSC.INTERNAL_SERVER_ERROR,
             dbg: 'internal error',
             detail: 'unknown result code: ' + code
@@ -279,7 +284,7 @@ function response_error_result(request, response, code, callback) {
         return;
     }
     // dbg 는 클라이언트 응답 본문(m2m:dbg)으로, detail 은 로그로만 나간다.
-    responder.respond(request, response, { code: r.code, dbg: r.msg, detail: r.detail }, callback);
+    reply.respond(request, response, { code: r.code, dbg: r.msg, detail: r.detail }, callback);
 }
 
 /**
@@ -316,13 +321,13 @@ function resolve_cr(target) {
  *                      (discovery 는 '32') / update '4' / delete '8'
  * @param run           권한이 있을 때 수행할 연산 (resource.create 등)
  */
-function authorize_and_run(request, response, target, access_value, run, callback) {
-    security.check(request, response, target.ty, target.acpi, access_value, target.cr, (code) => {
+function authorize_and_run(request, target, access_value, run, callback) {
+    security.check(request, target.ty, target.acpi, access_value, target.cr, (code) => {
         if (code === '1') {
             // 콜백을 그대로 넘긴다. 여기 있던 `(code) => { callback(code); }` 는
             // 두 번째 인자를 버렸다 — 2단계에서 resource.* 가 (null, out) 을
             // 주기 시작하면 그 out 이 여기서 사라진다. 2단계 7번(2026-09-05).
-            run(request, response, callback);
+            run(request, callback);
         }
         else if (code === '0') {
             callback('403-3');
@@ -333,8 +338,8 @@ function authorize_and_run(request, response, target, access_value, run, callbac
     });
 }
 
-function lookup_create(request, response, callback) {
-    check_request_query_rt(request, response, (code) => {
+function lookup_create(request, callback) {
+    check_request_query_rt(request, (code) => {
         if (code === '200') {
             var parentObj = request.targetObject[Object.keys(request.targetObject)[0]];
 
@@ -384,7 +389,7 @@ function lookup_create(request, response, callback) {
                 //     CREATE 마다 로그 두 줄이 나가는 계측이라 걷어냈다.
                 //   - cache_security_check 에 판정 결과를 적었다. **읽는 곳이 없다** —
                 //     origin 과 ri 로 키를 만들어 무한히 쌓이기만 하는 메모리 누수였다.
-                authorize_and_run(request, response, parentObj, access_value, resource.create, callback);
+                authorize_and_run(request, parentObj, access_value, resource.create, callback);
         }
         else {
             callback(code);
@@ -392,8 +397,8 @@ function lookup_create(request, response, callback) {
     });
 }
 
-function lookup_retrieve(request, response, callback) {
-    check_request_query_rt(request, response, (code) => {
+function lookup_retrieve(request, callback) {
+    check_request_query_rt(request, (code) => {
         if (code !== '200') { callback(code); return; }
 
         var resultObj = request.targetObject[Object.keys(request.targetObject)[0]];
@@ -408,7 +413,7 @@ function lookup_retrieve(request, response, callback) {
         // discovery 는 주소만 낸다 — disr 이 막는 것은 cin 의 조회다
         var run = (request.query.fu == 1) ? resource.retrieve : disable_retrieval.guard(resource.retrieve);
         resolve_cr(resultObj);
-        authorize_and_run(request, response, resultObj, access_value, run, callback);
+        authorize_and_run(request, resultObj, access_value, run, callback);
     });
 }
 
@@ -431,8 +436,8 @@ function updates_beyond_acpi(bodyObj) {
     return false;
 }
 
-function lookup_update(request, response, callback) {
-    check_request_query_rt(request, response, (code) => {
+function lookup_update(request, callback) {
+    check_request_query_rt(request, (code) => {
         if (code !== '200') { callback(code); return; }
 
         var resultObj = request.targetObject[Object.keys(request.targetObject)[0]];
@@ -440,23 +445,23 @@ function lookup_update(request, response, callback) {
         if (!updates_beyond_acpi(request.bodyObj)) {
             // acpi 만 바꾸는 경우 — 권한 검사 없이 진행한다.
             // 콜백을 그대로 넘긴다 — authorize_and_run 과 같은 이유(2단계 7번).
-            resource.update(request, response, callback);
+            resource.update(request, callback);
             return;
         }
 
         resolve_cr(resultObj);
-        authorize_and_run(request, response, resultObj, security.ACOP.UPDATE, resource.update, callback);
+        authorize_and_run(request, resultObj, security.ACOP.UPDATE, resource.update, callback);
     });
 }
 
-function lookup_delete(request, response, callback) {
-    check_request_query_rt(request, response, (code) => {
+function lookup_delete(request, callback) {
+    check_request_query_rt(request, (code) => {
         if (code !== '200') { callback(code); return; }
 
         var resultObj = request.targetObject[Object.keys(request.targetObject)[0]];
 
         resolve_cr(resultObj);
-        authorize_and_run(request, response, resultObj, security.ACOP.DELETE, disable_retrieval.guard(resource.delete), callback);
+        authorize_and_run(request, resultObj, security.ACOP.DELETE, disable_retrieval.guard(resource.delete), callback);
     });
 }
 
@@ -518,7 +523,7 @@ function body_present_step(request, response, settle, next) {
 }
 
 function resource_supported_step(request, response, settle, next) {
-    check_resource_supported(request, response, (code) => { next(code); });
+    check_resource_supported(request, (code) => { next(code); });
 }
 
 /**
@@ -529,7 +534,7 @@ function resource_supported_step(request, response, settle, next) {
  */
 function target_step(access, parse_body) {
     return function target(request, response, settle, next) {
-        get_target_url(request, response, (code) => {
+        get_target_url(request, (code) => {
             if (code === '301-1') { forward_to_csr(request, response, settle); return; }
             if (code !== '200') { next(code); return; }
             if (request.option === '/fopt') { run_fanout(request, response, settle, access(request), parse_body); return; }
@@ -539,7 +544,7 @@ function target_step(access, parse_body) {
 }
 
 function body_format_step(request, response, settle, next) {
-    parse_body_format(request, response, (code) => { next(code); });
+    parse_body_format(request, (code) => { next(code); });
 }
 
 function allowed_app_ids_step(request, response, settle, next) {
@@ -638,7 +643,7 @@ exports.install = function (app) {
         // `[BAD_REQUEST] json_only` 가 한 줄 더 붙어 계측만 흐려진다.
         // 4015 UNSUPPORTED_MEDIA_TYPE(HTTP 415) — TS-0004 7.3.2.1(Release 3 맞추기 3단계, 옛 400-64).
         var r = reason.get('415-1');
-        responder.respond(req, res, { code: r.code, dbg: r.msg }, function () {});
+        reply.respond(req, res, { code: r.code, dbg: r.msg }, function () {});
     });
 
     // var heapdump = require('heapdump');

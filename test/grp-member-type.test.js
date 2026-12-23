@@ -110,7 +110,7 @@ function create(body) {
         const request = { headers: { rootnm: 'grp', 'x-m2m-origin': 'Cowner' }, db_connection: conn };
         const resource_Obj = { grp: {} };
         const timer = setTimeout(() => resolve({ code: '콜백 없음' }), 8000);
-        grp.build_grp(request, {}, resource_Obj, { grp: Object.assign({ mnm: '10' }, body) }, function (code) {
+        grp.build_grp(request, resource_Obj, { grp: Object.assign({ mnm: '10' }, body) }, function (code) {
             clearTimeout(timer);
             resolve({ code: code, grp: request.resourceObj && request.resourceObj.grp });
         });
@@ -281,7 +281,7 @@ function update(stored, body) {
         bodyObj: { grp: body }, targetObject: { 'm2m:grp': row }, db_connection: conn };
     return new Promise(function (resolve) {
         const timer = setTimeout(() => resolve({ code: '콜백 없음' }), 8000);
-        resource._update_resource(request, {}, (c) => {
+        resource._update_resource(request, (c) => {
             clearTimeout(timer);
             resolve({ code: c, grp: request.resourceObj && request.resourceObj.grp });
         });

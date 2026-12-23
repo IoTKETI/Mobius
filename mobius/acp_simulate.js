@@ -171,7 +171,7 @@ exports.simulate = function (connection, params, callback) {
             // acpi 가 아무 데도 없다. 판정은 security 것을 그대로 부른다 — 여기 식을 따로 두었더니
             // 생성자 통과를 지울 때(2026-12-18) 이 갈래만 생성자를 보지 않게 되어, 생성자의 갱신·삭제를
             // 실제와 달리 "거부" 로 답했다.
-            security._default_check(fake_request(connection, p, target.ri), null, cr, access_value, function (code, trace) {
+            security._default_check(fake_request(connection, p, target.ri), cr, access_value, function (code, trace) {
                 callback(null, Object.assign(base, {
                     source: source, inherited_from: from, acpi: [], resolved: [],
                     allowed: code === '1', code: code, decided_by: 'default_policy',

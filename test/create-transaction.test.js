@@ -122,7 +122,7 @@ async function make_cnt(rn) {
 }
 const create = (rootnm, ty, obj, parent) => new Promise((resolve) => resource._create_action({
     headers: { rootnm: rootnm }, ty: String(ty), db_connection: conn, targetObject: parent, resourceObj: { [rootnm]: obj }
-}, {}, resolve));
+}, resolve));
 const st_of = async (ri) => parseInt((await raw('select st from lookup where ri = ?', [ri]))[0].st, 10);
 
 test('cnt 생성: lookup · cnt · 부모 st 세 문장을 트랜잭션 하나로', async () => {

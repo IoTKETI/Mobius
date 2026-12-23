@@ -122,7 +122,7 @@ function retention_default(ri, attr) {
 
 exports.retention_default = retention_default;
 
-exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_cnt = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body

@@ -51,7 +51,7 @@ async function create(conn, pri, cs, rn) {
         headers: { rootnm: 'cin' }, ty: '4', db_connection: conn, targetObject: { cnt: par },
         resourceObj: { cin: base(pri + '/' + rn, 4, { ct: NOW, cnf: '', con: 'x'.repeat(cs), cs: cs, spi: 'cnt' }) }
     };
-    return new Promise((resolve) => resource._create_action(request, {}, resolve));
+    return new Promise((resolve) => resource._create_action(request, resolve));
 }
 
 const borrow = () => new Promise((res, rej) => f.db.getConnection((code, c) => (code === '200' ? res(c) : rej(new Error(code)))));

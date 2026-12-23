@@ -195,7 +195,7 @@ test('fopt.js 는 멤버마다 조회하지 않는다 — 원값과 접은 값�
     // lookup 은 ri 가 구조 경로, sri 가 짧은 id 다. 원값이 sri 인지 접은 값이 sri 인지 미리
     // 모르므로 둘 다 묻는다 — 한쪽만 물으면 옛 코드와 결과가 갈리는 입력이 있다
     // (예: 'Mobius' 로 시작하는 AE-ID 를 mid 에 그대로 적은 경우).
-    assert.match(src, /get_ri_list_sri\(request, response, raw\.concat\(folded\)/);
+    assert.match(src, /get_ri_list_sri\(request, raw\.concat\(folded\)/);
     assert.match(src, /\(resolved\[i\] !== r\) \? resolved\[i\] : resolved\[raw\.length \+ i\]/, '옛 우선순위 — 원값 적중이 먼저');
     assert.match(src, /fanout\.route\(ri_list, cse_poa/);
     assert.match(src, /fanout\.run\(request, targets/);

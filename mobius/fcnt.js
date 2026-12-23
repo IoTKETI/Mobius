@@ -27,7 +27,7 @@ var HD_ATTRS = {
 };
 
 
-exports.build_fcnt = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_fcnt = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body

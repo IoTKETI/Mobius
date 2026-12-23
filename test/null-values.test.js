@@ -47,7 +47,7 @@ function create(rootnm, ty, body) {
         };
         const timer = setTimeout(function () { resolve('콜백 없음'); }, 2000);
         try {
-            resource.create(request, {}, function (code) { clearTimeout(timer); resolve(code); });
+            resource.create(request, function (code) { clearTimeout(timer); resolve(code); });
         }
         catch (e) {
             clearTimeout(timer);
@@ -99,7 +99,7 @@ const parse_body_format = (function () {
     const text = app_source.span('has_null_entry', 'parse_body_format');
     const tmp = path.join(os.tmpdir(), 'mobius-parse-body-' + process.pid + '.js');
     fs.writeFileSync(tmp,
-        'function parse_to_json(request, response, callback) { callback(\'200\'); }\n' +
+        'function parse_to_json(request, callback) { callback(\'200\'); }\n' +
         'var numeric_attrs = require(' + JSON.stringify(M('numeric_attrs.js')) + ');\n' +
         'var name_limits = require(' + JSON.stringify(M('name_limits.js')) + ');\n' +
         'var sub_enc = require(' + JSON.stringify(M('sub_enc.js')) + ');\n' +
@@ -112,7 +112,7 @@ function parse(body, method) {
     let code = '콜백 없음';
     let calls = 0;
     try {
-        parse_body_format({ bodyObj: body, method: method || 'POST' }, {}, function (c) { code = c; calls++; });
+        parse_body_format({ bodyObj: body, method: method || 'POST' }, function (c) { code = c; calls++; });
     }
     catch (e) {
         return '던짐: ' + e.message;

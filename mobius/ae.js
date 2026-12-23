@@ -22,7 +22,7 @@ var attr_defaults = require('./attr_defaults');
 var short_ri = require('./short_ri');
 var name_limits = require('./name_limits');
 
-exports.build_ae = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_ae = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body

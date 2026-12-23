@@ -224,7 +224,7 @@ test('요청 객체에 응답 형식을 담는 자리가 없다 — usebodytype'
     // `application/json;ty=3;note=xmlish` 같은 정상 요청이 400-5 를 받았다.
     //
     // 형식을 정하는 곳은 두 군데뿐이어야 한다: 들어오는 것은 json_only 관문,
-    // 나가는 것은 responder.apply_headers 의 Content-Type 이다.
+    // 나가는 것은 mobius/http/reply.js 의 apply_headers 가 거는 Content-Type 이다.
     const files = [...app_source.files(), 'mobius/responder.js', 'mobius/resource.js',
                    'mobius/sgn.js', 'mobius/fanout.js', 'mobius/fopt.js', 'mobius/grp.js'];
 

@@ -47,14 +47,14 @@ function check(connection, target, callback) {
  * 콜백은 그대로 넘긴다(test/settle-done.test.js 의 통과 릴레이 금지).
  */
 function guard(run) {
-    return function (request, response, callback) {
+    return function (request, callback) {
         var target = request.targetObject[Object.keys(request.targetObject)[0]];
         check(request.db_connection, target, function (code) {
             if (code) {
                 callback(code);
                 return;
             }
-            run(request, response, callback);
+            run(request, callback);
         });
     };
 }

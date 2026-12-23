@@ -24,7 +24,7 @@ exports.check_type_delete_resource = check_type_delete_resource;
 exports.check_type_update_resource = check_type_update_resource;
 exports.check_xm2m_headers = check_xm2m_headers;
 
-function check_request_query_rt(request, response, callback) {
+function check_request_query_rt(request, callback) {
     //var ri = url.parse(request.url).pathname;
 
     //var url_arr = ri.split('/');
@@ -235,8 +235,8 @@ function check_xm2m_headers(request, callback) {
 // 역탐색하고, Content-Type 의 ty 를 조용히 덮어썼다. 덮어쓰기 때문에
 // application/json;ty=3 에 {"m2m:ae":...} 를 보내면 AE 가 201 로 만들어졌다.
 // 이제 파싱은 parse_to_json 한 곳, 타입 판정은 type_resolver 한 곳이다.
-function check_resource_supported(request, response, callback) {
-    parse_to_json(request, response, (code) => {
+function check_resource_supported(request, callback) {
+    parse_to_json(request, (code) => {
         if (code !== '200') {
             callback(code);
             return;

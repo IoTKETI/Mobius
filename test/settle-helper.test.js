@@ -21,7 +21,7 @@ global.usecsebase = 'Mobius';
 global.usecseid = '/Mobius2';
 global.uservi = '2a';
 
-const settle_mod = require('../mobius/settle');
+const settle_mod = require('../mobius/http/settle');
 
 function fakeConn() {
     const c = { released: 0 };

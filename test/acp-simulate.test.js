@@ -207,7 +207,7 @@ test('기본 정책 — 생성자 · 남 × 모든 연산이 실제 판정과 �
                     const r = await new Promise((res, rej) => h.sim.simulate(null, { ri: '/Mobius/c1', origin: origin, op: op },
                         (err, out) => (err ? rej(new Error(JSON.stringify(out))) : res(out))));
                     const real = await new Promise((res) => security._default_check(
-                        { headers: { 'x-m2m-origin': origin } }, null, 'Cowner', h.sim._OPS[op], (code) => res(code)));
+                        { headers: { 'x-m2m-origin': origin } }, 'Cowner', h.sim._OPS[op], (code) => res(code)));
                     assert.strictEqual(r.decided_by, 'default_policy');
                     assert.strictEqual(r.code, real, [policy, origin, op].join(' '));
                     assert.strictEqual(r.allowed, real === '1');

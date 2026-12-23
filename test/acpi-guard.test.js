@@ -79,9 +79,9 @@ test('macp 도 같은 검증을 지난다 — 안 그러면 워커가 죽는다'
     // app.js 의 그룹 팬아웃이 security.check 에 macp 를 그대로 넘긴다.
     // 원소가 숫자면 make_internal_ri 가 던지고 잡을 곳이 없다.
     const grp = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'grp.js'), 'utf8');
-    assert.ok(/validate_acpi\(request, response, body_Obj\[rootnm\]\.macp/.test(grp),
+    assert.ok(/validate_acpi\(request, body_Obj\[rootnm\]\.macp/.test(grp),
         'grp 생성이 macp 를 검증하지 않는다');
-    assert.ok(/validate_acpi\(request, response, body_Obj\[rootnm\]\.macp/.test(SRC),
+    assert.ok(/validate_acpi\(request, body_Obj\[rootnm\]\.macp/.test(SRC),
         'grp 수정이 macp 를 검증하지 않는다');
     // mediumtext 라 varchar(200) 한도를 쓰면 안 된다.
     assert.ok(/maxJson: (MACP_MAX_JSON|2000)/.test(grp), 'macp 에 acpi 한도를 쓰고 있다');
@@ -124,7 +124,7 @@ test('CREATE 가 정규화한 값을 저장한다', function () {
 test('UPDATE 가 check_acp_update_acpi 앞에서 검증한다', function () {
     const u = SRC.match(/if \(!body_Obj\[rootnm\]\.hasOwnProperty\('acpi'\)\)[\s\S]*?function run_acp_check/);
     assert.ok(u, 'UPDATE 배선을 찾지 못했다');
-    assert.ok(/validate_acpi\(request, response, body_Obj\[rootnm\]\.acpi/.test(u[0]));
+    assert.ok(/validate_acpi\(request, body_Obj\[rootnm\]\.acpi/.test(u[0]));
     assert.ok(/body_Obj\[rootnm\]\.acpi = normalized/.test(u[0]));
 });
 

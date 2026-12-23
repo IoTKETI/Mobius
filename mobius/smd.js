@@ -24,7 +24,7 @@
 // attr_defaults 는 데이터 표다 — 갱신에서 null 로 지운 속성이 돌아갈 생성 기본값.
 var attr_defaults = require('./attr_defaults');
 
-exports.build_smd = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_smd = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body

@@ -94,7 +94,7 @@ function create(body) {
         const request = { ty: '46', url: '/Mobius/a', method: 'POST', bodyObj: { mms: body },
             headers: { rootnm: 'mms', 'x-m2m-origin': 'Ca' }, targetObject: { 'm2m:ae': { sri: 'x' } } };
         const timer = setTimeout(() => resolve('콜백 없음'), 2000);
-        try { resource.create(request, {}, (c) => { clearTimeout(timer); resolve(c); }); }
+        try { resource.create(request, (c) => { clearTimeout(timer); resolve(c); }); }
         catch (e) { clearTimeout(timer); resolve('던짐: ' + e.message); }
     });
 }
@@ -111,7 +111,7 @@ test('build_mms — soi·osd 는 받은 대로, asd 는 빈 목록, sst 는 1(OF
     const request = { headers: { rootnm: 'mms', 'x-m2m-origin': 'Cmms' } };
     const resource_Obj = { mms: {} };
     let c = null;
-    mms.build_mms(request, {}, resource_Obj, { mms: { soi: 'Cmms', osd: ['v=0\r\no=- 1 1 IN IP4 10.0.0.1'] } }, (x) => { c = x; });
+    mms.build_mms(request, resource_Obj, { mms: { soi: 'Cmms', osd: ['v=0\r\no=- 1 1 IN IP4 10.0.0.1'] } }, (x) => { c = x; });
     assert.strictEqual(c, '200');
     const o = request.resourceObj.mms;
     assert.strictEqual(o.soi, 'Cmms');
@@ -162,7 +162,7 @@ function update(stored_sst, body) {
     const request = { ty: 46, method: 'PUT', url: '/Mobius/a/m', headers: { rootnm: 'mms', 'x-m2m-origin': 'Ca' },
         bodyObj: { mms: body }, targetObject: { 'm2m:mms': stored } };
     let got = '콜백 없음';
-    resource._update_resource(request, {}, (c) => { got = c; });
+    resource._update_resource(request, (c) => { got = c; });
     return got;
 }
 

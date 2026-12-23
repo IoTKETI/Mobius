@@ -109,7 +109,7 @@ test('내용 기반 탐색 조건 cfs · cfq 가 오면 DB 에 가기 전에 501
                 };
                 let got = '콜백 없음';
                 let calls = 0;
-                resource.retrieve(request, {}, function (code) { got = code; calls++; });
+                resource.retrieve(request, function (code) { got = code; calls++; });
                 const label = JSON.stringify(Object.assign({}, mode, cond));
                 assert.strictEqual(calls, 1, label + ' — 콜백이 ' + calls + '번');
                 assert.strictEqual(got, '501-6', label);
@@ -168,7 +168,7 @@ function ae_request(conn, rn, aei) {
 function create(resource, req) {
     return new Promise((resolve) => {
         let calls = 0;
-        resource._create_action(req, {}, function (code) { calls++; resolve({ code, calls }); });
+        resource._create_action(req, function (code) { calls++; resolve({ code, calls }); });
     });
 }
 

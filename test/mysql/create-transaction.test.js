@@ -35,7 +35,7 @@ const CB = { ri: '/Mobius', ty: '5', st: 0 };
 
 const create = (rootnm, ty, obj, parent) => new Promise((resolve) => resource._create_action({
     headers: { rootnm: rootnm }, ty: String(ty), db_connection: f.conn, targetObject: parent, resourceObj: { [rootnm]: obj }
-}, {}, resolve));
+}, resolve));
 const count = async (table, ri) => Number((await raw('select count(*) n from `' + table + '` where ri = ?', [ri]))[0].n);
 const st_of = async (ri) => Number((await raw('select st from lookup where ri = ?', [ri]))[0].st);
 // 다른 커넥션에서 센다 — 요청 커넥션이 열린 트랜잭션에 남아 있으면 그 커넥션의 쓰기는 여기서 보이지 않는다

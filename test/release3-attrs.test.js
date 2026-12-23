@@ -120,7 +120,7 @@ function build(ty, rootnm, body, parent) {
         request.bodyObj[rootnm] = body;
         const timer = setTimeout(() => resolve({ code: '콜백 없음' }), 2000);
         try {
-            resource._build_resource(request, {}, (c) => {
+            resource._build_resource(request, (c) => {
                 clearTimeout(timer);
                 resolve({ code: c, obj: request.resourceObj && request.resourceObj[rootnm] });
             });
@@ -136,7 +136,7 @@ function update(rootnm, ty, stored, body) {
     request.targetObject['m2m:' + rootnm] = Object.assign({ ri: '/Mobius/a/x', pi: '/Mobius/a', rn: 'x', ct: '20261215T000000',
         lt: '20261215T000000', et: '20291215T000000', st: '0', acpi: [], lbl: [], at: [], aa: [], sri: 'x', cr: 'Ca' }, stored);
     let got = '콜백 없음';
-    resource._update_resource(request, {}, (c) => { got = c; });
+    resource._update_resource(request, (c) => { got = c; });
     return got;
 }
 
@@ -203,7 +203,7 @@ const parse_body_format = (function () {
     const text = app_source.span('has_null_entry', 'parse_body_format');
     const tmp = path.join(os.tmpdir(), 'mobius-r3-parse-' + process.pid + '.js');
     fs.writeFileSync(tmp,
-        'function parse_to_json(request, response, callback) { callback(\'200\'); }\n' +
+        'function parse_to_json(request, callback) { callback(\'200\'); }\n' +
         'var numeric_attrs = require(' + JSON.stringify(M('numeric_attrs.js')) + ');\n' +
         'var name_limits = require(' + JSON.stringify(M('name_limits.js')) + ');\n' +
         'var sub_enc = require(' + JSON.stringify(M('sub_enc.js')) + ');\n' +
@@ -214,7 +214,7 @@ const parse_body_format = (function () {
 
 function parse(body, method) {
     let c = '콜백 없음';
-    parse_body_format({ bodyObj: body, method: method || 'POST' }, {}, (x) => { c = x; });
+    parse_body_format({ bodyObj: body, method: method || 'POST' }, (x) => { c = x; });
     return c;
 }
 const one = (root, attr, v, method) => { const b = {}; b[root] = {}; b[root][attr] = v; return parse(b, method); };
@@ -428,7 +428,7 @@ function build_mms(parent) {
     const mms = require(M('mms.js'));
     const request = { headers: { rootnm: 'mms', 'x-m2m-origin': 'Cm' }, targetObject: parent };
     let got = '콜백 없음';
-    mms.build_mms(request, {}, { mms: {} }, { mms: { soi: 'Cm', osd: ['v=0'] } }, (x) => { got = x; });
+    mms.build_mms(request, { mms: {} }, { mms: { soi: 'Cm', osd: ['v=0'] } }, (x) => { got = x; });
     return got;
 }
 

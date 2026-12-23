@@ -204,7 +204,7 @@ test('아무도 참조하지 않는 사유가 없다', function () {
 
 // ── dbg / detail 분리 ────────────────────────────────────────────────────
 
-const responder = require('../mobius/responder');
+const reply = require('../mobius/http/reply');   // 응답 배출구 — 3단계 구조 개편 4번에 responder 에서 옮겼다
 
 function mockPair() {
     const sent = { headers: {}, status: null, body: null };
@@ -226,7 +226,7 @@ function mockPair() {
 test('respond 는 dbg 만 응답 본문에 싣는다', function () {
     const m = mockPair();
     let done = false;
-    responder.respond(m.request, m.response, {
+    reply.respond(m.request, m.response, {
         code: rsc.RSC.BAD_REQUEST,
         dbg: '클라이언트에게 보일 문구',
         detail: 'internal_function: 내부 상세'
@@ -248,7 +248,7 @@ test('detail 은 로그로 나간다', function () {
     const logged = [];
     console.error = function () { logged.push(Array.prototype.join.call(arguments, ' ')); };
     try {
-        responder.respond(m.request, m.response, {
+        reply.respond(m.request, m.response, {
             code: rsc.RSC.INTERNAL_SERVER_ERROR,
             dbg: 'resource could not be created',
             detail: 'create_action: insert failed'
@@ -268,7 +268,7 @@ test('detail 이 없으면 로그도 남기지 않는다', function () {
     const logged = [];
     console.error = function () { logged.push(Array.prototype.join.call(arguments, ' ')); };
     try {
-        responder.respond(m.request, m.response,
+        reply.respond(m.request, m.response,
             { code: rsc.RSC.NOT_FOUND, dbg: 'resource does not exist' }, function () {});
     } finally {
         console.error = orig;
@@ -382,7 +382,7 @@ test('reportSelfCheck 는 문제가 있어도 던지지 않는다', function () 
 
 // ── detail 은 흔한 사유에 붙이면 안 된다 ─────────────────────────────
 //
-// responder.respond 는 detail 이 있으면 console.error 를 찍는다(응답 본문에는
+// reply.respond 는 detail 이 있으면 console.error 를 찍는다(응답 본문에는
 // 안 나간다). 정상 운영에서 흔히 나는 사유에 붙이면 평범한 트래픽이 에러
 // 로그를 채운다. 404-1("resource does not exist")이 실제로 그랬다 —
 // 존재하지 않는 리소스를 조회할 때마다 [NOT_FOUND] get_target_url 이 쌓였다.

@@ -20,7 +20,7 @@
 // 생성기는 값이 어디서 왔는지 남기는 근거로만 남겨 둔다.
 //
 // detail 은 "코드만 봐서는 어디서 났는지 모를 때" 만 붙인다. 응답 본문에는
-// 나가지 않고 responder.respond 가 console.error 로 찍는다. 흔한 사유에 붙이면
+// 나가지 않고 reply.respond 가 console.error 로 찍는다. 흔한 사유에 붙이면
 // 정상 트래픽이 에러 로그를 채운다 — 404-1 이 실제로 그랬다.
 // ─────────────────────────────────────────────────────────────────────────
 
@@ -105,7 +105,7 @@ var REASON = {
     // application/xml 이 들어 있으므로, 그것까지 거절하면 브라우저로 열기만
     // 해도 400 이 된다.
     //
-    // detail 은 응답에 안 나가고 responder.respond 가 console.error 로 찍는다.
+    // detail 은 응답에 안 나가고 reply.respond 가 console.error 로 찍는다.
     // 어떤 형식이 왔는지가 거기 남으므로 이 사유의 로그가 곧 계측이다.
     //
     // 키는 415-1 이다 — 4015 UNSUPPORTED_MEDIA_TYPE(HTTP 415, TS-0004 7.3.2.1). 옛 키 400-64(4000/400)는
@@ -163,7 +163,7 @@ var REASON = {
     '403-10': { code: RSC.RECEIVER_HAS_NO_PRIVILEGE, msg: "no privilege to retrieve the resource type of a remote member" },
 
     // detail 을 일부러 두지 않는다. 이 사유는 정상 운영에서 가장 흔한 404 이고,
-    // responder.respond 가 detail 이 있으면 console.error 를 찍기 때문에
+    // reply.respond 가 detail 이 있으면 console.error 를 찍기 때문에
     // 평범한 404 마다 에러 로그가 쌓였다. 어느 함수가 냈는지는 코드를 보면
     // 바로 알 수 있어(get_target_url 한 곳뿐) 진단에 detail 이 필요 없다.
     '404-1': { code: RSC.NOT_FOUND, msg: "resource does not exist" },

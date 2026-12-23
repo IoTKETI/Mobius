@@ -29,8 +29,10 @@
  * 불가능해진다. 그 부류(정산 유실 -> 커넥션 고갈)를 여러 번 고쳤다.
  */
 
-var responder = require('./responder');
-var RSC = require('./rsc').RSC;
+// 본문 모양은 코어(responder.body_of), 전송은 HTTP 쓰기(reply.respond)다
+var responder = require('../responder');
+var reply = require('./reply');
+var RSC = require('../rsc').RSC;
 
 /**
  * ── 옛 세 갈래(result / search / rcn3)는 어디로 갔나
@@ -48,13 +50,38 @@ var RSC = require('./rsc').RSC;
  */
 
 /**
+ * 연산 결과(out)에 실린 응답 매개변수를 HTTP 헤더로 옮긴다(TS-0009) — 코어는 헤더를 모른다.
+ *
+ *   location       생성한 리소스의 주소(rt=3 일 때만 실린다)   → Content-Location
+ *   cnst · cnot    discovery 결과가 잘렸을 때 contentStatus · contentOffset → X-M2M-CTS · X-M2M-CTO
+ *   partial_scope  lbl 로 찾으며 ty 를 안 주어 cin 을 뺐을 때 'ty!=4'(이 CSE 의 헤더) → X-M2M-Partial-Scope
+ *
+ * 하나도 없으면 null — 추가 헤더가 없다. rt=2 면 이 헤더가 알림(m2m:rsp)의 cnst · cnot 가 된다(reply.send →
+ * request.deliver). test/settle-done.test.js · test/core-binding-boundary.test.js
+ */
+function out_headers(out) {
+    var h = null;
+    function put(name, v) {
+        if (v === undefined || v === null) { return; }
+        h = h || {};
+        h[name] = v;
+    }
+    put('Content-Location', out.location);
+    put('X-M2M-CTS', out.cnst);
+    put('X-M2M-CTO', out.cnot);
+    put('X-M2M-Partial-Scope', out.partial_scope);
+    return h;
+}
+exports.out_headers = out_headers;
+
+/**
  * @param request
  * @param response
  * @param connection  db.getConnection 이 준 커넥션. 못 빌린 경로에서는 null 을
  *                    넘긴다 — 반납할 것이 없다는 뜻이고, 응답만 보낸다.
  * @param on_error    사유 코드로 에러 응답을 보내는 함수
- *                    (app.js 의 response_error_result). 그 함수가 reason 카탈로그와
- *                    responder.respond 를 엮고 있어 여기서 직접 만들지 않는다.
+ *                    (mobius/http/routes.js 의 response_error_result). 그 함수가 reason 카탈로그와
+ *                    reply.respond 를 엮고 있어 여기서 직접 만들지 않는다.
  */
 exports.make = function (request, response, connection, on_error, release) {
     var settled = false;
@@ -119,7 +146,7 @@ exports.make = function (request, response, connection, on_error, release) {
                     on_error(request, response, '500-8', finish);
                     return;
                 }
-                responder.respond(request, response, { status: c.http, rsc: c.rsc, body: body }, finish);
+                reply.respond(request, response, { status: c.http, rsc: c.rsc, body: body, headers: out_headers(out) }, finish);
                 return;
             }
             api.error(code);

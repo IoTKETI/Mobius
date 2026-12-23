@@ -22,7 +22,7 @@ var attr_defaults = require('./attr_defaults');
 //var _this = this;
 
 
-exports.build_lcp = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_lcp = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body

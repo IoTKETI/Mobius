@@ -200,7 +200,7 @@ test('갱신 경로가 갱신된 속성을 sgn.check 에 넘긴다', async () =>
             targetObject: { cnt: { ri: '/Mobius/ae/c', ty: '3', st: '0', ct: '20260101T000000', lt: '20260101T000000',
                 et: '20290101T000000', cr: 'Ctest', mni: '5', mbs: '100', cni: 0, cbs: 0, lbl: ['k'] } },
             db_connection: {} };
-        const code = await new Promise((resolve) => resource.update(request, {}, (c) => resolve(c)));
+        const code = await new Promise((resolve) => resource.update(request, (c) => resolve(c)));
         assert.strictEqual(code, null, '갱신이 실패했다: ' + code);
         assert.strictEqual(seen.n, 1);
         assert.deepStrictEqual(seen.updated.sort(), ['lbl', 'lt', 'st'], '요청한 lbl(값이 같아도)과 CSE 가 바꾼 lt·st');

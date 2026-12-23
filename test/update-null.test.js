@@ -113,7 +113,7 @@ test('mms 빌더 — soi·osd 는 받은 대로, asd·sst 는 표의 값으로 �
         const request = { headers: { rootnm: 'mms', 'x-m2m-origin': 'Cm' } };
         const resource_Obj = { mms: {} };
         let code = null;
-        mms.build_mms(request, {}, resource_Obj, { mms: body }, function (c) { code = c; });
+        mms.build_mms(request, resource_Obj, { mms: body }, function (c) { code = c; });
         assert.strictEqual(code, '200');
         return request.resourceObj.mms;
     }
@@ -177,7 +177,7 @@ function update(rootnm, ty, target, body) {
             sql[fn] = saved.sql; sgn.check = saved.sgn; global.acp_audit = saved.audit;
             resolve({ code: code, stored: stored, out: out });
         }
-        try { resource.update(request, {}, finish); }
+        try { resource.update(request, finish); }
         catch (e) { finish('던짐: ' + e.message); }
     });
 }

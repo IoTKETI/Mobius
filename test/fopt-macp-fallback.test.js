@@ -57,8 +57,8 @@ global.usecseid = '/Mobius2';
 
 function asked_list(grp) {
     let asked;
-    global.check_grp = (req, res, cb) => cb('1', Object.assign({ ri: '/Mobius/g1', cr: 'Cowner', mid: ['m'] }, grp));
-    global.security = { check: (req, res, ty, list, acc, cr, cb) => { asked = list; cb('0'); } };
+    global.check_grp = (req, cb) => cb('1', Object.assign({ ri: '/Mobius/g1', cr: 'Cowner', mid: ['m'] }, grp));
+    global.security = { check: (req, ty, list, acc, cr, cb) => { asked = list; cb('0'); } };
     const settle = { error: function () {}, done: function () {} };
     const request = { query: { rt: '3' }, headers: {}, targetObject: { 'm2m:grp': { ty: 9, ri: '/Mobius/g1' } } };
     run_fanout(request, {}, settle, '2', false);

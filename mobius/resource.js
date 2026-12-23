@@ -233,7 +233,7 @@ function ae_duplicate_code(connection, ri, callback) {
     });
 }
 
-function create_action(request, response, callback) {
+function create_action(request, callback) {
     var rootnm = request.headers.rootnm;
     var ty = request.ty;
     var resource_Obj = request.resourceObj;
@@ -292,7 +292,7 @@ function create_action(request, response, callback) {
 }
 
 
-function build_resource(request, response, callback) {
+function build_resource(request, callback) {
     var body_Obj = request.bodyObj;
     var rootnm = request.headers.rootnm;
     var resource_Obj = {};
@@ -448,37 +448,37 @@ function build_resource(request, response, callback) {
 
     switch (request.ty) {
         case '1':
-            acp.build_acp(request, response, resource_Obj, body_Obj, function (code) {
+            acp.build_acp(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '2':
-            ae.build_ae(request, response, resource_Obj, body_Obj, function (code) {
+            ae.build_ae(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '3':
-            cnt.build_cnt(request, response, resource_Obj, body_Obj, function (code) {
+            cnt.build_cnt(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '4':
-            cin.build_cin(request, response, resource_Obj, body_Obj, function (code) {
+            cin.build_cin(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '9':
-            grp.build_grp(request, response, resource_Obj, body_Obj, function (code) {
+            grp.build_grp(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '10':
-            lcp.build_lcp(request, response, resource_Obj, body_Obj, function (code) {
+            lcp.build_lcp(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '13':
-            mgo.build_mgo(request, response, resource_Obj, body_Obj, function (code) {
+            mgo.build_mgo(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
@@ -491,32 +491,32 @@ function build_resource(request, response, callback) {
         case '92':
         case '91':
         case '28':
-            fcnt.build_fcnt(request, response, resource_Obj, body_Obj, function (code) {
+            fcnt.build_fcnt(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '14':
-            nod.build_nod(request, response, resource_Obj, body_Obj, function (code) {
+            nod.build_nod(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '16':
-            csr.build_csr(request, response, resource_Obj, body_Obj, function (code) {
+            csr.build_csr(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '23':
-            sub.build_sub(request, response, resource_Obj, body_Obj, function (code) {
+            sub.build_sub(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '24':
-            smd.build_smd(request, response, resource_Obj, body_Obj, function (code) {
+            smd.build_smd(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
         case '46':
-            mms.build_mms(request, response, resource_Obj, body_Obj, function (code) {
+            mms.build_mms(request, resource_Obj, body_Obj, function (code) {
                 callback(code);
             });
             break;
@@ -527,7 +527,7 @@ function build_resource(request, response, callback) {
     }
 }
 
-exports.create = function (request, response, callback) {
+exports.create = function (request, callback) {
     var rootnm = request.headers.rootnm;
 
     // **게이트는 여기다.** create_action 에도 같은 검사가 있지만 그것만으로는
@@ -558,7 +558,7 @@ exports.create = function (request, response, callback) {
         build_and_create();
         return;
     }
-    validate_acpi(request, response, body.acpi, function (code, normalized) {
+    validate_acpi(request, body.acpi, function (code, normalized) {
         if (code) {
             callback(code);
             return;
@@ -569,7 +569,7 @@ exports.create = function (request, response, callback) {
     });
 
     function build_and_create() {
-    build_resource(request, response, function (code) {
+    build_resource(request, function (code) {
         if(code === '200') {
             var resource_Obj = request.resourceObj;
 
@@ -581,7 +581,7 @@ exports.create = function (request, response, callback) {
                 resource_Obj[rootnm].sri = resource_Obj[rootnm].aei;
             }
 
-            create_action(request, response, (code) => {
+            create_action(request, (code) => {
                 if(code === '200') {
                     var made = request.resourceObj[rootnm];
                     // 커넥션이 살아 있는 동안 남긴다 — 응답 뒤에는 반납된다.
@@ -608,9 +608,9 @@ exports.create = function (request, response, callback) {
                         });
                     }
 
-                    if (request.query.rt == 3) {
-                        response.header('Content-Location', request.resourceObj[rootnm].ri.replace('/', ''));
-                    }
+                    // 생성한 리소스의 주소 — HTTP 바인딩이 Content-Location 으로 낸다(mobius/http/settle.js 의 out_headers).
+                    // 블로킹(rt=3)일 때만 싣는다. rt=2 의 결과 알림(m2m:rsp)에는 들어가지 않는다.
+                    var location = (request.query.rt == 3) ? request.resourceObj[rootnm].ri.replace('/', '') : undefined;
 
                     // 여기서 시맨틱 브로커로 POST 하던 것을 걷어냈다 (2026-08-31).
                     // 사용자가 브로커를 쓰지 않기로 했다. semanticDescriptor(ty=24)
@@ -630,7 +630,7 @@ exports.create = function (request, response, callback) {
                             request.resourceObj = resource_Obj;
 
                             // rcn=2 는 uri 하나 — single 모양. 결과가 인자로 올라간다. 2단계 9번.
-                            callback(null, { rsc: 'CREATED', shape: 'single', rootnm: 'uri', body: request.resourceObj });
+                            callback(null, { rsc: 'CREATED', shape: 'single', rootnm: 'uri', body: request.resourceObj, location: location });
                         }
                         else if (request.query.rcn == 3) { // hierarchical address and attributes
                             request.headers.rootnm = rootnm;
@@ -641,14 +641,14 @@ exports.create = function (request, response, callback) {
                             delete request.resourceObj[rootnm];
 
                             // rcn=3 은 rce 모양 — 옛 라우트가 '201-3' 을 보고 rcn3 갈래를 골랐다.
-                            callback(null, { rsc: 'CREATED', shape: 'rce', rootnm: rootnm, body: request.resourceObj });
+                            callback(null, { rsc: 'CREATED', shape: 'rce', rootnm: rootnm, body: request.resourceObj, location: location });
                         }
                         else if (request.query.rcn == 9) { // modified attributes — CSE 가 넣거나 요청과 다르게 정한 것만
                             callback(null, { rsc: 'CREATED', shape: 'single', rootnm: rootnm, body: request.resourceObj,
-                                keep: modified_attrs.keys(request.resourceObj[rootnm], requested, null) });
+                                keep: modified_attrs.keys(request.resourceObj[rootnm], requested, null), location: location });
                         }
                         else {
-                            callback(null, { rsc: 'CREATED', shape: 'single', rootnm: rootnm, body: request.resourceObj });
+                            callback(null, { rsc: 'CREATED', shape: 'single', rootnm: rootnm, body: request.resourceObj, location: location });
                         }
                     }
                 }
@@ -670,7 +670,7 @@ exports.create = function (request, response, callback) {
 // 조용히 잘리기까지 했다.
 //
 // 남은 일은 뒤 단계가 의존하는 질의 파라미터 보정뿐이라 DB 를 건드리지 않는다.
-function presearch_action(request, response, pi_list, found_parent_list, callback) {
+function presearch_action(request, pi_list, found_parent_list, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(resource_Obj)[0];
 
@@ -755,7 +755,7 @@ function presearch_action(request, response, pi_list, found_parent_list, callbac
     callback('200');
 }
 
-function search_action(request, response, seq, resource_Obj, ri_list, strObj, presearch_Obj, callback) {
+function search_action(request, seq, resource_Obj, ri_list, strObj, presearch_Obj, callback) {
     if (ty_list.length <= seq) {
         callback('1', strObj);
         return '0';
@@ -790,7 +790,7 @@ function search_action(request, response, seq, resource_Obj, ri_list, strObj, pr
                 return '0';
             }
             else {
-                search_action(request, response, seq, resource_Obj, ri_list, strObj, presearch_Obj, function (rsc, strObj) {
+                search_action(request, seq, resource_Obj, ri_list, strObj, presearch_Obj, function (rsc, strObj) {
                     callback(rsc, strObj);
                     return '0';
                 });
@@ -928,7 +928,7 @@ function search_resource(request, callback) {
     callback('1', resource_Obj);
 }
 
-exports.retrieve = function (request, response, callback) {
+exports.retrieve = function (request, callback) {
     request.resourceObj = JSON.parse(JSON.stringify(request.targetObject));
     var rootnm = Object.keys(request.targetObject)[0];
 
@@ -989,7 +989,7 @@ exports.retrieve = function (request, response, callback) {
         var pi_list = [resource_Obj[rootnm].ri];
         var foundObj = {};
 
-        presearch_action(request, response, pi_list, found_parent_list, function (code) {
+        presearch_action(request, pi_list, found_parent_list, function (code) {
             if (code == '200') {
                 var cur_d = moment().add(1, 'd').utc().format('YYYY-MM-DD HH:mm:ss');
                 db_sql.search_lookup(request.db_connection, resource_Obj[rootnm].ri, request.query, request.query.lim, pi_list, 0, foundObj, 0, request.query.cni, cur_d, 0, function (code, search_info) {
@@ -1039,11 +1039,14 @@ exports.retrieve = function (request, response, callback) {
                                 //      오프셋이 모자라 클라이언트가 앞을 다시 읽는다
                                 // search_lookup 이 SQL 에 실제로 건 한도와 돌려준 행 수를
                                 // 그대로 넘겨주므로 판정이 SQL 과 어긋날 수 없다.
+                                //
+                                // 결과(out)의 cnst · cnot 로 올린다 — HTTP 바인딩이 X-M2M-CTS · CTO 로, rt=2 면
+                                // 알림(m2m:rsp)의 cnst · cnot 로 낸다(mobius/http/settle.js 의 out_headers).
+                                var params = {};
                                 if (search_info && search_info.limit > 0 &&
                                     search_info.rows >= search_info.limit) {
-                                    response.header('X-M2M-CTS', 1);
-                                    response.header('X-M2M-CTO',
-                                        search_info.offset + search_info.rows);
+                                    params.cnst = 1;
+                                    params.cnot = search_info.offset + search_info.rows;
                                 }
 
                                 // lbl 로 찾으면서 ty 를 안 주면 CIN 을 뺀다.
@@ -1055,7 +1058,7 @@ exports.retrieve = function (request, response, callback) {
                                 // 구별할 수 있어야 한다. 찾으려면 ty=4 를 주고
                                 // 대상을 좁힌다.
                                 if (search_info && search_info.skippedCin) {
-                                    response.header('X-M2M-Partial-Scope', 'ty!=4');
+                                    params.partial_scope = 'ty!=4';   // HTTP 는 X-M2M-Partial-Scope
                                     console.log('[discovery] lbl 검색에 ty 가 없어 CIN 을 뺐다 ' +
                                         '(찾으려면 ty=4 와 더 좁은 대상) url=' + request.url);
                                 }
@@ -1081,7 +1084,7 @@ exports.retrieve = function (request, response, callback) {
                                     request.resourceObj.uril = ri_list;
 
                                     // fu=1 은 uril 모양 — 옛 search_result 가 rootnm 으로 갈랐다. 2단계 8번.
-                                    callback(null, { rsc: 'OK', shape: 'uril', rootnm: 'uril', body: request.resourceObj });
+                                    callback(null, Object.assign({ rsc: 'OK', shape: 'uril', rootnm: 'uril', body: request.resourceObj }, params));
                                 }
                                 else if (request.query.rcn == 4 || request.query.rcn == 5 || request.query.rcn == 6) {
                                     request.headers.rootnm = 'rsp';
@@ -1089,7 +1092,7 @@ exports.retrieve = function (request, response, callback) {
                                     _this.remove_no_value(request, request.resourceObj);
 
                                     // rcn=4/5/6 은 grouped 모양(rootnm 'rsp'). 2단계 8번.
-                                    callback(null, { rsc: 'OK', shape: 'grouped', rootnm: request.headers.rootnm, body: request.resourceObj });
+                                    callback(null, Object.assign({ rsc: 'OK', shape: 'grouped', rootnm: request.headers.rootnm, body: request.resourceObj }, params));
                                 }
                                 else {
                                     // 위의 앞선 거절 때문에 도달하지 않는다. 남겨 두는 것은 방어 —
@@ -1150,7 +1153,7 @@ global.update_body = function (rootnm, body_Obj, resource_Obj) {
     }
 };
 
-function update_action(request, response, callback) {
+function update_action(request, callback) {
     // 타입별 쓰기는 표에서 고른다(mobius/type_writers.js). 표에 없는 타입은 400-52.
     var rootnm = request.headers.rootnm;
     type_writers.update_write(request, request.resourceObj[rootnm], rootnm, callback);
@@ -1219,7 +1222,7 @@ var ACPI_MAX_JSON = 200;
  *                      grp.macp 는 mediumtext 라 더 넉넉하다.
  * @param callback callback(null, normalized) 통과 / callback(code) 거부
  */
-global.validate_acpi = function (request, response, acpi, opts, callback) {
+global.validate_acpi = function (request, acpi, opts, callback) {
     if (typeof opts === 'function') { callback = opts; opts = {}; }
     var o = opts || {};
     var maxJson = o.maxJson || ACPI_MAX_JSON;
@@ -1258,7 +1261,7 @@ global.validate_acpi = function (request, response, acpi, opts, callback) {
     make_internal_ri(given);
 
     var ri_list = [];
-    get_ri_list_sri(request, response, given, ri_list, 0, function (code) {
+    get_ri_list_sri(request, given, ri_list, 0, function (code) {
         if (code !== '200') {
             callback(code);
             return;
@@ -1304,12 +1307,12 @@ global.validate_acpi = function (request, response, acpi, opts, callback) {
  * @param acpi     **지금 걸려 있는** acpi. 새로 걸 것이 아니다.
  * @param newAcpi  새로 걸 acpi (관측용). 없으면 관측만 건너뛴다.
  */
-function check_acp_update_acpi(request, response, acpi, cr, newAcpi, callback) {
+function check_acp_update_acpi(request, acpi, cr, newAcpi, callback) {
     if (typeof newAcpi === 'function') { callback = newAcpi; newAcpi = undefined; }
 
     // 이미 ACP 가 걸려 있으면 그 ACP 의 pvs 가 정한다. oneM2M 의 selfPrivileges 다.
     if (acpi.length > 0) {
-        security.check(request, response, '1', acpi, '4', cr, function (code) {
+        security.check(request, '1', acpi, '4', cr, function (code) {
             callback(code);
         });
         return;
@@ -1383,7 +1386,7 @@ exports._build_resource = build_resource;
 exports._update_action = update_action;
 exports._delete_action = delete_action;
 
-function update_resource(request, response, callback) {
+function update_resource(request, callback) {
     var rootnm = request.headers.rootnm;
     var body_Obj = request.bodyObj;
     var resource_Obj = {};
@@ -1531,7 +1534,7 @@ function update_resource(request, response, callback) {
         // security.check 에 macp 를 그대로 넘긴다). 검증을 안 하면 원소에
         // 숫자 하나로 워커가 죽는다.
         if (body_Obj[rootnm].hasOwnProperty('macp')) {
-            validate_acpi(request, response, body_Obj[rootnm].macp, { maxJson: 2000 },
+            validate_acpi(request, body_Obj[rootnm].macp, { maxJson: 2000 },
                 function (mcode, mnorm) {
                     if (mcode) { return callback(mcode); }
                     body_Obj[rootnm].macp = mnorm;
@@ -1554,7 +1557,7 @@ function update_resource(request, response, callback) {
 
         // acpi 만 바꾸는 PUT 도 여기를 지난다 — app.js 가 건너뛰는 것은
         // authorize_and_run(대상 리소스 권한)이지 update_resource 가 아니다.
-        validate_acpi(request, response, body_Obj[rootnm].acpi, function (code, normalized) {
+        validate_acpi(request, body_Obj[rootnm].acpi, function (code, normalized) {
             if (code) {
                 callback(code);
                 return;
@@ -1565,7 +1568,7 @@ function update_resource(request, response, callback) {
         });
 
         function run_acp_check(updateAcpiList, newAcpi) {
-        check_acp_update_acpi(request, response, updateAcpiList, resource_Obj[rootnm].cr, newAcpi, function (code) {
+        check_acp_update_acpi(request, updateAcpiList, resource_Obj[rootnm].cr, newAcpi, function (code) {
             if (code === '1') {
                 update_body(rootnm, body_Obj, resource_Obj); // (attr == 'aa' || attr == 'poa' || attr == 'lbl' || attr == 'acpi' || attr == 'srt' || attr == 'nu' || attr == 'mid' || attr == 'macp')
 
@@ -1655,7 +1658,7 @@ function acpi_of(obj) {
     catch (e) { return []; }
 }
 
-exports.update = function (request, response, callback) {
+exports.update = function (request, callback) {
     var rootnm = request.headers.rootnm;
     var updateObj = request.targetObject;
 
@@ -1694,9 +1697,9 @@ exports.update = function (request, response, callback) {
     var before_pv = updateObj[rootnm].pv;
     var before_pvs = updateObj[rootnm].pvs;
 
-    update_resource(request, response, function (code) {
+    update_resource(request, function (code) {
         if(code === '200') {
-            update_action(request, response, function (code) {
+            update_action(request, function (code) {
                 if (code == '200') {
                     var now = request.resourceObj[rootnm];
                     // 커넥션이 살아 있는 동안 남긴다 — 응답 뒤에는 반납된다.
@@ -1813,7 +1816,7 @@ function delete_descendants_background(root_ri, attempt) {
     }
 }
 
-function delete_action(request, response, callback) {
+function delete_action(request, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(request.resourceObj)[0];
 
@@ -1825,14 +1828,14 @@ function delete_action(request, response, callback) {
                 console.log('[delete_action] 숨은 cin 정리 실패: ' + db_errors.text(pres));
                 return callback('500-1');
             }
-            delete_resource_row(request, response, callback);
+            delete_resource_row(request, callback);
         });
         return;
     }
-    delete_resource_row(request, response, callback);
+    delete_resource_row(request, callback);
 }
 
-function delete_resource_row(request, response, callback) {
+function delete_resource_row(request, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(request.resourceObj)[0];
 
@@ -1975,7 +1978,7 @@ function deleted_subs(request, root, callback) {
 // 시험용 — net 2 구독 모으기를 실제 DB 로 돈다
 exports._deleted_subs = deleted_subs;
 
-exports.delete = function (request, response, callback) {
+exports.delete = function (request, callback) {
     request.resourceObj = JSON.parse(JSON.stringify(request.targetObject));
     var rootnm = Object.keys(request.resourceObj)[0];
 
@@ -1996,7 +1999,7 @@ exports.delete = function (request, response, callback) {
     _this.set_rootnm(request, ty);
 
     deleted_subs(request, request.resourceObj[rootnm], function (net2_groups) {
-    delete_action(request, response, function (code) {
+    delete_action(request, function (code) {
         if (code === '200') {
             var gone = request.resourceObj[rootnm];
             var gone_ty = ty;   // 위에서 대상 행에서 읽은 값이다

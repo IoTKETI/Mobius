@@ -193,7 +193,7 @@ test('스위치가 켜지면 생성은 카운터를 한 번만 올리고 부모 
                 acpi: [], lbl: [], at: [], aa: [], sri: '4-c' + String(seq).padStart(6, '0'), spi: 'cnt', cr: 'Ctest', cnf: '', cs: 3, or: '', con: 'abc'
             } }
         };
-        const code = await new Promise((resolve) => resource._create_action(request, {}, resolve));
+        const code = await new Promise((resolve) => resource._create_action(request, resolve));
         assert.strictEqual(code, '200');
     }
     assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 6 }, '트리거와 앱이 두 번 셌다');

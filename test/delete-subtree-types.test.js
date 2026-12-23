@@ -124,7 +124,7 @@ async function delete_parent(ri, ty, rootnm) {
     const request = { db_connection: conn, headers: {}, resourceObj: {} };
     request.resourceObj[rootnm] = { ri: ri, pi: '/Mobius', ty: ty };
     const quiet = console.log; console.log = () => {};
-    try { return await new Promise((resolve) => resource._delete_action(request, {}, resolve)); }
+    try { return await new Promise((resolve) => resource._delete_action(request, resolve)); }
     finally { console.log = quiet; }
 }
 

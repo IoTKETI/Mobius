@@ -33,7 +33,7 @@ test('security.ACOP 는 oneM2M acop 비트이고 문자열이다', () => {
 
 test('app.js 의 접근 판정 호출에 acop 리터럴이 없다', () => {
     const src = app_source.files().map(code).join('\n');
-    const lits = src.match(/(run_fanout|authorize_and_run)\(request, response, [^\n]*'(1|2|3|4|8|32)'/g) || [];
+    const lits = src.match(/(run_fanout\(request, response, |authorize_and_run\(request, )[^\n]*'(1|2|3|4|8|32)'/g) || [];
     assert.deepStrictEqual(lits, [], 'acop 리터럴이 되살아났다');
     assert.strictEqual((src.match(/var access_value = [^\n]*'(1|2|3|32)'/g) || []).length, 0);
     assert.ok((src.match(/security\.ACOP\./g) || []).length >= 6, 'ACOP 상수를 쓰는 자리가 여섯 이상');

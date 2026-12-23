@@ -110,7 +110,7 @@ db_sql.select_acp_cnt = function (conn, loop, uri_arr, cb) { calls.acp_cnt.push(
 // 2단(sri→ri 치환)은 ACP 경로에서 뺐다(2026-09-06, 남은 일 §5.3). 스텁은 남겨 두되 **불리면 센다** —
 // 되살아나면 아래 시험이 잡는다. fopt·resource 의 acpi 검증은 여전히 이 함수를 쓴다.
 calls.ri_list_sri = 0;
-global.get_ri_list_sri = function (request, response, list, out, count, cb) { calls.ri_list_sri++; list.forEach((v, i) => { out[i] = v; }); cb('200'); };
+global.get_ri_list_sri = function (request, list, out, count, cb) { calls.ri_list_sri++; list.forEach((v, i) => { out[i] = v; }); cb('200'); };
 global.make_internal_ri = function () { /* 시험 입력은 이미 내부형이다 */ };
 
 function req(from, url, opts) {
@@ -119,7 +119,7 @@ function req(from, url, opts) {
              connection: { remoteAddress: opts.addr || '127.0.0.1' }, db_connection: {} };
 }
 function check(ty, acpi, access, cr, r) {
-    return new Promise((resolve) => security.check(r, {}, ty, acpi, access, cr, (code, trace) => resolve({ code, trace })));
+    return new Promise((resolve) => security.check(r, ty, acpi, access, cr, (code, trace) => resolve({ code, trace })));
 }
 function quiet(fn) {
     const e = console.error, l = console.log; console.error = () => {}; console.log = () => {};

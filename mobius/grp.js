@@ -297,7 +297,7 @@ global.remove_duplicated_mid = function(mid) {
 // 배열 하나로 질의 수천 건을 만들 수 있다.
 var MACP_MAX_JSON = 2000;
 
-exports.build_grp = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_grp = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // macp 는 acpi 와 같은 길로 권한 검사에 들어간다 — app.js 의 그룹 팬아웃이
@@ -307,7 +307,7 @@ exports.build_grp = function(request, response, resource_Obj, body_Obj, callback
     if (!body_Obj[rootnm].hasOwnProperty('macp')) {
         return build_rest();
     }
-    validate_acpi(request, response, body_Obj[rootnm].macp, { maxJson: MACP_MAX_JSON },
+    validate_acpi(request, body_Obj[rootnm].macp, { maxJson: MACP_MAX_JSON },
         function (code, normalized) {
             if (code) { return callback(code); }
             body_Obj[rootnm].macp = normalized;

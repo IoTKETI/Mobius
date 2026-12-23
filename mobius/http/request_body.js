@@ -102,7 +102,7 @@ function usable_object(v) {
 // 이제 한 번만 읽고, 정규화 전 원문 키를 request.rawRootKey 에 남긴다.
 // ty 결정은 원문 키로 한다 — 옛 check_resource_supported 와 같은 입력이라
 // 판정이 그대로 보존된다.
-function parse_to_json(request, response, callback) {
+function parse_to_json(request, callback) {
     if (request.bodyParsed) {
         callback('200');
         return;
@@ -180,8 +180,8 @@ var STRING_ATTRS = ['nl', 'soi', 'or', 'mei', 'egid', 'aid', 'nfu'];
 // ape m2m:activityPatternElements · spty m2m:specializationType · nar m2m:batchNotify · conr m2m:contentRef.
 var OBJECT_ATTRS = ['esi', 'ape', 'spty', 'nar', 'conr'];
 
-function parse_body_format(request, response, callback) {
-    parse_to_json(request, response, (code) => {
+function parse_body_format(request, callback) {
+    parse_to_json(request, (code) => {
         if (code === '200') {
             var body_Obj = request.bodyObj;
             for (var prop in body_Obj) {

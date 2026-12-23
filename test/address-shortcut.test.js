@@ -36,7 +36,7 @@ function target(method, u) {
     const out = { ri: null, sri: null, option: null };
     const request = { method: method, url: u, headers: {}, query: {} };
     global.get_resource_from_url = (conn, ri, sri, option) => { out.ri = ri; out.sri = sri; out.option = option; };
-    get_target_url(request, {}, () => {});
+    get_target_url(request, () => {});
     out.absolute_url = request.absolute_url;
     return out;
 }

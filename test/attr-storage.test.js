@@ -219,7 +219,7 @@ test('build_ae 가 보낸 nl 을 받는다 — 안 보내면 기본값(빈 값)'
         const request = { headers: { rootnm: 'ae', 'x-m2m-origin': 'Cnl' } };
         const resource_Obj = { ae: {} };
         let code = null;
-        ae.build_ae(request, {}, resource_Obj, { ae: body }, function (c) { code = c; });
+        ae.build_ae(request, resource_Obj, { ae: body }, function (c) { code = c; });
         assert.strictEqual(code, '200');
         return request.resourceObj.ae;
     }
@@ -232,7 +232,7 @@ test('build_mgo 가 dvi 의 dlb 를 받는다 — 규격 이름이 dlb(deviceLab
     const request = { headers: { rootnm: 'dvi' } };
     const resource_Obj = { dvi: {} };
     let code = null;
-    mgo.build_mgo(request, {}, resource_Obj, { dvi: { mgd: '1007', dlb: 'label-1', man: 'm', mod: 'x', dty: 't', fwv: '1', swv: '1', hwv: '1' } },
+    mgo.build_mgo(request, resource_Obj, { dvi: { mgd: '1007', dlb: 'label-1', man: 'm', mod: 'x', dty: 't', fwv: '1', swv: '1', hwv: '1' } },
         function (c) { code = c; });
     assert.strictEqual(code, '200');
     assert.strictEqual(request.resourceObj.dvi.dlb, 'label-1', '클라이언트가 보낸 dlb 를 버렸다');

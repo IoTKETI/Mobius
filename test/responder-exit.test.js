@@ -1,5 +1,9 @@
 'use strict';
-// responder 의 배출구 — 응답 바이트가 전선에 실리는 자리는 하나다.
+// 응답 배출구 — 응답 바이트가 전선에 실리는 자리는 하나다.
+//
+// 배출구(apply_headers · send · respond)는 3단계 구조 개편 4번(2026-12-24)에 mobius/responder.js 에서
+// mobius/http/reply.js 로 옮겼다 — 코어는 응답 객체를 모른다(test/core-binding-boundary). 본문 모양(body_of)은
+// responder.js 에 남았다.
 //
 // 응답 구조 1단계 2번. 예전에는 세 응답 함수와 sendError 가 각자
 // apply_headers 를 자기 조건으로 부르고(무조건 2 · rt==3 게이트 2) 각자
@@ -27,7 +31,7 @@ global.usecseid = '/Mobius2';
 global.uservi = '2a';
 
 const ROOT = path.join(__dirname, '..');
-const responder = require('../mobius/responder');
+const reply = require('../mobius/http/reply');
 const RSC = require('../mobius/rsc').RSC;
 
 function code(rel) {
@@ -59,8 +63,8 @@ function quietErr(fn) {
 
 // ── 원문: 전송 자리는 하나 ────────────────────────────────────────────────
 
-test('responder.js 에서 response.status().end() 는 한 자리뿐이다', function () {
-    const src = code('mobius/responder.js');
+test('reply.js 에서 response.status().end() 는 한 자리뿐이다', function () {
+    const src = code('mobius/http/reply.js');
     assert.strictEqual((src.match(/response\.status\(/g) || []).length, 1, '원시 전송이 늘었다');
     assert.strictEqual((src.match(/\.end\(/g) || []).length, 1, 'end() 가 늘었다');
     // 호출문 형태로 센다 — 정의문도 같은 글자를 품는다.
@@ -69,7 +73,7 @@ test('responder.js 에서 response.status().end() 는 한 자리뿐이다', func
 });
 
 test('rt==3 게이트가 없다 — 헤더는 무조건 세운다', function () {
-    const src = code('mobius/responder.js');
+    const src = code('mobius/http/reply.js') + code('mobius/responder.js');
     assert.strictEqual(/request\.query\.rt\s*==\s*3/.test(src), false,
         'rt 게이트가 되살아났다. rt=1 은 5206 으로 막고 rt=2 는 request.deliver 로 갈리므로 rt 로 갈릴 이유가 없다');
 });
@@ -91,7 +95,7 @@ test('옛 세 응답 함수가 없고, 본문 조립은 body_of 하나다', func
 test('respond — 성공 spec: 헤더 → status → end 순서, 본문은 JSON', function () {
     const r = rec();
     let done = 0;
-    responder.respond(req(), r.res, { status: '200', rsc: '2000', body: { 'm2m:cnt': { rn: 'c' } } }, function () { done++; });
+    reply.respond(req(), r.res, { status: '200', rsc: '2000', body: { 'm2m:cnt': { rn: 'c' } } }, function () { done++; });
     // X-M2M-RVI 는 요청에 없어도 언제나 싣는다 — CSE 의 판(uservi)이다(Release 3 맞추기 3단계, 2026-12-16)
     assert.deepStrictEqual(r.log.map(function (x) { return x[0]; }),
         ['header', 'header', 'header', 'header', 'status', 'end'],
@@ -105,13 +109,13 @@ test('respond — 성공 spec: 헤더 → status → end 순서, 본문은 JSON'
 
 test('respond — body 가 null 이면 빈 본문 (rcn=0)', function () {
     const r = rec();
-    responder.respond(req(), r.res, { status: 201, rsc: '2001', body: null }, function () {});
+    reply.respond(req(), r.res, { status: 201, rsc: '2001', body: null }, function () {});
     assert.deepStrictEqual(r.log[r.log.length - 1], ['end', '']);
 });
 
 test('respond — spec.headers 는 apply_headers 뒤에 얹는다', function () {
     const r = rec();
-    responder.respond(req(), r.res, { status: 201, rsc: '2001', body: {}, headers: { 'Content-Location': '/a' } }, function () {});
+    reply.respond(req(), r.res, { status: 201, rsc: '2001', body: {}, headers: { 'Content-Location': '/a' } }, function () {});
     const keys = r.log.filter(function (x) { return x[0] === 'header'; }).map(function (x) { return x[1]; });
     assert.deepStrictEqual(keys, ['X-M2M-RI', 'X-M2M-RVI', 'Content-Type', 'X-M2M-RSC', 'Content-Location']);
 });
@@ -121,7 +125,7 @@ test('respond — spec.headers 는 apply_headers 뒤에 얹는다', function () 
 test('respond — code 경로: 카탈로그가 status·rsc·본문을 정하고 rt=3 부수효과가 남는다', function () {
     const r = rec();
     const rq = req();
-    responder.respond(rq, r.res, { code: RSC.NOT_FOUND, dbg: 'no such thing' }, function () {});
+    reply.respond(rq, r.res, { code: RSC.NOT_FOUND, dbg: 'no such thing' }, function () {});
     assert.deepStrictEqual(r.log[3], ['header', 'X-M2M-RSC', RSC.NOT_FOUND.rsc]);
     assert.deepStrictEqual(r.log[4], ['status', RSC.NOT_FOUND.http]);
     assert.deepStrictEqual(r.log[5], ['end', '{"m2m:dbg":"no such thing"}']);
@@ -132,7 +136,7 @@ test('respond — code 경로: 카탈로그가 status·rsc·본문을 정하고 
 test('respond — detail 은 로그로만 나가고 본문에는 안 실린다', function () {
     const r = rec();
     const lines = quietErr(function () {
-        responder.respond(req(), r.res, { code: RSC.INTERNAL_SERVER_ERROR, dbg: 'internal error', detail: 'stack trace here' }, function () {});
+        reply.respond(req(), r.res, { code: RSC.INTERNAL_SERVER_ERROR, dbg: 'internal error', detail: 'stack trace here' }, function () {});
     });
     assert.strictEqual(lines.length, 1);
     assert.match(lines[0], /stack trace here/);
@@ -146,7 +150,7 @@ test('send — rsc 에 객체가 오면 [object Object] 대신 500 으로', func
     const r = rec();
     let done = 0;
     const lines = quietErr(function () {
-        responder.respond(req(), r.res, { status: '200', rsc: { rsc: 2000 }, body: { a: 1 } }, function () { done++; });
+        reply.respond(req(), r.res, { status: '200', rsc: { rsc: 2000 }, body: { a: 1 } }, function () { done++; });
     });
     assert.strictEqual(lines.length, 1, '잘못된 명세는 로그에 남는다');
     assert.deepStrictEqual(r.log[3], ['header', 'X-M2M-RSC', '5000']);
@@ -162,7 +166,7 @@ test('send — status 가 숫자가 아니면 던지지 않고 500 으로', func
     let done = 0;
     quietErr(function () {
         assert.doesNotThrow(function () {
-            responder.respond(req(), r.res, { status: 'nope', rsc: '2000', body: {} }, function () { done++; });
+            reply.respond(req(), r.res, { status: 'nope', rsc: '2000', body: {} }, function () { done++; });
         });
     });
     assert.deepStrictEqual(r.log[4], ['status', 500]);
@@ -172,18 +176,19 @@ test('send — status 가 숫자가 아니면 던지지 않고 500 으로', func
 test('send — 가드가 spec.headers 도 버린다 (잘못된 명세의 부속물)', function () {
     const r = rec();
     quietErr(function () {
-        responder.respond(req(), r.res, { status: 999, rsc: '2000', body: {}, headers: { 'Content-Location': '/a' } }, function () {});
+        reply.respond(req(), r.res, { status: 999, rsc: '2000', body: {}, headers: { 'Content-Location': '/a' } }, function () {});
     });
     const keys = r.log.filter(function (x) { return x[0] === 'header'; }).map(function (x) { return x[1]; });
     assert.strictEqual(keys.indexOf('Content-Location'), -1);
 });
 
 test('기존 respond({code, dbg, detail}) 호출 5곳의 모양이 그대로다', function () {
-    // 1단계 2번의 무중단 조건 — 이 호출부는 한 글자도 안 고친다.
-    const app = app_source.files().map(code).join('\n');
+    // 1단계 2번의 무중단 조건 — 이 호출부는 한 글자도 안 고친다. 배출구를 reply.js 로 옮긴 뒤(4번)로는 reply.respond 다.
+    // 정산기(settle.js)와 배출구 자신(reply.js)은 뺀다 — 성공 spec 을 내는 자리가 그 둘이다(test/core-invariants).
+    const app = app_source.files().filter((f) => !/^mobius\/http\/(settle|reply)\.js$/.test(f)).map(code).join('\n');
     const body = code('mobius/body.js');
-    const n = (app.match(/responder\.respond\(/g) || []).length + (body.match(/responder\.respond\(/g) || []).length;
-    assert.strictEqual(n, 4, 'app.js 3 + body.js 1 (실제 ' + n + ')');
-    assert.strictEqual(/responder\.respond\([^)]*\{\s*status:/.test(app + body), false,
+    const n = (app.match(/reply\.respond\(/g) || []).length + (body.match(/reply\.respond\(/g) || []).length;
+    assert.strictEqual(n, 4, '라우트 3 + body.js 1 (실제 ' + n + ')');
+    assert.strictEqual(/reply\.respond\([^)]*\{\s*status:/.test(app + body), false,
         '라우트가 성공 spec 으로 respond 를 직접 부르기 시작했다 — 그건 settle 을 거쳐야 한다 (2단계)');
 });

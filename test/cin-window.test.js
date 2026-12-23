@@ -108,7 +108,7 @@ async function create_cin(pri, rn, con, ct) {
     };
     return new Promise((resolve) => {
         let calls = 0;
-        resource._create_action(request, {}, function (code) { calls++; resolve({ code, calls }); });
+        resource._create_action(request, function (code) { calls++; resolve({ code, calls }); });
     });
 }
 
@@ -375,7 +375,7 @@ function scenarios(mode) {
         const row = await target(c);
         const request = { ty: '3', headers: { rootnm: 'cnt' }, db_connection: conn,
             targetObject: { cnt: JSON.parse(JSON.stringify(row)) }, resourceObj: { cnt: Object.assign(row, { mni: '10' }) } };
-        const code = await new Promise((resolve) => resource._update_action(request, {}, resolve));
+        const code = await new Promise((resolve) => resource._update_action(request, resolve));
         assert.strictEqual(code, '200');
         assert.deepStrictEqual(await children(c), ['h3'], '숨어 있던 cin 이 남아 다시 보인다');
         assert.deepStrictEqual(await visible(c), ['h3']);
@@ -388,7 +388,7 @@ function scenarios(mode) {
         const row = await target(c);
         const request = { ty: '3', headers: { rootnm: 'cnt' }, db_connection: conn,
             targetObject: { cnt: JSON.parse(JSON.stringify(row)) }, resourceObj: { cnt: Object.assign(row, { mni: '2' }) } };
-        const code = await new Promise((resolve) => resource._update_action(request, {}, resolve));
+        const code = await new Promise((resolve) => resource._update_action(request, resolve));
         assert.strictEqual(code, '200');
         assert.strictEqual((await children(c)).length, 5);
         assert.deepStrictEqual([Number(request.resourceObj.cnt.cni), Number(request.resourceObj.cnt.cbs)], [2, 2]);
@@ -398,7 +398,7 @@ function scenarios(mode) {
         const c = await make_cnt('delvis', 3, BIG);
         await fill(c, ['k1', 'k2', 'k3', 'k4', 'k5']);
         const request = { db_connection: conn, headers: {}, resourceObj: { cin: await target(c + '/k5') } };
-        const code = await new Promise((resolve) => resource._delete_action(request, {}, resolve));
+        const code = await new Promise((resolve) => resource._delete_action(request, resolve));
         assert.strictEqual(code, '200');
         assert.deepStrictEqual(await children(c), ['k3', 'k4'], 'k2 가 다시 보인다');
         assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 2 });

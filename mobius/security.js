@@ -441,7 +441,7 @@ function evaluate_acp_rows(rows, request, cr, access_value, field, cr_fallback) 
  *
  * @param field  'pv' 또는 'pvs' — field_of(ty) 로 정한다
  */
-function security_check_action(request, response, acpiList, cr, access_value, field, callback) {
+function security_check_action(request, acpiList, cr, access_value, field, callback) {
     var cr_fallback = FIELD[field].cr_fallback;
     make_internal_ri(acpiList);
     // ── 2단(sri→ri 치환, get_ri_list_sri)은 뺐다 (2026-09-06, 요청 흐름 남은 일 §5.3) ──
@@ -467,7 +467,7 @@ function security_check_action(request, response, acpiList, cr, access_value, fi
     });
 }
 
-function security_default_check_action(request, response, cr, access_value, callback) {
+function security_default_check_action(request, cr, access_value, callback) {
     // acpi 가 아무 데도 없는 리소스의 기본 정책이다. useaccesscontrolpolicy 라는
     // 이름과 달리 "ACP 를 쓰느냐" 가 아니라 "ACP 가 없을 때 어떻게 하느냐" 다.
     var trace = {
@@ -526,7 +526,7 @@ exports._default_check = security_default_check_action;
  * 없는 리소스에 처음 붙이는 것은 기본으로 생성자·수퍼유저만 한다(acpiAttachPolicy 기본 creator).
  * 콘솔 시뮬레이터(acp_simulate)와 discovery 필터(acp_filter)도 같은 판정이다.
  */
-exports.check = function(request, response, ty, acpiList, access_value, cr, callback) {
+exports.check = function(request, ty, acpiList, access_value, cr, callback) {
     var from = request.headers['x-m2m-origin'];
     var field = field_of(ty);
 
@@ -550,7 +550,7 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
                 acpiList = [url.parse(request.url).pathname.split('?')[0]];
                 self_acp = true;
             }
-            security_check_action(request, response, acpiList, cr, access_value, field, function (code, trace) {
+            security_check_action(request, acpiList, cr, access_value, field, function (code, trace) {
                 var t = trace || {};
                 t.path = 'pvs';
                 t.self = self_acp;
@@ -566,10 +566,10 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
                 db_sql.select_acp_cnt(request.db_connection, loop_cnt, targetUri_arr, function (err, results_acpi, found_ri) {
                     if (!err) {
                         if (results_acpi.length == 0) {
-                            security_default_check_action(request, response, cr, access_value, done);
+                            security_default_check_action(request, cr, access_value, done);
                         }
                         else {
-                            security_check_action(request, response, results_acpi, cr, access_value, field, function (code, trace) {
+                            security_check_action(request, results_acpi, cr, access_value, field, function (code, trace) {
                                 var t = trace || {};
                                 // 이 리소스가 아니라 **조상**의 acpi 로 판정했다는 사실은
                                 // 지금 어디에도 남지 않았다. AE 의 ACP 를 고쳐도 왜 안
@@ -586,7 +586,7 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
                 });
             }
             else {
-                security_check_action(request, response, acpiList, cr, access_value, field, function (code, trace) {
+                security_check_action(request, acpiList, cr, access_value, field, function (code, trace) {
                     var t = trace || {};
                     t.source = 'own';
                     done(code, t);
@@ -595,10 +595,10 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
         }
         else {
             if (acpiList.length == 0) {
-                security_default_check_action(request, response, cr, access_value, done);
+                security_default_check_action(request, cr, access_value, done);
             }
             else {
-                security_check_action(request, response, acpiList, cr, access_value, field, function (code, trace) {
+                security_check_action(request, acpiList, cr, access_value, field, function (code, trace) {
                     var t = trace || {};
                     t.source = 'own';
                     done(code, t);

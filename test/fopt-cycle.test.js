@@ -107,22 +107,22 @@ const run_fanout = app_fn('run_fanout');
 global.check_request_query_rt = app_fn('check_request_query_rt');
 global.accept_nonblocking = app_fn('accept_nonblocking');
 global.nu_resolve = { resolve: function () {} };
-global.responder = { respond: function () {} };
+global.reply = { respond: function () {} };
 global.sgn_man = { post: function () {} };
 global.fanout = fanout;
 global.usecseid = '/Mobius2';
 
 function fan(opts) {
     const log = [];
-    global.check_grp = (req, res, cb) => cb('1', { ri: '/Mobius/g1', macp: [], cr: 'Cowner', mid: ['m'] });
-    global.security = { check: (req, res, ty, macp, acc, cr, cb) => cb(opts.denied ? '0' : '1') };
-    global.parse_body_format = (req, res, cb) => cb('200');
-    global.fopt = { check: (req, res, grp, body, cb) => {
+    global.check_grp = (req, cb) => cb('1', { ri: '/Mobius/g1', macp: [], cr: 'Cowner', mid: ['m'] });
+    global.security = { check: (req, ty, macp, acc, cr, cb) => cb(opts.denied ? '0' : '1') };
+    global.parse_body_format = (req, cb) => cb('200');
+    global.fopt = { check: (req, grp, body, cb) => {
         log.push(['fopt', req.fopt_path]);
         cb(null, { rsc: 'OK', shape: 'grouped', rootnm: 'agr', body: {} });
     } };
     global.nonblocking = { targets: require('../mobius/nonblocking').targets,
-        accept: (req, res, run) => { log.push(['accept']); run({ sink: true }); } };
+        accept: (req, run) => { log.push(['accept']); run(); } };
     const settle = { error: (c) => log.push(['error', c]), done: (c, out) => log.push(['done', c, out && out.rsc]) };
     const headers = Object.assign({}, opts.headers || {});
     if (opts.path) { headers['x-mobius-fopt-path'] = fanout.format_path(opts.path); }

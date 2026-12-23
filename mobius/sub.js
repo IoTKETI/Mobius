@@ -22,7 +22,7 @@ var attr_defaults = require('./attr_defaults');
 var db_sql = require('./sql_action');
 var sub_enc = require('./sub_enc');
 
-function verify_nu(request, response, body_Obj, req_count, callback) {
+function verify_nu(request, body_Obj, req_count, callback) {
     var rootnm = request.headers.rootnm;
     var nu_arr = body_Obj[rootnm].nu;
 
@@ -59,7 +59,7 @@ function verify_nu(request, response, body_Obj, req_count, callback) {
                     }
 
                     results_ri = null;
-                    verify_nu(request, response, body_Obj, ++req_count, function (code) {
+                    verify_nu(request, body_Obj, ++req_count, function (code) {
                         callback(code);
                     });
                 });
@@ -67,13 +67,13 @@ function verify_nu(request, response, body_Obj, req_count, callback) {
         });
     }
     else {
-        verify_nu(request, response, body_Obj, ++req_count, function (code) {
+        verify_nu(request, body_Obj, ++req_count, function (code) {
             callback(code);
         });
     }
 }
 
-exports.build_sub = function(request, response, resource_Obj, body_Obj, callback) {
+exports.build_sub = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.headers.rootnm;
 
     // body
@@ -91,7 +91,7 @@ exports.build_sub = function(request, response, resource_Obj, body_Obj, callback
     }
 
     // verify nu
-    verify_nu(request, response, body_Obj, 0, function (code) {
+    verify_nu(request, body_Obj, 0, function (code) {
         if(code === '200') {
             resource_Obj[rootnm].nu = body_Obj[rootnm].nu;
 

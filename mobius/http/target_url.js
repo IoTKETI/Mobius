@@ -28,7 +28,7 @@ exports.get_target_url = get_target_url;
  * 실제로 치환이 일어나면 로그를 남긴다. 그 로그가 오래 비어 있으면 ACP 경로에서는
  * 이 호출 자체를 뺄 수 있다(그때는 fopt 의 mid 는 그대로 둔다 — 멤버는 sri 로도 온다).
  */
-global.get_ri_list_sri = function (request, response, sri_list, ri_list, count, callback) {
+global.get_ri_list_sri = function (request, sri_list, ri_list, count, callback) {
     var todo = sri_list.slice(count);
     if (todo.length === 0) {
         callback('200');
@@ -219,7 +219,7 @@ function get_resource_from_url(connection, ri, sri, option, sub_col, callback) {
     });
 }
 
-function get_target_url(request, response, callback) {
+function get_target_url(request, callback) {
     request.url = request.url.replace('%23', '#'); // convert '%23' to '#' of url
     request.hash = url.parse(request.url).hash;
 

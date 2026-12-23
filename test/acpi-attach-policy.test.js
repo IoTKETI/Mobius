@@ -39,7 +39,7 @@ function update(origin, body) {
         nu: ['http://h/x'], enc: '{"net":[1]}', nct: '1', cr: 'Cowner' };
     const request = { ty: 23, method: 'PUT', url: '/Mobius/p/s', headers: { rootnm: 'sub', 'x-m2m-origin': origin },
         bodyObj: { sub: body }, targetObject: { 'm2m:sub': row }, db_connection: {} };
-    return new Promise((resolve) => resource._update_resource(request, {}, resolve));
+    return new Promise((resolve) => resource._update_resource(request, resolve));
 }
 
 test('creator 정책 — acpi 를 안 보낸 갱신은 생성자가 아니어도 막지 않는다(대상 권한은 앞에서 봤다)', function () {
@@ -53,7 +53,7 @@ test('creator 정책 — acpi 를 안 보낸 갱신은 생성자가 아니어도
 
 function decide(origin, cr, newAcpi) {
     const request = { headers: { 'x-m2m-origin': origin }, url: '/Mobius/p/s', ty: 23 };
-    return new Promise((resolve) => resource._check_acp_update_acpi(request, {}, [], cr, newAcpi, resolve));
+    return new Promise((resolve) => resource._check_acp_update_acpi(request, [], cr, newAcpi, resolve));
 }
 
 test('creator 정책 — 붙이는 것이 없으면(안 보냄 · 빈 목록) 통과', function () {

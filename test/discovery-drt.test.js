@@ -74,9 +74,8 @@ function discover(resource, conn, query) {
             db_connection: conn,
             targetObject: { cnt: { ty: 3, ri: '/Mobius/ae1/c1', pi: '/Mobius/ae1', cni: 0, sri: 'cnt-c1' } }
         };
-        const response = { header: function () {} };
         let calls = 0;
-        resource.retrieve(request, response, function (code, out) {
+        resource.retrieve(request, function (code, out) {
             calls++;
             resolve({ code, out, calls });
         });

@@ -246,7 +246,7 @@ async function create(c, rn) {
     db.run = function (qb, c2, cb, opts) { seen.push(String(qb.toString ? qb.toString() : qb)); return run.call(db, qb, c2, cb, opts); };
     db.transaction = function () { txns++; return tx.apply(db, arguments); };
     try {
-        const code = await new Promise((resolve) => resource._create_action(request, {}, resolve));
+        const code = await new Promise((resolve) => resource._create_action(request, resolve));
         return { code, seen, txns };
     } finally { db.run = run; db.transaction = tx; }
 }
