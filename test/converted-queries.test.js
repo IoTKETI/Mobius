@@ -1,5 +1,5 @@
 'use strict';
-// Task 3/4 에서 전환한 5개 함수(get_ri_sri, select_cb, select_sum_cbs,
+// Task 3/4 에서 전환한 5개 함수(get_ri_sri, select_sum_cbs,
 // select_sum_ae, update_cb_poa_csi)가 실제로 파사드를 거쳐 드라이버에 올바른
 // SQL/bindings 를 넘기는지 확인한다.
 //
@@ -12,7 +12,7 @@
 //
 // 왜 필요한가: tools/equivalence 하네스의 시나리오는 남은 5개 함수 중 4개를
 // 전혀 밟지 않는다 (select_sum_* 는 /total_ae, /total_cbs 라우트 전용,
-// select_cb 는 mn/asn CSE 타입 전용, get_ri_sri 는 acpiList 가 있을 때만
+// get_ri_sri 는 acpiList 가 있을 때만
 // 진입). "동등성 28/28 일치"는 이 함수들의 정확성을 증명하지 못한다 —
 // 증명하려면 sql_action.js 의 export 를 직접 호출해 드라이버에 도달하는
 // SQL/bindings 를 캡처해야 한다. sqli-regression.test.js 의 freshDb/tapAdapter
@@ -87,29 +87,9 @@ test('get_ri_sri 가 SQLite 모드에서 sqlite 어댑터로 라우팅된다', f
     });
 });
 
-test('select_cb 가 cb 를 ri 로 조회하고 값은 bindings 로 나간다', function (t, done) {
-    const { sql_action, calls } = tapAdapter(false);
-    sql_action.select_cb(null, '/M/cb', function (err, results_cb) {
-        assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
-        assert.strictEqual(calls.length, 1, '정확히 1회 실행되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select * from `cb` where `ri` = ?');
-        assert.ok(calls[0].sql.indexOf('/M/cb') < 0, '값이 SQL 본문에 박혔다: ' + calls[0].sql);
-        assert.ok(JSON.stringify(calls[0].bindings).indexOf('/M/cb') >= 0, '값이 bindings 에 없다');
-        assert.ok(Array.isArray(results_cb), 'SELECT 는 배열을 돌려줘야 한다');
-        done();
-    });
-});
-
-test('select_cb 가 SQLite 모드에서 sqlite 어댑터로 라우팅된다', function (t, done) {
-    const { sql_action, calls } = tapAdapter(true);
-    sql_action.select_cb(null, '/M/cb', function (err, results_cb) {
-        assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
-        assert.strictEqual(calls.length, 1, 'sqlite 어댑터가 정확히 1회 호출되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select * from `cb` where `ri` = ?');
-        assert.ok(JSON.stringify(calls[0].bindings).indexOf('/M/cb') >= 0, '값이 bindings 에 없다');
-        assert.ok(Array.isArray(results_cb), 'SELECT 는 배열을 돌려줘야 한다');
-        done();
-    });
+test('select_cb 를 내보내지 않는다', function () {
+    const { sql_action } = tapAdapter(false);
+    assert.strictEqual(sql_action.select_cb, undefined, 'select_cb 는 mn/asn CSE 전용이었고 호출부가 없어 지웠다');
 });
 
 test('select_sum_cbs 는 집계 컬럼 이름을 보존한 SQL 을 그대로 실행한다', function (t, done) {

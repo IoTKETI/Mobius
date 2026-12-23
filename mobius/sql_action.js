@@ -1096,7 +1096,6 @@ function needs_cin_join(query) {
 function has_size_filter(query) {
     return query.sza != null || query.szb != null;
 }
-exports._has_size_filter = has_size_filter;
 exports.needs_cin_join = needs_cin_join;
 
 // 요청이 고른 ty 목록. 없으면 null (타입을 안 가린다).
@@ -1788,194 +1787,6 @@ function build_children_sql(parents, query, search, lim, budget_ms, ofst, count_
 }
 exports.build_children_sql = build_children_sql;
 
-// ── 예전의 한 문장 경로. **지금은 아무도 부르지 않는다** ─────────────────
-//
-// 이 주석이 "ofst 나 la 가 있으면 이쪽을 쓴다" 라고 말하고 있었다. 지금은
-// 거짓이다. 아래 search_lookup 의 "경로 선택" 절이 그 반대를 규칙으로 못박는다 —
-// **한 질의 모양은 언제나 같은 경로를 탄다.**
-//
-// 어쩌다 이렇게 됐는지:
-//
-//   처음   ofst 나 la 가 있으면 이 함수로 보냈다. 이 주석이 그때 것이다.
-//   47340da  la 를 배치 경로로 옮겼다. 이 함수를 조인으로 쓰면 pi 가 상수가
-//            아니라 filesort 가 되는데, 배포의 590만 건 컨테이너에서 그것이
-//            30초 상한을 넘겼다(2026-09-01 실측).
-//   그 뒤    ofst 도 배치 경로로 옮겼다. 1페이지와 2페이지가 서로 다른 경로를
-//            타면 행 순서가 달라 offset 이 어긋나기 때문이다 — 배포에서
-//            2,806건을 페이징으로 모으니 248건이 사라졌다.
-//
-// **호출부는 0개다.** 그런데도 지우지 않고 두는 이유는, 이것이 배치 경로가
-// 무엇을 대체했는지 보여주는 유일한 자리이기 때문이다. 두 경로의 SQL 을
-// 나란히 놓고 봐야 "왜 조인을 버리고 pi 를 상수로 만들었나" 가 읽힌다.
-// 되살리려면 위 세 줄의 이유를 먼저 무너뜨려야 한다.
-//
-// test/discovery-cte.test.js 가 이 함수에 호출부가 없다는 것을 못박는다 —
-// 실수로 다시 배선하면 그 테스트가 잡는다.
-function build_descendant_sql(ri, query, search, cur_lim) {
-    var query_where = search.where;
-    var C = facade.pathCollate();
-    var max_lvl = descendant_max_lvl(query);
-
-    // 재귀항에는 반드시 인덱스를 고정해야 한다.
-    //
-    // 안 걸면 옵티마이저가 클러스터드 PRIMARY(pi, ri, ty) 를 골라 pi 로만 찾고
-    // 나머지를 **필터**로 처리한다. 그러면 골격을 넓히려고 컨테이너를 훑을
-    // 때마다 그 컨테이너의 CIN 을 전부 읽는다. 어느 계획을 고르는지는 통계와
-    // 캐시 상태로 뒤집혀서, 같은 질의가 아침에 751ms 오후에 80초였고 배포
-    // 서버가 실제로 HTTP 500 을 내고 있었다.
-    var recur_hint = facade.indexHint(facade.notCinIndexName());
-
-    // 골격은 "CIN 이 아닌 자식" 을 따라 넓힌다 — 분기 하나면 된다.
-    //
-    // 예전에는 비-리프 타입마다 UNION 분기를 하나씩 만들었다(20개). MySQL 의
-    // 재귀 CTE 안에서는 ref(등치) 접근만 되고 range 가 안 되기 때문이다.
-    // 배포 서버 실측(2026-08-29, 전체 CSE 골격):
-    //   ty in (2,3,5)     인덱스는 pi 까지만, 나머지는 Filter      6,961ms
-    //   ty < 4 / ty > 4   인덱스를 고정해도 Filter 로 밀림       125,385ms
-    //   ty between        마찬가지                              77,060ms
-    //   ty = 'N' 등치 20개                                        4,856ms
-    // 골격 30,794노드 × 20 = 616,000회 탐색이 전체 CSE discovery 5초의 대부분이고,
-    // 그중 15개 타입은 이 배포에 행이 0개인데도 노드마다 찾아봤다.
-    //
-    // 이제 lookup 에 (pi, not_cin) 인덱스가 있다(migrations/004). not_cin 은
-    // (ty <> 4) 를 담은 가상 생성 컬럼이라 "CIN 이 아니다" 가 등치가 되고,
-    // 분기 하나로 끝난다 — 탐색 616,000 -> 34,243 회.
-    //
-    // ty <> 4 는 SUB / ACP / GRP 도 골격에 넣지만(30,794 -> 34,243) 배포 서버에서
-    // 자식을 가진 노드의 타입은 2 / 3 / 5 / 14 뿐이라 결과는 같다. 오히려 앞으로
-    // 어떤 타입이 자식을 갖게 되어도 목록을 고칠 필요가 없어 더 안전하다.
-    var branches = '';
-    // max_lvl 이 0 이면 직계 자식만 보면 되므로 재귀가 아예 필요 없다.
-    if (max_lvl === null || max_lvl > 0) {
-        var guard = (max_lvl === null) ? '' : ' and s.sk_lvl < ' + max_lvl;
-        branches = '\n  union\n' +
-            '  select l.ri' + C + ', s.sk_lvl + 1 from lookup l' + recur_hint +
-            ' join skel s on l.pi = s.sk_ri' +
-            ' where ' + facade.notCinPredicate('l') + guard;
-    }
-
-    // 바깥 질의는 (pi, ty, ct) 를 고정한다. 여기는 요청의 ty 로 거르는데,
-    // lbl 처럼 인덱스 밖 컬럼이 끼면 옵티마이저가 PRIMARY 를 골라 ty 를 범위에서
-    // 빼 버리고 부모마다 CIN 을 전부 읽는다 — 배포 서버에서 60초를 넘겼다.
-    //
-    // 타입을 안 고르고 lbl 로 찾는 경우는 (pi, not_cin) 을 쓴다. 그래야
-    // 부모마다 CIN 을 건너뛰고 비-CIN 자식만 읽는다 — 위 함수 주석 참고.
-    var skip_cin = like_filter_without_ty(query);
-    var hint = facade.indexHint(skip_cin ? facade.notCinIndexName() : 'idx_lookup_pi_ty_ct');
-    var skip_cin_where = skip_cin ? (' and ' + facade.notCinPredicate('r')) : '';
-
-    var timeout = facade.statementTimeoutHint(DISCOVERY_TIMEOUT_MS);
-    // 해시 조인을 막는다. 옵티마이저가 재귀항에서 "작은 인덱스를 통째로 훑고
-    // 골격의 새 행으로 해시를 만드는" 계획을 고를 때가 있는데, 재귀는 반복마다
-    // 상대가 바뀌므로 그 해시를 매번 새로 만든다 (실측 15,584ms -> 4,856ms).
-    var lead = 'select ' + facade.optimizerHints([timeout, facade.noHashJoinHint(['l', 's'])]);
-
-    // 골격 컬럼의 콜레이션 조각(C)은 2026-09-06(마이그레이션 018) 뒤로 **빈 문자열**이다.
-    // pi 와 ri 가 같은 utf8mb3_bin 이라 캐스트가 필요 없고, 남겨 두면 재귀 조인이
-    // l.pi 쪽을 변환해 (pi, not_cin) 인덱스를 잃는다(배포 discovery 30초 타임아웃 —
-    // mobius/db/mysql.js 의 pathCollate 주석). 대소문자만 다른 경로는 이제 서로 다른
-    // 리소스라 UNION 이 접지 않는 것이 맞다. 아래는 018 전, pi 가 general_ci 였을 때의
-    // 사정이다 — 그때는 골격 컬럼을 처음부터 ci 로 캐스트해야 했다.
-    //
-    // (옛) 조인할 때만 붙이면(s.sk_ri collate ...) 골격 안에 대소문자만 다른 경로가
-    // 그대로 남는다. lookup.ri 는 utf8mb3_bin 이라 UNION 이 그것들을 서로 다른
-    // 행으로 보기 때문이다. 그러면 같은 자식이 그 수만큼 중복으로 나오고,
-    // 호출부가 found_Obj[ri] 로 합치면서 응답이 lim 보다 적어진다.
-    //
-    // 배포 서버 실측(2026-08-29): 골격 30,855행 중 61행이 대소문자만 다른
-    // 중복이었고, ty=3 lim=2000 요청이 2,000행을 받아 1,960건만 돌려줬다.
-    // 골격 컬럼을 ci 로 선언하면 UNION 이 원천에서 지운다 — 골격 30,794행,
-    // 응답 2,000건, ty=3 전체도 정확히 30,281건(컨테이너 수와 일치).
-    // 바인딩은 **이름**으로 준다. 위치 바인딩(?)을 쓰면 안 된다.
-    //
-    // 근거가 두 번 바뀌었으니 지금 상태로 적는다. 원래는 query_where 가
-    // 클라이언트 값을 문자열 리터럴로 품고 있어서, 그 값의 물음표를 knex 가
-    // 자리표로 세어 "Expected 1 bindings, saw 2" 로 죽었다
-    // (재현: ?fu=1&rn=what%3F -> HTTP 500). 그 값들은 이제 :qN 바인딩이라
-    // SQL 본문에 물음표가 남지 않는다.
-    //
-    // **지금의 근거는 이것 하나다: 골격의 :root_ri 와 필터의 :qN 을 한 문장에
-    // 섞어야 한다.** 위치 바인딩으로는 두 곳에서 만든 조각의 순서를 맞출 수
-    // 없다. 이름이면 knex 가 등장 순서대로 알아서 편다.
-    // 두 방언(mysql / sqlite3) 모두 확인했다.
-    // sza / szb / cty 를 쓰면 cin 을 조인한다. 그 값(cs / cnf)은 lookup 에 없다.
-    //
-    // 조인 키를 (pi, ri) 둘 다로 잡는다. 두 컬럼 모두 lookup 쪽과 콜레이션이
-    // 같아 별도 지정이 필요 없다 (pi 는 양쪽 general_ci, ri 는 양쪽 bin).
-    //
-    // 여기 "cin_ri_idx(pi, ri, cs) 가 cs 까지 담고 있어 sza / szb 는 인덱스만으로
-    // 끝난다" 고 적혀 있었다. **배포 EXPLAIN 으로 확인하니 사실이 아니다.**
-    // 옵티마이저는 cin_ri_idx 가 아니라 PRIMARY(ri, pi) 로 조인하고, InnoDB 에서
-    // PRIMARY 는 곧 행이므로 후보마다 클러스터드 인덱스를 한 번씩 찾아간다.
-    // cs 를 보든 cnf 를 보든 비용이 같다(실측 cost 1271.55, 세 경우 동일).
-    // using_index 가 뜨는 것은 cin 컬럼을 **아무것도 안 볼 때**뿐이다.
-    //
-    // 그래서 sza / szb 도 후보 수에 비례한다. 한 subtree 에 CIN 2,280만 건이면
-    // 그만큼 찾아간다 — 상한(30초)에 걸리면 500-6 으로 범위를 좁히라고 안내한다.
-    //
-    // inner join 이 맞다 — cs / cnf 가 없는 리소스(컨테이너 등)는 크기·형식으로
-    // 거를 대상이 아니므로 결과에서 빠져야 한다.
-    var cin_join = needs_cin_join(query)
-        ? ' join cin c on c.pi = r.pi and c.ri = r.ri' : '';
-
-    // 크기·형식 필터가 붙으면 결과는 반드시 ty=4 다 (cs / cnf 가 cin 에만 있다).
-    // 조인만으로도 결과는 같지만, 이 조건을 명시해야 (pi, ty) 인덱스가 CIN 만
-    // 집어낸다. 없으면 옵티마이저가 골격의 모든 자식을 후보로 놓고 cin 을
-    // 하나씩 찾아본다 — 249GB 테이블에 대한 임의 접근이라 매우 비싸다.
-    // **has_size_filter 로 판단한다.** 조인이 사라져도 이 절은 남아야 한다.
-    //
-    // cs 는 CIN 에만 있다(다른 타입은 null). 조인이 있을 때는 조인만으로도
-    // 결과가 같지만, 조인이 없어진 뒤에는 이 절이 **유일하게** 후보를 CIN 으로
-    // 좁힌다. 없으면 (pi, ty) 인덱스가 골격의 모든 자식을 후보로 놓는다.
-    var cin_ty = has_size_filter(query) ? " and r.ty = '4'" : '';
-
-    var sql =
-        'with recursive skel as (\n' +
-        '  select ri' + C + ' as sk_ri, 0 as sk_lvl from lookup where ri = :root_ri' + branches + '\n' +
-        ')\n' +
-        lead + 'r.* from lookup r' + hint +
-        ' join skel s on r.pi = s.sk_ri' + cin_join + '\n' +
-        ' where 1 = 1' + cin_ty + skip_cin_where + query_where;
-
-    if (max_lvl !== null) { sql += ' and s.sk_lvl <= ' + max_lvl; }
-
-    // la 는 "최신 N건"이다. ct 는 초 단위라 동점이 흔해 ri 로 가려야
-    // 안정적이다 (select_edge_resource 와 같은 이유).
-    var lim, ofst = null;
-    if (query.la != null) {
-        sql += ' order by r.ct desc, r.ri desc';
-        lim = parseInt(query.la, 10);
-    }
-    else {
-        lim = parseInt(cur_lim, 10);
-    }
-    if (isNaN(lim) || lim < 0) { lim = max_search_count; }
-
-    if (query.ofst != null) {
-        var o = parseInt(query.ofst, 10);
-        if (!isNaN(o) && o > 0) { ofst = o; }
-    }
-
-    sql += ' limit ' + lim;
-    if (ofst !== null) { sql += ' offset ' + ofst; }
-
-    // limit / offset 을 같이 돌려준다. 호출부가 "결과가 잘렸는가" 를 판정하고
-    // 다음 오프셋을 계산하는 데 쓴다 (X-M2M-CTS / X-M2M-CTO).
-    // 여기서 계산한 값을 그대로 넘겨야 판정이 SQL 과 어긋나지 않는다.
-    // 골격의 :root_ri 와 필터의 :qN 을 합쳐 넘긴다. 이름이 겹치지 않게
-    // 필터 쪽은 q 로 시작한다.
-    var bindings = { root_ri: ri };
-    Object.keys(search.bindings).forEach(function (k) {
-        bindings[k] = search.bindings[k];
-    });
-
-    return { sql: sql, bindings: bindings, limit: lim, offset: ofst || 0,
-             // 이 요청에서 CIN 을 뺐는가. 호출부가 응답에 표시하고 로그에 남긴다 —
-             // 조용히 좁히면 "없다" 와 "안 찾아봤다" 를 구별할 수 없다.
-             skippedCin: skip_cin };
-}
-exports.build_descendant_sql = build_descendant_sql;
-
 // 인자 목록은 예전 2단계 구현의 것을 그대로 둔다 — 호출부(resource.js)와
 // 테스트가 이 형태를 쓴다. pi_list / pi_index / skipped / cni / cur_d /
 // loop_cnt / search_tid 는 여기서 더는 읽지 않는다.
@@ -1992,7 +1803,10 @@ exports.build_descendant_sql = build_descendant_sql;
 // ── 경로는 하나다 ────────────────────────────────────────────────────────
 // 여기 "배치 경로는 ofst 가 없고 la 도 없는 요청에만 쓴다" 라고 적혀 있었다.
 // 지금은 거짓이다 — **모든 요청이 배치 경로를 탄다.** 아래 "경로 선택" 절이
-// 왜 하나여야 하는지 적어 두었고, build_descendant_sql 은 호출부가 없다.
+// 왜 하나여야 하는지 적어 두었다. 예전의 한 문장 경로(build_descendant_sql)는 지웠다 — 이유 셋:
+//   · 골격을 조인하면 pi 가 상수가 아니라 filesort 다(배포 590만 건 컨테이너에서 30초 상한 초과, 2026-09-01).
+//   · ofst 페이지마다 경로가 다르면 행 순서가 달라진다(배포에서 2,806건 중 248건 유실).
+//   · 그래서 한 질의 모양은 언제나 배치 경로를 탄다. 되살리려면 이 셋을 먼저 무너뜨려야 한다.
 //
 // 배치 경로의 왕복은 골격 1회 + ceil(부모수 / 배치크기) 회다. 보통 요청은
 // 2회(ty=4 & cra 에서 새 cin 이 있으면 조상 확인이 더해져 3회). **부모마다 던지던 시절(배포 실측 4,080회)로 돌아가면 안 된다.**
@@ -2551,12 +2365,6 @@ exports.select_acp_in = function (connection, acpiList, callback) {
 // subl 컬럼(구독 사본)을 읽었고, 2026-09-05 부터는 select_subs_by_pi 로 sub 테이블을
 // 부모 ri 로 읽는다(sgn.js 의 sub_source -> sub_entry.read). subl 컬럼은 015 로 지웠다.
 
-exports.select_cb = function (connection, ri, callback) {
-    facade.run(facade.k('cb').select('*').where({ ri: ri }), connection, function (err, results_cb) {
-        callback(err, results_cb);
-    });
-};
-
 // 부모 컨테이너의 카운터와 한도를 한 번에 읽는다.
 // cnt(cni, cbs, mni, mbs) 와 lookup(st) 둘 다 PK 1행이라 O(1) 이다.
 //
@@ -2934,157 +2742,40 @@ exports.update_fcnt = function (connection, obj, callback) {
     });
 };
 
-exports.update_hd_dooLk = function (connection, obj, callback) {
-    _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
-            var qb2 = facade.k('fcnt').update({ lock: obj.lock }).where({ ri: obj.ri });
-            facade.run(qb2, connection, function (err, results) {
-                if (!err) {
-                    callback(err, results);
-                }
-                else {
-                    callback(err, results);
-                }
-            });
-        }
-        else {
-            callback(err, results);
-        }
-    });
+// hd_* 여덟 갈래의 수정 — lookup 을 고치고 fcnt 의 그 갈래 컬럼만 고친다.
+// BODY_UPDATES 와 달리 undefined 를 빈 문자열로 바꾸지 않고 obj 의 값을 그대로 넘긴다
+// (빌더가 undefined 키를 빼므로 안 보낸 속성은 SET 에 오르지 않는다).
+// 내보내는 이름은 resource.js 가 이름으로 부른다.
+var HD_UPDATES = {
+    update_hd_dooLk: ['lock'],
+    update_hd_bat: ['lvl'],
+    update_hd_tempe: ['curT0'],
+    update_hd_binSh: ['powerSe'],
+    update_hd_fauDn: ['sus'],
+    update_hd_colSn: ['colSn'],
+    update_hd_brigs: ['brigs'],
+    update_hd_color: ['red', 'green', 'blue']
 };
 
-exports.update_hd_bat = function (connection, obj, callback) {
-    _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
-            var qb2 = facade.k('fcnt').update({ lvl: obj.lvl }).where({ ri: obj.ri });
-            facade.run(qb2, connection, function (err, results) {
-                if (!err) {
-                    callback(err, results);
-                }
-                else {
-                    callback(err, results);
-                }
+function make_hd_update(cols) {
+    return function (connection, obj, callback) {
+        _this.update_lookup(connection, obj, function (err, results) {
+            if (err) {
+                callback(err, results);
+                return;
+            }
+            var row = {};
+            cols.forEach(function (c) { row[c] = obj[c]; });
+            facade.run(facade.k('fcnt').update(row).where({ ri: obj.ri }), connection, function (err2, results2) {
+                callback(err2, results2);
             });
-        }
-        else {
-            callback(err, results);
-        }
-    });
-};
+        });
+    };
+}
 
-exports.update_hd_tempe = function (connection, obj, callback) {
-    _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
-            var qb2 = facade.k('fcnt').update({ curT0: obj.curT0 }).where({ ri: obj.ri });
-            facade.run(qb2, connection, function (err, results) {
-                if (!err) {
-                    callback(err, results);
-                }
-                else {
-                    callback(err, results);
-                }
-            });
-        }
-        else {
-            callback(err, results);
-        }
-    });
-};
-
-exports.update_hd_binSh = function (connection, obj, callback) {
-    _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
-            var qb2 = facade.k('fcnt').update({ powerSe: obj.powerSe }).where({ ri: obj.ri });
-            facade.run(qb2, connection, function (err, results) {
-                if (!err) {
-                    callback(err, results);
-                }
-                else {
-                    callback(err, results);
-                }
-            });
-        }
-        else {
-            callback(err, results);
-        }
-    });
-};
-
-exports.update_hd_fauDn = function (connection, obj, callback) {
-    _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
-            var qb2 = facade.k('fcnt').update({ sus: obj.sus }).where({ ri: obj.ri });
-            facade.run(qb2, connection, function (err, results) {
-                if (!err) {
-                    callback(err, results);
-                }
-                else {
-                    callback(err, results);
-                }
-            });
-        }
-        else {
-            callback(err, results);
-        }
-    });
-};
-
-exports.update_hd_colSn = function (connection, obj, callback) {
-    _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
-            var qb2 = facade.k('fcnt').update({ colSn: obj.colSn }).where({ ri: obj.ri });
-            facade.run(qb2, connection, function (err, results) {
-                if (!err) {
-                    callback(err, results);
-                }
-                else {
-                    callback(err, results);
-                }
-            });
-        }
-        else {
-            callback(err, results);
-        }
-    });
-};
-
-exports.update_hd_brigs = function (connection, obj, callback) {
-    _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
-            var qb2 = facade.k('fcnt').update({ brigs: obj.brigs }).where({ ri: obj.ri });
-            facade.run(qb2, connection, function (err, results) {
-                if (!err) {
-                    callback(err, results);
-                }
-                else {
-                    callback(err, results);
-                }
-            });
-        }
-        else {
-            callback(err, results);
-        }
-    });
-};
-
-exports.update_hd_color = function (connection, obj, callback) {
-    _this.update_lookup(connection, obj, function (err, results) {
-        if (!err) {
-            var qb2 = facade.k('fcnt').update({ red: obj.red, green: obj.green, blue: obj.blue }).where({ ri: obj.ri });
-            facade.run(qb2, connection, function (err, results) {
-                if (!err) {
-                    callback(err, results);
-                }
-                else {
-                    callback(err, results);
-                }
-            });
-        }
-        else {
-            callback(err, results);
-        }
-    });
-};
+Object.keys(HD_UPDATES).forEach(function (name) {
+    exports[name] = make_hd_update(HD_UPDATES[name]);
+});
 
 // ---------------------------------------------------------------------------
 // 본문 테이블 하나짜리 리소스의 수정
@@ -4469,7 +4160,6 @@ function parse_scan_cursor(v) {
     return { ty: ty, ri: v.slice(at + 1) };
 }
 
-exports._make_scan_cursor = make_scan_cursor;
 exports._parse_scan_cursor = parse_scan_cursor;
 
 /**

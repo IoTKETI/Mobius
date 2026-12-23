@@ -89,7 +89,8 @@ test('표에 적힌 함수 이름이 sql_action.js 에 export 된다', () => {
         assert.strictEqual(ins[k], 'insert_hd_' + k);
     });
     Object.keys(upd).forEach((k) => {
-        assert.ok(count(sql, 'exports.' + upd[k] + ' =') === 1, upd[k] + ' 이 export 돼야 한다');
+        // update_hd_* 도 HD_UPDATES 의 키가 곧 export 이름이다
+        assert.ok(count(sql, '    ' + upd[k] + ':') === 1, upd[k] + ' 이 HD_UPDATES 에 한 번 있어야 한다');
         assert.strictEqual(upd[k], 'update_hd_' + k);
     });
     // 대소문자가 갈렸던 이름은 저장소 어디에도 없다
