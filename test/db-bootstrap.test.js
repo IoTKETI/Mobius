@@ -46,7 +46,7 @@ test('자동 적용 대상은 명시적으로 밝힌 것뿐이다', function () 
     // 워커를 포크하기 전에 기동이 적용한다.
     assert.deepStrictEqual(names, ['010-server-durability', '011-lookup-cin-attrs', '022-mgo-rename-dbl-dlb',
         '024-release3-attrs', '025-sub-nct-all-attributes', '026-cnt-counter-triggers', '028-cin-counter-trigger',
-        '029-counter-triggers-unify'],
+        '029-counter-triggers-unify', '030-console-accounts'],
         '자동 적용 목록이 바뀌었다: ' + names.join(', ') +
         '\n새로 추가하려면 그 마이그레이션이 **데이터 양과 무관하게 즉시** ' +
         '끝나는지 확인할 것. 001 은 배포에서 20.6분 걸렸다.');
@@ -68,8 +68,34 @@ test('DDL 을 내는 마이그레이션에는 autoApply 가 없다', function ()
     const DDL = /\b(create\s+(table|index)|alter\s+table|drop\s+(table|index))\b/i;
     const INSTANT = /algorithm\s*=\s*instant/i;
 
+    // 새 빈 표만 만드는 것은 데이터 양과 무관하게 즉시 끝난다 — 소스 정규식 대신 up() 이 내는 문장을 본다.
+    // 030 은 콘솔 계정 표 넷(CREATE TABLE IF NOT EXISTS)뿐이다. 이 목록은 늘리지 않는다.
+    const NEW_TABLES_ONLY = ['030-console-accounts'];
+
     for (const { file, mod } of migrations()) {
         if (mod.autoApply !== true) { continue; }
+        if (NEW_TABLES_ONLY.indexOf(mod.id) !== -1) {
+            const out = [];
+            mod.up({
+                conn: {},
+                db: {
+                    raw: (s) => s,
+                    run: (s, conn, cb) => {
+                        out.push(String(s));
+                        if (/information_schema/i.test(String(s))) { return cb(null, []); }
+                        cb(null, { affectedRows: 0 });
+                    }
+                }
+            }, function () {});
+            const ddl = out.filter((s) => !/information_schema/i.test(s));
+            assert.ok(ddl.length > 0, file + ' 의 up() 이 문장을 내지 않았다');
+            for (const s of ddl) {
+                assert.ok(/^\s*create table if not exists\b/i.test(s), file + ' 이 표 만들기가 아닌 문장을 낸다:\n  ' + s);
+                assert.ok(!/\b(alter|drop)\b/i.test(s) && !/create\s+(unique\s+)?index/i.test(s),
+                    file + ' 이 alter · drop · create index 를 낸다:\n  ' + s);
+            }
+            continue;
+        }
         const src = fs.readFileSync(path.join(MIG, file), 'utf8');
         // 주석은 뺀다 — 왜 이렇게 하는지 설명하느라 DDL 을 인용한다.
         const code = src.split('\n')

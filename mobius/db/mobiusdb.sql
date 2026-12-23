@@ -65,6 +65,68 @@ CREATE TABLE `acp_audit` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for tables `console_account` · `console_ae_link` · `console_link_request` · `console_log`
+--
+-- 콘솔 포털의 계정 · AE 연결 · 연결 요청 · 기록. 외래키를 두지 않는다 — 계정을 지워도 기록은 남는다.
+-- 마이그레이션: migrations/030-console-accounts.js
+--
+
+DROP TABLE IF EXISTS `console_account`;
+CREATE TABLE `console_account` (
+  `aid` int unsigned NOT NULL AUTO_INCREMENT,
+  `login` varchar(32) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  `pw_hash` varchar(200) NOT NULL,
+  `role` varchar(8) NOT NULL,
+  `status` varchar(12) NOT NULL,
+  `must_change` tinyint NOT NULL DEFAULT 0,
+  `ae_quota` int unsigned NOT NULL DEFAULT 20,
+  `created_at` varchar(15) NOT NULL,
+  `last_login` varchar(15) DEFAULT NULL,
+  PRIMARY KEY (`aid`),
+  UNIQUE KEY `idx_console_account_login` (`login`),
+  KEY `idx_console_account_role_status` (`role`,`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+DROP TABLE IF EXISTS `console_ae_link`;
+CREATE TABLE `console_ae_link` (
+  `aei` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  `aid` int unsigned NOT NULL,
+  `via` varchar(8) NOT NULL,
+  `linked_at` varchar(15) NOT NULL,
+  PRIMARY KEY (`aei`),
+  KEY `idx_console_ae_link_aid` (`aid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+DROP TABLE IF EXISTS `console_link_request`;
+CREATE TABLE `console_link_request` (
+  `rid` int unsigned NOT NULL AUTO_INCREMENT,
+  `aid` int unsigned NOT NULL,
+  `aei` varchar(45) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  `memo` varchar(500) NOT NULL DEFAULT '',
+  `status` varchar(10) NOT NULL,
+  `requested_at` varchar(15) NOT NULL,
+  `decided_at` varchar(15) DEFAULT NULL,
+  `decided_by` int unsigned DEFAULT NULL,
+  PRIMARY KEY (`rid`),
+  KEY `idx_console_link_request_status` (`status`,`rid`),
+  KEY `idx_console_link_request_aei` (`aei`,`status`),
+  KEY `idx_console_link_request_aid` (`aid`,`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+DROP TABLE IF EXISTS `console_log`;
+CREATE TABLE `console_log` (
+  `lid` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `at` varchar(15) NOT NULL,
+  `aid` int unsigned DEFAULT NULL,
+  `login` varchar(32) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  `role` varchar(8) NOT NULL,
+  `action` varchar(40) NOT NULL,
+  `target` varchar(400) NOT NULL DEFAULT '',
+  `result` varchar(20) NOT NULL,
+  PRIMARY KEY (`lid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+--
 -- Table structure for table `ae`
 --
 
@@ -582,7 +644,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('026-cnt-counter-triggers', '20261217T000000', NULL),
 ('027-cnt-over-limit-index', '20261219T000000', NULL),
 ('028-cin-counter-trigger', '20261221T000000', NULL),
-('029-counter-triggers-unify', '20261221T000000', NULL);
+('029-counter-triggers-unify', '20261221T000000', NULL),
+('030-console-accounts', '20261223T000000', NULL);
 
 --
 -- Table structure for table `smd`
