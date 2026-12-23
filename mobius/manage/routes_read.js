@@ -66,6 +66,7 @@ exports.install = function (app, ctx, opts) {
     var db_sql = ctx.db_sql;
     var prefix = opts.prefix;
     var authorize = opts.authorize;
+    var mask = (prefix === '/api/me');   // 사용자 경로만 가린다 — 관리자는 원본을 본다
 
     var with_connection = http_util.with_connection(db);
     var internal = http_util.internal(prefix);
@@ -110,14 +111,29 @@ exports.install = function (app, ctx, opts) {
                             if (err3.code === 'UNSUPPORTED_TYPE') { return fail(res, 501, 'UNSUPPORTED_TYPE', '다루지 않는 타입이다'); }
                             return internal(res, null, err3);
                         }
+                        // 사용자 출력에서는 수퍼유저·adminOrigin 값을 가린다(R12) — 그 값을 보면 모든 ACP 를 건너뛰는 열쇠가 된다
+                        if (mask) {
+                            var main = out.body && out.body[Object.keys(out.body)[0]];
+                            if (main && typeof main === 'object' && typeof main.cr === 'string') { main.cr = links.mask_origin(main.cr, ctx); }
+                        }
                         if (out.ty !== 2) { done(); return res.json(out); }
                         // AE — 다른 원본이 그 아래에 만든 리소스의 개수. 자기 aei 는 뺀다
                         var own = (who && who.aei) || rows[0].aei || rows[0].sri;
                         db_sql.select_creators_under(conn, ri, function (err4, creators) {
                             done();
                             if (err4) { return internal(res, null, err4); }
-                            out.otherCreators = (creators || []).filter(function (c) { return c.cr !== own; })
-                                .map(function (c) { return { cr: c.cr, n: Number(c.n) }; });
+                            var others = (creators || []).filter(function (c) { return c.cr !== own; })
+                                .map(function (c) { return { cr: mask ? links.mask_origin(c.cr, ctx) : c.cr, n: Number(c.n) }; });
+                            if (mask) {
+                                // 가려서 같아진 항목은 개수를 합친다
+                                var merged = [];
+                                others.forEach(function (o) {
+                                    var same = merged.filter(function (m) { return m.cr === o.cr; })[0];
+                                    if (same) { same.n += o.n; } else { merged.push(o); }
+                                });
+                                others = merged;
+                            }
+                            out.otherCreators = others;
                             res.json(out);
                         });
                     });

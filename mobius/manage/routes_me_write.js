@@ -195,6 +195,16 @@ function create_ae(ctx, finish, req, res, v, b, after) {
 }
 exports.create_ae = create_ae;
 
+// 409 WILL_BLOCK 의 blocked 목록에서 수퍼유저·adminOrigin 값을 가린다(R12) — origin 한 필드만 바꾼 사본
+function mask_blocked_with(ctx) {
+    return function (list) {
+        return (list || []).map(function (b) {
+            if (b && typeof b === 'object' && typeof b.origin === 'string') { return Object.assign({}, b, { origin: links.mask_origin(b.origin, ctx) }); }
+            return b;
+        });
+    };
+}
+
 // acpi 요청 본문의 모양 — 메시지(틀리면) 또는 null. 사용자·관리자 라우트가 같이 쓴다.
 function acpi_body_error(b) {
     if (!Array.isArray(b.acpi) || b.acpi.length > 7 ||
@@ -234,6 +244,7 @@ exports.install = function (app, ctx) {
     }
 
     var finish = make_finish(ctx);
+    var mask_blocked = mask_blocked_with(ctx);
 
     // AE 만들기
     app.post('/api/me/aes', function (req, res) {
@@ -387,7 +398,7 @@ exports.install = function (app, ctx) {
                         done();
                         res.status(409).json({
                             error: 'WILL_BLOCK', message: '이 ACP 를 붙이면 막히는 원본이 있다',
-                            blocked: r.blocked, unchecked: r.unchecked || 0
+                            blocked: mask_blocked(r.blocked), unchecked: r.unchecked || 0
                         });
                     }, owner_aei);
                 }

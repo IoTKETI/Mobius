@@ -91,7 +91,7 @@ exports.install = function (app, ctx) {
                     var s = req.console_session;
                     if (err2) {
                         if (err2.status) {
-                            console_log.record(ctx, s, 'link_request', aei, err2.code);
+                            console_log.record(ctx, s, 'link_request', err2.code === 'RESERVED_AEI' ? links.mask_origin(aei, ctx) : aei, err2.code);
                             return fail(res, err2.status, err2.code, err2.message);
                         }
                         return internal(res, null, err2);

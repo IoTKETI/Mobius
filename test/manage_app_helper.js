@@ -7,6 +7,7 @@
  *   - seed  계정을 직접 심는다 — seed(login, pw, role, extra) → Promise<aid>
  *   - url · request(method, path, body, headers) · login(login, pw, headers) → 쿠키 — 실제 api.install 을 임시 포트에 띄운다
  *   - ctx   install 에 넘긴 ctx(sessions · auth 제한기)
+ * opts: cse(가짜 CSE 기본 응답, null 이면 없음) · publicCseUrl · superUser · adminOrigin
  * 시험 파일 하나가 프로세스 하나라 어댑터는 파일마다 새로 선다.
  */
 const fs = require('fs');
@@ -31,7 +32,10 @@ async function boot(opts) {
     global.NOPRINT = 'true';
     global.usedb = 'sqlite';
     global.usecsebase = 'Mobius'; global.usecseid = '/Mobius2'; global.usespid = '//keti.re.kr';
-    global.usesuperuser = 'Sponde'; global.uservi = '3';
+    // opts.superUser · opts.adminOrigin — 둘을 서로 다른 값으로 둔다(둘 중 하나만 가려도 통과하는 시험을 막는다). 기본은 둘 다 Sponde.
+    const su = opts.superUser || 'Sponde';
+    const admin_origin = opts.adminOrigin || su;
+    global.usesuperuser = su; global.uservi = '3';
 
     const db = require(path.join(ROOT, 'mobius', 'db'));
     const db_sql = require(path.join(ROOT, 'mobius', 'sql_action'));
@@ -82,8 +86,8 @@ async function boot(opts) {
         acp_rules: require(path.join(ROOT, 'mobius', 'acp')),
         expiry_policy: require(path.join(ROOT, 'mobius', 'expiry_policy')),
         jobs: require(path.join(ROOT, 'mobius', 'manage', 'jobs.js')),
-        cse: csePort > 0 ? new (require(path.join(ROOT, 'mobius', 'manage', 'cse.js')).Client)({ host: '127.0.0.1', port: csePort, origin: 'Sponde', timeoutMs: 2000 }) : null,
-        cseHost: '127.0.0.1', csePort: csePort, cseOrigin: 'Sponde', superUser: 'Sponde',
+        cse: csePort > 0 ? new (require(path.join(ROOT, 'mobius', 'manage', 'cse.js')).Client)({ host: '127.0.0.1', port: csePort, origin: admin_origin, timeoutMs: 2000 }) : null,
+        cseHost: '127.0.0.1', csePort: csePort, cseOrigin: admin_origin, superUser: su,
         publicCseUrl: opts.publicCseUrl || '',
         dataDir: os.tmpdir()
     };
