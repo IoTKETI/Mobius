@@ -314,3 +314,18 @@ test('view 는 화면이 쓰는 필드를 전부 담는다', async function () {
         assert.ok(Object.prototype.hasOwnProperty.call(v, k), 'view 에 ' + k + ' 가 없다');
     });
 });
+
+test('작업 view 에 시작한 계정(by)이 있다', async function () {
+    const job = jobs.start({
+        kind: 'test', title: 't', by: 'alice',
+        targets: ['/a'],
+        worker: function (ri, cb) { setImmediate(function () { cb('ok'); }); }
+    });
+    assert.strictEqual(job.view().by, 'alice');
+    await settled(job);
+    assert.strictEqual(job.view().by, 'alice');
+    jobs._reset();
+    const j2 = jobs.start({ kind: 'test', title: 't', targets: ['/a'], worker: function (ri, cb) { cb('ok'); } });
+    assert.strictEqual(j2.view().by, null);
+    await settled(j2);
+});

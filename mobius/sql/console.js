@@ -131,11 +131,25 @@ exports.select_ae_rows_by_aei = function (connection, aeis, callback) {
         connection, wrap(callback, function (rows) { return rows || []; }));
 };
 
+// 모든 AE 행 — 관리자 AE 목록용. 관리 프로세스가 메모리에서 거르고 정렬한다(배포 572개).
+// lookup 의 ty = 2 는 idx_lookup_ty 로 읽는다.
+exports.select_all_ae_rows = function (connection, callback) {
+    facade.run(facade.k('lookup').select('ri', 'rn', 'sri', 'lbl', 'ct', 'lt', 'et').where({ ty: 2 }),
+        connection, wrap(callback, function (rows) { return rows || []; }));
+};
+
 // ── AE 연결 (console_ae_link) ─────────────────────────────────────────────
 
 exports.select_console_links_by_aid = function (connection, aid, callback) {
     facade.run(facade.k('console_ae_link').where({ aid: aid }).orderBy('linked_at', 'asc').orderBy('aei', 'asc'),
         connection, wrap(callback, function (rows) { return rows || []; }));
+};
+
+// 모든 연결 + 소유자 아이디 — 관리자 AE 목록이 소유자를 붙이는 데 쓴다.
+exports.select_console_links_all = function (connection, callback) {
+    var qb = facade.k('console_ae_link as l').join('console_account as a', 'a.aid', 'l.aid')
+        .select('l.aei', 'l.aid', 'l.via', 'l.linked_at', 'a.login');
+    facade.run(qb, connection, wrap(callback, function (rows) { return rows || []; }));
 };
 
 exports.select_console_link = function (connection, aei, callback) {

@@ -16,10 +16,8 @@ exports.install = function (app, ctx) {
     var with_connection = http_util.with_connection(db);
     var internal = http_util.internal('/api/me');
 
-    // 세션의 계정 행 — 정지 · 삭제된 계정이면 null
-    function load_account(conn, req, cb) {
-        db_sql.select_console_account(conn, req.console_session.aid, cb);
-    }
+    // 세션의 계정 행 — 정지 · 삭제된 계정이면 null (세션도 끊는다)
+    var load_account = http_util.load_active_account(ctx);
 
     app.get('/api/me/aes', function (req, res) {
         with_connection(res, function (conn, done) {

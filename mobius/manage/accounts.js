@@ -114,6 +114,20 @@ exports.create_account = function (conn, spec, callback) {
     });
 };
 
+// 계정 행(row)의 비밀번호를 바꾼다 — 규칙 검사 → 해시 저장, 첫 로그인에 바꾸게(must_change=1).
+// 서버 CLI 는 정지도 풀고(기본), 관리자 화면은 정지를 그대로 둔다(opts.keep_status). 역할은 건드리지 않는다.
+// 규칙에 안 맞으면 err.code = 'BAD_PASSWORD'.
+exports.store_password = function (conn, row, password, opts, callback) {
+    var bad = exports.check_password(password);
+    if (bad) { return callback(coded(bad)); }
+    exports.hash_password(password, function (err, stored) {
+        if (err) { return callback(err); }
+        var fields = { pw_hash: stored, must_change: 1 };
+        if (!(opts && opts.keep_status)) { fields.status = 'active'; }
+        db_sql.update_console_account(conn, row.aid, fields, function (err2) { callback(err2 || null); });
+    });
+};
+
 // 서버 CLI 의 재설정 — 규칙 검사 → 해시 저장, 첫 로그인에 바꾸게(must_change=1), 정지는 푼다. 역할은 건드리지 않는다.
 // 없는 아이디면 err.code = 'NO_ACCOUNT', 규칙에 안 맞으면 'BAD_PASSWORD'.
 exports.reset_password = function (conn, login, password, callback) {
@@ -122,11 +136,7 @@ exports.reset_password = function (conn, login, password, callback) {
     db_sql.select_console_account_by_login(conn, login, function (err, row) {
         if (err) { return callback(err); }
         if (!row) { return callback(coded('NO_ACCOUNT')); }
-        exports.hash_password(password, function (err2, stored) {
-            if (err2) { return callback(err2); }
-            db_sql.update_console_account(conn, row.aid,
-                { pw_hash: stored, must_change: 1, status: 'active' }, function (err3) { callback(err3 || null); });
-        });
+        exports.store_password(conn, row, password, null, callback);
     });
 };
 

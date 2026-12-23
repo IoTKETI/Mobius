@@ -101,17 +101,65 @@ function as_owner(cse, aei, ctx) {
 }
 exports.as_owner = as_owner;
 
+
+function csebase_of(ctx) { return '/' + (ctx.cseBase || global.usecsebase || 'Mobius'); }
+exports.csebase_of = csebase_of;
+
+/**
+ * AE 만들기 요청 본문의 검사 — 사용자(/api/me/aes)와 관리자(/api/admin/aes)가 같이 쓴다.
+ * 통과하면 { aei, rr }(aei 는 비었으면 ''), 아니면 { error: { status, code, message } }.
+ * 막는 aei(수퍼유저·adminOrigin)와 모양 규칙이 여기 한 곳에 있다.
+ */
+function validate_ae_create(b, ctx) {
+    b = b || {};
+    var aei = (b.aei === undefined || b.aei === null) ? '' : b.aei;
+    function bad(status, code, message) { return { error: { status: status, code: code, message: message } }; }
+    if (typeof aei !== 'string') { return bad(400, 'BAD_REQUEST', 'aei 는 문자열이다'); }
+    if (aei !== '' && !links.valid_aei_shape(aei)) {
+        return bad(400, 'BAD_AEI', 'aei 는 공백 없는 인쇄 가능한 ASCII 45자 이하이고 /로 시작하지 않는다');
+    }
+    if (typeof b.rn !== 'string' || !RN_RE.test(b.rn)) { return bad(400, 'BAD_REQUEST', 'rn 은 영문·숫자·_·- 1~64자다'); }
+    if (typeof b.api !== 'string' || b.api === '' || b.api.length > 200) { return bad(400, 'BAD_REQUEST', 'api 가 필요하다'); }
+    if (!(typeof b.rr === 'boolean' || b.rr === 'true' || b.rr === 'false')) { return bad(400, 'BAD_REQUEST', 'rr 은 true/false 다'); }
+    if (aei !== '' && links.blocked_aei(aei, ctx)) { return bad(400, 'RESERVED_AEI', '쓸 수 없는 aei 다'); }
+    return { aei: aei, rr: (b.rr === true || b.rr === 'true') };
+}
+exports.validate_ae_create = validate_ae_create;
+
+/**
+ * 7579 응답을 관리 API 응답으로 옮기는 함수를 만든다. 성공이면 기록을 남긴 뒤 on_ok(r) 를 부른다.
+ * 기록은 ok 를 남긴 뒤(또는 실패를 남긴 뒤) 응답한다 — 응답을 받은 쪽이 바로 기록을 읽을 수 있다.
+ */
+function make_finish(ctx) {
+    return function finish(req, res, action, target, r, on_ok) {
+        var s = req.console_session;
+        function logged(result, next) { console_log.record(ctx, s, action, target, result, next); }
+        if (r.ok) { return logged('ok', function () { on_ok(r); }); }
+        if (r.guard) {
+            return logged('refused', function () { fail(res, 500, 'ORIGIN_REFUSED', '이 Origin 으로는 보낼 수 없다'); });
+        }
+        if (r.error || !r.status) {
+            return logged('unreachable', function () { fail(res, 502, 'CSE_UNREACHABLE', 'Mobius 에 닿지 못했다'); });
+        }
+        logged(r.rsc || String(r.status), function () {
+            var dbg = (r.body && typeof r.body === 'object' && typeof r.body['m2m:dbg'] === 'string') ? r.body['m2m:dbg'] : '';
+            res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
+                error: 'CSE', status: r.status, rsc: r.rsc, dbg: dbg, hint: HINTS[String(r.rsc)] || ''
+            });
+        });
+    };
+}
+exports.make_finish = make_finish;
+
 exports.install = function (app, ctx) {
     var db = ctx.db;
     var db_sql = ctx.db_sql;
     var with_connection = http_util.with_connection(db);
     var internal = http_util.internal('/api/me');
 
-    function csebase() { return '/' + (ctx.cseBase || global.usecsebase || 'Mobius'); }
+    function csebase() { return csebase_of(ctx); }
 
-    function load_account(conn, req, cb) {
-        db_sql.select_console_account(conn, req.console_session.aid, cb);
-    }
+    var load_account = http_util.load_active_account(ctx);
 
     // 계정 · 소유 확인 오류를 응답으로. 반납은 여기서 한다.
     function denied(res, done, err) {
@@ -130,41 +178,15 @@ exports.install = function (app, ctx) {
         });
     }
 
-    // 7579 응답을 사용자 응답으로. 성공이면 on_ok(r) 를 부른다. 기록은 여기서 한다.
-    function finish(req, res, action, target, r, on_ok) {
-        var s = req.console_session;
-        if (r.ok) {
-            console_log.record(ctx, s, action, target, 'ok');
-            return on_ok(r);
-        }
-        if (r.guard) {
-            console_log.record(ctx, s, action, target, 'refused');
-            return fail(res, 500, 'ORIGIN_REFUSED', '이 Origin 으로는 보낼 수 없다');
-        }
-        if (r.error || !r.status) {
-            console_log.record(ctx, s, action, target, 'unreachable');
-            return fail(res, 502, 'CSE_UNREACHABLE', 'Mobius 에 닿지 못했다');
-        }
-        console_log.record(ctx, s, action, target, r.rsc || String(r.status));
-        var dbg = (r.body && typeof r.body === 'object' && typeof r.body['m2m:dbg'] === 'string') ? r.body['m2m:dbg'] : '';
-        res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
-            error: 'CSE', status: r.status, rsc: r.rsc, dbg: dbg, hint: HINTS[String(r.rsc)] || ''
-        });
-    }
+    var finish = make_finish(ctx);
 
     // AE 만들기
     app.post('/api/me/aes', function (req, res) {
-        var b = req.body || {};
-        var aei = (b.aei === undefined || b.aei === null) ? '' : b.aei;
-        if (typeof aei !== 'string') { return fail(res, 400, 'BAD_REQUEST', 'aei 는 문자열이다'); }
-        if (aei !== '' && !links.valid_aei_shape(aei)) {
-            return fail(res, 400, 'BAD_AEI', 'aei 는 공백 없는 인쇄 가능한 ASCII 45자 이하이고 /로 시작하지 않는다');
-        }
-        if (typeof b.rn !== 'string' || !RN_RE.test(b.rn)) { return fail(res, 400, 'BAD_REQUEST', 'rn 은 영문·숫자·_·- 1~64자다'); }
-        if (typeof b.api !== 'string' || b.api === '' || b.api.length > 200) { return fail(res, 400, 'BAD_REQUEST', 'api 가 필요하다'); }
-        if (!(typeof b.rr === 'boolean' || b.rr === 'true' || b.rr === 'false')) { return fail(res, 400, 'BAD_REQUEST', 'rr 은 true/false 다'); }
-        if (aei !== '' && links.blocked_aei(aei, ctx)) { return fail(res, 400, 'RESERVED_AEI', '쓸 수 없는 aei 다'); }
-        var rr = (b.rr === true || b.rr === 'true');
+        var v = validate_ae_create(req.body, ctx);
+        if (v.error) { return fail(res, v.error.status, v.error.code, v.error.message); }
+        var b = req.body;
+        var aei = v.aei;
+        var rr = v.rr;
         with_account(req, res, function (conn, done, acct) {
             var own_link = false;      // 이미 이 계정에 연결된 aei(AE 를 지웠다가 다시 만드는 경우) — 상한에 이미 들어 있다
             function go() {

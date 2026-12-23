@@ -63,6 +63,7 @@ function Job(spec) {
     this.kind = spec.kind;              // 'expired-delete' | 'expired-extend' | 'orphan-delete'
     this.title = spec.title;
     this.note = spec.note || '';
+    this.by = (typeof spec.by === 'string' && spec.by !== '') ? spec.by : null;   // 시작한 콘솔 계정의 아이디
     this.total = spec.total;
     this.state = 'running';             // running | done | cancelled | failed
     this.processed = 0;
@@ -107,6 +108,7 @@ Job.prototype.view = function () {
         kind: this.kind,
         title: this.title,
         note: this.note,
+        by: this.by,
         state: this.state,
         total: this.total,
         processed: this.processed,
@@ -177,6 +179,7 @@ exports.start = function (spec) {
         kind: spec.kind,
         title: spec.title,
         note: spec.note,
+        by: spec.by,
         total: spec.targets.length
     });
     active = job;

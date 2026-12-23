@@ -188,6 +188,7 @@ exports.start = function (ctx, opts) {
     // setImmediate, onFinish 는 끝날 때) — 그래서 이 시점에 비어 있어도 된다.
     var job = ctx.jobs.start({
         kind: 'orphan-scan',
+        by: o.by,
         title: (prev ? '미연결 이어서 훑기' : '미연결 탐지') +
                ' (상한 ' + scanCap.toLocaleString() + '행 · 표본 ' + sampleCap + ')',
         note: '전체 건수는 세지 않고 표본만 모읍니다(최대 ' + sampleCap.toLocaleString() + '건). ' +

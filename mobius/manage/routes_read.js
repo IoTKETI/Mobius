@@ -17,8 +17,13 @@ function not_found() { return links.coded('NOT_FOUND', 404); }
 
 // 사용자용 authorize — 세션의 계정이 소유 AE 를 연결로 가졌는지 본다
 exports.user_authorize = function (ctx) {
+    var load_account = http_util.load_active_account(ctx);
     return function (req, ri, conn, cb) {
-        links.owner_check(conn, { aid: req.console_session.aid }, ri, ctx, cb);
+        load_account(conn, req, function (err, acct) {
+            if (err) { return cb(err); }
+            if (!acct) { return cb(links.coded('NO_SESSION', 401)); }
+            links.owner_check(conn, { aid: acct.aid }, ri, ctx, cb);
+        });
     };
 };
 

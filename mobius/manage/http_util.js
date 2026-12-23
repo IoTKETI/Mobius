@@ -35,3 +35,19 @@ exports.internal = function (tag) {
         fail(res, 500, 'INTERNAL', '처리하지 못했다');
     };
 };
+
+// 세션의 계정 행 — 없거나 정지된 계정이면 null 이고 그 계정의 세션을 끊는다.
+// 정지·삭제가 세션을 끊는 것이 본 장치이고, 이것은 그 틈(다른 경로로 상태가 바뀐 경우)을 막는 방어선이다.
+exports.load_active_account = function (ctx) {
+    return function (conn, req, cb) {
+        var aid = req.console_session.aid;
+        ctx.db_sql.select_console_account(conn, aid, function (err, row) {
+            if (err) { return cb(err); }
+            if (!row || row.status !== 'active') {
+                ctx.sessions.drop_account(aid);
+                return cb(null, null);
+            }
+            cb(null, row);
+        });
+    };
+};

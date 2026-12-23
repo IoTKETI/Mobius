@@ -17,6 +17,7 @@ var routes_admin = require('./routes_admin');
 var routes_read = require('./routes_read');
 var routes_me_write = require('./routes_me_write');
 var attach_check = require('./attach_check');
+var console_log = require('./console_log');
 
 /** 한 작업이 다룰 수 있는 대상 수. 넘으면 나눠서 돌린다. */
 var MAX_TARGETS = 5000;
@@ -69,6 +70,16 @@ exports.install = function (app, ctx) {
 
     function now_et() {
         return moment().utc().format('YYYYMMDDTHHmmss');
+    }
+
+    // 관리자 쓰기의 콘솔 기록 — 기록을 남긴 뒤 next 를 부른다. 값(pv · 본문)은 남기지 않고 대상만 남긴다.
+    function audit(req, action, target, result, next) {
+        console_log.record(ctx, req.console_session, action, target, result, next);
+    }
+    // CSE 응답의 결과 글자 — 성공이면 ok, 아니면 rsc 나 상태
+    function result_of(r) {
+        if (r.ok) { return 'ok'; }
+        return r.rsc || (r.status ? String(r.status) : 'unreachable');
     }
 
     app.get('/api/session', function (req, res) {
@@ -196,11 +207,14 @@ exports.install = function (app, ctx) {
         var b = req.body || {};
         // resume:true 면 마지막 결과의 커서에서 이어받는다. 없거나 이어갈 것이 없으면
         // 처음부터 훑는다 — 화면이 '이어서 훑기' 를 언제 보여 줄지는 result.resumable 이 정한다.
-        var job = orphan_scan.start(ctx, { scanCap: b.scanCap, sampleCap: b.sampleCap, resume: !!b.resume });
+        var job = orphan_scan.start(ctx, { scanCap: b.scanCap, sampleCap: b.sampleCap, resume: !!b.resume,
+            by: req.console_session && req.console_session.login });
         if (!job) {
-            return res.status(409).json({ error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.', active: jobs.active().view() });
+            return audit(req, 'job_start', 'orphan-scan', 'conflict', function () {
+                res.status(409).json({ error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.', active: jobs.active().view() });
+            });
         }
-        res.status(202).json(job.view());
+        audit(req, 'job_start', 'orphan-scan', 'ok', function () { res.status(202).json(job.view()); });
     });
 
     app.get('/api/orphans/last', function (req, res) {
@@ -494,14 +508,16 @@ exports.install = function (app, ctx) {
         }
 
         cse.update(b.ri, 'm2m:acp', attrs, function (r) {
-            if (r.ok) { return res.json({ ok: true, status: r.status, rsc: r.rsc }); }
-            // 서버가 거절한 이유를 그대로 전한다. 콘솔이 통과시킨 값을 서버가 막았다면
-            // 그 차이 자체가 알아야 할 정보다.
-            res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
-                error: describe(r),
-                status: r.status,
-                rsc: r.rsc,
-                body: r.body
+            audit(req, 'acp_save', b.ri, result_of(r), function () {
+                if (r.ok) { return res.json({ ok: true, status: r.status, rsc: r.rsc }); }
+                // 서버가 거절한 이유를 그대로 전한다. 콘솔이 통과시킨 값을 서버가 막았다면
+                // 그 차이 자체가 알아야 할 정보다.
+                res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
+                    error: describe(r),
+                    status: r.status,
+                    rsc: r.rsc,
+                    body: r.body
+                });
             });
         });
     });
@@ -551,8 +567,10 @@ exports.install = function (app, ctx) {
                 if (e) { return res.status(500).json({ error: e }); }
                 if (ty !== '2') { return res.status(400).json({ error: '부모는 AE 여야 한다 (잠금 단위는 AE 하나다)' }); }
                 cse.create(b.parentRi, 1, 'm2m:acp', { rn: b.rn, pv: b.pv, pvs: b.pvs }, function (r) {
-                    if (!r.ok) { return cse_failure(res, r); }
-                    res.status(201).json({ ok: true, ri: b.parentRi + '/' + b.rn, status: r.status, rsc: r.rsc });
+                    audit(req, 'acp_create', b.parentRi + '/' + b.rn, result_of(r), function () {
+                        if (!r.ok) { return cse_failure(res, r); }
+                        res.status(201).json({ ok: true, ri: b.parentRi + '/' + b.rn, status: r.status, rsc: r.rsc });
+                    });
                 });
             });
         });
@@ -607,8 +625,10 @@ exports.install = function (app, ctx) {
                 function put() {
                     done();
                     cse.update(b.targetRi, 'm2m:ae', { acpi: b.acpi }, function (r) {
-                        if (!r.ok) { return cse_failure(res, r); }
-                        res.json({ ok: true, status: r.status, rsc: r.rsc });
+                        audit(req, 'acp_attach', b.targetRi, result_of(r), function () {
+                            if (!r.ok) { return cse_failure(res, r); }
+                            res.json({ ok: true, status: r.status, rsc: r.rsc });
+                        });
                     });
                 }
             });
@@ -828,15 +848,20 @@ exports.install = function (app, ctx) {
         return true;
     }
 
-    function start_or_conflict(res, spec) {
+    function start_or_conflict(req, res, spec) {
+        spec.by = req.console_session && req.console_session.login;
         var job = jobs.start(spec);
         if (!job) {
-            return res.status(409).json({
-                error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.',
-                active: jobs.active().view()
+            return audit(req, 'job_start', spec.kind, 'conflict', function () {
+                res.status(409).json({
+                    error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.',
+                    active: jobs.active().view()
+                });
             });
         }
-        res.status(202).json(job.view());
+        audit(req, 'job_start', spec.kind + ' ' + spec.targets.length + '건', 'ok', function () {
+            res.status(202).json(job.view());
+        });
     }
 
     /**
@@ -849,7 +874,7 @@ exports.install = function (app, ctx) {
         if (bad) { return res.status(400).json({ error: bad }); }
 
         var asOf = now_et();
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'expired-delete',
             title: '만료 리소스 삭제 ' + ris.length + '건',
             note: '지우기 직전에 만료 시각(et)을 다시 확인합니다. 그사이 만료가 풀린 것은 건너뜁니다.',
@@ -877,7 +902,7 @@ exports.install = function (app, ctx) {
         var bad = bad_targets(ris);
         if (bad) { return res.status(400).json({ error: bad }); }
 
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'orphan-delete',
             title: '미연결 리소스 삭제 ' + ris.length + '건',
             note: '지우기 직전에 부모가 여전히 없는지 다시 확인합니다. ' +
@@ -915,7 +940,7 @@ exports.install = function (app, ctx) {
         var bad = bad_targets(ris);
         if (bad) { return res.status(400).json({ error: bad }); }
 
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'cin-missing-delete',
             title: '내용이 없는 데이터 삭제 ' + ris.length + '건',
             note: '지우기 직전에 내용이 여전히 없는지 다시 확인합니다. ' +
@@ -942,7 +967,7 @@ exports.install = function (app, ctx) {
         var ris = req.body && req.body.ris;
         var bad = bad_targets(ris);
         if (bad) { return res.status(400).json({ error: bad }); }
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'sub-delete',
             title: '구독 삭제 ' + ris.length + '건',
             note: '지우기 직전에 대상이 여전히 구독인지 다시 확인합니다.',
@@ -972,7 +997,7 @@ exports.install = function (app, ctx) {
             return res.status(400).json({ error: '새 et 가 현재보다 과거다 — 연장이 되지 않는다' });
         }
 
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'expired-extend',
             title: 'et 연장 ' + ris.length + '건 → ' + et,
             note: 'CIN 은 oneM2M 표준상 수정할 수 없어 건너뜁니다.',
