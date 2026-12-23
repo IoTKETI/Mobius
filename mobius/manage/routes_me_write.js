@@ -151,6 +151,53 @@ function make_finish(ctx) {
 }
 exports.make_finish = make_finish;
 
+/**
+ * 입력한 aei 의 연결 확인 — 사용자·관리자 AE 만들기가 같이 쓴다.
+ * 이미 다른 계정에 연결돼 있으면 409 LINKED_ELSEWHERE 오류를, 같은 계정(owner_aid)이면 own_link=true 를 준다.
+ * owner_aid 가 null 이면(관리자가 소유자 없이 만든다) 어떤 연결이든 409 다. aei 가 비었으면 보지 않는다.
+ * callback(err, own_link)
+ */
+function check_aei_link(ctx, conn, aei, owner_aid, callback) {
+    if (aei === '') { return callback(null, false); }
+    ctx.db_sql.select_console_link(conn, aei, function (e, link) {
+        if (e) { return callback(e); }
+        if (link && (owner_aid === null || owner_aid === undefined || Number(link.aid) !== Number(owner_aid))) {
+            return callback(links.coded('LINKED_ELSEWHERE', 409));
+        }
+        callback(null, !!link);
+    });
+}
+exports.check_aei_link = check_aei_link;
+
+/**
+ * 7579 로 AE 를 만든다 — Origin 은 aei 또는 S(as_owner 한 곳). 성공이면 after(new_aei, ri) 를 부른다.
+ * 응답에 aei 가 없으면 502 CSE. 기록과 실패 응답은 finish 가 한다.
+ */
+function create_ae(ctx, finish, req, res, v, b, after) {
+    var csebase = csebase_of(ctx);
+    var origin = v.aei === '' ? 'S' : v.aei;
+    as_owner(ctx.cse, origin, ctx).create(csebase, 2, 'm2m:ae', { rn: b.rn, api: b.api, rr: v.rr }, function (r) {
+        finish(req, res, 'resource_create', csebase + '/' + b.rn, r, function () {
+            var ae = r.body && r.body['m2m:ae'];
+            var new_aei = (ae && typeof ae.aei === 'string') ? ae.aei : '';
+            if (new_aei === '') { return fail(res, 502, 'CSE', 'Mobius 응답에 aei 가 없다'); }
+            after(new_aei, csebase + '/' + b.rn);
+        });
+    });
+}
+exports.create_ae = create_ae;
+
+// acpi 요청 본문의 모양 — 메시지(틀리면) 또는 null. 사용자·관리자 라우트가 같이 쓴다.
+function acpi_body_error(b) {
+    if (!Array.isArray(b.acpi) || b.acpi.length > 7 ||
+        b.acpi.some(function (x) { return typeof x !== 'string' || x.charAt(0) !== '/'; })) {
+        return 'acpi 는 리소스 경로 0~7개의 배열이다';
+    }
+    return null;
+}
+exports.acpi_body_error = acpi_body_error;
+exports.ACPI_ROOT = ACPI_ROOT;
+
 exports.install = function (app, ctx) {
     var db = ctx.db;
     var db_sql = ctx.db_sql;
@@ -194,35 +241,24 @@ exports.install = function (app, ctx) {
                     if (e) { return internal(res, done, e); }
                     if (!own_link && used >= links.quota_of(acct)) { done(); return fail(res, 409, 'QUOTA', 'AE 상한에 닿았다'); }
                     done();                       // 7579 를 기다리는 동안 커넥션을 쥐지 않는다
-                    var origin = aei === '' ? 'S' : aei;
-                    as_owner(ctx.cse, origin, ctx).create(csebase(), 2, 'm2m:ae', { rn: b.rn, api: b.api, rr: rr }, function (r) {
-                        finish(req, res, 'resource_create', csebase() + '/' + b.rn, r, function () {
-                            var ae = r.body && r.body['m2m:ae'];
-                            var new_aei = (ae && typeof ae.aei === 'string') ? ae.aei : '';
-                            if (new_aei === '') { return fail(res, 502, 'CSE', 'Mobius 응답에 aei 가 없다'); }
-                            if (own_link) { return res.status(201).json({ aei: new_aei, ri: csebase() + '/' + b.rn }); }
-                            with_connection(res, function (c2, done2) {
-                                links.link_created(c2, acct.aid, new_aei, ctx, function (e2) {
-                                    done2();
-                                    if (e2) {
-                                        if (e2.status) { return fail(res, e2.status, e2.code, e2.message); }
-                                        return internal(res, null, e2);
-                                    }
-                                    res.status(201).json({ aei: new_aei, ri: csebase() + '/' + b.rn });
-                                });
+                    create_ae(ctx, finish, req, res, v, b, function (new_aei, ri) {
+                        if (own_link) { return res.status(201).json({ aei: new_aei, ri: ri }); }
+                        with_connection(res, function (c2, done2) {
+                            links.link_created(c2, acct.aid, new_aei, ctx, function (e2) {
+                                done2();
+                                if (e2) {
+                                    if (e2.status) { return fail(res, e2.status, e2.code, e2.message); }
+                                    return internal(res, null, e2);
+                                }
+                                res.status(201).json({ aei: new_aei, ri: ri });
                             });
                         });
                     });
                 });
             }
-            if (aei === '') { return go(); }
-            db_sql.select_console_link(conn, aei, function (e, link) {
-                if (e) { return internal(res, done, e); }
-                if (link && Number(link.aid) !== Number(acct.aid)) {
-                    done();
-                    return fail(res, 409, 'LINKED_ELSEWHERE', '다른 계정에 연결된 aei 다');
-                }
-                own_link = !!link;
+            check_aei_link(ctx, conn, aei, acct.aid, function (e, own) {
+                if (e) { return denied(res, done, e); }
+                own_link = own;
                 go();
             });
         });
@@ -305,10 +341,8 @@ exports.install = function (app, ctx) {
     app.put('/api/me/acpi', function (req, res) {
         var b = req.body || {};
         if (typeof b.ri !== 'string' || b.ri.charAt(0) !== '/') { return fail(res, 400, 'BAD_REQUEST', 'ri 가 필요하다'); }
-        if (!Array.isArray(b.acpi) || b.acpi.length > 7 ||
-            b.acpi.some(function (x) { return typeof x !== 'string' || x.charAt(0) !== '/'; })) {
-            return fail(res, 400, 'BAD_REQUEST', 'acpi 는 리소스 경로 0~7개의 배열이다');
-        }
+        var acpi_bad = acpi_body_error(b);
+        if (acpi_bad) { return fail(res, 400, 'BAD_REQUEST', acpi_bad); }
         with_account(req, res, function (conn, done, acct) {
             owned(conn, acct, b.ri, function (err, who, row) {
                 if (err) { return denied(res, done, err); }

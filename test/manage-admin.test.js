@@ -91,8 +91,13 @@ test('관리자 둘이 서로를 동시에 내려도 한 건만 통과한다', a
             rq(h, 'POST', '/api/admin/users/' + w.a2 + '/role', { role: 'user' }, w.A1),
             rq(h, 'POST', '/api/admin/users/' + w.a1 + '/role', { role: 'user' }, A2)
         ]);
-        assert.deepStrictEqual(rs.map((r) => r.status).sort(), [200, 409], JSON.stringify(rs.map((r) => r.body)));
-        assert.ok(rs.some((r) => r.body && r.body.error === 'LAST_ADMIN'));
+        // 이긴 쪽이 진 쪽의 세션을 끊으므로, 진 쪽 요청이 관문에 늦게 닿으면 409 대신 401 NO_SESSION 이다 —
+        // 서버는 맞고 도착 순서만 다르다. 어느 쪽이든 200 은 정확히 하나여야 한다.
+        const codes = rs.map((r) => r.status);
+        assert.strictEqual(codes.filter((c) => c === 200).length, 1, JSON.stringify(rs.map((r) => r.body)));
+        const loser = rs.find((r) => r.status !== 200);
+        assert.ok((loser.status === 409 && loser.body.error === 'LAST_ADMIN') || (loser.status === 401 && loser.body.error === 'NO_SESSION'),
+            JSON.stringify(loser.body));
         const n = await p((cb) => h.db_sql.count_console_admins(h.conn, {}, cb));
         assert.strictEqual(n, 1);
     } finally { await h.close(); }
