@@ -5,6 +5,9 @@
  * 받자마자 flush 한다(주기는 보내는 쪽 60초가 정한다). 쓰기에 실패한 행은 hit_counter 가
  * 메모리에 되돌려 다음 메시지 때 다시 쓴다.
  *
+ * server.js 는 이것을 DB 연결 뒤에 건다. 그 앞에 마스터가 보낸 메시지는 Node 가 'message' 리스너가 생길 때까지
+ * 쌓아 두었다가 첫 리스너에 주므로 잃지 않는다 — 다른 'message' 리스너가 먼저 붙으면 그리로 간다(test/hit-relay.test.js).
+ *
  * @param proc  process 와 같은 on('message') 를 가진 것(시험은 EventEmitter)
  * @param deps  { getConnection, release, write } — hit_counter.flush 와 같다
  */

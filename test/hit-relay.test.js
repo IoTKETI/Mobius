@@ -130,6 +130,40 @@ test('관리 프로세스 — DB 연결 뒤 hit_sink 를 건다', () => {
     assert.ok(src.indexOf('db.connect(') < src.indexOf('hit_sink.install('), 'DB 연결 앞에서 건다');
 });
 
+// 관리 프로세스는 conf_load · db.connect 가 끝난 **뒤에** hit_sink 의 'message' 리스너를 건다. 그 사이 마스터가 보낸 몫을
+// 잃지 않는 것은 Node 가 'message' 리스너가 생길 때까지 받은 메시지를 쌓아 두었다가 첫 리스너가 붙으면 내보내기
+// 때문이다(internal/child_process 의 kPendingMessages — Node 22.23 · 24.22 에서 확인, 2026-12-23). 아래 둘이 그 전제를 지킨다.
+test("IPC — 'message' 리스너가 붙기 전에 온 메시지도 붙은 뒤에 받는다(동기로 막힌 동안 · 비동기 틈 모두)", async () => {
+    const os = require('node:os');
+    const { fork } = require('node:child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mobius-ipc-'));
+    const child_js = path.join(dir, 'child.js');
+    fs.writeFileSync(child_js, [
+        "var t0 = Date.now(); while (Date.now() - t0 < 200) {}",
+        "setTimeout(function () {",
+        "  var got = [];",
+        "  process.on('message', function (m) { got.push(m.n); if (got.length === 2) { process.send(got); } });",
+        "}, 300);"
+    ].join('\n'));
+    try {
+        const got = await new Promise((resolve, reject) => {
+            const c = fork(child_js);
+            const timer = setTimeout(() => { c.kill(); reject(new Error('자식이 메시지를 받지 못했다')); }, 5000);
+            c.on('message', (m) => { clearTimeout(timer); c.kill(); resolve(m); });
+            c.send({ n: 1 });                                  // 자식이 동기로 막힌 동안
+            setTimeout(() => c.send({ n: 2 }), 350);          // 자식의 비동기 틈(리스너 전)
+        });
+        assert.deepStrictEqual(got, [1, 2]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("관리 프로세스 — 'message' 리스너는 hit_sink 하나다(다른 것이 먼저 붙으면 쌓인 몫이 그리로 간다)", () => {
+    const src = strip('mobius/manage/server.js');
+    assert.ok(!/process\.(on|once|addListener|prependListener)\(\s*['"]message['"]/.test(src), 'server.js 가 직접 message 리스너를 건다');
+    const sink = strip('mobius/manage/hit_sink.js');
+    assert.strictEqual((sink.match(/\.on\(\s*['"]message['"]/g) || []).length, 1);
+});
+
 test('관리 프로세스 — 마스터가 사라지면(IPC disconnect) 끝낸다', () => {
     // 이것이 없으면 마스터가 죽은 뒤에도 7580 을 쥐어 다음 기동의 관리 프로세스가 못 뜬다
     const src = strip('mobius/manage/server.js');
