@@ -369,3 +369,40 @@ test('AE 다시 만들기 — 지운 뒤 같은 aei 로 만들면 201, 연결은
         assert.strictEqual(l.body.used, 1);
     } finally { await h.close(); }
 });
+
+test('기기 연동 안내 — 키가 비면 base 는 null 이고 path · origin 만 온다', async () => {
+    const h = await boot({ cse: ok201({}) });
+    try {
+        const w = await world(h);
+        const r = await h.request('GET', '/api/me/aes/guide?aei=Cae1', undefined, w.u);
+        assert.strictEqual(r.status, 200);
+        assert.deepStrictEqual(r.body, { base: null, path: '/Mobius/ae1', origin: 'Cae1' });
+    } finally { await h.close(); }
+});
+
+test('기기 연동 안내 — 키가 있으면 끝 빗금을 떼어 base 로', async () => {
+    const h = await boot({ cse: ok201({}), publicCseUrl: 'http://203.0.113.10:7579/' });
+    try {
+        const w = await world(h);
+        const r = await h.request('GET', '/api/me/aes/guide?aei=Cae1', undefined, w.u);
+        assert.strictEqual(r.status, 200);
+        assert.strictEqual(r.body.base, 'http://203.0.113.10:7579');
+    } finally { await h.close(); }
+});
+
+test('기기 연동 안내 — 남의 aei · 연결 없는 aei · 없는 AE · 막힌 aei 는 모두 404', async () => {
+    const h = await boot({ cse: ok201({}) });
+    try {
+        const w = await world(h);
+        await link(h, w.bob, 'Cae2');
+        for (const q of ['Cae2', 'Cnone', '']) {
+            const r = await h.request('GET', '/api/me/aes/guide?aei=' + q, undefined, w.u);
+            assert.strictEqual(r.status, 404, q);
+        }
+        await link(h, w.alice, 'Cghost');                       // 연결은 있으나 AE 가 없다
+        assert.strictEqual((await h.request('GET', '/api/me/aes/guide?aei=Cghost', undefined, w.u)).status, 404);
+        await link(h, w.alice, 'Sponde');                       // 수퍼유저 aei 는 안내하지 않는다
+        assert.strictEqual((await h.request('GET', '/api/me/aes/guide?aei=Sponde', undefined, w.u)).status, 404);
+        assert.strictEqual((await h.request('GET', '/api/me/aes/guide?aei=Cae1')).status, 401);
+    } finally { await h.close(); }
+});

@@ -52,6 +52,33 @@ exports.install = function (app, ctx) {
         });
     });
 
+    // 기기 연동 안내 — 이 AE 로 기기가 Mobius 에 붙는 법. 연결 없음·남의 것·AE 없음·막힌 aei 는 모두 같은 404.
+    // path 는 리소스 경로 그대로다(퍼센트 인코딩은 기기 라이브러리 몫).
+    app.get('/api/me/aes/guide', function (req, res) {
+        var aei = (typeof req.query.aei === 'string') ? req.query.aei : '';
+        with_connection(res, function (conn, done) {
+            load_account(conn, req, function (err, acct) {
+                if (err) { return internal(res, done, err); }
+                if (!acct) { done(); return fail(res, 401, 'NO_SESSION', '계정이 없다'); }
+                var not_found = function () { done(); return fail(res, 404, 'NOT_FOUND', '없다'); };
+                if (aei === '' || links.blocked_aei(aei, ctx)) { return not_found(); }
+                db_sql.select_console_link(conn, aei, function (err2, lk) {
+                    if (err2) { return internal(res, done, err2); }
+                    if (!lk || lk.aid !== acct.aid) { return not_found(); }
+                    db_sql.select_ae_rows_by_aei(conn, [aei], function (err3, rows) {
+                        if (err3) { return internal(res, done, err3); }
+                        var ae = (rows || []).filter(function (r) { return r.sri === aei; })[0];
+                        if (!ae) { return not_found(); }
+                        done();
+                        var base = (typeof ctx.publicCseUrl === 'string' && ctx.publicCseUrl !== '')
+                            ? ctx.publicCseUrl.replace(/\/+$/, '') : null;
+                        res.json({ base: base, path: '/' + global.usecsebase + '/' + ae.rn, origin: aei });
+                    });
+                });
+            });
+        });
+    });
+
     app.post('/api/me/link-requests', function (req, res) {
         var b = req.body || {};
         var aei = (typeof b.aei === 'string') ? b.aei : '';

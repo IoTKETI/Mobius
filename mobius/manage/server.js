@@ -104,6 +104,9 @@ function start(conf_file) {
     var CSE_ORIGIN = (typeof conf.adminOrigin === 'string' && conf.adminOrigin !== '')
         ? conf.adminOrigin : SUPER_USER;
 
+    // 사용자 화면의 기기 연동 안내에만 쓰는 주소 — 끝 빗금은 안내 라우트가 뗀다
+    var PUBLIC_CSE_URL = (typeof conf.adminCsePublicUrl === 'string') ? conf.adminCsePublicUrl : '';
+
     var cse = null;
     if (CSE_PORT > 0) {
         cse = new cse_client.Client({ host: CSE_HOST, port: CSE_PORT, origin: CSE_ORIGIN });
@@ -127,6 +130,7 @@ function start(conf_file) {
         jobs: jobs,
         cse: cse,
         cseHost: CSE_HOST, csePort: CSE_PORT, cseOrigin: CSE_ORIGIN, superUser: SUPER_USER,
+        publicCseUrl: PUBLIC_CSE_URL,
         dataDir: DATA_DIR
     });
 

@@ -312,6 +312,14 @@ var SCHEMA = {
         label: '콘솔이 쓰기를 보낼 Mobius 포트',
         help: '0 이면 csebaseport 를 따른다.'
     },
+    adminCsePublicUrl: {
+        group: '콘솔',
+        type: 'string', dflt: '', apply: 'restart',
+        valid: function (v) { return v === '' || /^https?:\/\/[^\s\/]+\/?$/.test(v); },
+        validHint: 'http:// 또는 https:// 로 시작하는 주소(경로 없이)이거나 비워 둔다',
+        label: '기기가 붙는 Mobius 주소',
+        help: '사용자 화면의 기기 연동 안내에만 쓴다. 예: http://203.0.113.10:7579 — 비우면 경로와 헤더만 보인다'
+    },
     adminOrigin: {
         group: '콘솔',
         type: 'string', dflt: '', secret: true, exposed: false, apply: 'restart',

@@ -577,3 +577,16 @@ test('T3 새 키의 기본 등급은 고급이다 — tier 를 안 적으면 사
     assert.strictEqual(schema.describe().cseBase.tier, 'user');
     assert.ok(schema.userKeys().indexOf('superUser') >= 0, '비밀도 사용자 키일 수 있다');
 });
+
+test('conf_schema 에 adminCsePublicUrl 이 콘솔 그룹 고급 키로 있다', function () {
+    const d = schema.get('adminCsePublicUrl');
+    assert.ok(d, 'adminCsePublicUrl 이 표에 없다');
+    assert.strictEqual(d.group, '콘솔');
+    assert.notStrictEqual(d.tier, 'user');
+    assert.strictEqual(d.dflt, '');
+    assert.ok(d.valid(''));
+    assert.ok(d.valid('http://203.0.113.10:7579'));
+    assert.ok(d.valid('https://example.com/'));
+    assert.ok(!d.valid('ftp://x'));
+    assert.ok(!d.valid('http://x/path'));
+});
