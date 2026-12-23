@@ -70,7 +70,7 @@ test('resource.js 가 타임스탬프만으로 rn 을 만들지 않는다', func
 // 어느 정렬이든 ri 타이브레이커가 있어야 한다.
 
 test('형제 순서를 가리는 모든 정렬에 ri 타이브레이커가 있다', function () {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
 
     // "order by ct <방향>" 뒤에 곧바로 limit 이 오면 타이브레이커가 없는 것이다.
     const bare = src.match(/order by\s+(?:l\.)?ct\s+(?:asc|desc)\s+limit/gi) || [];
@@ -79,7 +79,7 @@ test('형제 순서를 가리는 모든 정렬에 ri 타이브레이커가 있�
 });
 
 test('select_oldest_resource 는 두 백엔드 모두 정렬한다', function () {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
     const body = src.slice(src.indexOf('exports.select_oldest_resource'));
     // 주석은 뺀다 — 주석에 적힌 'limit 1' 까지 세면 안 된다.
     const fn = body.slice(0, body.indexOf('\nexports.'))

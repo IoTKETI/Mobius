@@ -27,7 +27,7 @@ const read_sub = sub_entry.read;
 
 const ROOT = path.join(__dirname, '..');
 const SGN = fs.readFileSync(path.join(ROOT, 'mobius', 'sgn.js'), 'utf8');
-const SQL = fs.readFileSync(path.join(ROOT, 'mobius', 'sql_action.js'), 'utf8');
+const SQL = require('./lib/sql_source').read();
 
 function entry(over) {
     return Object.assign({
@@ -163,7 +163,9 @@ test('sgn_action 이 sub_entry.read 를 거친다', function () {
 test('lookup.subl 사본을 쓰는 코드가 없다 — update_subl · pack/upsert/without · 도구 둘', function () {
     const live = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, ' ').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
-    assert.strictEqual(live('mobius/sql_action.js').indexOf('update_subl'), -1, 'update_subl 이 되살아났다');
+    require('./lib/sql_source').files().forEach((f) => {
+        assert.strictEqual(live(f).indexOf('update_subl'), -1, 'update_subl 이 되살아났다 — ' + f);
+    });
     assert.strictEqual(live('mobius/resource.js').indexOf('subl_entry'), -1, 'resource.js 가 사본 계약을 다시 쓴다');
     assert.strictEqual(live('mobius/resource.js').indexOf('update_subl'), -1);
     assert.ok(!fs.existsSync(path.join(ROOT, 'mobius', 'subl.js')), 'mobius/subl.js 가 되살아났다');
@@ -183,7 +185,10 @@ test('lookup.subl 컬럼은 스키마에도 코드에도 없다 (015, 2026-09-06
         // 이력 조건(015 가 이미 된 옛 DB 인지 pragma_table_info 로 묻는다)이 컬럼 이름을 문자열로 든다.
         assert.ok(!/(?<!')\bsubl\b(?!')/.test(live(f)), f + ' 에 subl 컬럼이 남아 있다');
     });
-    fs.readdirSync(path.join(ROOT, 'mobius')).filter((f) => /\.js$/.test(f)).forEach((f) => {
+    // mobius/sql 은 sql_action 의 영역 파일이다(2026-12-23 에 나눴다)
+    const mobius_js = fs.readdirSync(path.join(ROOT, 'mobius')).filter((f) => /\.js$/.test(f))
+        .concat(fs.readdirSync(path.join(ROOT, 'mobius', 'sql')).filter((f) => /\.js$/.test(f)).map((f) => 'sql/' + f));
+    mobius_js.forEach((f) => {
         const src = live('mobius/' + f);
         assert.ok(!/\bsubl\b(?!_)/.test(src), 'mobius/' + f + ' 의 실행 코드에 subl 이 남아 있다');
     });

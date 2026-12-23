@@ -96,7 +96,7 @@ test('acpi 에 like 를 쓰지 않는다 — 선행 와일드카드는 풀스캔
 
 test('소스 어디에도 acpi like 가 없다', function () {
     // 위 테스트는 이 경로만 본다. 다른 곳에 생기는 것도 막는다.
-    const src = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
     const code = src.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
     assert.ok(!/acpi'?\s*,\s*'like|like.{0,10}%.{0,10}acpi/i.test(code), 'acpi 에 like 를 쓰는 곳이 있다');
 });

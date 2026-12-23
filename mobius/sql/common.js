@@ -1,0 +1,56 @@
+// 여러 영역이 같이 쓰는 내보내지 않는 함수 · 상수 — mobius/sql_action.js 의 한 조각이다.
+// sql_action 이 모아 내보내지 않는다. 하위 파일이 이름으로 require 한다(var put_r3 = common.put_r3).
+
+// Release 3 맞추기 2단계(2026-12-15)의 새 컬럼(migrations/024)에 쓸 값을 row 에 더한다.
+//
+// **보내지 않은 속성(undefined)은 컬럼째 뺀다.** 024 이력이 없는 DB 에는 그 컬럼이 없다 — 그때는
+// resource.js 가 새 속성을 400-25 로 받지 않으므로 obj 에 없고, 문장에 컬럼이 안 나와 생성·갱신이
+// 그대로 선다(코드가 024 보다 먼저 올라가도 된다). 024 뒤에 보내지 않은 속성은 NULL 로 남는다.
+// null 은 갱신의 "지워라"(resource.null_on_update)라 NULL 로 쓴다. 목록·복합형은 JSON 문자열이다 —
+// 배열·객체를 그대로 바인딩하면 드라이버마다 다르게 깨진다(test/attr-storage.test.js).
+function put_r3(row, obj, cols, json_cols) {
+    cols.forEach(function (c) {
+        if (obj[c] === undefined) {
+            return;
+        }
+        if (obj[c] === null) {
+            row[c] = null;
+            return;
+        }
+        row[c] = (json_cols.indexOf(c) >= 0) ? JSON.stringify(obj[c]) : obj[c];
+    });
+    return row;
+}
+
+// 손으로 쓴 생성·갱신 함수의 새 컬럼(024). 표로 접은 것(BODY_TABLES · BODY_UPDATES)은 그 표의 넷째 칸이다.
+var ACP_R3 = ['adri', 'apri', 'airi'];
+var AE_R3 = ['esi', 'mei', 'regs', 'trps', 'scp', 'tren', 'ape'];
+var AE_R3_JSON = ['esi', 'scp', 'ape'];
+
+// (ct, ri) 순서의 열쇠 조건 — after 보다 뒤(asc) 또는 앞(desc). (pi, ty, ct) 인덱스가 PK ri 까지 담고 있어 범위로 읽는다.
+// 튜플 비교 (ct, ri) > (?, ?) 대신 풀어 쓴다 — 두 백엔드에서 같은 모양으로 인덱스를 탄다.
+function keyset(qb, direction, after) {
+    if (!after) { return qb; }
+    var op = (direction === 'desc') ? '<' : '>';
+    return qb.andWhere(function () {
+        this.where('ct', op, after.ct).orWhere(function () {
+            this.where('ct', after.ct).andWhere('ri', op, after.ri);
+        });
+    });
+}
+
+// 전역을 이름으로 바로 읽으면 없을 때 ReferenceError 로 **동기 throw** 한다 —
+// 콜백으로도 안 나오고 함수가 통째로 죽는다. 관리 콘솔은 app.js 를 require 하지
+// 않으므로 usespid 가 실제로 없다(app.js 에서만 세운다). 값이 **틀린** 경우가
+// 더 나쁘다: 절대 표기를 못 접어서 "참조 없음" 으로 잘못 보고하고, 그러면
+// ACP 삭제 영향 분석이 조용히 빗나간다. 그래서 읽을 때마다 안전하게 본다.
+function g(name) {
+    return (typeof global[name] === 'string') ? global[name] : '';
+}
+
+exports.put_r3 = put_r3;
+exports.ACP_R3 = ACP_R3;
+exports.AE_R3 = AE_R3;
+exports.AE_R3_JSON = AE_R3_JSON;
+exports.keyset = keyset;
+exports.g = g;

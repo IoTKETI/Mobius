@@ -79,13 +79,16 @@ const INVARIANTS = [
     { name: 'global.usedb / global.usespid 를 세우는 것은 conf_load 에만 — test/conf-load',
       re: /global\.(usedb|usespid)\s*=/, allow: ['mobius/conf_load.js'] },
     { name: 'shortid 는 요청 id(rqi · lease id) 용으로만 — 리소스 id 는 short_ri (test/short-ri)',
-      re: /shortid'\)\.generate\(\)/, allow: ['mobius/grp.js', 'mobius/sgn.js', 'mobius/sql_action.js'] },
+      re: /shortid'\)\.generate\(\)/, allow: ['mobius/grp.js', 'mobius/sgn.js', 'mobius/sql/counters.js', 'mobius/sql/expiry.js'] },
     { name: 'MQTT 연결(mqtt.connect)은 sgn_man.js 의 start_mqtt 에만 — 마스터가 브로커에 붙지 않게 (test/sgn-mqtt-worker-only)',
       re: /mqtt\.connect\(/, allow: ['mobius/sgn_man.js'] },
     { name: 'process.exit 는 진입점(app.js · mobius.js · 자식 프로세스의 jobs_process.js · manage/server.js)에만 — 모듈이 exit 하면 시험 러너가 죽는다 (test/conf-load)',
       re: /process\.exit\(/, allow: ['app.js', 'mobius.js', 'mobius/jobs_process.js', 'mobius/manage/server.js'] },
     { name: 'ACP 평가기를 따로 뺀 파일 (acp_eval) 없음 — test/acp-field-policy',
-      re: /acp_eval/, scope: 'runtime' }
+      re: /acp_eval/, scope: 'runtime' },
+    // sql_action.js 가 읽기 전에 하위 파일 캐시를 지운다 — 하위 파일을 직접 require 하면 같은 파일이 두 벌 뜬다
+    { name: 'mobius/sql/<영역> 을 직접 require — 언제나 sql_action 을 거친다 (test/sql-split)',
+      re: /require\(\s*['"][^'"]*\bsql\/[a-z_]+(\.js)?['"]\s*\)/, scope: 'runtime' }
 ];
 
 INVARIANTS.forEach(function (inv) {

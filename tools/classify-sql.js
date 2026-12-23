@@ -4,15 +4,28 @@
 // 헌장(docs/superpowers/specs/2026-08-28-phase2-charter.md)의 전환율 숫자가
 // 여기서 나온다. 문서를 갱신할 때 추측하지 말고 이것을 돌려라.
 //
-//   node tools/classify-sql.js mobius/sql_action.js
-//   node tools/classify-sql.js mobius/sql_action.js --list   (함수 이름까지)
+//   node tools/classify-sql.js                        (sql_action.js 와 영역별 파일 mobius/sql/*.js 전부)
+//   node tools/classify-sql.js mobius/sql/discovery.js  (그 파일 하나)
+//   node tools/classify-sql.js --list                  (함수 이름까지)
+//
+// sql_action.js 는 2026-12-23 에 영역별 파일로 나뉘었다 — 이제 모아 내보내기만 한다. 파일을 주지 않으면 전부 이어서 센다.
 
 var fs = require('fs');
+var path = require('path');
 
-var P = process.argv[2] || 'mobius/sql_action.js';
+var ARG = process.argv.slice(2).filter(function (a) { return a !== '--list'; })[0];
 var LIST = process.argv.indexOf('--list') >= 0;
 
-var lines = fs.readFileSync(P, 'utf8').split('\n');
+var ROOT = path.join(__dirname, '..');
+var FILES = ARG ? [ARG] : fs.readdirSync(path.join(ROOT, 'mobius', 'sql'))
+    .filter(function (f) { return /\.js$/.test(f); })
+    .map(function (f) { return path.join(ROOT, 'mobius', 'sql', f); })
+    .sort()
+    .concat([path.join(ROOT, 'mobius', 'sql_action.js')]);
+var P = ARG || 'mobius/sql_action.js + mobius/sql/*.js (' + FILES.length + '개)';
+
+var lines = [];
+FILES.forEach(function (f) { lines = lines.concat(fs.readFileSync(f, 'utf8').split('\n')); });
 
 // 블록 주석(/* ... */) 안의 줄을 표시해 둔다.
 //

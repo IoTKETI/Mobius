@@ -80,7 +80,7 @@ test('세 표의 키가 MODULE_CLASS 의 약칭 집합과 같다', () => {
 });
 
 test('표에 적힌 함수 이름이 sql_action.js 에 export 된다', () => {
-    const sql = stripComments(src('sql_action.js'));
+    const sql = stripComments(require('./lib/sql_source').read());
     const ins = tableOf('resource.js', 'HD_INSERT');
     const upd = tableOf('resource.js', 'HD_UPDATE');
     Object.keys(ins).forEach((k) => {
@@ -93,8 +93,10 @@ test('표에 적힌 함수 이름이 sql_action.js 에 export 된다', () => {
         assert.ok(count(sql, '    ' + upd[k] + ':') === 1, upd[k] + ' 이 HD_UPDATES 에 한 번 있어야 한다');
         assert.strictEqual(upd[k], 'update_hd_' + k);
     });
-    // 대소문자가 갈렸던 이름은 저장소 어디에도 없다
-    fs.readdirSync(MOBIUS).filter((n) => n.endsWith('.js')).forEach((n) => {
+    // 대소문자가 갈렸던 이름은 저장소 어디에도 없다 — mobius/sql 은 sql_action 의 영역 파일이다
+    const mobius_js = fs.readdirSync(MOBIUS).filter((n) => n.endsWith('.js'))
+        .concat(fs.readdirSync(path.join(MOBIUS, 'sql')).filter((n) => n.endsWith('.js')).map((n) => 'sql/' + n));
+    mobius_js.forEach((n) => {
         assert.strictEqual(count(src(n), 'insert_hd_dooLK'), 0, n);
     });
 });

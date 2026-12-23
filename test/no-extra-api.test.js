@@ -29,7 +29,7 @@ test('GET 라우트는 헤더 검사부터 시작한다 — 그 앞에 응답하
 });
 
 test('hit 집계 질의는 남아 있다 — 콘솔이 쓴다', function () {
-    const sa = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const sa = require('./lib/sql_source').read();
     ['get_hit_all', 'select_sum_ae', 'select_sum_cbs'].forEach((fn) => {
         assert.ok(new RegExp('exports\\.' + fn + ' = function').test(sa), fn + ' 이 사라졌다');
     });

@@ -408,7 +408,7 @@ test('값은 바인딩으로 나간다 — SQL 문자열에 인라인되지 않�
 // 이름 목록을 손으로 적지 않는다. 소스의 표에서 뽑아야 새 빌더가 늘어도
 // 같이 검사된다.
 function generatedBuilderNames() {
-    const src = fs.readFileSync(path.join(ROOT, 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
     const out = [];
     for (const t of ['BODY_UPDATES', 'BODY_TABLES']) {
         const m = src.match(new RegExp('var ' + t + ' = \\{([\\s\\S]*?)\\n\\};'));
@@ -518,7 +518,7 @@ test('표에서 만들어지는 빌더의 호출부는 전부 3인자다', funct
 //
 // 표와 스키마를 둘 다 소스에서 읽는다. 손으로 적은 목록은 갈라진다.
 function bodyTableEntries() {
-    const src = fs.readFileSync(path.join(ROOT, 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
     const m = src.match(/var BODY_TABLES = \{([\s\S]*?)\n\};/);
     assert.ok(m, 'BODY_TABLES 를 못 찾았다 — 정규식이 낡았다');
     const out = [];

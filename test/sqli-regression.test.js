@@ -197,8 +197,7 @@ test('예약어 lock 도 빌더가 인용한다', function () {
 // 함수 본문만 떼어 온다. 주석은 뺀다 — 왜 이렇게 바꿨는지 설명하느라
 // 옛 형태(usesqlite, FOR UPDATE ...)를 그대로 인용하기 때문이다.
 function bodyOf(name) {
-    const fs = require('node:fs');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
     const at = src.indexOf(name);
     assert.ok(at > 0, name + ' 을 못 찾았다');
     let end = src.indexOf('\nexports.', at + name.length);
@@ -247,13 +246,12 @@ test('delete_oldest 가 빌더로 나가고 분기가 없다', function () {
         '정리 주체가 하나인데 트랜잭션·행잠금이 남아 있다');
     // 지우는 것은 cin_window.purge 다(2026-12-18) — 경계 이하만 지우고, 트리거가 없으면 실제로 지운 건수(affectedRows)만
     // 상대로 내린다. 고른 것과 지운 것이 갈려도 카운터가 틀어지지 않는다(test/cin-window).
-    assert.ok(/require\('\.\/cin_window'\)\.purge\(/.test(body),
+    assert.ok(/require\('\.\.\/cin_window'\)\.purge\(/.test(body),
         '숨은 것만 지우는 정리(cin_window.purge)를 거치지 않는다');
 });
 
 test('sql_action 에 WHERE 없는 update 가 없다', function () {
-    const fs = require('node:fs');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
 
     // 문자열로 조립하는 update 문 중 where 가 없는 것을 찾는다.
     const bad = [];

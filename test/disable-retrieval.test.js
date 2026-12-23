@@ -109,7 +109,7 @@ test('405-6 은 OPERATION_NOT_ALLOWED 다', function () {
 });
 
 test('select_cnt_disr 은 cnt 의 PK 한 건이다', function () {
-    const src = fs.readFileSync(M('sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
     const s = src.indexOf('exports.select_cnt_disr = function');
     assert.ok(s > 0);
     const body = src.slice(s, src.indexOf('};', s));

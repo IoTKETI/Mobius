@@ -14,7 +14,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const sources = require('./lib/sources');
 
-const SQL = sources.code('mobius/sql_action.js');
+// sql_action 은 영역별 파일로 나뉘었다(2026-12-23) — 모두 이어서 본다. owner 는 마지막으로 지나온 정의라 다음
+// 파일의 머리 줄도 앞 파일의 마지막 함수로 보지만, 머리에는 require 줄뿐이라 아래 검사에 걸리는 것이 없다.
+const SQL_FILES = require('./lib/sql_source').files();
+const SQL = SQL_FILES.map((f) => sources.code(f)).join('\n');
 const LINES = SQL.split('\n');
 
 // 줄 번호 → 그 줄을 감싸는 함수 이름 (마지막으로 지나온 정의)
@@ -62,9 +65,9 @@ test('주기 작업 전용 함수는 그 경로에서만 불린다', () => {
     // update_cnt_cni 는 reconcile 만, delete_oldest 는 purge_sweep 만 부른다.
     // app.js 나 다른 모듈이 부르면 워커 경로에 절대값 갱신이 생긴다.
     const callers = (name) => {
-        const inSql = linesMatching(new RegExp('\\b' + name + '\\(')).map((n) => ({ file: 'mobius/sql_action.js', line: n, fn: owner(n) }))
+        const inSql = linesMatching(new RegExp('\\b' + name + '\\(')).map((n) => ({ line: n, fn: owner(n) }))
             .filter((c) => c.fn !== name && !new RegExp('^(exports\\.)?' + name + '\\s*=|^function ' + name).test(LINES[c.line - 1]));
-        const elsewhere = sources.grep(new RegExp('\\b' + name + '\\('), { scope: 'core', allow: ['mobius/sql_action.js'] });
+        const elsewhere = sources.grep(new RegExp('\\b' + name + '\\('), { scope: 'core', allow: SQL_FILES });
         return { inSql: inSql.map((c) => c.fn), elsewhere: elsewhere.map((h) => h.file + ':' + h.line) };
     };
     const u = callers('update_cnt_cni');

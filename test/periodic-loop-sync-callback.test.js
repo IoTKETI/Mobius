@@ -314,8 +314,7 @@ test('step 이 실제로 던지면 LOOP_THREW 로 온다 (콜백을 잃지 않�
 test('LOOP_THREW 계약이 코드에 있다', function () {
     // 위 시험은 알려진 한 갈래(비배열)만 태운다. 계약 자체가 사라지면
     // 다음에 생기는 갈래는 다시 콜백을 잃는다.
-    const fs = require('node:fs');
-    const src = fs.readFileSync(path.join(ROOT, 'mobius', 'sql_action.js'), 'utf8')
+    const src = require('./lib/sql_source').read()
         .replace(/\/\*[\s\S]*?\*\//g, ' ')
         .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 

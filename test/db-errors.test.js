@@ -226,8 +226,9 @@ test('SQLite 파일을 여는 곳은 어댑터 하나뿐이다', function () {
         'mobius/db_sqlite.js 가 되살아났다 — 같은 파일에 핸들이 둘이 될 수 있다');
 
     // 어댑터 말고 sqlite3 를 require 하는 코어 파일이 없어야 한다.
+    // mobius/sql 은 sql_action 의 영역 파일이다(2026-12-23)
     const mobiusDir = pathmod.join(__dirname, '..', 'mobius');
-    for (const f of fs.readdirSync(mobiusDir)) {
+    for (const f of fs.readdirSync(mobiusDir).concat(fs.readdirSync(pathmod.join(mobiusDir, 'sql')).map((n) => 'sql/' + n))) {
         if (!f.endsWith('.js')) { continue; }
         const src = fs.readFileSync(pathmod.join(mobiusDir, f), 'utf8');
         const code = src.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');

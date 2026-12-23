@@ -274,7 +274,10 @@ test('생성 빌더는 기본값을 표에서 읽는다', function () {
 // (mgo.js 의 fwr uds 를 옮길 때 실제로 그랬다)
 test('빌더가 읽는 기본값은 모두 표에 있다', function () {
     const bad = [];
-    for (const f of fs.readdirSync(path.join(ROOT, 'mobius')).filter((n) => n.endsWith('.js'))) {
+    // mobius/sql 은 sql_action 의 영역 파일이다(2026-12-23)
+    const mobius_js = fs.readdirSync(path.join(ROOT, 'mobius')).filter((n) => n.endsWith('.js'))
+        .concat(fs.readdirSync(path.join(ROOT, 'mobius', 'sql')).filter((n) => n.endsWith('.js')).map((n) => 'sql/' + n));
+    for (const f of mobius_js) {
         const src = fs.readFileSync(M(f), 'utf8');
         const re = /attr_defaults\.of\('([A-Za-z_]+)', '([A-Za-z]+)'\)/g;
         let m;

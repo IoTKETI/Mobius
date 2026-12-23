@@ -102,7 +102,10 @@ test('srt 직렬화 길이가 cb.srt 컬럼 폭 안에 들어간다', function (
 test('tm.js / tr.js 를 부르는 곳이 없다', function () {
     const files = ['app.js'].concat(
         fs.readdirSync(path.join(ROOT, 'mobius'))
-            .filter((f) => f.endsWith('.js')).map((f) => 'mobius/' + f));
+            .filter((f) => f.endsWith('.js')).map((f) => 'mobius/' + f),
+        // mobius/sql 은 sql_action 의 영역 파일이다(2026-12-23)
+        fs.readdirSync(path.join(ROOT, 'mobius', 'sql'))
+            .filter((f) => f.endsWith('.js')).map((f) => 'mobius/sql/' + f));
     const bad = [];
     for (const f of files) {
         const code = src(f).split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');

@@ -27,6 +27,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
 const fs = require('fs');
+const sql_source = require('./lib/sql_source');
 
 const ROOT = path.join(__dirname, '..');
 const DB = path.join(ROOT, 'mobius', 'db');
@@ -901,7 +902,7 @@ test('MySQL 은 캐스팅하지 않는다 (이미 int 다)', function (t, done) 
 test('cty 는 SQL 을 만들지 않는다 — 지원하지 않는 필터다', function () {
     // 값이 SQL 에 안 들어가는 것으로는 부족하다. 아예 **절이 만들어지지
     // 않아야** 한다. 절이 남아 있으면 게이트를 지우는 순간 되살아난다.
-    const src = fs.readFileSync(path.join(ROOT, 'mobius', 'sql_action.js'), 'utf8');
+    const src = sql_source.read();
     const code = src.split('\n')
         .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
         .join('\n');
@@ -1049,7 +1050,7 @@ test('부모 필터의 콜레이션은 어댑터가 정한다', function () {
     // sk_ri 는 pathCollate 로 캐스트돼 있고 cnt.ri 는 원래 콜레이션이다.
     // 그대로 조인하면 콜레이션이 섞여 죽는다. 되돌리는 조각은 방언이라
     // 코어가 문자열로 적으면 안 된다.
-    const src = fs.readFileSync(path.join(ROOT, 'mobius', 'sql_action.js'), 'utf8');
+    const src = sql_source.read();
     const code = src.split('\n')
         .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
         .join('\n');
@@ -1670,7 +1671,7 @@ test('배치 크기는 4,000을 넘지 않는다', function (t, done) {
 });
 
 test('배치 상수는 소스에 근거와 함께 4,000으로 박혀 있다', function () {
-    const src = fs.readFileSync(path.join(ROOT, 'mobius', 'sql_action.js'), 'utf8');
+    const src = sql_source.read();
     assert.match(src, /const DISCOVERY_PARENT_BATCH = 4000;/,
         '배치 상수가 4,000이 아니다 — 8,000~10,000 사이에서 range 가 무너진다');
     assert.match(src, /range_optimizer_max_mem_size/,
@@ -1745,7 +1746,7 @@ test('sql_action 이 build_descendant_sql 을 내보내지 않는다', function 
     // 되살리면 이 단정이 잡는다 — 이유는 search_lookup 의 "경로는 하나다" 주석에 있다.
     const sql_action = require(path.join(ROOT, 'mobius', 'sql_action.js'));
     assert.strictEqual(sql_action.build_descendant_sql, undefined);
-    const src = fs.readFileSync(path.join(ROOT, 'mobius', 'sql_action.js'), 'utf8');
+    const src = sql_source.read();
     const lines = src.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l));
     assert.deepStrictEqual(lines.filter((l) => /build_descendant_sql/.test(l)), []);
 });

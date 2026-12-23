@@ -83,7 +83,10 @@ test('mobius/acp_eval.js 는 없고, 평가기 정의는 security.js 에만 있�
     // 3벌이 죽었다. 통합은 security.js 안에서 한다.
     assert.ok(!fs.existsSync(path.join(ROOT, 'mobius', 'acp_eval.js')), 'mobius/acp_eval.js 가 되살아났다');
     const defs = [];
-    fs.readdirSync(path.join(ROOT, 'mobius')).filter((f) => /\.js$/.test(f)).forEach((f) => {
+    // mobius/sql 은 sql_action 의 영역 파일이다(2026-12-23)
+    const mobius_js = fs.readdirSync(path.join(ROOT, 'mobius')).filter((f) => /\.js$/.test(f))
+        .concat(fs.readdirSync(path.join(ROOT, 'mobius', 'sql')).filter((f) => /\.js$/.test(f)).map((f) => 'sql/' + f));
+    mobius_js.forEach((f) => {
         const src = live('mobius/' + f);
         if (/function (evaluate_acp_rows|evaluate_acr|evaluate_acr_traced)\(/.test(src)) { defs.push(f); }
     });

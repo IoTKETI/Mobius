@@ -196,8 +196,7 @@ test('set_hit_n: 두 백엔드 모두 파사드를 거친다', function (t, done
 // --- 분기가 실제로 사라졌는지 ------------------------------------------------
 
 test('전환한 함수들에 usesqlite 분기가 남아 있지 않다', function () {
-    const fs = require('node:fs');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
     const names = ['select_lookup', 'select_ri_lookup', 'select_ae', 'select_acp',
         'select_acp_in', 'get_hit_all', 'delete_ri_lookup', 'update_grp', 'update_lcp',
         'select_spec_ri', 'select_resource_from_url', 'select_acp_cnt',
@@ -214,8 +213,7 @@ test('전환한 함수들에 usesqlite 분기가 남아 있지 않다', function
 });
 
 test('호출부 없는 함수들이 제거되었다', function () {
-    const fs = require('node:fs');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
 
     // 파사드 전환 중에 발견한 것들. 옮기는 것보다 지우는 것이 맞다 —
     // 죽은 코드를 옮기면 유지할 표면만 늘고 목표에는 보탬이 없다.
@@ -238,8 +236,7 @@ test('살아 있는 csr 조회 둘은 파사드를 쓴다', function () {
     // 이 둘은 update_route(app.js)가 fanOutPoint 와 그룹 생성마다 부른다.
     // SQLite 스키마에는 csr 테이블이 아예 없어서, 이 경로가 SQLite 에서
     // grp 생성을 500 으로 만들었다(게이트를 앞당겨 막았다).
-    const fs = require('node:fs');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
 
     for (const n of ['select_csr_like', 'select_csr']) {
         const i = src.indexOf('exports.' + n + ' = function');

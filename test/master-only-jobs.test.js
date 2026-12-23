@@ -73,7 +73,7 @@ test('db_sql.purge_sweep / reconcile_cnt_counters 는 각자의 tick 함수 안�
     // `db_sql\.` 만 보면 다른 별칭으로 부르는 변이가 살아남았다(2026-09-06 변이로 확인).
     assert.deepStrictEqual([...new Set(find(JOBS, /\.purge_sweep\s*\(/).map(owner))], ['purge_sweep_tick']);
     assert.deepStrictEqual([...new Set(find(JOBS, /\.reconcile_cnt_counters\s*\(/).map(owner))], ['reconcile_counters']);
-    // 다른 모듈도 부르지 않는다 — 정의와 내부 호출이 있는 sql_action.js 만 뺀다
-    const elsewhere = sources.grep(/\.(purge_sweep|reconcile_cnt_counters)\s*\(/, { scope: 'core', allow: ['mobius/periodic_jobs.js', 'mobius/sql_action.js'] });
+    // 다른 모듈도 부르지 않는다 — 정의와 내부 호출이 있는 sql_action(영역별 파일 포함)만 뺀다
+    const elsewhere = sources.grep(/\.(purge_sweep|reconcile_cnt_counters)\s*\(/, { scope: 'core', allow: ['mobius/periodic_jobs.js'].concat(require('./lib/sql_source').files()) });
     assert.deepStrictEqual(elsewhere.map((h) => h.file + ':' + h.line), []);
 });

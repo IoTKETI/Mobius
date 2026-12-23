@@ -38,7 +38,11 @@ function liveSuccess() {
     const files = ['app.js'].concat(
         fs.readdirSync(path.join(ROOT, 'mobius'))
             .filter(function (f) { return f.endsWith('.js'); })
-            .map(function (f) { return 'mobius/' + f; }));
+            .map(function (f) { return 'mobius/' + f; }),
+        // mobius/sql 은 sql_action 의 영역 파일이다(2026-12-23)
+        fs.readdirSync(path.join(ROOT, 'mobius', 'sql'))
+            .filter(function (f) { return f.endsWith('.js'); })
+            .map(function (f) { return 'mobius/sql/' + f; }));
     const NAME = /\brsc:\s*'([A-Z][A-Z_]+)'/g;
     const out = new Map();     // 이름 -> 'file:line' 목록
     files.forEach(function (f) {

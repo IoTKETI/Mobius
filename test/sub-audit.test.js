@@ -16,14 +16,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
-const SQL = fs.readFileSync(path.join(ROOT, 'mobius', 'sql_action.js'), 'utf8');
+const sql_source = require('./lib/sql_source');
+const SQL = sql_source.read();
+// audit_subscriptions 는 자기 파일의 마지막 함수다 — 본문은 그 파일 끝까지다
+const AUDIT_SQL = fs.readFileSync(path.join(ROOT, sql_source.file_of('audit_subscriptions')), 'utf8');
 // ID 형 nu 해석은 sgn.js 에서 mobius/nu_resolve.js 로 옮겨졌다(2026-09-05) — 접두 규칙은 거기와 맞춘다.
 const NU_RESOLVE = fs.readFileSync(path.join(ROOT, 'mobius', 'nu_resolve.js'), 'utf8');
 
 function auditBody() {
-    const at = SQL.indexOf('exports.audit_subscriptions');
+    const at = AUDIT_SQL.indexOf('exports.audit_subscriptions');
     assert.ok(at > 0, 'audit_subscriptions 가 없다');
-    return SQL.slice(at);
+    return AUDIT_SQL.slice(at);
 }
 
 // 주석을 걷어낸 본문. 주석에 적어 둔 "COUNT(*) 는 쓰지 않는다" 같은 설명이

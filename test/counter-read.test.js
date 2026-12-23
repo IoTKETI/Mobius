@@ -220,9 +220,7 @@ test('get_cni_count: 질의는 딱 한 번이다', function (t, done) {
 test('delete_oldest 의 호출자는 purge_sweep 하나다', function () {
     // 이것이 "정리 주체는 마스터 하나" 의 실행 가능한 형태다. 잠금을 되돌리지
     // 않는 한 이 불변식이 깨지면 안 된다 — 깨지면 워커가 잠금 없이 지운다.
-    const fs = require('node:fs');
-    const src = fs.readFileSync(
-        path.join(__dirname, '..', 'mobius', 'sql_action.js'), 'utf8');
+    const src = require('./lib/sql_source').read();
 
     const callers = src.split('\n')
         .map(function (l, i) { return { n: i + 1, l: l }; })

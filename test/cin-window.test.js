@@ -470,7 +470,7 @@ test('주기 스윕에 앞 바퀴 확인이 없다 — 요청이 지우지 않�
     const jobs = sources.code('mobius/periodic_jobs.js');
     assert.match(jobs, /db_sql\.purge_sweep\(/, '스윕을 부르는 자리가 여기가 아니다');
     assert.doesNotMatch(jobs, /purge_prev_over|previous\s*:/, 'periodic_jobs.js 가 앞 바퀴 목록을 넘긴다');
-    const sql = sources.code('mobius/sql_action.js');
+    const sql = sources.code(require('./lib/sql_source').file_of('purge_sweep'));
     const at = sql.indexOf('exports.purge_sweep = function');
     const body = sql.slice(at, sql.indexOf('\nexports.', at + 10));
     assert.doesNotMatch(body, /o\.previous/, 'purge_sweep 이 앞 바퀴 목록을 본다');

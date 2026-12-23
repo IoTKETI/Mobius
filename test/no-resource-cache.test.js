@@ -38,7 +38,8 @@ function code_only(src) {
         .join('\n');
 }
 
-var FILES = ['app.js', 'mobius/resource.js', 'mobius/sql_action.js', 'mobius/sgn.js'];
+// mobius/sql_action.js 는 영역별 파일(mobius/sql/*.js)을 모아 내보낸다 — 그 파일들도 본다
+var FILES = ['app.js', 'mobius/resource.js', 'mobius/sgn.js'].concat(require('./lib/sql_source').files());
 
 test('cache_resource_url 이 코드에 없다', function () {
     FILES.forEach(function (f) {
