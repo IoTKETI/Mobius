@@ -383,3 +383,34 @@ test('지금 관리자 쓰기에도 기록이 남고 작업은 시작한 계정�
         assert.ok(acts.indexOf('job_start') >= 0);
     } finally { await h.close(); }
 });
+
+// ── 관리자 세션 끊기 (I2) ──────────────────────────────────────────────────────
+// 게이트는 메모리 세션의 role 만 본다(DB 를 읽지 않는다). 그 세션을 지우는 것은 routes_admin.js 의 drop_account 넷 — 강등 · 정지 ·
+// 비밀번호 재설정 · 삭제 — 이고, 그 줄 하나가 빠지면 내려간 관리자가 8시간 동안 관리자 권한을 쓴다. 사용자 라우트(/api/me/*)는
+// load_active_account 가 계정을 다시 읽어 그 줄 없이도 통과하므로, 반드시 /api/admin/* 로 본다.
+async function second_admin_cookie_is_cut(act) {
+    const h = await boot({ cse: null });
+    try {
+        const w = await world(h);
+        const A2 = { Cookie: await h.login('admin2', 'password-admin2') };
+        let r = await rq(h, 'GET', '/api/admin/users', undefined, A2);
+        assert.strictEqual(r.status, 200, '끊기 전에는 관리자 목록이 열려야 한다');
+        r = await act(h, w);
+        assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+        r = await rq(h, 'GET', '/api/admin/users', undefined, A2);
+        assert.strictEqual(r.status, 401, '끊긴 쿠키가 /api/admin 을 계속 연다: ' + JSON.stringify(r.body));
+        assert.strictEqual(r.body.error, 'NO_SESSION');
+    } finally { await h.close(); }
+}
+
+test('관리자 강등 — 그 쿠키는 /api/admin 에서 401', () => second_admin_cookie_is_cut(
+    (h, w) => rq(h, 'POST', '/api/admin/users/' + w.a2 + '/role', { role: 'user' }, w.A1)));
+
+test('관리자 정지 — 그 쿠키는 /api/admin 에서 401', () => second_admin_cookie_is_cut(
+    (h, w) => rq(h, 'POST', '/api/admin/users/' + w.a2 + '/status', { status: 'suspended' }, w.A1)));
+
+test('관리자 비밀번호 재설정 — 그 쿠키는 /api/admin 에서 401', () => second_admin_cookie_is_cut(
+    (h, w) => rq(h, 'POST', '/api/admin/users/' + w.a2 + '/password', { password: 'another-password-9' }, w.A1)));
+
+test('관리자 삭제 — 그 쿠키는 /api/admin 에서 401', () => second_admin_cookie_is_cut(
+    (h, w) => rq(h, 'DELETE', '/api/admin/users/' + w.a2, undefined, w.A1)));
