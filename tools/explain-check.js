@@ -33,23 +33,31 @@ db.applyConf(conf);
 const adapter = require(path.join(ROOT, 'mobius', 'db', 'mysql.js'));
 const seen = [];
 const realExec = adapter.execute;
-adapter.execute = function (conn, sql, bindings, cb, opts) { seen.push({ sql, bindings }); return realExec.call(adapter, conn, sql, bindings, cb, opts); };
+// inject 를 걸면 다음에 맞는 문장 하나는 DB 에 보내지 않고 그 행으로 답한다 — 운영에 없는 모양(침입자 뿌리가 있는
+// 생성자 점검)의 문장을 얻을 때만 쓴다. 읽기 결과만 바꾼다.
+let inject = null;
+adapter.execute = function (conn, sql, bindings, cb, opts) {
+    seen.push({ sql, bindings });
+    if (inject && inject.re.test(sql)) { const rows = inject.rows; inject = null; return setImmediate(() => cb(null, rows)); }
+    return realExec.call(adapter, conn, sql, bindings, cb, opts);
+};
 
 const p = (fn) => new Promise((res, rej) => fn((e, r) => (e ? rej(r instanceof Error ? r : new Error(JSON.stringify(r))) : res(r))));
 let conn = null;
 const raw = (s, a) => p((cb) => db.run(db.raw(s, a || []), conn, cb));
 const problems = [];
 // goodKeys 를 주면 그 표의 행은 그 인덱스 중 하나를 타야 한다 — 풀스캔은 아니지만 엉뚱한
-// 인덱스(ty 같은 저선택도)를 타는 계획도 BAD 다.
-function check(label, plan, tables, goodKeys) {
+// 인덱스(ty 같은 저선택도)를 타는 계획도 BAD 다. noIndexScan 이면 맞는 인덱스라도 처음부터 끝까지 훑는 계획(type index)도 BAD 다.
+function check(label, plan, tables, goodKeys, noIndexScan) {
     // type 이 null 인 행은 "맞는 행이 없다(const 표)" 다 — 풀스캔이 아니다
     const bad = plan.filter((r) => tables.indexOf(String(r.table)) >= 0 &&
-        (r.type === 'ALL' || (goodKeys && r.type !== null && goodKeys.indexOf(String(r.key)) < 0)));
+        (r.type === 'ALL' || (noIndexScan && r.type === 'index') ||
+         (goodKeys && r.type !== null && goodKeys.indexOf(String(r.key)) < 0)));
     const line = '  ' + label.padEnd(34) + plan.map((r) => r.table + ':' + r.type + '/' + (r.key || '-')).join('  ');
     console.log((bad.length ? 'BAD ' : 'ok  ') + line);
     if (bad.length) { problems.push(label); }
 }
-async function explainMatching(re, label, tables, goodKeys) {
+async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
     const hits = seen.filter((s) => !/^\s*explain/i.test(s.sql) && re.test(s.sql));
     if (!hits.length) {
         console.log('??  ' + label + ' — 기록된 문장이 없다. 기록: ' + seen.filter((s) => !/^\s*explain/i.test(s.sql)).map((s) => s.sql.replace(/\s+/g, ' ').slice(0, 90)).join(' || '));
@@ -57,7 +65,7 @@ async function explainMatching(re, label, tables, goodKeys) {
     }
     for (const h of hits.slice(-2)) {
         const rows = await raw('explain ' + h.sql, h.bindings);
-        check(label, rows.map((r) => ({ table: r.table, type: r.type, key: r.key })), tables, goodKeys);
+        check(label, rows.map((r) => ({ table: r.table, type: r.type, key: r.key })), tables, goodKeys, noIndexScan);
     }
 }
 
@@ -239,6 +247,71 @@ async function explainMatching(re, label, tables, goodKeys) {
         const rows = h ? await raw('explain ' + h.sql, h.bindings) : [];
         console.log('--  ' + 'lookup 전용 CIN 조각 (ri 키셋)'.padEnd(34) + rows.map((r) => r.table + ':' + r.type + '/' + (r.key || '-')).join('  ') +
                     '   (lookup 추정 ' + (est ? est.n : '?') + '행 — 10만 미만이라 판정하지 않는다)');
+    }
+
+    // 관리 콘솔(관리 프로세스, mobius/manage/)의 lookup · 타입 표 질의 — 소유 확인 · AE 목록 · ACP 붙이기 전 생성자 점검.
+    // 콘솔 표(030)는 계정 · 연결 · 기록만 담는 작은 표이고 운영에 아직 없을 수 있어 보지 않는다. 모두 읽기다.
+    {
+        const RI_KEYS = ['PRIMARY', 'ri_UNIQUE', 'resourceid_UNIQUE', 'path_UNIQUE'];
+        const tableRows = async (t) => {
+            const r = (await raw('select table_rows as n from information_schema.tables where table_schema = database() and table_name = ?', [t]))[0];
+            return r ? Number(r.n) : 0;
+        };
+        // 소유 확인은 대상의 조상(`/` 마다 자른 접두)을 ri 로 한 번에 읽는다 — lookup 의 PK 가 (pi, ri, ty) 라 ri_UNIQUE 를 타야 한다
+        const leaf = cnt ? (await raw('select ri from lookup where pi = ? limit 1', [cnt.pi]))[0] : null;
+        seen.length = 0;
+        await p((cb) => sql.select_ancestor_rows(conn, leaf ? leaf.ri : ae.ri, cb));
+        await explainMatching(/from `lookup` where `ri` in/, '콘솔: 소유 확인 (조상 행)', ['lookup'], ['ri_UNIQUE'], true);
+        seen.length = 0;
+        await p((cb) => sql.select_ae_rows_by_aei(conn, [sri], cb));
+        await explainMatching(/from `lookup` where `ty` = \? and `sri` in/, '콘솔: AE 행 (aei)', ['lookup'],
+            ['idx_lookup_sri_unique', 'idx_lookup_sri'], true);
+        seen.length = 0;
+        await p((cb) => sql.select_all_ae_rows(conn, cb));
+        await explainMatching(/from `lookup` where `ty` = \?\s*$/, '콘솔: AE 전체 (관리자 목록)', ['lookup'], ['idx_lookup_ty'], true);
+
+        // 생성자 점검(select_creators_under) — 침입자 뿌리(이름에 빗금이 든 형제) 한 질의와 타입 표마다 ri 범위 집계 하나.
+        // 뿌리 질의는 `pi in (대상의 앞 경로들) and ri 범위` 다. (pi, ri) 로 읽으면 몇 행이지만, ri 범위(ri_UNIQUE)로 읽으면
+        // 대상의 자손 전부(cin 포함)를 훑는다 — 자손이 적으면 옵티마이저가 그쪽을 골라도 맞다(로컬 개발 DB 에서 그랬다).
+        // 그래서 인덱스 이름이 아니라 **추정 행 수**로 본다(1,000 넘으면 BAD). 표본은 가장 큰 AE 와 저장 cni 가 가장 큰 컨테이너다.
+        // 뿌리가 있는 모양은 운영에 없으므로 가짜 뿌리를 주입해 문장만 얻는다(그 뿌리는 없는 ri 다).
+        // 타입 표가 1,000행 미만이면 옵티마이저가 정당하게 ALL 을 고를 수 있어 계획만 찍는다.
+        const creators = async (label, target, fakeRoot) => {
+            seen.length = 0;
+            if (fakeRoot) { inject = { re: /from `lookup` where `pi` in/, rows: [{ ri: fakeRoot }] }; }
+            await p((cb) => sql.select_creators_under(conn, target, cb));
+            inject = null;
+            const lh = seen.filter((s) => /from `lookup` where `pi` in/.test(s.sql)).pop();
+            if (!fakeRoot) {
+                if (lh) {
+                    const lp = await raw('explain ' + lh.sql, lh.bindings);
+                    const lbad = lp.some((r) => r.table === 'lookup' && (r.type === 'ALL' || r.type === 'index' || Number(r.rows) > 1000));
+                    console.log((lbad ? 'BAD ' : 'ok  ') + '  ' + (label + ' — 침입자 뿌리').padEnd(34) +
+                        lp.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + ' ~' + r.rows + '행').join('  '));
+                    if (lbad) { problems.push(label + ' — 침입자 뿌리'); }
+                } else { console.log('??  ' + label + ' — 침입자 뿌리 문장이 없다'); problems.push(label + ' 침입자 뿌리 (문장 없음)'); }
+            }
+            for (const t of sql.CREATOR_TABLES) {
+                const h = seen.filter((s) => new RegExp('from `' + t + '` where `ri` > \\?').test(s.sql)).pop();
+                if (!h) { console.log('??  ' + label + ' — ' + t + ' 문장이 없다'); problems.push(label + ' ' + t + ' (문장 없음)'); continue; }
+                if (fakeRoot && !/ and not \(/.test(h.sql)) { console.log('??  ' + label + ' — ' + t + ' 에 뿌리 조건이 없다'); problems.push(label + ' ' + t + ' (뿌리 조건 없음)'); continue; }
+                const pl = (await raw('explain ' + h.sql, h.bindings)).map((r) => ({ table: r.table, type: r.type, key: r.key }));
+                const n = await tableRows(t);
+                if (n < 1000) {
+                    console.log('--  ' + ('  ' + label + ' — ' + t).padEnd(36) + pl.map((r) => r.table + ':' + r.type + '/' + (r.key || '-')).join('  ') +
+                        '   (추정 ' + n + '행 — 판정하지 않는다)');
+                    continue;
+                }
+                check(label + ' — ' + t, pl, [t], RI_KEYS, true);
+            }
+        };
+        await creators('콘솔: 생성자 점검 (AE)', ae.ri);
+        const bigcnt = (await raw('select ri from cnt order by cni desc limit 1'))[0];
+        if (bigcnt) { await creators('콘솔: 생성자 점검 (큰 컨테이너)', bigcnt.ri); }
+        await creators('콘솔: 생성자 점검 (뿌리 있음)', ae.ri, ae.ri + '/explain-check-root');
+        seen.length = 0;
+        await p((cb) => sql.select_cnt_cr(conn, cnt ? cnt.pi : ae.ri, cb));
+        await explainMatching(/from `cnt` where `ri` = \?/, '콘솔: 컨테이너 생성자', ['cnt'], RI_KEYS, true);
     }
 
     console.log((problems.length ? 'FAILED ' + problems.length + '건: ' + problems.join(', ') : 'ALL OK') + ' (' + (Date.now() - t0) + 'ms)');
