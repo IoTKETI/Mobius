@@ -22,11 +22,13 @@ test("app.js 가 '/hit' · '/total_ae' · '/total_cbs' 를 URL 로 갈라 보지
     assert.ok(!/['"]\/total_cbs['"]/.test(code));
 });
 
+// 라우트는 단계 배열이다(2026-12-24). 커넥션 → 헤더 단계 순서는 test/route-steps.test.js 가 동작으로도 본다.
 test('GET 라우트는 헤더 검사부터 시작한다 — 그 앞에 응답하는 갈래가 없다', function () {
     const at = code.indexOf("app.get('*'");
     assert.ok(at >= 0);
-    const handler = code.slice(at, at + 1500);
-    assert.match(handler, /with_connection\(request, response, \(settle\) => \{\s*check_xm2m_headers\(request/);
+    const handler = code.slice(at, at + 300);
+    assert.match(handler, /with_connection\(request, response, \(settle\) => \{ step_runner\.run\(GET_STEPS, request, response, settle\); \}\);/);
+    assert.match(code, /var GET_STEPS = \[\s*headers_step,/);
 });
 
 test('hit 집계 질의는 남아 있다 — 콘솔이 쓴다', function () {

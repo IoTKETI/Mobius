@@ -1,0 +1,221 @@
+'use strict';
+// 네 라우트(POST · GET · PUT · DELETE)가 무엇을 어떤 순서로 부르고 어디서 끊기는가 — 동작으로 잠근다.
+//
+// mobius/http/routes.js 가 부르는 모듈을 require.cache 에 기록용 대역으로 먼저 심고 install(app) 으로 받은
+// 핸들러를 직접 부른다. 대역은 모두 동기라 핸들러가 돌아오면 기록이 끝나 있다. 단계마다 하나씩 실패시켜
+// "그 단계까지 부르고 그 사유로 끝난다" 를 본다. 소스 글자가 아니라 부른 순서를 보므로, 라우트를 어떤
+// 모양(중첩 콜백 · 단계 배열)으로 적든 같아야 한다 — 3단계 구조 개편 3번(2026-12-24)이 이 시험을 먼저 통과시켰다.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('node:path');
+const Module = require('node:module');
+
+const ROOT = path.join(__dirname, '..');
+const M = (rel) => path.join(ROOT, 'mobius', rel);
+
+let trace = [];
+let plan = {};
+const rec = (label) => { trace.push(label); };
+const code_of = (label, dflt) => (Object.prototype.hasOwnProperty.call(plan, label) ? plan[label] : (dflt === undefined ? '200' : dflt));
+
+function stub(file, exp) {
+    const id = require.resolve(file);
+    const m = new Module(id);
+    m.filename = id;
+    m.loaded = true;
+    m.exports = exp;
+    require.cache[id] = m;
+}
+
+// 대상 — 생성은 부모, 나머지는 자기 자신. fopt 는 멤버가 있는 그룹
+const TARGET = () => ({ cb: { ty: 5, ri: '/Mobius', pi: '', acpi: [], cr: '' } });
+const GROUP = () => ({ grp: { ty: 9, ri: '/Mobius/g', pi: '/Mobius', mid: ['/Mobius/a'], acpi: [], macp: [], cr: 'Cg' } });
+
+stub(M('http/request_check.js'), {
+    check_xm2m_headers: (request, cb) => { rec('headers'); cb(code_of('headers')); },
+    check_resource_supported: (request, response, cb) => { rec('supported'); cb(code_of('supported')); },
+    check_allowed_app_ids: (request, cb) => { rec('app_ids'); cb(code_of('app_ids')); },
+    check_post_content_type: (request, cb) => { rec('content_type'); cb(code_of('content_type')); },
+    check_type_update_resource: (request, cb) => { rec('type_update'); cb(code_of('type_update')); },
+    check_type_delete_resource: (request, cb) => { rec('type_delete'); cb(code_of('type_delete')); },
+    check_request_query_rt: (request, response, cb) => { rec('rt'); cb(code_of('rt')); }
+});
+stub(M('http/request_body.js'), {
+    parse_body_format: (request, response, cb) => { rec('body_format'); cb(code_of('body_format')); },
+    parse_to_json: (request, response, cb) => { cb('200'); }
+});
+stub(M('http/target_url.js'), {
+    get_target_url: (request, response, cb) => {
+        rec('target');
+        request.targetObject = plan.fopt ? GROUP() : TARGET();
+        request.option = plan.fopt ? '/fopt' : '';
+        cb(code_of('target'));
+    }
+});
+stub(M('http/forward_csr.js'), {
+    forward_to_csr: (request, response, settle) => { rec('forward'); }
+});
+stub(M('db'), {
+    getConnection: (cb) => { rec('conn'); const c = code_of('conn'); cb(c, c === '200' ? { fake: true } : undefined); },
+    release: () => { rec('release'); }
+});
+stub(M('hit_counter.js'), { add: (binding) => { rec('hit:' + binding); } });
+stub(M('settle.js'), {
+    make: (request, response, connection) => {
+        rec('settler:' + (connection ? 'conn' : 'null'));
+        return {
+            error: (c) => { rec('error:' + c); },
+            done: (c) => { rec('done:' + c); },
+            raw: (what) => { rec('raw:' + what); },
+            release_now: () => { rec('release_now'); }
+        };
+    }
+});
+stub(M('route_gate.js'), {
+    reject: (method) => { rec('gate:' + method); return code_of('gate', null); }
+});
+stub(M('security.js'), {
+    ACOP: { CREATE: 'C', SUB_CREATE: 'SC', RETRIEVE: 'R', UPDATE: 'U', DELETE: 'D', DISCOVERY: 'DISC' },
+    check: (request, response, ty, acpi, access_value, cr, cb) => { rec('security:' + access_value); cb(code_of('security', '0')); }
+});
+stub(M('fanout.js'), { members_acpi: () => [], read_path: () => [] });
+stub(M('fopt.js'), {
+    check: (request, response, grp, body, cb) => { rec('fopt'); cb(null, {}); }
+});
+const op = (name) => (request, response, cb) => { rec('resource.' + name); cb(null, {}); };
+stub(M('resource.js'), { create: op('create'), retrieve: op('retrieve'), update: op('update'), delete: op('delete') });
+stub(M('disable_retrieval.js'), { guard: (fn) => fn });
+stub(M('nonblocking.js'), {});
+stub(M('nu_resolve.js'), {});
+stub(M('sgn_man.js'), {});
+stub(M('responder.js'), {});
+
+global.usecseid = '/Mobius';
+
+const handlers = {};
+require(M('http/routes.js')).install({
+    use: () => {},
+    post: (p, mw, h) => { handlers.POST = h; },
+    get: (p, mw, h) => { handlers.GET = h; },
+    put: (p, mw, h) => { handlers.PUT = h; },
+    delete: (p, mw, h) => { handlers.DELETE = h; }
+});
+
+function run(method, opts) {
+    const o = opts || {};
+    trace = [];
+    plan = o.plan || {};
+    const request = {
+        method: method,
+        headers: {},
+        query: o.query || {},
+        body: o.body === undefined ? '{"m2m:cnt":{"lbl":["a"]}}' : o.body,
+        bodyObj: { cnt: { lbl: ['a'] } },
+        ty: 3
+    };
+    handlers[method](request, {});
+    return trace;
+}
+
+// 끝까지 간 순서 — 권한 검사가 '0' 이라 403-3 으로 끝난다. 접근 비트가 어느 lookup 인지 알려 준다
+const FULL = {
+    POST: ['conn', 'settler:conn', 'headers', 'hit:H', 'supported', 'target', 'body_format', 'app_ids', 'content_type',
+        'gate:POST', 'rt', 'security:C', 'done:403-3'],
+    GET: ['conn', 'settler:conn', 'headers', 'hit:H', 'target', 'gate:GET', 'rt', 'security:R', 'done:403-3'],
+    PUT: ['conn', 'settler:conn', 'headers', 'hit:H', 'supported', 'target', 'body_format', 'type_update',
+        'gate:PUT', 'rt', 'security:U', 'done:403-3'],
+    DELETE: ['conn', 'settler:conn', 'headers', 'hit:H', 'target', 'type_delete', 'gate:DELETE', 'rt', 'security:D', 'done:403-3']
+};
+// 라우트가 직접 부르는 관문(gate 앞) — 이것들을 하나씩 실패시킨다
+const GATES = ['headers', 'supported', 'target', 'body_format', 'app_ids', 'content_type', 'type_update', 'type_delete'];
+const METHODS = Object.keys(FULL);
+
+test('네 라우트가 끝까지 가는 순서 — 커넥션 · 정산기 · 헤더 · hit · 관문 · 게이트 · 연산', () => {
+    METHODS.forEach((m) => { assert.deepStrictEqual(run(m), FULL[m], m); });
+});
+
+test('관문 하나가 실패하면 그 관문까지 부르고 그 사유로 끝난다 — hit 은 헤더 검사를 통과한 뒤에만', () => {
+    let n = 0;
+    METHODS.forEach((m) => {
+        GATES.forEach((g) => {
+            const at = FULL[m].indexOf(g);
+            if (at < 0) { return; }
+            const want = FULL[m].slice(0, at + 1).concat(['error:E-' + g]);
+            assert.deepStrictEqual(run(m, { plan: { [g]: 'E-' + g } }), want, m + ' ' + g);
+            n++;
+        });
+    });
+    assert.strictEqual(n, 16, '실패시킨 관문 수 — POST 6 · GET 2 · PUT 5 · DELETE 3');
+});
+
+test('관문의 콜백 코드는 문자열 200 만 통과다 — 숫자 200 · undefined 도 그 값으로 끝난다', () => {
+    METHODS.forEach((m) => {
+        [200, undefined, null, ''].forEach((v) => {
+            const got = run(m, { plan: { headers: v } });
+            assert.deepStrictEqual(got, ['conn', 'settler:conn', 'headers', 'error:' + v], m + ' ' + String(v));
+        });
+    });
+});
+
+test('커넥션을 못 빌리면 커넥션 없는 정산기로 그 사유를 낸다 — 헤더를 보지 않는다', () => {
+    METHODS.forEach((m) => {
+        assert.deepStrictEqual(run(m, { plan: { conn: '500-5' } }), ['conn', 'settler:null', 'error:500-5'], m);
+    });
+});
+
+test('POST · PUT 의 빈 본문은 hit 뒤 400-40 — 지원 타입을 보지 않는다', () => {
+    ['POST', 'PUT'].forEach((m) => {
+        assert.deepStrictEqual(run(m, { body: '' }), ['conn', 'settler:conn', 'headers', 'hit:H', 'error:400-40'], m);
+    });
+    // GET · DELETE 는 본문을 보지 않는다
+    assert.deepStrictEqual(run('GET', { body: '' }), FULL.GET);
+    assert.deepStrictEqual(run('DELETE', { body: '' }), FULL.DELETE);
+});
+
+test('대상 조회가 301-1 이면 원격 CSE 로 넘기고 끝난다 — 정산은 forward_to_csr 가 한다', () => {
+    METHODS.forEach((m) => {
+        const at = FULL[m].indexOf('target');
+        assert.deepStrictEqual(run(m, { plan: { target: '301-1' } }), FULL[m].slice(0, at + 1).concat(['forward']), m);
+    });
+});
+
+test('/fopt 는 대상 조회 뒤 팬아웃으로 간다 — 접근 비트와 본문 읽기가 메서드마다 다르다', () => {
+    const fan = { POST: ['security:C', 'body_format'], GET: ['security:R'], PUT: ['security:U', 'body_format'], DELETE: ['security:D'] };
+    METHODS.forEach((m) => {
+        const at = FULL[m].indexOf('target');
+        const head = FULL[m].slice(0, at + 1).concat(['rt']);
+        // 권한 없음은 403-5
+        assert.deepStrictEqual(run(m, { plan: { fopt: true } }), head.concat([fan[m][0], 'error:403-5']), m + ' 거부');
+        // 권한이 있으면 (POST · PUT 은 본문을 읽고) 멤버에게 보낸다
+        assert.deepStrictEqual(run(m, { plan: { fopt: true, security: '1' } }), head.concat(fan[m], ['fopt', 'done:null']), m + ' 허용');
+    });
+    // discovery 는 DISCOVERY 비트
+    const at = FULL.GET.indexOf('target');
+    assert.deepStrictEqual(run('GET', { query: { fu: '1' }, plan: { fopt: true } }),
+        FULL.GET.slice(0, at + 1).concat(['rt', 'security:DISC', 'error:403-5']));
+});
+
+test('게이트가 거절하면 그 사유로 끝난다 — 연산을 부르지 않는다', () => {
+    METHODS.forEach((m) => {
+        const at = FULL[m].indexOf('gate:' + m);
+        assert.deepStrictEqual(run(m, { plan: { gate: '400-9' } }), FULL[m].slice(0, at + 1).concat(['error:400-9']), m);
+    });
+});
+
+test('HEAD 는 GET 라우트를 GET 으로 지난다 — 게이트에 request.method 를 넘기지 않는다', () => {
+    // Express 4 는 HEAD 를 app.get('*') 로 태우고 request.method 는 'HEAD' 그대로다. 게이트 표에 HEAD 가 없어
+    // 그것을 넘기면 던지고 워커가 죽었다(2026-09-05). 라우트가 아는 이름을 넘겨야 한다.
+    trace = [];
+    plan = {};
+    handlers.GET({ method: 'HEAD', headers: {}, query: {}, body: '', bodyObj: {}, ty: 3 }, {});
+    assert.deepStrictEqual(trace, FULL.GET);
+});
+
+test('권한이 있으면 그 메서드의 연산으로 간다', () => {
+    const want = { POST: 'resource.create', GET: 'resource.retrieve', PUT: 'resource.update', DELETE: 'resource.delete' };
+    METHODS.forEach((m) => {
+        const got = run(m, { plan: { security: '1' } });
+        assert.deepStrictEqual(got.slice(-2), [want[m], 'done:null'], m);
+    });
+});

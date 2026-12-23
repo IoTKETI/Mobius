@@ -496,6 +496,114 @@ var onem2mParser = body.collect;
 var JSON_ONLY_DENY = /^(application|text)\/(.*\+)?(xml|cbor)$/;
 
 /**
+ * 네 라우트가 지나는 단계. 단계 하나가 관문 하나이고, 순서는 아래 배열이 정한다 — 실행기는 step_runner.js 다.
+ * 관문의 콜백 코드는 그대로 next 에 넘긴다. 문자열 '200' 만 다음 단계로 가고, 그 밖(undefined 도)은 그 코드로
+ * 끝난다. 메서드마다 지나는 순서와 멈추는 자리는 test/route-steps.test.js 가 잠근다.
+ */
+var step_runner = require('./step_runner');
+
+// 헤더 검증을 통과한 요청만 센다 (남은 일 §5.1). 예전에는 검증 앞에서
+// 세어 X-M2M-RI 가 없어 400 으로 거절될 요청도 hit 에 들어갔다.
+function headers_step(request, response, settle, next) {
+    check_xm2m_headers(request, (code) => {
+        if (code !== '200') { next(code); return; }
+        count_hit(request.headers['binding'] || 'H');
+        next();
+    });
+}
+
+// 생성 · 갱신은 본문이 있어야 한다. 지원 타입을 보기 전이다.
+function body_present_step(request, response, settle, next) {
+    next(request.body !== "" ? '200' : '400-40');
+}
+
+function resource_supported_step(request, response, settle, next) {
+    check_resource_supported(request, response, (code) => { next(code); });
+}
+
+/**
+ * 대상 조회. 원격 CSE 대상(301-1)은 전달하고, fanOutPoint(/fopt)는 팬아웃이 응답하며, 그 밖은 다음 단계로 간다.
+ * /fopt 는 뒤의 단계를 지나지 않는다 — 본문 검사는 run_fanout 이 권한 검사 뒤에 한다.
+ *   access      (request) → 팬아웃 권한 비트. 요청 때 읽는다
+ *   parse_body  본문을 읽어야 하는가 — POST · PUT 만 참이다
+ */
+function target_step(access, parse_body) {
+    return function target(request, response, settle, next) {
+        get_target_url(request, response, (code) => {
+            if (code === '301-1') { forward_to_csr(request, response, settle); return; }
+            if (code !== '200') { next(code); return; }
+            if (request.option === '/fopt') { run_fanout(request, response, settle, access(request), parse_body); return; }
+            next();
+        });
+    };
+}
+
+function body_format_step(request, response, settle, next) {
+    parse_body_format(request, response, (code) => { next(code); });
+}
+
+function allowed_app_ids_step(request, response, settle, next) {
+    check_allowed_app_ids(request, (code) => { next(code); });
+}
+
+// 이 단계 앞에 'notify' 갈래(AE 알림 중계 — check_ae_notify → notify_http →
+// settle.raw)가 있었다. 앞의 check_resource_supported 가 m2m:sgn 본문을
+// 400-3 으로 먼저 끊어 도달할 수 없었고, 그 기능을 쓸 원격 CSE 도 배포에
+// 없다(csr 0행). 되살릴 때 새로 만든다 — 결정 2026-09-06.
+function post_content_type_step(request, response, settle, next) {
+    check_post_content_type(request, (code) => { next(code); });
+}
+
+function type_update_step(request, response, settle, next) {
+    check_type_update_resource(request, (code) => { next(code); });
+}
+
+function type_delete_step(request, response, settle, next) {
+    check_type_delete_resource(request, (code) => { next(code); });
+}
+
+// 마지막 단계 — 연산이 응답한다. method 는 라우트가 아는 이름이다(run_operation 앞 주석).
+function operation_step(method, lookup) {
+    return function operation(request, response, settle) {
+        run_operation(request, response, settle, method, lookup);
+    };
+}
+
+var POST_STEPS = [
+    headers_step,
+    body_present_step,
+    resource_supported_step,
+    target_step(() => security.ACOP.CREATE, true),
+    body_format_step,
+    allowed_app_ids_step,
+    post_content_type_step,
+    operation_step('POST', lookup_create)
+];
+
+var GET_STEPS = [
+    headers_step,
+    target_step((request) => (request.query.fu == 1) ? security.ACOP.DISCOVERY : security.ACOP.RETRIEVE, false),
+    operation_step('GET', lookup_retrieve)
+];
+
+var PUT_STEPS = [
+    headers_step,
+    body_present_step,
+    resource_supported_step,
+    target_step(() => security.ACOP.UPDATE, true),
+    body_format_step,
+    type_update_step,
+    operation_step('PUT', lookup_update)
+];
+
+var DELETE_STEPS = [
+    headers_step,
+    target_step(() => security.ACOP.DELETE, false),
+    type_delete_step,
+    operation_step('DELETE', lookup_delete)
+];
+
+/**
  * json 관문과 네 라우트를 app 에 건다. app.js 가 기동 때 한 번 부른다.
  */
 exports.install = function (app) {
@@ -559,201 +667,22 @@ exports.install = function (app) {
 
     // remoteCSE, ae, cnt
     app.post('*', onem2mParser, (request, response) => {
-        with_connection(request, response, (settle) => {
-            check_xm2m_headers(request, (code) => {
-                if (code === '200') {
-                    // 헤더 검증을 통과한 요청만 센다 (남은 일 §5.1). 예전에는 검증 앞에서
-                    // 세어 X-M2M-RI 가 없어 400 으로 거절될 요청도 hit 에 들어갔다.
-                    count_hit(request.headers['binding'] || 'H');
-
-                    if (request.body !== "") {
-                        check_resource_supported(request, response, (code) => {
-                            if (code === '200') {
-                                get_target_url(request, response, (code) => {
-                                    if (code === '200') {
-                                        if (request.option !== '/fopt') {
-                                            parse_body_format(request, response, (code) => {
-                                                if (code === '200') {
-                                                    check_allowed_app_ids(request, (code) => {
-                                                        if (code === '200') {
-                                                            // 여기에 'notify' 갈래(AE 알림 중계 — check_ae_notify → notify_http →
-                                                            // settle.raw)가 있었다. 앞의 check_resource_supported 가 m2m:sgn 본문을
-                                                            // 400-3 으로 먼저 끊어 도달할 수 없었고, 그 기능을 쓸 원격 CSE 도 배포에
-                                                            // 없다(csr 0행). 되살릴 때 새로 만든다 — 결정 2026-09-06.
-                                                            check_post_content_type(request, (code) => {
-                                                                if (code === '200') {
-                                                                    run_operation(request, response, settle, 'POST', lookup_create);
-                                                                }
-                                                                else {
-                                                                    settle.error(code);
-                                                                }
-                                                            });
-                                                        }
-                                                        else {
-                                                            settle.error(code);
-                                                        }
-                                                    });
-                                                }
-                                                else {
-                                                    settle.error(code);
-                                                }
-                                            });
-                                        }
-                                        else { // if (request.option === '/fopt') {
-                                            run_fanout(request, response, settle, security.ACOP.CREATE, true);
-                                        }
-                                    }
-                                    else if (code === '301-1') {
-                                        forward_to_csr(request, response, settle);
-                                    }
-                                    else {
-                                        settle.error(code);
-                                    }
-                                });
-                            }
-                            else {
-                                settle.error(code);
-                            }
-                        });
-                    }
-                    else {
-                        settle.error('400-40');
-                    }
-                }
-                else {
-                    settle.error(code);
-                }
-            });
-        });
+        with_connection(request, response, (settle) => { step_runner.run(POST_STEPS, request, response, settle); });
     });
 
+    // /hit · /total_ae · /total_cbs 가 여기(extra_api_action) 있었다. 2026-09-06 에
+    // 관리 콘솔의 /api/stats/hit·total-ae·total-cbs 로 옮겼다 — 헤더·ACP 검사 **앞에서** 인증 없이
+    // 호출 건수·AE 수·CIN 바이트 총합을 내보내던 경로였다(인수인계 §7, 외부에서
+    // 닿는 것을 실측). 세 URL 은 이제 일반 리소스 조회로 떨어져 404 다.
     app.get('*', onem2mParser, (request, response) => {
-        with_connection(request, response, (settle) => {
-            // /hit · /total_ae · /total_cbs 가 여기(extra_api_action) 있었다. 2026-09-06 에
-            // 관리 콘솔의 /api/stats/hit·total-ae·total-cbs 로 옮겼다 — 헤더·ACP 검사 **앞에서** 인증 없이
-            // 호출 건수·AE 수·CIN 바이트 총합을 내보내던 경로였다(인수인계 §7, 외부에서
-            // 닿는 것을 실측). 세 URL 은 이제 일반 리소스 조회로 떨어져 404 다.
-            check_xm2m_headers(request, (code) => {
-                if (code === '200') {
-                    // 헤더 검증을 통과한 요청만 센다 (§5.1).
-                    count_hit(request.headers['binding'] || 'H');
-
-                    get_target_url(request, response, (code) => {
-                        if (code === '200') {
-                            if (request.option !== '/fopt') {
-                                run_operation(request, response, settle, 'GET', lookup_retrieve);
-                            }
-                            else { //if (request.option === '/fopt') {
-                                run_fanout(request, response, settle, (request.query.fu == 1) ? security.ACOP.DISCOVERY : security.ACOP.RETRIEVE, false);
-                            }
-                        }
-                        else if (code === '301-1') {
-                            forward_to_csr(request, response, settle);
-                        }
-                        else {
-                            settle.error(code);
-                        }
-                    });
-                }
-                else {
-                    settle.error(code);
-                }
-            });
-        });
+        with_connection(request, response, (settle) => { step_runner.run(GET_STEPS, request, response, settle); });
     });
 
     app.put('*', onem2mParser, (request, response) => {
-        with_connection(request, response, (settle) => {
-            check_xm2m_headers(request, (code) => {
-                if (code === '200') {
-                    // 헤더 검증을 통과한 요청만 센다 (§5.1).
-                    count_hit(request.headers['binding'] || 'H');
-
-                    if (request.body !== "") {
-                        check_resource_supported(request, response, (code) => {
-                            if (code === '200') {
-                                get_target_url(request, response, (code) => {
-                                    if (code === '200') {
-                                        if (request.option !== '/fopt') {
-                                            parse_body_format(request, response, (code) => {
-                                                if (code === '200') {
-                                                    check_type_update_resource(request, (code) => {
-                                                        if (code === '200') {
-                                                            run_operation(request, response, settle, 'PUT', lookup_update);
-                                                        }
-                                                        else {
-                                                            settle.error(code);
-                                                        }
-                                                    });
-                                                }
-                                                else {
-                                                    settle.error(code);
-                                                }
-                                            });
-                                        }
-                                        else { // if (request.option === '/fopt') {
-                                            run_fanout(request, response, settle, security.ACOP.UPDATE, true);
-                                        }
-                                    }
-                                    else if (code === '301-1') {
-                                        forward_to_csr(request, response, settle);
-                                    }
-                                    else {
-                                        settle.error(code);
-                                    }
-                                });
-                            }
-                            else {
-                                settle.error(code);
-                            }
-                        });
-                    }
-                    else {
-                        settle.error('400-40');
-                    }
-                }
-                else {
-                    settle.error(code);
-                }
-            });
-        });
+        with_connection(request, response, (settle) => { step_runner.run(PUT_STEPS, request, response, settle); });
     });
 
     app.delete('*', onem2mParser, (request, response) => {
-        with_connection(request, response, (settle) => {
-            check_xm2m_headers(request, (code) => {
-                if (code === '200') {
-                    // 헤더 검증을 통과한 요청만 센다 (§5.1).
-                    count_hit(request.headers['binding'] || 'H');
-
-                    get_target_url(request, response, (code) => {
-                        if (code === '200') {
-                            if (request.option !== '/fopt') {
-                                check_type_delete_resource(request, (code) => {
-                                    if (code === '200') {
-                                        run_operation(request, response, settle, 'DELETE', lookup_delete);
-                                    }
-                                    else {
-                                        settle.error(code);
-                                    }
-                                });
-                            }
-                            else { // if (request.option === '/fopt') {
-                                run_fanout(request, response, settle, security.ACOP.DELETE, false);
-                            }
-                        }
-                        else if (code === '301-1') {
-                            forward_to_csr(request, response, settle);
-                        }
-                        else {
-                            settle.error(code);
-                        }
-                    });
-                }
-                else {
-                    settle.error(code);
-                }
-            });
-        });
+        with_connection(request, response, (settle) => { step_runner.run(DELETE_STEPS, request, response, settle); });
     });
 };

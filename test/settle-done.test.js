@@ -199,11 +199,14 @@ test('app.js 라우트 넷이 settle.done 을 부르고 옛 세 함수를 직접
     assert.strictEqual(count('settle.search('), 0, 'run_fanout 도 done 을 쓴다 (2단계 9번)');
     // 메서드는 라우트가 아는 이름을 **리터럴로** 넘긴다 — request.method 를 넘기면
     // Express 4 가 app.get 으로 태우는 HEAD 가 표에 없어 던지고 워커가 죽는다(실제로 났다).
+    // 라우트는 단계 배열이다(2026-12-24) — 마지막 단계 operation_step 이 리터럴을 run_operation 에 넘긴다.
+    // HEAD 가 GET 으로 가는 것은 test/route-steps.test.js 가 동작으로 본다.
     const METHOD = { lookup_create: 'POST', lookup_retrieve: 'GET', lookup_update: 'PUT', lookup_delete: 'DELETE' };
     Object.keys(METHOD).forEach((fn) => {
-        assert.strictEqual(count("run_operation(request, response, settle, '" + METHOD[fn] + "', " + fn + ')'), 1,
+        assert.strictEqual(count("operation_step('" + METHOD[fn] + "', " + fn + ')'), 1,
                            fn + ' 은 run_operation 으로 간다 — 메서드 리터럴과 함께 (3단계 13번)');
     });
+    assert.strictEqual(count('run_operation(request, response, settle, method, lookup);'), 1, 'operation_step 이 run_operation 을 부른다');
     assert.strictEqual(count('route_gate.reject(request.method'), 0, '게이트에 request.method 를 넘기면 HEAD 가 던진다');
     assert.strictEqual(count('route_gate.reject(method, request.query)'), 1);
     assert.ok(/lookup\(request, response, \(code, out\) => \{ settle\.done\(code, out\); \}\)/.test(src),

@@ -342,6 +342,11 @@ var REASON = {
     '500-8': { code: RSC.INTERNAL_SERVER_ERROR,
                msg: "internal error",
                detail: 'settle.done: bad result object' },
+    // 라우트의 마지막 단계가 응답하지 않고 다음으로 넘겼다(mobius/http/step_runner.js) — 단계 배열을
+    // 잘못 짠 **프로그래밍 오류**다. 그대로 두면 요청이 매달려 커넥션이 묶이므로 500 으로 끝낸다.
+    '500-9': { code: RSC.INTERNAL_SERVER_ERROR,
+               msg: "internal error: request was not answered",
+               detail: 'step_runner: last step passed on' },
     // 백엔드 이름을 말하지 않는다. 여기 "the SQLite backend" 라고 적혀 있었는데
     // **틀린 문장이었다** — 이 사유는 SQLite 라서 나가는 것이 아니라, 어댑터가
     // supportedResourceTypes 목록을 선언했고 요청한 타입이 그 목록에 없어서

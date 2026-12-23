@@ -16,7 +16,7 @@ const reason = require('../mobius/reason');
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
 
-test('사유 118개가 있다', function () {
+test('사유 119개가 있다', function () {
     // 501-1 과 400-4 를 걷어내고, 301-5 / 404-8 을 더했다.
     // 400-4("not parse your body")는 check_resource_supported 가 파싱 실패를
     // 전부 이 하나로 뭉개던 코드였다. 파싱이 한 곳으로 모이면서
@@ -65,7 +65,8 @@ test('사유 118개가 있다', function () {
     // 팬아웃 순환(409-7, 4104 — 지나온 그룹 경로에 자기가 있다, 2026-12-18)을 더해 116.
     // ATS 맞추기(2026-12-18): 예약어 rn 400-66 을 405-16(4005)으로 옮기고(개수 그대로), filterCriteria 숫자 조건(400-87)을 더해 117.
     // 그룹의 원격 멤버를 읽을 권한이 없을 때(403-10, 5105 — ATS GMG_CRE_002 · UPD_001, 2026-12-19)를 더해 118.
-    assert.strictEqual(Object.keys(reason.REASON).length, 118);
+    // 라우트의 마지막 단계가 응답하지 않고 넘긴 경우(500-9 — 단계 실행기, 2026-12-24)를 더해 119.
+    assert.strictEqual(Object.keys(reason.REASON).length, 119);
 });
 
 test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', function () {
@@ -81,7 +82,7 @@ test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', functi
 
 test('toLegacyTable 이 app.js 가 쓰던 형태를 만든다', function () {
     const t = reason.toLegacyTable();
-    assert.strictEqual(Object.keys(t).length, 118);
+    assert.strictEqual(Object.keys(t).length, 119);
 
     Object.keys(t).forEach(function (k) {
         const row = t[k];
@@ -284,7 +285,7 @@ test('내부 식별자가 든 사유가 하나도 없다 (D20)', function () {
     assert.deepStrictEqual(leaked, [], '응답 문구에 내부 식별자가 남아 있다: ' + leaked.join(', '));
 });
 
-test('detail 은 18건에 붙어 있고 전부 문자열이다', function () {
+test('detail 은 21건에 붙어 있고 전부 문자열이다', function () {
     const withDetail = Object.keys(reason.REASON).filter(function (k) { return reason.REASON[k].detail; });
     // 404-1 에서 걷어내 8건이 됐고, ACP 가드레일 8건을 더해 16건이다.
     // json 전용 관문(400-64)을 더해 18건이다 — 그 detail 로그가 곧 계측이다.
@@ -296,7 +297,8 @@ test('detail 은 18건에 붙어 있고 전부 문자열이다', function () {
     // 쓰는지 알아야 나중에 되살릴지 판단할 수 있다.
     // 정산기가 받은 결과 객체가 잘못된 500-8 을 더해 20건이다 — 생산자의
     // 프로그래밍 오류라 나면 안 되는 것이고, 났다면 로그로 드러나야 한다.
-    assert.strictEqual(withDetail.length, 20);
+    // 라우트의 마지막 단계가 넘긴 500-9 를 더해 21건이다 — 같은 까닭이다.
+    assert.strictEqual(withDetail.length, 21);
     withDetail.forEach(function (k) {
         assert.strictEqual(typeof reason.REASON[k].detail, 'string', k);
     });
@@ -438,7 +440,9 @@ test('detail 을 가진 사유는 드물게 나는 것들뿐이다', function ()
         // **생산자(resource.js 등)의 프로그래밍 오류**라 정상 운영에서는 0건이어야
         // 한다. 던지면 커넥션 반납을 못 하고 backstop 이 워커를 죽이므로 500 으로
         // 가두되, 무엇이 틀렸는지는 [settle] 로그와 이 detail 로 남긴다.
-        '500-8'    // settle.done 이 받은 out 이 잘못됨
+        '500-8',   // settle.done 이 받은 out 이 잘못됨
+        // 라우트의 단계 배열을 잘못 짰다(mobius/http/step_runner.js) — 500-8 과 같은 프로그래밍 오류다.
+        '500-9'    // 마지막 단계가 응답하지 않고 넘김
     ];
     const withDetail = Object.keys(reason.REASON)
         .filter(function (k) { return reason.REASON[k].detail != null; });

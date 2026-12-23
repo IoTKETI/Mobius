@@ -39,7 +39,8 @@ test('AE 알림 중계 경로가 없다 — check_ae_notify · notify_http · no
     });
     // POST 는 ty 가 있어야 한다 — 남은 판정은 둘(Content-Type 없음 400-20 · ty 없음 400-19)
     assert.match(app, /function check_post_content_type\(request, callback\)/);
-    assert.match(app, /check_post_content_type\(request, \(code\) => \{\s*if \(code === '200'\) \{\s*run_operation\(request, response, settle, 'POST', lookup_create\);/);
+    // 그 판정 바로 다음이 연산이다 — 라우트는 단계 배열(2026-12-24)
+    assert.match(app, /post_content_type_step,\s*operation_step\('POST', lookup_create\)\s*\]/);
     // 그 경로의 사유 일곱도 없다
     const reason = require('../mobius/reason');
     ['404-6', '404-7', '404-8', '405-10', '405-11', '405-12', '400-47'].forEach((k) => {
