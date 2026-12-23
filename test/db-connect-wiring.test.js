@@ -136,6 +136,9 @@ test('connect 하는 도구는 그 앞에서 db.applyConf(conf) 를 부른다', 
         // **수신 객체(db.)와 인자 이름(conf)까지 글자 그대로 본다.**
         // '.applyConf(' 만 보면 db.applyConf({}) 도 통과한다 — 적대적 검토에서
         // 실제로 지적된 구멍이다.
+        // conf_load 로 설정을 읽는 도구는 그것이 db.applyConf 를 부른다(콘솔 계정 CLI 처럼) — connect 앞이어야 한다.
+        const viaLoad = src.indexOf("'conf_load'");
+        if (viaLoad >= 0 && viaLoad < at && src.indexOf('db.applyConf(conf)') < 0) { continue; }
         const apply = src.indexOf('db.applyConf(conf)');
         if (apply < 0) {
             bad.push('tools/' + f + ' — db.applyConf(conf) 가 없다');

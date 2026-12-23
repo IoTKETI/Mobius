@@ -114,6 +114,22 @@ exports.create_account = function (conn, spec, callback) {
     });
 };
 
+// 서버 CLI 의 재설정 — 규칙 검사 → 해시 저장, 첫 로그인에 바꾸게(must_change=1), 정지는 푼다. 역할은 건드리지 않는다.
+// 없는 아이디면 err.code = 'NO_ACCOUNT', 규칙에 안 맞으면 'BAD_PASSWORD'.
+exports.reset_password = function (conn, login, password, callback) {
+    var bad = exports.check_password(password);
+    if (bad) { return callback(coded(bad)); }
+    db_sql.select_console_account_by_login(conn, login, function (err, row) {
+        if (err) { return callback(err); }
+        if (!row) { return callback(coded('NO_ACCOUNT')); }
+        exports.hash_password(password, function (err2, stored) {
+            if (err2) { return callback(err2); }
+            db_sql.update_console_account(conn, row.aid,
+                { pw_hash: stored, must_change: 1, status: 'active' }, function (err3) { callback(err3 || null); });
+        });
+    });
+};
+
 // change: 'demote' | 'suspend' | 'delete'. 마지막 활성 관리자면 err.code = 'LAST_ADMIN'.
 exports.guard_last_admin = function (conn, aid, change, callback) {
     db_sql.select_console_account(conn, aid, function (err, row) {
