@@ -11,10 +11,9 @@ var moment = require('moment');
 var auth = require('./auth');
 var accounts = require('./accounts');
 var console_log = require('./console_log');
+var http_util = require('./http_util');
 
-function fail(res, status, code, message) {
-    res.status(status).json({ error: code, message: message });
-}
+var fail = http_util.fail;
 
 function duplicate(err) {
     return !!err && (err.code === 'LOGIN_TAKEN' || err.code === 'DUPLICATE_KEY');
@@ -29,28 +28,9 @@ exports.install = function (app, ctx) {
     var db = ctx.db;
     var db_sql = ctx.db_sql;
 
-    function with_connection(res, fn) {
-        db.getConnection(function (code, conn) {
-            if (code !== '200') { return fail(res, 503, 'DB_UNAVAILABLE', '데이터베이스에 연결할 수 없다'); }
-            var released = false;
-            function done() {
-                if (released) { return; }
-                released = true;
-                db.release(conn);
-            }
-            try { fn(conn, done); }
-            catch (e) {
-                done();
-                fail(res, 500, 'INTERNAL', String(e.message || e));
-            }
-        });
-    }
+    var with_connection = http_util.with_connection(db);
 
-    function internal(res, done, err) {
-        if (done) { done(); }
-        console.error('[manage] 인증 처리 중 오류: ' + ((err && err.message) || err));
-        fail(res, 500, 'INTERNAL', '처리하지 못했다');
-    }
+    var internal = http_util.internal('인증');
 
     function start_session(req, res, acct) {
         var kind = auth.kind(req);

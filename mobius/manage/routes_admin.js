@@ -3,37 +3,17 @@
 
 var links = require('./links');
 var console_log = require('./console_log');
+var http_util = require('./http_util');
 
-function fail(res, status, code, message) {
-    res.status(status).json({ error: code, message: message });
-}
+var fail = http_util.fail;
+
 
 exports.install = function (app, ctx) {
     var db = ctx.db;
     var db_sql = ctx.db_sql;
 
-    function with_connection(res, fn) {
-        db.getConnection(function (code, conn) {
-            if (code !== '200') { return fail(res, 503, 'DB_UNAVAILABLE', '데이터베이스에 연결할 수 없다'); }
-            var released = false;
-            function done() {
-                if (released) { return; }
-                released = true;
-                db.release(conn);
-            }
-            try { fn(conn, done); }
-            catch (e) {
-                done();
-                fail(res, 500, 'INTERNAL', String(e.message || e));
-            }
-        });
-    }
-
-    function internal(res, done, err) {
-        if (done) { done(); }
-        console.error('[manage] /api/admin 처리 중 오류: ' + ((err && err.message) || err));
-        fail(res, 500, 'INTERNAL', '처리하지 못했다');
-    }
+    var with_connection = http_util.with_connection(db);
+    var internal = http_util.internal('/api/admin');
 
     // 대기 요청을 aei 로 묶는다 — 같은 aei 를 두 사람이 요청했으면 한 묶음에 둘이 보인다.
     app.get('/api/admin/link-requests', function (req, res) {
@@ -41,7 +21,7 @@ exports.install = function (app, ctx) {
             db_sql.select_console_link_requests(conn, { status: 'pending' }, function (err, reqs) {
                 if (err) { return internal(res, done, err); }
                 var order = [];
-                var groups = {};
+                var groups = Object.create(null);
                 reqs.forEach(function (r) {
                     if (!groups[r.aei]) { groups[r.aei] = []; order.push(r.aei); }
                     groups[r.aei].push({ rid: r.rid, login: r.login, memo: r.memo, requested_at: r.requested_at });
@@ -49,7 +29,7 @@ exports.install = function (app, ctx) {
                 db_sql.select_ae_rows_by_aei(conn, order, function (err2, rows) {
                     done();
                     if (err2) { return internal(res, null, err2); }
-                    var by_aei = {};
+                    var by_aei = Object.create(null);
                     rows.forEach(function (r) { by_aei[r.sri] = r; });
                     res.json(order.map(function (aei) {
                         return { aei: aei, ae: by_aei[aei] ? { rn: by_aei[aei].rn } : null, requests: groups[aei] };

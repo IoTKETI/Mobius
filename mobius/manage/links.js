@@ -24,9 +24,7 @@ function coded(code, status) {
 }
 exports.coded = coded;
 
-function is_duplicate(err) {
-    return !!err && (err.code === 'DUPLICATE_KEY' || err.code === 'ER_DUP_ENTRY');
-}
+var is_duplicate = require('../db/errors').isDuplicateKey;
 
 // db.transaction 의 실패 규약(cb(true, 에러))을 cb(에러) 로 푼다. 본문이 올린 에러는 그대로다.
 function unwrap(err, res) {
@@ -120,7 +118,8 @@ exports.reject = function (conn, rid, admin, callback) {
 };
 
 // 사용자가 AE 를 만든 직후 — 곧바로 연결한다(via 'create'). 이미 연결돼 있으면 409 ALREADY_LINKED.
-exports.link_created = function (conn, aid, aei, callback) {
+exports.link_created = function (conn, aid, aei, ctx, callback) {
+    if (exports.blocked_aei(aei, ctx)) { return callback(coded('RESERVED_AEI', 400)); }
     db_sql.insert_console_link(conn, { aei: aei, aid: aid, via: 'create', linked_at: now() }, function (err) {
         if (err) { return callback(is_duplicate(err) ? coded('ALREADY_LINKED', 409) : err); }
         callback(null);
@@ -128,7 +127,8 @@ exports.link_created = function (conn, aid, aei, callback) {
 };
 
 // 관리자가 직접 지정한다(via 'admin'). aid 가 null 이면 연결을 해제한다. 이미 다른 계정이면 옮긴다.
-exports.set_owner = function (conn, aei, aid, callback) {
+exports.set_owner = function (conn, aei, aid, ctx, callback) {
+    if (aid !== null && aid !== undefined && exports.blocked_aei(aei, ctx)) { return callback(coded('RESERVED_AEI', 400)); }
     db.transaction(conn, function (c, finish) {
         db_sql.delete_console_link(c, aei, function (err) {
             if (err) { return finish(err); }
@@ -145,11 +145,11 @@ exports.set_owner = function (conn, aei, aid, callback) {
 
 // 사용자 경로의 모든 읽기·쓰기 앞에 서는 소유 확인. 대상 ri 의 주인 AE 가 계정의 연결에 있어야 한다.
 // 남의 것인지 없는 것인지 가르지 않는다 — 둘 다 404 NOT_FOUND.
-exports.owner_check = function (conn, account, ri, callback) {
+exports.owner_check = function (conn, account, ri, ctx, callback) {
     db_sql.select_ancestor_rows(conn, ri, function (err, rows) {
         if (err) { return callback(err); }
         var ae = ownership.owning_ae(rows, ri);
-        if (!ae || !ae.sri) { return callback(coded('NOT_FOUND', 404)); }
+        if (!ae || !ae.sri || exports.blocked_aei(ae.sri, ctx)) { return callback(coded('NOT_FOUND', 404)); }
         db_sql.select_console_link(conn, ae.sri, function (err2, link) {
             if (err2) { return callback(err2); }
             if (!link || Number(link.aid) !== Number(account.aid)) { return callback(coded('NOT_FOUND', 404)); }

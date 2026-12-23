@@ -206,3 +206,99 @@ test('반려하면 rejected 가 되고 같은 aei 를 다시 요청할 수 있�
         assert.strictEqual((await ask(h, a, 'Cae1')).status, 201);
     } finally { await h.close(); }
 });
+
+// ── 보강 ──────────────────────────────────────────────────────────────────
+const links = require(path.join(ROOT, 'mobius', 'manage', 'links.js'));
+const CTX = { superUser: 'Sponde', cseOrigin: 'AdminOrigin' };
+
+function call(fn) {
+    return new Promise((resolve) => fn((err, res) => resolve({ err: err, res: res })));
+}
+
+test('aei 가 constructor 인 연결 요청도 관리자 목록이 200 으로 묶어 낸다', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await seed_ae(h, 'ctor', 'constructor');
+        const a = await as_user(h, 'alice');
+        assert.strictEqual((await ask(h, a, 'constructor', '프로토타입 이름')).status, 201);
+        await h.seed('boss', 'password-boss', 'admin');
+        const adm = { Cookie: await h.login('boss', 'password-boss') };
+        const list = await h.request('GET', '/api/admin/link-requests', undefined, adm);
+        assert.strictEqual(list.status, 200);
+        assert.strictEqual(list.body.length, 1);
+        assert.strictEqual(list.body[0].aei, 'constructor');
+        assert.strictEqual(list.body[0].ae.rn, 'ctor');
+        assert.strictEqual(list.body[0].requests.length, 1);
+    } finally { await h.close(); }
+});
+
+test('연결된 aei 가 toString 이어도 /api/me/aes 는 그 AE 행을 낸다', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await seed_ae(h, 'ts', 'toString');
+        const a = await as_user(h, 'alice');
+        const ra = await ask(h, a, 'toString');
+        await h.seed('boss', 'password-boss', 'admin');
+        const adm = { Cookie: await h.login('boss', 'password-boss') };
+        assert.strictEqual((await h.request('POST', '/api/admin/link-requests/' + ra.body.rid + '/approve', {}, adm)).status, 200);
+        const mine = await h.request('GET', '/api/me/aes', undefined, a);
+        assert.strictEqual(mine.body.aes.length, 1);
+        assert.strictEqual(mine.body.aes[0].exists, true);
+        assert.strictEqual(mine.body.aes[0].rn, 'ts');
+    } finally { await h.close(); }
+});
+
+test('owner_check — 연결한 AE 아래 리소스는 그 AE 를 낸다', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await seed_ae(h, 'ae1', 'Cae1');
+        await exec(h, "insert into lookup (pi, ri, ty, ct, st, rn, lt, et, sri) values ('/Mobius/ae1', '/Mobius/ae1/c', 3, '20260101T000000', 0, 'c', '20260101T000000', '20990101T000000', 'c1')");
+        const aid = await h.seed('alice', 'password-alice', 'user');
+        await exec(h, "insert into console_ae_link (aei, aid, via, linked_at) values ('Cae1', " + aid + ", 'admin', '20260101T000000')");
+        const r = await call((cb) => links.owner_check(h.conn, { aid: aid }, '/Mobius/ae1/c', CTX, cb));
+        assert.ifError(r.err);
+        assert.strictEqual(r.res.aei, 'Cae1');
+    } finally { await h.close(); }
+});
+
+test('owner_check — 남의 AE 아래 리소스는 404 NOT_FOUND', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await seed_ae(h, 'ae1', 'Cae1');
+        await exec(h, "insert into lookup (pi, ri, ty, ct, st, rn, lt, et, sri) values ('/Mobius/ae1', '/Mobius/ae1/c', 3, '20260101T000000', 0, 'c', '20260101T000000', '20990101T000000', 'c1')");
+        const alice = await h.seed('alice', 'password-alice', 'user');
+        const bob = await h.seed('bob', 'password-bob', 'user');
+        await exec(h, "insert into console_ae_link (aei, aid, via, linked_at) values ('Cae1', " + bob + ", 'admin', '20260101T000000')");
+        const r = await call((cb) => links.owner_check(h.conn, { aid: alice }, '/Mobius/ae1/c', CTX, cb));
+        assert.strictEqual(r.err.status, 404);
+        assert.strictEqual(r.err.code, 'NOT_FOUND');
+    } finally { await h.close(); }
+});
+
+test('owner_check — 주인 AE 의 aei 가 adminOrigin 이면 연결돼 있어도 404', async () => {
+    const h = await boot({ cse: null });
+    try {
+        await seed_ae(h, 'adm', 'AdminOrigin');
+        const aid = await h.seed('alice', 'password-alice', 'user');
+        await exec(h, "insert into console_ae_link (aei, aid, via, linked_at) values ('AdminOrigin', " + aid + ", 'admin', '20260101T000000')");
+        const r = await call((cb) => links.owner_check(h.conn, { aid: aid }, '/Mobius/adm', CTX, cb));
+        assert.strictEqual(r.err.status, 404);
+        assert.strictEqual(r.err.code, 'NOT_FOUND');
+    } finally { await h.close(); }
+});
+
+test('set_owner · link_created 는 superUser aei 를 400 RESERVED_AEI 로 막고, 해제(null)는 허용한다', async () => {
+    const h = await boot({ cse: null });
+    try {
+        const aid = await h.seed('alice', 'password-alice', 'user');
+        const a = await call((cb) => links.set_owner(h.conn, 'Sponde', aid, CTX, cb));
+        assert.strictEqual(a.err.status, 400);
+        assert.strictEqual(a.err.code, 'RESERVED_AEI');
+        const b = await call((cb) => links.set_owner(h.conn, 'AdminOrigin', aid, CTX, cb));
+        assert.strictEqual(b.err.code, 'RESERVED_AEI');
+        const c = await call((cb) => links.link_created(h.conn, aid, 'Sponde', CTX, cb));
+        assert.strictEqual(c.err.code, 'RESERVED_AEI');
+        const d = await call((cb) => links.set_owner(h.conn, 'Sponde', null, CTX, cb));
+        assert.ifError(d.err);
+    } finally { await h.close(); }
+});

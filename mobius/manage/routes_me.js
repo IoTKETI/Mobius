@@ -5,37 +5,17 @@
 var accounts = require('./accounts');
 var links = require('./links');
 var console_log = require('./console_log');
+var http_util = require('./http_util');
 
-function fail(res, status, code, message) {
-    res.status(status).json({ error: code, message: message });
-}
+var fail = http_util.fail;
+
 
 exports.install = function (app, ctx) {
     var db = ctx.db;
     var db_sql = ctx.db_sql;
 
-    function with_connection(res, fn) {
-        db.getConnection(function (code, conn) {
-            if (code !== '200') { return fail(res, 503, 'DB_UNAVAILABLE', '데이터베이스에 연결할 수 없다'); }
-            var released = false;
-            function done() {
-                if (released) { return; }
-                released = true;
-                db.release(conn);
-            }
-            try { fn(conn, done); }
-            catch (e) {
-                done();
-                fail(res, 500, 'INTERNAL', String(e.message || e));
-            }
-        });
-    }
-
-    function internal(res, done, err) {
-        if (done) { done(); }
-        console.error('[manage] /api/me 처리 중 오류: ' + ((err && err.message) || err));
-        fail(res, 500, 'INTERNAL', '처리하지 못했다');
-    }
+    var with_connection = http_util.with_connection(db);
+    var internal = http_util.internal('/api/me');
 
     // 세션의 계정 행 — 정지 · 삭제된 계정이면 null
     function load_account(conn, req, cb) {
@@ -54,7 +34,7 @@ exports.install = function (app, ctx) {
                         db_sql.select_console_link_requests_by_aid(conn, acct.aid, {}, function (err4, reqs) {
                             done();
                             if (err4) { return internal(res, null, err4); }
-                            var by_aei = {};
+                            var by_aei = Object.create(null);
                             rows.forEach(function (r) { by_aei[r.sri] = r; });
                             var aes = lks.map(function (l) {
                                 var r = by_aei[l.aei];
