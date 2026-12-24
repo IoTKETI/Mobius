@@ -1,4 +1,4 @@
-import type { EditRule } from '../types'
+import type { AcpPrivileges, EditRule } from '../types'
 
 /** The template set of the ACP operating model: use only the three exceptions, do not create one ACP per resource, and keep the number of ACPs in single digits. */
 export const TEMPLATES: { key: string; name: string; hint: string; pv: EditRule[] }[] = [
@@ -23,6 +23,19 @@ export function withAei(rules: EditRule[], aei: string, prev = ''): EditRule[] {
   })
 }
 
+/**
+ * Stored pv/pvs → editor rules. Items outside acor and acop (acco etc.) are kept in extra and toPrivileges attaches them again:
+ * saving without them drops the time and IP conditions and widens the access (test/web-acp-rules.test.js).
+ */
+export function fromPrivileges(p: AcpPrivileges | null | undefined): EditRule[] {
+  return (p?.acr ?? []).map((r) => {
+    const { acor, acop, ...rest } = r as Record<string, unknown>
+    const rule: EditRule = { acor: (Array.isArray(acor) ? acor : []).map(String).join(', '), acop: Number(acop) || 0 }
+    if (Object.keys(rest).length) rule.extra = rest
+    return rule
+  })
+}
+
 export function toPrivileges(rules: EditRule[]) {
-  return { acr: rules.map((r) => ({ acor: origins(r.acor), acop: r.acop })) }
+  return { acr: rules.map((r) => ({ ...(r.extra ?? {}), acor: origins(r.acor), acop: r.acop })) }
 }

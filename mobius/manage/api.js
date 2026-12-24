@@ -4,15 +4,23 @@
  *
  * server.js reads conf, connects to the DB and listens; the routes are here, so tests can mount the same routes on a scratch port with an adapter stand-in and a fake CSE.
  *
- * The console keys of conf.json (admin*) are read by server.js; here they arrive through ctx.
+ * **The console keys of conf.json (admin*) are read by server.js**; here they arrive through ctx.
+ * test/conf-schema.test.js looks for their reader in mobius/manage/server.js.
  */
-var crypto = require('crypto');
 var express = require('express');
 var moment = require('moment');
+var routes_auth = require('./routes_auth');
+var routes_me = require('./routes_me');
+var routes_admin = require('./routes_admin');
+var routes_read = require('./routes_read');
+var routes_me_write = require('./routes_me_write');
+var attach_check = require('./attach_check');
+var links = require('./links');
+var console_log = require('./console_log');
+var http_util = require('./http_util');
 
 /** Number of targets one job may handle; larger sets are split. */
 var MAX_TARGETS = 5000;
-var SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 var SCAN_MAX_PASSES = 50;
 
 exports.install = function (app, ctx) {
@@ -28,74 +36,16 @@ exports.install = function (app, ctx) {
 
     app.use(express.json({ limit: '256kb' }));
 
-    // ── Sessions ──
-    // In memory only; a console restart requires a new login. One administrator, so no separate session store.
-    var sessions = Object.create(null);
-
-    function new_session() {
-        var token = crypto.randomBytes(32).toString('hex');
-        sessions[token] = { created: Date.now() };
-        return token;
-    }
-
-    function valid_session(token) {
-        if (!token) { return false; }
-        var s = sessions[token];
-        if (!s) { return false; }
-        if (Date.now() - s.created > SESSION_TTL_MS) {
-            delete sessions[token];
-            return false;
-        }
-        return true;
-    }
-
-    // timingSafeEqual throws on different lengths, so both sides are hashed to the same length first.
-    function password_matches(given) {
-        var a = crypto.createHash('sha256').update(String(given)).digest();
-        var b = crypto.createHash('sha256').update(ctx.password).digest();
-        return crypto.timingSafeEqual(a, b);
-    }
-
-    function parse_cookie(header) {
-        var out = {};
-        if (!header) { return out; }
-        header.split(';').forEach(function (part) {
-            var i = part.indexOf('=');
-            if (i < 0) { return; }
-            out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
-        });
-        return out;
-    }
-
-    app.post('/api/login', function (req, res) {
-        var pw = (req.body && req.body.password) || '';
-        if (!password_matches(pw)) {
-            // Does not say which part was wrong.
-            return res.status(401).json({ error: 'invalid credentials' });
-        }
-        var token = new_session();
-        res.setHeader('Set-Cookie',
-            'mobius_admin=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' +
-            Math.floor(SESSION_TTL_MS / 1000));
-        res.json({ ok: true });
-    });
-
-    app.post('/api/logout', function (req, res) {
-        var c = parse_cookie(req.headers.cookie);
-        if (c.mobius_admin) { delete sessions[c.mobius_admin]; }
-        res.setHeader('Set-Cookie', 'mobius_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
-        res.json({ ok: true });
-    });
-
-    // Every API after login passes through this gate.
-    app.use('/api', function (req, res, next) {
-        if (req.path === '/login' || req.path === '/logout') { return next(); }
-        var c = parse_cookie(req.headers.cookie);
-        if (!valid_session(c.mobius_admin)) {
-            return res.status(401).json({ error: 'not authenticated' });
-        }
-        next();
-    });
+    // Login, signup, session and the /api gate are installed first by routes_auth.js.
+    // The routes below are reached only by a signed-in administrator (or, for /me/*, any signed-in account).
+    routes_auth.install(app, ctx);
+    // User (/api/me/*) and admin (/api/admin/*) routes; the gate has already split them by role.
+    routes_me.install(app, ctx);
+    routes_me_write.install(app, ctx);
+    routes_admin.install(app, ctx);
+    // Reads (tree, resource, cin): the same routes under two prefixes. Only the ownership check differs.
+    routes_read.install(app, ctx, { prefix: '/api/me', authorize: routes_read.user_authorize(ctx) });
+    routes_read.install(app, ctx, { prefix: '/api/admin', authorize: routes_read.admin_authorize(ctx) });
 
     // Borrows one DB connection for the handler and always returns it.
     function with_connection(res, fn) {
@@ -122,9 +72,27 @@ exports.install = function (app, ctx) {
         return moment().utc().format('YYYYMMDDTHHmmss');
     }
 
+    // Console log of administrator writes: records, then calls next. Only the target is recorded, not values (pv, body).
+    function audit(req, action, target, result, next) {
+        console_log.record(ctx, req.console_session, action, target, result, next);
+    }
+    // Result text of a CSE response: ok on success, otherwise rsc or the status
+    function result_of(r) {
+        if (r.ok) { return 'ok'; }
+        return r.rsc || (r.status ? String(r.status) : 'unreachable');
+    }
+
     app.get('/api/session', function (req, res) {
+        var me = req.console_session;
+        // Server settings (backend, CSE address, ACP settings) are not sent to the user role or to an account with a credential change pending
+        if (me.role !== 'admin' || me.must_change) {
+            return res.json({ ok: true, login: me.login, role: me.role, mustChange: !!me.must_change });
+        }
         res.json({
             ok: true,
+            login: me.login,
+            role: me.role,
+            mustChange: !!me.must_change,
             // The name the facade chose, passed as is; the screen relies on it.
             backend: db.backendName(),
             // The screen needs to know whether writes are possible and where that authority comes from. The origin value itself is not sent: superUser is a shared secret.
@@ -216,18 +184,22 @@ exports.install = function (app, ctx) {
 
     // ── Orphans (batch results); the screen calls them unconnected resources, the code calls them orphans ──
     //
-    // There is no live scan. Detection runs as a job through POST /api/jobs/orphan-scan and the screen reads only the last result file (admin/data/orphans/). See admin/orphan_scan.js.
+    // There is no live scan. Detection runs as a job through POST /api/jobs/orphan-scan,
+    // and the screen reads only the last result file (admin/data/orphans/). See mobius/manage/orphan_scan.js.
     var orphan_scan = require('./orphan_scan');
     var data_dir = require('./data_dir');
 
     app.post('/api/jobs/orphan-scan', function (req, res) {
         var b = req.body || {};
         // resume:true continues from the cursor of the last result; without one, or with nothing to continue, the scan starts from the beginning. result.resumable decides when the screen offers to continue.
-        var job = orphan_scan.start(ctx, { scanCap: b.scanCap, sampleCap: b.sampleCap, resume: !!b.resume });
+        var job = orphan_scan.start(ctx, { scanCap: b.scanCap, sampleCap: b.sampleCap, resume: !!b.resume,
+            by: req.console_session && req.console_session.login });
         if (!job) {
-            return res.status(409).json({ error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.', active: jobs.active().view() });
+            return audit(req, 'job_start', 'orphan-scan', 'conflict', function () {
+                res.status(409).json({ error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.', active: jobs.active().view() });
+            });
         }
-        res.status(202).json(job.view());
+        audit(req, 'job_start', 'orphan-scan', 'ok', function () { res.status(202).json(job.view()); });
     });
 
     app.get('/api/orphans/last', function (req, res) {
@@ -486,14 +458,23 @@ exports.install = function (app, ctx) {
             return res.status(400).json({ error: 'pv 또는 pvs 중 하나는 보내야 한다' });
         }
 
-        cse.update(b.ri, 'm2m:acp', attrs, function (r) {
-            if (r.ok) { return res.json({ ok: true, status: r.status, rsc: r.rsc }); }
-            // The server's reason for refusing is passed on as is. If the server blocks a value the console accepted, that difference is itself worth knowing.
-            res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
-                error: describe(r),
-                status: r.status,
-                rsc: r.rsc,
-                body: r.body
+        with_connection(res, function (conn, done) {
+            links.address_of(conn, b.ri, function (aerr, addr) {
+                done();
+                if (aerr) { return res.status(500).json({ error: 'DB 조회 실패' }); }
+                if (addr === null) { return http_util.fail(res, 400, 'BAD_PATH', routes_admin.BAD_PATH_MESSAGE); }
+                cse.update(addr, 'm2m:acp', attrs, function (r) {
+                    audit(req, 'acp_save', b.ri, result_of(r), function () {
+                        if (r.ok) { return res.json({ ok: true, status: r.status, rsc: r.rsc }); }
+                        // The server's reason for refusing is passed on as is. If the server blocks a value the console accepted, that difference is itself worth knowing.
+                        res.status(r.status >= 400 && r.status < 500 ? 400 : 502).json({
+                            error: describe(r),
+                            status: r.status,
+                            rsc: r.rsc,
+                            body: r.body
+                        });
+                    });
+                });
             });
         });
     });
@@ -536,12 +517,18 @@ exports.install = function (app, ctx) {
 
         with_connection(res, function (conn, done) {
             type_of(conn, b.parentRi, function (e, ty) {
-                done();
-                if (e) { return res.status(500).json({ error: e }); }
-                if (ty !== '2') { return res.status(400).json({ error: '부모는 AE 여야 한다 (잠금 단위는 AE 하나다)' }); }
-                cse.create(b.parentRi, 1, 'm2m:acp', { rn: b.rn, pv: b.pv, pvs: b.pvs }, function (r) {
-                    if (!r.ok) { return cse_failure(res, r); }
-                    res.status(201).json({ ok: true, ri: b.parentRi + '/' + b.rn, status: r.status, rsc: r.rsc });
+                if (e) { done(); return res.status(500).json({ error: e }); }
+                if (ty !== '2') { done(); return res.status(400).json({ error: '부모는 AE 여야 한다 (잠금 단위는 AE 하나다)' }); }
+                links.address_of(conn, b.parentRi, function (aerr, addr) {
+                    done();
+                    if (aerr) { return res.status(500).json({ error: 'DB 조회 실패' }); }
+                    if (addr === null) { return http_util.fail(res, 400, 'BAD_PATH', routes_admin.BAD_PATH_MESSAGE); }
+                    cse.create(addr, 1, 'm2m:acp', { rn: b.rn, pv: b.pv, pvs: b.pvs }, function (r) {
+                        audit(req, 'acp_create', b.parentRi + '/' + b.rn, result_of(r), function () {
+                            if (!r.ok) { return cse_failure(res, r); }
+                            res.status(201).json({ ok: true, ri: b.parentRi + '/' + b.rn, status: r.status, rsc: r.rsc });
+                        });
+                    });
                 });
             });
         });
@@ -574,7 +561,7 @@ exports.install = function (app, ctx) {
                 (function check() {
                     if (idx >= b.acpi.length) {
                         if (b.confirm === true) { return put(); }
-                        return acp_simulate.attach_check(conn, { ri: b.targetRi, acpi: b.acpi }, function (e3, r) {
+                        return attach_check.attach_check(conn, ctx, b.targetRi, b.acpi, function (e3, r) {
                             if (e3) { done(); return res.status(500).json({ error: '붙이기 전 점검 실패: ' + String((r && r.message) || e3) }); }
                             if (!r.blocked.length && !r.unchecked) { return put(); }
                             done();
@@ -590,10 +577,16 @@ exports.install = function (app, ctx) {
                 }());
 
                 function put() {
-                    done();
-                    cse.update(b.targetRi, 'm2m:ae', { acpi: b.acpi }, function (r) {
-                        if (!r.ok) { return cse_failure(res, r); }
-                        res.json({ ok: true, status: r.status, rsc: r.rsc });
+                    links.address_of(conn, b.targetRi, function (aerr, addr) {
+                        done();
+                        if (aerr) { return res.status(500).json({ error: 'DB 조회 실패' }); }
+                        if (addr === null) { return http_util.fail(res, 400, 'BAD_PATH', routes_admin.BAD_PATH_MESSAGE); }
+                        cse.update(addr, 'm2m:ae', { acpi: b.acpi }, function (r) {
+                            audit(req, 'acp_attach', b.targetRi, result_of(r), function () {
+                                if (!r.ok) { return cse_failure(res, r); }
+                                res.json({ ok: true, status: r.status, rsc: r.rsc });
+                            });
+                        });
                     });
                 }
             });
@@ -775,7 +768,9 @@ exports.install = function (app, ctx) {
                     guard(conn, row, function (reason, category) {
                         done();
                         if (reason) { return cb('skipped', reason, category); }
-                        cse.remove(ri, function (r) {
+                        var addr = require('./cse').address(ri, row.sri);
+                        if (addr === null) { return cb('failed', routes_admin.BAD_PATH_MESSAGE); }
+                        cse.remove(addr, function (r) {
                             if (r.ok) { return cb('ok'); }
                             if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
                             cb('failed', describe(r));
@@ -804,15 +799,20 @@ exports.install = function (app, ctx) {
         return true;
     }
 
-    function start_or_conflict(res, spec) {
+    function start_or_conflict(req, res, spec) {
+        spec.by = req.console_session && req.console_session.login;
         var job = jobs.start(spec);
         if (!job) {
-            return res.status(409).json({
-                error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.',
-                active: jobs.active().view()
+            return audit(req, 'job_start', spec.kind, 'conflict', function () {
+                res.status(409).json({
+                    error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.',
+                    active: jobs.active().view()
+                });
             });
         }
-        res.status(202).json(job.view());
+        audit(req, 'job_start', spec.kind + ' ' + spec.targets.length + '건', 'ok', function () {
+            res.status(202).json(job.view());
+        });
     }
 
     /** Deletes expired resources. et is checked again right before running, and a resource is deleted only while it is still expired. */
@@ -823,7 +823,7 @@ exports.install = function (app, ctx) {
         if (bad) { return res.status(400).json({ error: bad }); }
 
         var asOf = now_et();
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'expired-delete',
             title: '만료 리소스 삭제 ' + ris.length + '건',
             note: '지우기 직전에 만료 시각(et)을 다시 확인합니다. 그사이 만료가 풀린 것은 건너뜁니다.',
@@ -849,7 +849,7 @@ exports.install = function (app, ctx) {
         var bad = bad_targets(ris);
         if (bad) { return res.status(400).json({ error: bad }); }
 
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'orphan-delete',
             title: '미연결 리소스 삭제 ' + ris.length + '건',
             note: '지우기 직전에 부모가 여전히 없는지 다시 확인합니다. ' +
@@ -883,7 +883,7 @@ exports.install = function (app, ctx) {
         var bad = bad_targets(ris);
         if (bad) { return res.status(400).json({ error: bad }); }
 
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'cin-missing-delete',
             title: '내용이 없는 데이터 삭제 ' + ris.length + '건',
             note: '지우기 직전에 내용이 여전히 없는지 다시 확인합니다. ' +
@@ -907,7 +907,7 @@ exports.install = function (app, ctx) {
         var ris = req.body && req.body.ris;
         var bad = bad_targets(ris);
         if (bad) { return res.status(400).json({ error: bad }); }
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'sub-delete',
             title: '구독 삭제 ' + ris.length + '건',
             note: '지우기 직전에 대상이 여전히 구독인지 다시 확인합니다.',
@@ -934,7 +934,7 @@ exports.install = function (app, ctx) {
             return res.status(400).json({ error: '새 et 가 현재보다 과거다 — 연장이 되지 않는다' });
         }
 
-        start_or_conflict(res, {
+        start_or_conflict(req, res, {
             kind: 'expired-extend',
             title: 'et 연장 ' + ris.length + '건 → ' + et,
             note: 'CIN 은 oneM2M 표준상 수정할 수 없어 건너뜁니다.',
@@ -954,7 +954,9 @@ exports.install = function (app, ctx) {
                             var nm = responder.typeRsrc[ty] || ('ty' + ty);
                             return cb('skipped', nm.toUpperCase() + ' — et 를 수정할 수 없는 타입', 'excluded');
                         }
-                        cse.setExpiry(ri, 'm2m:' + responder.typeRsrc[ty], et, function (r) {
+                        var addr = require('./cse').address(ri, rows[0].sri);
+                        if (addr === null) { return cb('failed', routes_admin.BAD_PATH_MESSAGE); }
+                        cse.setExpiry(addr, 'm2m:' + responder.typeRsrc[ty], et, function (r) {
                             if (r.ok) { return cb('ok'); }
                             if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
                             cb('failed', describe(r));
@@ -981,4 +983,7 @@ exports.install = function (app, ctx) {
         }
         res.json(jobs.get(req.params.id).view());
     });
+
+    // Error handler, kept last. The response shape is described at http_util.error_handler. server.js adds it once more after the screen routes.
+    app.use(http_util.error_handler);
 };

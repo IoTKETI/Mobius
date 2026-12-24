@@ -5,12 +5,10 @@ import { acpDetail, acpValidate, acpSave, acpSimulateWithRows } from '../api'
 import AcpPolicyNote from '../components/AcpPolicyNote.vue'
 import AcpRulesEditor from '../components/AcpRulesEditor.vue'
 import AcpVerdictTable from '../components/AcpVerdictTable.vue'
-import { TEMPLATES, toPrivileges } from '../components/acp_templates'
+import { TEMPLATES, fromPrivileges, toPrivileges } from '../components/acp_templates'
 import type {
   AcpDetailResponse,
   AcpOp,
-  AcpPrivileges,
-  AcpRule,
   AcpSimulation,
   AcpValidation,
   EditRule,
@@ -42,13 +40,6 @@ const previewing = ref(false)
 /** Whether the preview reflects the rules currently on the screen; editing makes it stale. */
 const previewFresh = ref(false)
 
-function toRules(p: AcpPrivileges | null | undefined): EditRule[] {
-  return (p?.acr ?? []).map((r: AcpRule) => ({
-    acor: (r.acor ?? []).join(', '),
-    acop: Number(r.acop) || 0,
-  }))
-}
-
 const pvObj = computed(() => toPrivileges(pv.value))
 const pvsObj = computed(() => toPrivileges(pvs.value))
 
@@ -58,8 +49,8 @@ async function load() {
   try {
     const d = await acpDetail(props.ri)
     detail.value = d
-    pv.value = toRules(d.detail.pv_parsed)
-    pvs.value = toRules(d.detail.pvs_parsed)
+    pv.value = fromPrivileges(d.detail.pv_parsed)
+    pvs.value = fromPrivileges(d.detail.pvs_parsed)
     // When a resource actually uses this ACP, it is used for the preview.
     previewTarget.value = d.refs?.refs?.[0]?.ri ?? ''
     await check()

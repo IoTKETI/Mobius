@@ -165,6 +165,7 @@ exports.start = function (ctx, opts) {
     // worker and onFinish read this variable. Both are called after start returns (worker through setImmediate, onFinish at the end), so it may still be empty at this point.
     var job = ctx.jobs.start({
         kind: 'orphan-scan',
+        by: o.by,
         title: (prev ? '미연결 이어서 훑기' : '미연결 탐지') +
                ' (상한 ' + scanCap.toLocaleString() + '행 · 표본 ' + sampleCap + ')',
         note: '전체 건수는 세지 않고 표본만 모읍니다(최대 ' + sampleCap.toLocaleString() + '건). ' +

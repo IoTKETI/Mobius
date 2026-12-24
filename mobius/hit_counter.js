@@ -1,12 +1,14 @@
 'use strict';
 /**
- * Collects the hit statistics in worker memory and writes them periodically.
+ * Collects the hit statistics in worker memory and hands them on periodically.
  *
- * add(binding) raises the (date, binding) cell in memory. The date is the UTC date of counting, so a hit written after midnight still goes to the previous day. flush takes what was collected and writes a relative increment per date (set_hit_n) over one connection of its own; there are several workers, so absolute values must not be written. When a write fails, its share is added back and written in the next period.
+ * add(binding) raises the (date, binding) cell in memory. The date is the UTC date of counting, so a hit written after midnight still goes to the previous day. flush takes what was collected and writes a relative increment per date (set_hit_n) over one connection of its own; absolute values are never written. When a write fails, its share is added back and written in the next period.
  *
- * When a worker dies or is restarted, what it counted since the last write (at most FLUSH_MS) is lost. This is intended: waiting for a last write would tie the exit path to the DB.
+ * When a worker dies or is restarted, what it counted since the last period (at most FLUSH_MS) is lost. Not sending at exit is intended: waiting for a last write would tie the exit path to the DB.
  *
- * It does not know the DB: flush uses the deps it is given ({ getConnection, release, write }). The timer runs only in workers (and in the single process when the cluster is off).
+ * Workers only count and send; they do not write to the DB. start_relay takes the collected counts every 60 seconds and sends them to the primary with process.send; the primary gathers them with add_rows and passes them to the admin process with start_relay; the admin process (mobius/manage/hit_sink.js) writes them with flush (set_hit_n) as soon as they arrive. When sending fails (the admin process is restarting, for example), the counts taken are put back and sent again in the next period.
+ * flush receives its DB access as deps ({ getConnection, release, write }) and does not know the DB itself.
+ * Only the single process with the cluster off writes on its own, through start. The primary handles no requests, so it has nothing to count.
  */
 
 var FLUSH_MS = 60 * 1000;
@@ -96,6 +98,56 @@ exports.flush = function (deps, done) {
         })(0);
     });
 };
+
+// Type of the IPC message going worker -> primary -> admin process
+var HIT_MSG = 'mobius:hit';
+
+function is_count(n) {
+    return typeof n === 'number' && isFinite(n) && n >= 0 && Math.floor(n) === n;
+}
+
+// Adds rows from another process to memory. Rows whose ct is not 8 digits or whose counts are not non-negative integers are dropped.
+exports.add_rows = function (rows) {
+    if (!Array.isArray(rows)) {
+        return;
+    }
+    put_back(rows.filter(function (r) {
+        return r && typeof r.ct === 'string' && /^\d{8}$/.test(r.ct) &&
+            is_count(r.http) && is_count(r.mqtt) && is_count(r.coap) && is_count(r.ws);
+    }));
+};
+
+/**
+ * Takes what was collected and passes it to send(rows, cb(err)); on err it is put back. With nothing counted, send is not called.
+ * @param done  (optional) rows sent, rows put back; for tests
+ */
+exports.relay = function (send, done) {
+    done = done || function () {};
+    var rows = take();
+    if (rows.length === 0) {
+        done(0, 0);
+        return;
+    }
+    var once = false;
+    send(rows, function (err) {
+        if (once) { return; }
+        once = true;
+        if (err) {
+            put_back(rows);
+            done(0, rows.length);
+            return;
+        }
+        done(rows.length, 0);
+    });
+};
+
+exports.start_relay = function (send) {
+    var timer = setInterval(function () { exports.relay(send); }, FLUSH_MS);
+    if (timer.unref) { timer.unref(); }
+    return timer;
+};
+
+exports.HIT_MSG = HIT_MSG;
 
 exports.start = function (deps) {
     var timer = setInterval(function () { exports.flush(deps); }, FLUSH_MS);

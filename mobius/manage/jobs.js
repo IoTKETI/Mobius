@@ -4,7 +4,7 @@
  *
  * Deletions and et extensions may have thousands of targets and do not finish within one request; a job is created, its id returned at once, and the screen polls progress by id.
  *
- * State is in memory only. The console does not use the cluster (see admin/server.js), so one process knows everything. A restart loses running jobs but does not bring deleted resources back; only the job record is lost, and re-querying the list shows how far it got.
+ * State is in memory only. The console does not use the cluster (see mobius/manage/server.js), so one process knows everything. A restart loses running jobs but does not bring deleted resources back; only the job record is lost, and re-querying the list shows how far it got.
  *
  * One job runs at a time: two jobs touching the same subtree would count each other's 404 as failures, and the administrator must be able to see 'what is being deleted now' in one place.
  */
@@ -47,6 +47,7 @@ function Job(spec) {
     this.kind = spec.kind;              // 'expired-delete' | 'expired-extend' | 'orphan-delete'
     this.title = spec.title;
     this.note = spec.note || '';
+    this.by = (typeof spec.by === 'string' && spec.by !== '') ? spec.by : null;   // login of the console account that started it
     this.total = spec.total;
     this.state = 'running';             // running | done | cancelled | failed
     this.processed = 0;
@@ -89,6 +90,7 @@ Job.prototype.view = function () {
         kind: this.kind,
         title: this.title,
         note: this.note,
+        by: this.by,
         state: this.state,
         total: this.total,
         processed: this.processed,
@@ -158,6 +160,7 @@ exports.start = function (spec) {
         kind: spec.kind,
         title: spec.title,
         note: spec.note,
+        by: spec.by,
         total: spec.targets.length
     });
     active = job;

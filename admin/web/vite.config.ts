@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-// The build output lands where admin/server.js serves static files. During development the dev server proxies /api to the console server (7580); cookies must travel on the same origin for the session to attach.
+// The build output lands where the management process (mobius/manage/server.js) serves static files. During development the dev server proxies /api to the console server (7580); cookies must travel on the same origin for the session to attach.
 export default defineConfig({
   plugins: [vue()],
   build: {

@@ -13,7 +13,6 @@
  */
 
 var http = require('http');
-var url = require('url');
 
 var DEFAULT_TIMEOUT_MS = 30000;
 
@@ -23,6 +22,46 @@ var DEFAULT_TIMEOUT_MS = 30000;
  * The limit itself bounds buf against a peer that never stops sending.
  */
 var MAX_BODY_BYTES = 10 * 1024 * 1024;
+
+// A path that can go into the request line as is: printable ASCII (0x21-0x7e) only, without '#'.
+function wire_ok(path) {
+    return typeof path === 'string' && /^\/[\x21-\x7e]*$/.test(path) && path.indexOf('#') < 0;
+}
+
+// Whether lookup.sri has a unique index; detect_sri_unique decides it once at startup. Unknown (not asked yet, or the query failed) counts as no.
+// '/<sri>' on 7579 reaches the first row with that sri, so on a DB where sri can repeat (MySQL without migration 019)
+// updating or deleting through that address could change a different resource.
+var sri_unique = false;
+
+exports.set_sri_unique = function (v) { sri_unique = (v === true); };
+
+// Called at startup (server.js, test helper). callback(err, decided value); on failure the value is still set to false and only the error is passed up.
+exports.detect_sri_unique = function (db, conn, callback) {
+    db.uniqueColumn(conn, 'lookup', 'sri', function (err, yes) {
+        sri_unique = (!err && yes === true);
+        callback(err ? (yes || err) : null, sri_unique);
+    });
+};
+
+// Words that 7579 does not read as a resource in the sri position of '/<sri>': '-', '~' and '_' are address notation, la, latest, ol and oldest
+// are virtual resources as the last segment, and fopt is the fan-out segment (get_target_url in mobius/http/target_url.js).
+var NOT_SRI = ['-', '~', '_', 'la', 'latest', 'ol', 'oldest', 'fopt'];
+
+/**
+ * Address of a target to send to 7579: the structured path (ri) when it can be used as is, otherwise the unstructured address built from the row's sri ('/<sri>'),
+ * and null when neither works. A structured path cannot be used when it has characters outside ASCII (such as Hangul) or '?', '#' or '%':
+ * characters outside ASCII make http.request throw, '?' and '#' are cut off as query and fragment and reach another resource, and 7579 does not decode '%', so it is a 404.
+ * The sri is used only when lookup.sri is unique (sri_unique), and only when it is printable ASCII without slash, '?', '#' or '%', not in NOT_SRI and not
+ * the CSEBase name (get_target_url on 7579 reads the first segment of '/<id>' as an sri).
+ */
+function address(ri, sri) {
+    function plain(s) { return typeof s === 'string' && /^[\x21-\x7e]+$/.test(s) && !/[?#%]/.test(s); }
+    if (plain(ri) && ri.charAt(0) === '/') { return ri; }
+    if (sri_unique && plain(sri) && sri.indexOf('/') < 0 && NOT_SRI.indexOf(sri) < 0 && sri !== (global.usecsebase || 'Mobius')) {
+        return '/' + sri;
+    }
+    return null;
+}
 
 /**
  * @param opts.host / opts.port  Mobius address
@@ -47,7 +86,11 @@ Client.prototype._ri = function () {
 /**
  * Sends one request. Never throws: a failure is one kind of result, and in a batch job one failure must not stop the rest.
  *
- * @param opts.headers  overrides the default headers; a key whose value is undefined is removed from the headers.
+ * @param opts.origin   sends X-M2M-Origin with this value for this request only (default: the constructor's origin).
+ *                      Used when a user path sends as the owning AE's aei; only routes_me_write.as_owner sets it.
+ * @param opts.headers  overrides the default headers. The comprehensive test changes X-M2M-Origin per case, and
+ *                      a missing-header case removes it with undefined rather than an empty string
+ *                      (a key whose value is undefined is removed from the headers).
  * @returns callback({ ok, status, rsc, body, error, elapsedMs })
  *   rsc is the string Mobius returns ('2002', '4004' ...), not reinterpreted, so it can be matched against the server console log.
  *   elapsedMs runs from sending the request until the result is settled, timeouts included.
@@ -59,7 +102,7 @@ Client.prototype.request = function (method, path, body, callback, opts) {
 
     var headers = {
         'X-M2M-RI': this._ri(),
-        'X-M2M-Origin': this.origin,
+        'X-M2M-Origin': (opts && opts.origin) || this.origin,
         'X-M2M-RVI': this.rvi,
         'Accept': 'application/json'
     };
@@ -81,9 +124,30 @@ Client.prototype.request = function (method, path, body, callback, opts) {
         callback(result);
     }
 
+    // A path that cannot be sent ends before the request is built: characters outside printable ASCII make http.request throw synchronously,
+    // and this function is called inside a DB callback, so that exception would end the management process. Converting the path to an sri is the caller's job (address).
+    if (!wire_ok(path)) {
+        return settle({ ok: false, status: 0, rsc: null, error: '보낼 수 없는 경로다(주소에 쓸 수 없는 글자)' });
+    }
+    var req;
+    try {
+        req = open();
+    } catch (e) {
+        return settle({ ok: false, status: 0, rsc: null, error: (e && e.message) || String(e) });
+    }
+    try {
+        if (payload) { req.write(payload); }
+        req.end();
+    } catch (e2) {
+        try { req.destroy(); } catch (e3) { /* may already be closed */ }
+        settle({ ok: false, status: 0, rsc: null, error: (e2 && e2.message) || String(e2) });
+    }
+
+    // Builds the http.request and attaches response, timeout and error handling. A throw while building is caught above.
+    function open() {
     var req = http.request({
-        host: this.host, port: this.port, method: method,
-        path: url.parse(path).path, headers: headers
+        host: self.host, port: self.port, method: method,
+        path: path, headers: headers
     }, function (res) {
         var buf = '';
         var size = 0;
@@ -135,7 +199,7 @@ Client.prototype.request = function (method, path, body, callback, opts) {
         res.on('error', function (e) { cut(e.message || String(e)); });
     });
 
-    req.setTimeout(this.timeoutMs, function () {
+    req.setTimeout(self.timeoutMs, function () {
         // Cut, but keep the result. A timeout is 'unknown', not 'failed': whether the server finished the delete cannot be known here.
         req.destroy();
         settle({ ok: false, status: 0, rsc: null, error: 'timeout after ' + self.timeoutMs + 'ms' });
@@ -144,19 +208,18 @@ Client.prototype.request = function (method, path, body, callback, opts) {
     req.on('error', function (e) {
         settle({ ok: false, status: 0, rsc: null, error: e.message || String(e) });
     });
-
-    if (payload) { req.write(payload); }
-    req.end();
+    return req;
+    }
 };
 
 /** Deletes one resource. */
-Client.prototype.remove = function (ri, callback) {
-    this.request('DELETE', ri, null, callback);
+Client.prototype.remove = function (ri, callback, opts) {
+    this.request('DELETE', ri, null, callback, opts);
 };
 
 /** Reads one resource; used for the preflight right before execution. */
-Client.prototype.retrieve = function (ri, callback) {
-    this.request('GET', ri, null, callback);
+Client.prototype.retrieve = function (ri, callback, opts) {
+    this.request('GET', ri, null, callback, opts);
 };
 
 /**
@@ -164,15 +227,15 @@ Client.prototype.retrieve = function (ri, callback) {
  *
  * oneM2M UPDATE changes only the attributes sent; sending pv alone leaves pvs as it is.
  */
-Client.prototype.update = function (ri, rootName, attrs, callback) {
+Client.prototype.update = function (ri, rootName, attrs, callback, opts) {
     var content = {};
     content[rootName] = attrs;
-    this.request('PUT', ri, { content: content }, callback);
+    this.request('PUT', ri, { content: content }, callback, opts);
 };
 
 /** Changes et. */
-Client.prototype.setExpiry = function (ri, rootName, et, callback) {
-    this.update(ri, rootName, { et: et }, callback);
+Client.prototype.setExpiry = function (ri, rootName, et, callback, opts) {
+    this.update(ri, rootName, { et: et }, callback, opts);
 };
 
 /** Creates a child resource. ty goes out as ;ty= in the Content-Type, which is how Mobius picks the type (mobius/type_resolver.js). */
@@ -183,3 +246,5 @@ Client.prototype.create = function (parentPath, ty, rootName, attrs, callback, o
 };
 
 exports.Client = Client;
+exports.address = address;
+exports.wire_ok = wire_ok;

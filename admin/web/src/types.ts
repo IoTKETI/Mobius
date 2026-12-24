@@ -195,9 +195,13 @@ export interface SubsSamplePage {
 
 export interface SessionInfo {
   ok: boolean
-  backend: string
-  write: WriteInfo
-  acp: AcpConfig
+  login: string
+  role: 'user' | 'admin'
+  mustChange: boolean
+  /** The three below are sent only to an administrator (who has finished the credential change) */
+  backend?: string
+  write?: WriteInfo
+  acp?: AcpConfig
 }
 
 // ── ACP ──
@@ -247,10 +251,14 @@ export interface AcpPrivileges {
   acr?: AcpRule[]
 }
 
-/** One rule line in the editor. acor is a comma-separated string, acop the sum of bits. */
+/**
+ * One rule in the editor. acor is a comma-separated string, acop the bit sum.
+ * extra holds the stored rule's items outside acor and acop (acco time and IP conditions etc.); the screen does not edit them and attaches them unchanged on save.
+ */
 export interface EditRule {
   acor: string
   acop: number
+  extra?: Record<string, unknown>
 }
 
 export interface AcpRef {
@@ -430,4 +438,118 @@ export const DECIDED_BY_LABEL: Record<string, string> = {
   exhausted: '맞는 규칙이 없음',
   eval_error: '평가 중 오류',
   default_policy: 'acpi 가 없어 기본 정책',
+}
+
+// ── Account, user screens, admin operations screens ──
+
+export interface Identity {
+  login: string
+  role: 'user' | 'admin'
+  mustChange: boolean
+}
+
+export interface TreeRow {
+  ri: string
+  rn: string
+  ty: number
+  ct: string
+  lt: string
+  et: string | null
+  sri: string
+}
+export interface TreePage {
+  rows: TreeRow[]
+  next: string | null
+}
+export interface CinRow {
+  ri: string
+  rn: string
+  ct: string
+  cs: string | number | null
+}
+export interface CinPage {
+  rows: CinRow[]
+  next?: string | null
+  disabled?: boolean
+}
+export interface ResourceView {
+  ty: number
+  ri: string
+  /** `{ 'm2m:ae': { … } }` shape: a single root key */
+  body: Record<string, Record<string, unknown>>
+  /** AE only: resources other originators created under it */
+  otherCreators?: { cr: string; n: number }[]
+}
+
+export interface MyAe {
+  aei: string
+  exists: boolean
+  ri: string | null
+  rn: string | null
+  lbl: string | null
+  ct: string | null
+  lt: string | null
+  et: string | null
+}
+export interface MyAes {
+  aes: MyAe[]
+  requests: { rid: number; aei: string; status: string; requested_at: string }[]
+  quota: number
+  used: number
+}
+export interface DeviceGuide {
+  /** The Mobius address devices connect to. null when it is not configured. Shown as text only, never made into a link */
+  base: string | null
+  path: string
+  origin: string
+}
+
+export interface AdminUser {
+  aid: number
+  login: string
+  role: 'user' | 'admin'
+  status: 'active' | 'suspended'
+  mustChange: boolean
+  aeCount: number
+  aeQuota: number
+  created_at: string
+  last_login: string | null
+}
+export interface AdminAe {
+  aei: string
+  ri: string
+  rn: string
+  lbl: string[]
+  ct: string
+  lt: string
+  et: string | null
+  owner: string | null
+  ownerAid: number | null
+  expired: boolean
+}
+export interface AdminAePage {
+  aes: AdminAe[]
+  total: number
+  more: boolean
+  next: string | null
+}
+export interface LinkRequestGroup {
+  aei: string
+  ae: { rn: string } | null
+  requests: { rid: number; login: string; memo: string | null; requested_at: string }[]
+}
+export interface ConsoleLogEntry {
+  lid: number
+  at: string
+  aid: number | null
+  login: string
+  role: string
+  action: string
+  target: string
+  result: string
+}
+export interface ConsoleLogPage {
+  entries: ConsoleLogEntry[]
+  more: boolean
+  next: number | null
 }

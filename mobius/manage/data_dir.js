@@ -6,7 +6,7 @@
  */
 var fs = require('fs');
 var path = require('path');
-var conf_write = require('../mobius/conf_write');
+var conf_write = require('../conf_write');
 
 exports.file = function (dataDir, sub, name) {
     var dir = path.join(dataDir, sub);
