@@ -273,10 +273,16 @@ exports.select_ri_lookup = function (connection, ri, callback) {
 // 컨테이너가 커질수록 격차가 벌어지고 상한이 없었다.
 //
 // 예전 시그니처의 ty 인자는 쓰이지 않아 뺐다 (호출부가 없어 안전).
+//
+// 숨김 경계(cnt_hide, migrations/031)를 같은 질의로 읽는다 — hct · hri(경계 cin 의 ct · ri) · hn · hb, 경계가 없으면 넷 다
+// null 이다(LEFT JOIN — 안쪽 조인이면 경계 없는 컨테이너의 카운터를 못 읽는다). cnt_hide 도 PK 1행이라 질의 수가 늘지 않는다.
+// 이 행은 cin_window 가 읽는 카운터 행이지 리소스 행이 아니다 — 경계의 값을 응답에 실어 보내는 길이 아니다.
 exports.select_cni_parent = function (connection, ri, callback) {
     var qb = facade.k('cnt')
         .join('lookup', 'lookup.ri', 'cnt.ri')
-        .select('cnt.cni', 'cnt.cbs', 'cnt.mni', 'cnt.mbs', 'lookup.st')
+        .leftJoin('cnt_hide', 'cnt_hide.ri', 'cnt.ri')
+        .select('cnt.cni', 'cnt.cbs', 'cnt.mni', 'cnt.mbs', 'lookup.st',
+                'cnt_hide.ct as hct', 'cnt_hide.cri as hri', 'cnt_hide.hn', 'cnt_hide.hb')
         .where('cnt.ri', ri);
 
     facade.run(qb, connection, callback);

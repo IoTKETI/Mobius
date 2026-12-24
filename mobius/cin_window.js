@@ -17,21 +17,36 @@
 // 순서는 (ct, ri) — la · ol 과 같고 인덱스 idx_lookup_pi_ty_ct (pi, ty, ct + PK ri) 의 순서다. ct 는 초 단위라 같은
 // 초에 만든 cin 은 ri 로 줄을 세운다(ATS 의 두 이름 ContentInstance · ContentInstance2 도 그 순서다).
 //
-// 경계 w = { ct, ri, cni, cbs } — (ct, ri) 가 w 이하인 행이 숨는다. cni · cbs 는 **보이는** 개수와 바이트다.
-// null 이면 숨은 것이 없다(한도 안 · 한도를 모름 · 카운터가 부풀어 있고 실제는 한도 안).
+// ── 숨김 경계 b (표 cnt_hide, migrations/031) ──────────────────────────────
+//
+// 컨테이너마다 숨김 경계 b = (ct, ri) 와 b 이하에 남은 cin 의 건수 hn · 바이트 hb 를 둘 수 있다(컨테이너마다 한 행).
+// b 이하는 한도와 상관없이 숨고, 위의 규칙(mni · mbs)은 b 보다 **새** cin 에만 적용한다. b 보다 새 cin 의 건수 · 바이트는
+// cni - hn, cbs - hb 이고 0 아래면 0 이다(hn 이 어긋나도 음수가 되지 않는다). 이것은 b 이하를 먼저 지우고 남은 cin 에 한도를
+// 적용한 것과 같은 덩어리를 낸다 — 보이는 범위는 최신부터 이어지는 한 덩어리라서다. 한도를 모르면(수가 아니면) 그 한도로는
+// 숨기지 않지만 b 이하는 그래도 숨는다.
+//
+// 경계 w = { ct, ri, cni, cbs } — (ct, ri) 가 w 이하인 행이 숨는다. cni · cbs 는 **보이는** 개수와 바이트다. 실제로 쓰는
+// 경계 E 는 b 위에서 구한 경계가 있으면 그것, 없으면 b 다(edge_of). null 이면 숨은 것이 없다(b 가 없고 한도 안 · 한도를
+// 모름 · 카운터가 부풀어 있고 실제는 한도 안).
 //
 // 한 번 숨은 행은 계속 숨는다 — 생성은 경계를 올리기만 하고, 경계를 내리는 두 연산(한도를 높이는 PUT · 보이는 cin 의
-// DELETE)은 숨은 행을 **먼저 지운다**(resource.js 의 update_action · delete_action). 그래서 "경계 이하" 를 지우는 일은
-// 누가 언제 해도 보이는 행을 지우지 않는다.
+// DELETE)은 숨은 행을 지우지 않고 그 순간의 실제 경계를 b 로 **저장한다**. 그래서 "경계 이하" 를 지우는 일은 누가 언제
+// 해도 보이는 행을 지우지 않는다.
+//
+// b 는 이 파일이 DB 에서 읽는다 — 리소스 행에 실어 나르지 않는다. 행은 makeObject 와 JSON 복사를 거쳐 여기 닿는데, 숨은
+// 필드가 어느 복사에서 빠지면 오류 없이 틀린 개수가 나가고, 실린 값은 응답 · 알림에 샌다.
 //
 // ── 비용 ────────────────────────────────────────────────────────────────────
 //
-// 한도 안이면 행을 읽지 않는다 — 카운터를 이미 들고 있는 자리(컨테이너 조회 · discovery)는 질의가 없고, 모르는
-// 자리(cin 대상 조회)는 cnt PK 한 행이다. 넘었으면 숨길 건수(k)와 보이는 건수(win) 중 작은 쪽만큼 읽는다:
-//   k ≤ win  오래된 쪽부터 k 건 — 보통 한도를 막 넘은 컨테이너다(스윕 사이의 몇 건)
-//   k > win  새 쪽부터 win 건 — mni 를 낮춘 큰 컨테이너, mni 0
+// 넘지 않았으면 cin 행을 읽지 않는다. 카운터 · 한도와 b 는 cnt · cnt_hide 의 PK 한 행이다 — cin 대상 조회 · 컨테이너 표현 ·
+// ol 은 select_cni_parent(cnt_hide LEFT JOIN) 한 번, la 는 cnt_hide 한 번, discovery 는 결과의 컨테이너로 cnt_hide 를 한 번
+// (결과에 없는 부모는 select_cnt_counters_in 이 b 까지 싣는다). 컨테이너 표현은 행이 카운터를 들고 있어도 다시 읽는다 —
+// b 가 행에 없어서다. 넘었으면 b 보다 새 cin 가운데 숨길 건수(k)와 보이는 건수(win) 중 작은 쪽만큼 읽는다:
+//   k ≤ win  오래된 쪽부터(b 다음부터) k 건 — 보통 한도를 막 넘은 컨테이너다(스윕 사이의 몇 건)
+//   k > win  새 쪽부터 win 건 — mni 를 낮춘 큰 컨테이너, mni 0. b 에 닿으면 멈춘다(b 위에는 숨길 것이 없다 — E 는 b)
 // 오래된 쪽은 카운터를 믿는다. 행이 모자라면(카운터가 부풀었다) 새 쪽으로 다시 센다 — 새 쪽은 행만 보므로 정확하다.
-// la 는 경계 없이 판정한다(가장 새 행 하나는 mni < 1 이거나 그 cs 가 mbs 를 넘을 때만 숨는다).
+// E 가 b 이면 보이는 개수는 카운터(cni - hn)다 — hn 이 어긋나면 그만큼 틀리고, 스윕이 b 이하를 다 지워 b 가 없어질 때 사라진다.
+// la 는 경계를 구하지 않는다(가장 새 행 하나는 b 이하이거나, mni < 1 이거나 그 cs 가 mbs 를 넘을 때만 숨는다).
 //
 // ── 지우기(purge) ───────────────────────────────────────────────────────────
 //
@@ -53,14 +68,43 @@ function num(v) {
     return isFinite(x) ? x : NaN;
 }
 
-// 카운터와 한도를 수로 — 한도를 모르면 null(아무것도 숨기지 않는다. 모르는 값을 "한도 0" 으로 읽으면 전부 숨는다)
-function counters_of(row) {
+// 개수 — 수가 아니거나 0 아래면 0. SQLite 는 cni · cbs · hn · hb 가 TEXT 라 문자열로 온다.
+function count(v) {
+    var x = num(v);
+    return (x > 0) ? x : 0;
+}
+
+// 숨김 경계 b — { ct, ri, hn, hb } 또는 null. ri 는 b 인 cin 의 것이다(컨테이너가 아니다).
+function hide_of(ct, ri, hn, hb) {
+    if (ct == null || ri == null) { return null; }
+    return { ct: String(ct), ri: String(ri), hn: count(hn), hb: count(hb) };
+}
+
+// cnt_hide 의 행을 b 로 — 그 행의 ri 는 컨테이너이고 b 인 cin 은 cri 다
+function hide_of_row(r) {
+    return r ? hide_of(r.ct, r.cri, r.hn, r.hb) : null;
+}
+
+// 카운터 · 한도 · b 를 수로. c = { pcni, pcbs, cni, cbs, mni, mbs, h }
+//   pcni · pcbs  저장된 물리 개수(숨은 cin 까지 — 수가 아니면 0)
+//   h            b — row.hct · row.hri(select_cni_parent · select_cnt_counters_in 의 LEFT JOIN)에서. 따로 읽었으면 h 로 준다
+//   cni · cbs    b 보다 새 cin 의 건수 · 바이트 = max(0, pcni - hn), max(0, pcbs - hb). 한도 판단과 경계 계산은 이 값으로 한다
+//   mni · mbs    수가 아니면 Infinity — 모르는 한도로는 숨기지 않는다(모르는 값을 "한도 0" 으로 읽으면 전부 숨는다).
+//                null 을 돌려주지 않는 것은 b 이하가 그래도 숨어야 해서다
+function counters_of(row, h) {
     if (!row) { return null; }
-    var c = { cni: num(row.cni), cbs: num(row.cbs), mni: num(row.mni), mbs: num(row.mbs) };
-    if (!isFinite(c.mni) || !isFinite(c.mbs)) { return null; }
-    if (!isFinite(c.cni)) { c.cni = 0; }
-    if (!isFinite(c.cbs)) { c.cbs = 0; }
-    return c;
+    if (h === undefined) { h = hide_of(row.hct, row.hri, row.hn, row.hb); }
+    var pcni = count(row.cni), pcbs = count(row.cbs);
+    var mni = num(row.mni), mbs = num(row.mbs);
+    return {
+        pcni: pcni,
+        pcbs: pcbs,
+        cni: Math.max(0, pcni - (h ? h.hn : 0)),
+        cbs: Math.max(0, pcbs - (h ? h.hb : 0)),
+        mni: isFinite(mni) ? mni : Infinity,
+        mbs: isFinite(mbs) ? mbs : Infinity,
+        h: h
+    };
 }
 
 function over(c) {
@@ -79,6 +123,7 @@ function edge(row) {
 }
 
 // 새 쪽부터 — 최신부터 세어 mni 건을 넘거나 mbs 를 넘는 첫 행이 경계다. 행만 보므로 카운터가 틀려도 정확하다.
+// b 에 닿으면 b 보다 새 것을 다 센 것이다 — 넘지 않았으니 b 위에는 숨길 것이 없다(null, 실제 경계는 b).
 function from_newest(conn, pi, c, win, tick, cb) {
     var v = 0, vb = 0, after = null, n = Math.min(win + 1, PAGE);
     (function page() {
@@ -87,6 +132,7 @@ function from_newest(conn, pi, c, win, tick, cb) {
             tick();
             rows = rows || [];
             for (var i = 0; i < rows.length; i++) {
+                if (hidden(c.h, rows[i])) { return cb(null, null); }
                 var cs = num(rows[i].cs) || 0;
                 if (v + 1 > c.mni || vb + cs > c.mbs) {
                     var w = edge(rows[i]);
@@ -104,8 +150,9 @@ function from_newest(conn, pi, c, win, tick, cb) {
 }
 
 // 오래된 쪽부터 — 숨길 만큼(남은 개수 ≤ mni, 남은 바이트 ≤ mbs)을 채우는 행이 경계다. 카운터를 믿는다.
+// b 가 있으면 b 다음부터 읽는다 — c.cni · c.cbs 는 b 보다 새 cin 만 센 값이라 b 이하를 세면 경계가 그만큼 당겨진다.
 function from_oldest(conn, pi, c, k, win, tick, cb) {
-    var h = 0, hb = 0, after = null, n = Math.min(k + 1, PAGE);
+    var h = 0, hb = 0, after = c.h ? edge(c.h) : null, n = Math.min(k + 1, PAGE);
     (function page() {
         db_sql.select_cin_side(conn, pi, 'asc', after, n, function (err, rows) {
             if (err) { return cb(err, rows); }
@@ -129,8 +176,9 @@ function from_oldest(conn, pi, c, k, win, tick, cb) {
 
 function no_tick() { }
 
-// 카운터 c 로 경계를 구한다. opts.newest 면 새 쪽으로만. opts.onProgress 는 한 쪽(PAGE)을 읽을 때마다 부른다 —
-// 숨은 cin 이 수백만 건이면 여기가 몇 분 걸리고, 주기 작업의 감시가 그것을 굳은 것으로 보면 안 된다.
+// 카운터 c 로 b 보다 새 cin 에서 경계를 구한다(없으면 null — b 위에는 숨길 것이 없다). opts.newest 면 새 쪽으로만.
+// opts.onProgress 는 한 쪽(PAGE)을 읽을 때마다 부른다 — 숨은 cin 이 수백만 건이면 여기가 몇 분 걸리고, 주기 작업의
+// 감시가 그것을 굳은 것으로 보면 안 된다.
 function boundary(conn, pi, c, opts, cb) {
     if (!over(c)) { return cb(null, null); }
     var tick = (opts && opts.onProgress) || no_tick;
@@ -146,13 +194,22 @@ function boundary(conn, pi, c, opts, cb) {
     from_newest(conn, pi, c, win, tick, cb);
 }
 
-// 컨테이너 pi 의 경계 — 카운터를 읽고(cnt PK 한 행) 넘었으면 행을 읽는다.
+// 실제 경계 E — b 위에서 구한 경계가 있으면 그것, 없으면 b(보이는 개수는 b 보다 새 cin 의 카운터), b 도 없으면 null.
+function edge_of(conn, pi, c, opts, cb) {
+    if (!c) { return cb(null, null); }
+    boundary(conn, pi, c, opts, function (err, w) {
+        if (err) { return cb(err, w); }
+        if (w) { return cb(null, w); }
+        if (c.h) { return cb(null, { ct: c.h.ct, ri: c.h.ri, cni: c.cni, cbs: c.cbs, side: 'stored' }); }
+        cb(null, null);
+    });
+}
+
+// 컨테이너 pi 의 실제 경계 — 카운터와 b 를 읽고(cnt · cnt_hide PK 한 행) 넘었으면 행을 읽는다.
 function window(conn, pi, cb) {
     db_sql.select_cni_parent(conn, pi, function (err, rows) {
         if (err) { return cb(err, rows); }
-        var c = counters_of(rows && rows[0]);
-        if (!over(c)) { return cb(null, null); }
-        boundary(conn, pi, c, {}, cb);
+        edge_of(conn, pi, counters_of(rows && rows[0]), {}, cb);
     });
 }
 
@@ -165,78 +222,101 @@ function target_hidden(conn, row, cb) {
     });
 }
 
-// la — 가장 새 cin. 숨는 것은 mni 가 1 보다 작거나 그 cs 가 mbs 를 넘을 때뿐이라 경계를 구하지 않는다.
-// parent 는 요청 대상 행(컨테이너)이다. 컨테이너가 아니면 지금까지와 같다.
+// la — 가장 새 cin. 숨는 것은 b 이하이거나, mni 가 1 보다 작거나 그 cs 가 mbs 를 넘을 때뿐이라 경계를 구하지 않는다.
+// b 만 cnt_hide 에서 한 번 읽는다. parent 는 요청 대상 행(컨테이너)이다. 컨테이너가 아니면 지금까지와 같다.
 function select_latest(conn, parent, out, cb) {
     db_sql.select_latest_resource(conn, parent, 0, out, function (code) {
         if (code !== '200' || String(parent.ty) !== '3' || out.length === 0) { return cb(code); }
-        var c = counters_of(parent);
-        if (c && (c.mni < 1 || (num(out[0].cs) || 0) > c.mbs)) { out.length = 0; }
-        cb(code);
+        db_sql.select_cnt_hide_in(conn, [parent.ri], function (err, rows) {
+            if (err) {
+                console.error('[cin_window] la 경계 읽기 실패 ri=' + parent.ri + ' : ' + ((rows && rows.message) || rows));
+                return cb('500-1');
+            }
+            var h = hide_of_row(rows && rows[0]);
+            var c = counters_of(parent, h);
+            if (hidden(h, out[0]) || c.mni < 1 || (num(out[0].cs) || 0) > c.mbs) { out.length = 0; }
+            cb(code);
+        });
     });
 }
 
-// ol — 넘쳤으면 경계 다음 행, 아니면 가장 오래된 행.
+// ol — 실제 경계가 있으면 그 다음 행, 없으면 가장 오래된 행. 컨테이너면 카운터와 b 를 다시 읽는다(행에 b 가 없다).
 function select_oldest(conn, parent, out, cb) {
     var child_ty = parseInt(parent.ty, 10) + 1;
-    var c = (String(parent.ty) === '3') ? counters_of(parent) : null;
-    if (!over(c)) { return db_sql.select_oldest_resource(conn, child_ty, parent.ri, out, cb); }
-    boundary(conn, parent.ri, c, {}, function (err, w) {
-        if (err) {
-            console.error('[cin_window] ol 경계 실패 ri=' + parent.ri + ' : ' + ((w && w.message) || w));
-            return cb('500-1');
-        }
-        if (!w) { return db_sql.select_oldest_resource(conn, child_ty, parent.ri, out, cb); }
-        db_sql.select_oldest_after(conn, parent.ri, child_ty, w, out, cb);
+    if (String(parent.ty) !== '3') { return db_sql.select_oldest_resource(conn, child_ty, parent.ri, out, cb); }
+    function failed(r) {
+        console.error('[cin_window] ol 경계 실패 ri=' + parent.ri + ' : ' + ((r && r.message) || r));
+        cb('500-1');
+    }
+    db_sql.select_cni_parent(conn, parent.ri, function (err, rows) {
+        if (err) { return failed(rows); }
+        edge_of(conn, parent.ri, counters_of(rows && rows[0]), {}, function (e2, w) {
+            if (e2) { return failed(w); }
+            if (!w) { return db_sql.select_oldest_resource(conn, child_ty, parent.ri, out, cb); }
+            db_sql.select_oldest_after(conn, parent.ri, child_ty, w, out, cb);
+        });
     });
 }
 
-// 컨테이너 표현 — cni · cbs 를 보이는 것으로 고친다. 넘지 않았으면 질의가 없다.
+// 컨테이너 표현 — cni · cbs 를 보이는 것으로 고친다. 행의 카운터를 쓰지 않고 select_cni_parent 로 다시 읽는다 — b 가
+// 행에 없어서다(행에 실어 나르지 않는다, 머리말). 실제 경계가 없으면 행을 건드리지 않는다(저장값이 곧 보이는 개수다).
 function present(conn, row, cb) {
-    var c = counters_of(row);
-    if (!over(c)) { return cb(null); }
-    boundary(conn, row.ri, c, {}, function (err, w) {
-        if (err) { return cb(err, w); }
-        if (w) { row.cni = w.cni; row.cbs = w.cbs; }
-        cb(null);
+    db_sql.select_cni_parent(conn, row.ri, function (err, rows) {
+        if (err) { return cb(err, rows); }
+        edge_of(conn, row.ri, counters_of(rows && rows[0]), {}, function (e2, w) {
+            if (e2) { return cb(e2, w); }
+            if (w) { row.cni = w.cni; row.cbs = w.cbs; }
+            cb(null);
+        });
     });
 }
 
 // discovery 결과(ri → 행, 키 순서가 응답 순서)에서 숨은 cin 을 뺀다. with_cnt 면 결과의 컨테이너 행도 표현을 고친다
-// (rcn=4·5·6 은 속성을 내고 fu=1 은 주소만 낸다). 부모 컨테이너가 결과에 있으면 그 행의 카운터를 쓰고, 없으면 한 질의로
-// 읽는다. 넘은 컨테이너만 경계를 구한다. callback(err, { removed })
+// (rcn=4·5·6 은 속성을 내고 fu=1 은 주소만 낸다). 부모 컨테이너가 결과에 있으면 그 행의 카운터에 cnt_hide 에서 한 번에
+// 읽은 b 를 붙이고, 없으면 카운터와 b 를 한 질의(select_cnt_counters_in)로 읽는다. 넘었거나 b 가 있는 컨테이너만 경계를
+// 구한다. callback(err, { removed })
 function filter_found(conn, found, with_cnt, cb) {
     var keys = Object.keys(found);
     var cins = {};       // pi → [ri]
-    var targets = [];    // 경계를 볼 컨테이너
+    var targets = [];    // 경계를 볼 컨테이너 — 한 번씩(컨테이너가 자기 cin 보다 앞에 오면 두 갈래가 다 넣으려 한다)
+    var is_target = {};
     var counters = {};
-    var missing = [];
+    var in_result = [];  // 결과에 있는 컨테이너 — b 만 읽는다
+    var missing = [];    // 결과에 없는 부모 — 카운터와 b 를 읽는다
     var removed = 0;
+
+    function add_target(ri) {
+        if (is_target[ri]) { return; }
+        is_target[ri] = true;
+        targets.push(ri);
+    }
 
     keys.forEach(function (key) {
         var row = found[key];
         var ty = String(row.ty);
         if (ty === '4' && row.pi) {
-            if (!cins[row.pi]) { cins[row.pi] = []; targets.push(row.pi); }
+            if (!cins[row.pi]) { cins[row.pi] = []; }
             cins[row.pi].push(key);
+            add_target(row.pi);
         }
-        else if (ty === '3' && with_cnt && targets.indexOf(key) < 0) {
-            targets.push(key);
+        else if (ty === '3' && with_cnt) {
+            add_target(key);
         }
     });
     if (targets.length === 0) { return cb(null, { removed: 0 }); }
 
     targets.forEach(function (ri) {
         var row = found[ri];
-        if (row && String(row.ty) === '3') { counters[ri] = counters_of(row); }
+        if (row && String(row.ty) === '3') { in_result.push(ri); }
         else { missing.push(ri); }
     });
 
     function each(i) {
         if (i >= targets.length) { return cb(null, { removed: removed }); }
         var ri = targets[i];
-        if (!over(counters[ri])) { return each(i + 1); }
-        boundary(conn, ri, counters[ri], {}, function (err, w) {
+        var c = counters[ri];
+        if (!c || (!over(c) && !c.h)) { return each(i + 1); }   // 넘지 않았고 b 도 없다 — 숨은 것이 없다
+        edge_of(conn, ri, c, {}, function (err, w) {
             if (err) { return cb(err, w); }
             if (w) {
                 (cins[ri] || []).forEach(function (key) {
@@ -251,12 +331,27 @@ function filter_found(conn, found, with_cnt, cb) {
         });
     }
 
-    if (missing.length === 0) { return each(0); }
-    db_sql.select_cnt_counters_in(conn, missing, function (err, rows) {
-        if (err) { return cb(err, rows); }
-        (rows || []).forEach(function (r) { counters[r.ri] = counters_of(r); });
-        each(0);
-    });
+    function read_in_result(next) {
+        if (in_result.length === 0) { return next(); }
+        db_sql.select_cnt_hide_in(conn, in_result, function (err, rows) {
+            if (err) { return cb(err, rows); }
+            var hides = {};
+            (rows || []).forEach(function (r) { hides[r.ri] = hide_of_row(r); });
+            in_result.forEach(function (ri) { counters[ri] = counters_of(found[ri], hides[ri] || null); });
+            next();
+        });
+    }
+
+    function read_missing(next) {
+        if (missing.length === 0) { return next(); }
+        db_sql.select_cnt_counters_in(conn, missing, function (err, rows) {
+            if (err) { return cb(err, rows); }
+            (rows || []).forEach(function (r) { counters[r.ri] = counters_of(r); });
+            next();
+        });
+    }
+
+    read_in_result(function () { read_missing(function () { each(0); }); });
 }
 
 // 경계 이하를 지운다. opts.budgetMs 를 넘기면 그 조각을 끝으로 멈춘다(done: false — 남은 것은 다음에).

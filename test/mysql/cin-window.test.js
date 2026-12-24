@@ -170,8 +170,16 @@ test('컨테이너 표현과 discovery 결과 — MySQL 이 주는 수로도 같
     tap.seen.length = 0;
     await p((cb) => win.filter_found(f.conn, found, false, cb));
     assert.deepStrictEqual(Object.keys(found), ['/Mobius/big/i0001', '/Mobius/big2/j0']);
-    const hit = tap.seen.filter((s) => /from `cnt` where `ri` in/.test(s.sql));
+    // 부모의 카운터와 숨김 경계(cnt_hide LEFT JOIN)를 한 질의로 — cnt 는 PK 로 읽는다
+    const IN = /from `cnt` left join `cnt_hide` on `cnt_hide`\.`ri` = `cnt`\.`ri` where `cnt`\.`ri` in/;
+    const hit = tap.seen.filter((s) => IN.test(s.sql));
     assert.strictEqual(hit.length, 1, '부모 카운터를 한 질의로 읽지 않았다');
+    const plan = await plan_of(IN);
+    const c = plan.find((r) => r.table === 'cnt'), h = plan.find((r) => r.table === 'cnt_hide');
+    assert.ok(c && c.type !== 'ALL', '풀스캔: ' + JSON.stringify(plan));
+    // cnt_hide 는 PK(eq_ref)다. 행이 거의 없으면(추정 1행 이하) 옵티마이저가 해시 조인으로 통째로 읽는데 그것도 그 몇 행이다
+    // (로컬 8.0 실측 2026-12-24: 0 · 1행은 ALL, 10 · 100 · 1,000행은 eq_ref/PRIMARY). 이 시험 DB 의 cnt_hide 는 비어 있다.
+    assert.ok(h && (h.type === 'eq_ref' || Number(h.rows) <= 1), 'cnt_hide 를 PK 로 읽지 않는다: ' + JSON.stringify(plan));
 });
 
 test('경계 확인 한 문장은 cnt PK 와 (pi, ty, ct) 인덱스만 읽는다', async () => {

@@ -227,18 +227,21 @@ function scenarios(mode) {
     });
 
     // ── 비용 ──────────────────────────────────────────────────────────────────────────────
-    test('한도 안이면 행을 읽지 않는다 — window 는 카운터 한 행, 저장값을 아는 자리는 질의가 없다', async () => {
+    test('한도 안이면 행을 읽지 않는다 — window · present 는 카운터와 경계 한 행(select_cni_parent)', async () => {
         const c = await make_cnt('roomy', 100, BIG);
         await fill(c, ['r1', 'r2']);
         const side = spy(db_sql, 'select_cin_side');
         try {
             assert.strictEqual(await wnd(c), null);
             const row = await target(c);
+            // present 는 행의 카운터를 쓰지 않고 다시 읽는다 — 숨김 경계(cnt_hide)는 행에 없어서다
             const run = spy(db, 'run');
+            const par = spy(db_sql, 'select_cni_parent');
             try {
                 await p((cb) => win.present(conn, row, cb));
-                assert.strictEqual(run.calls.length, 0, 'present 가 한도 안인 컨테이너에 질의했다');
-            } finally { run.restore(); }
+                assert.strictEqual(run.calls.length, 1, 'present 가 한도 안인 컨테이너에 질의를 ' + run.calls.length + '개 냈다');
+                assert.strictEqual(par.calls.length, 1, 'present 의 질의가 select_cni_parent 가 아니다');
+            } finally { run.restore(); par.restore(); }
         } finally { side.restore(); }
         assert.strictEqual(side.calls.length, 0, '한도 안인데 cin 을 읽었다');
     });

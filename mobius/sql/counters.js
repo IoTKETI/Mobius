@@ -832,20 +832,90 @@ exports.select_cin_upto_stats = function (connection, pi, w, callback) {
 };
 
 // 컨테이너 여럿의 카운터와 한도 — discovery 결과에 cin 만 있고 부모 컨테이너가 없을 때(cin_window.filter_found).
-// cnt PK 로 500개씩 읽는다.
+// cnt PK 로 500개씩 읽는다. 숨김 경계도 select_cni_parent 와 같은 이름(hct · hri · hn · hb)으로 LEFT JOIN 해 싣는다.
 exports.select_cnt_counters_in = function (connection, ris, callback) {
     var list = (ris || []).slice();
     var out = [];
     (function next() {
         if (list.length === 0) { return callback(null, out); }
         var chunk = list.splice(0, 500);
-        facade.run(facade.k('cnt').select('ri', 'cni', 'cbs', 'mni', 'mbs').whereIn('ri', chunk), connection,
+        facade.run(facade.k('cnt')
+            .leftJoin('cnt_hide', 'cnt_hide.ri', 'cnt.ri')
+            .select('cnt.ri', 'cnt.cni', 'cnt.cbs', 'cnt.mni', 'cnt.mbs',
+                    'cnt_hide.ct as hct', 'cnt_hide.cri as hri', 'cnt_hide.hn', 'cnt_hide.hb')
+            .whereIn('cnt.ri', chunk), connection,
             function (err, rows) {
                 if (err) { return callback(err, rows); }
                 out = out.concat(rows || []);
                 next();
             });
     })();
+};
+
+// ── 숨김 경계 cnt_hide (migrations/031) ──────────────────────────────────────
+//
+// 컨테이너마다 한 행 — ri(컨테이너) · ct · cri(경계 cin 의 ct · ri) · hn · hb(경계 이하에 남은 cin 의 건수 · 바이트).
+// 경계 이하는 한도와 상관없이 숨고, 그보다 새 cin 에 한도를 적용한다(mobius/cin_window.js). 행의 ri 는 컨테이너라 경계로
+// 쓸 때는 { ct: row.ct, ri: row.cri } 다. 컨테이너를 지우면 외래키 CASCADE 가 이 행도 지운다.
+
+// 컨테이너 여럿의 경계 — cnt_hide PK 로 500개씩. 경계가 없는 컨테이너는 행이 없다.
+exports.select_cnt_hide_in = function (connection, ris, callback) {
+    var list = (ris || []).slice();
+    var out = [];
+    (function next() {
+        if (list.length === 0) { return callback(null, out); }
+        var chunk = list.splice(0, 500);
+        facade.run(facade.k('cnt_hide').select('ri', 'ct', 'cri', 'hn', 'hb').whereIn('ri', chunk), connection,
+            function (err, rows) {
+                if (err) { return callback(err, rows); }
+                out = out.concat(rows || []);
+                next();
+            });
+    })();
+};
+
+// 경계를 쓴다 — b = { ct, ri }(경계 cin). 행이 있으면 네 값을 바꾼다(knex 의 onConflict().merge() 가 백엔드마다
+// ON DUPLICATE KEY UPDATE · ON CONFLICT DO UPDATE 를 고른다 — hit.js 의 bump_hit 과 같다).
+exports.upsert_cnt_hide = function (connection, ri, b, hn, hb, callback) {
+    facade.run(facade.k('cnt_hide')
+        .insert({ ri: ri, ct: b.ct, cri: b.ri, hn: hn, hb: hb })
+        .onConflict('ri')
+        .merge(['ct', 'cri', 'hn', 'hb']), connection, callback);
+};
+
+// 경계 이하를 지운 만큼 hn · hb 를 내린다. 상대값이고 0 밑으로 가지 않는다 — MySQL 의 두 컬럼은 bigint unsigned 라 음수가
+// 되는 순간 문장이 실패한다. SQLite 는 TEXT 라 수로 비교한다(numericExpr). decrement_cnt_counters 와 같은 모양이다.
+exports.reduce_cnt_hide = function (connection, ri, n, cs, callback) {
+    var hn = facade.numericExpr('hn');
+    var hb = facade.numericExpr('hb');
+    facade.run(facade.k('cnt_hide').update({
+        hn: facade.raw('case when ' + hn + ' > ? then ' + hn + ' - ? else 0 end', [n, n]),
+        hb: facade.raw('case when ' + hb + ' > ? then ' + hb + ' - ? else 0 end', [cs, cs])
+    }).where({ ri: ri }), connection, callback);
+};
+
+exports.delete_cnt_hide = function (connection, ri, callback) {
+    facade.run(facade.k('cnt_hide').where({ ri: ri }).del(), connection, callback);
+};
+
+// 컨테이너의 lookup 행을 잠근다(MySQL 은 SELECT … FOR UPDATE, SQLite 는 트랜잭션 자체가 잠금 — 파사드의 lockRow).
+// 경계를 구하고 쓰는 트랜잭션의 첫 문장이다. cin 생성은 트리거가 부모 lookup 행을 잠그므로(029) 그동안 기다린다.
+// 한 컨테이너의 lookup · cnt · cnt_hide 를 함께 잠그면 lookup 이 먼저다(029 의 규칙 — 컨테이너 삭제가 lookup → CASCADE 순서).
+exports.lock_lookup_row = function (connection, ri, callback) {
+    facade.run(facade.lockRow(facade.k('lookup').select('ri').where({ ri: ri })), connection, callback);
+};
+
+// 경계가 있는 컨테이너 전부 — 스윕이 한도를 넘은 컨테이너(select_over_limit)에 더한다. 한도를 올린 뒤에는 물리 카운터가
+// 한도 아래일 수 있어 027 인덱스만으로는 못 찾는다. 경계가 있는 동안만 행이 있어 작은 표다.
+// **cnt_hide 에서 시작한다** — 스윕의 죽은 커넥션 시험(test/periodic-loop-sync-callback)이 select_over_limit 을 `from \`cnt\``
+// 로 가려낸다. 같은 모양이면 그 시험의 대역이 이 질의에도 컨테이너 목록을 답한다.
+exports.select_hide_containers = function (connection, callback) {
+    facade.run(facade.k('cnt_hide')
+        .join('cnt', 'cnt.ri', 'cnt_hide.ri')
+        .join('lookup', 'lookup.ri', 'cnt_hide.ri')
+        .select('cnt_hide.ri as ri', 'lookup.ty as ty',
+                'cnt.cni as cni', 'cnt.cbs as cbs',
+                'cnt.mni as mni', 'cnt.mbs as mbs'), connection, callback);
 };
 
 // cin 한 건을 지운다 — lookup 을 지우면 cin 본문은 FK(ON DELETE CASCADE)가 지운다.

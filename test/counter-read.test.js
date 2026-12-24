@@ -87,12 +87,17 @@ test('select_cni_parent: 파사드를 거치고 값을 바인딩한다', functio
     }));
 });
 
-test('select_cni_parent: cni/cbs/st/mni/mbs 5개를 모두 읽는다', function (t, done) {
+test('select_cni_parent: cni/cbs/st/mni/mbs 5개와 숨김 경계(cnt_hide LEFT JOIN)를 읽는다', function (t, done) {
     const { sql_action, seen } = tapAdapter(true, [{ cni: 7, cbs: 70, st: 3, mni: 100, mbs: 1000 }]);
     sql_action.select_cni_parent({}, '/M/c1', guard(done, function () {
         const sql = seen[0].sql;
         ['cni', 'cbs', 'st', 'mni', 'mbs'].forEach(function (col) {
             assert.ok(new RegExp('`' + col + '`').test(sql), col + ' 를 읽지 않는다: ' + sql);
+        });
+        // 경계가 없는 컨테이너도 행이 나와야 한다 — 안쪽 조인이면 경계 없는 컨테이너의 카운터를 못 읽는다
+        assert.match(sql, /left join `cnt_hide` on `cnt_hide`\.`ri` = `cnt`\.`ri`/i, '경계를 LEFT JOIN 으로 읽지 않는다: ' + sql);
+        ['hct', 'hri', 'hn', 'hb'].forEach(function (col) {
+            assert.ok(new RegExp('`' + col + '`').test(sql), '경계의 ' + col + ' 를 읽지 않는다: ' + sql);
         });
         done();
     }));

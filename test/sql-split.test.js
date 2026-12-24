@@ -23,7 +23,7 @@ const NAMES = [
     'ALL_PARENTS', 'CREATOR_TABLES', 'SUB_AUDIT_REASON', 'SUB_AUDIT_SEVERITY', '_build_search_query', '_like_filter_without_ty',
     '_lookup_has_cin_attrs', '_non_cin_ty_list', '_parse_scan_cursor', 'acp_ri_context', 'adjust_cnt_counters', 'audit_subscriptions',
     'build_children_sql', 'build_new_cin_parents_sql', 'build_skeleton_sql', 'count_console_admins', 'count_expired_by_type',
-    'count_orphan_lookup', 'counter_drift', 'create_cin', 'decrement_cnt_counters', 'delete_cin_one', 'delete_cin_upto',
+    'count_orphan_lookup', 'counter_drift', 'create_cin', 'decrement_cnt_counters', 'delete_cin_one', 'delete_cin_upto', 'delete_cnt_hide',
     'delete_console_account', 'delete_console_link', 'delete_console_link_requests_by_aid', 'delete_console_links_by_aid',
     'delete_lookup', 'delete_lookup_et', 'delete_orphan_lookup', 'delete_ri_lookup', 'descendant_max_lvl', 'discovery_batch_size',
     'fold_acpi_list', 'get_cni_count', 'get_hit_all', 'get_ri_sri', 'get_ri_sri_in', 'insert_acp', 'insert_acp_audit', 'insert_ae',
@@ -31,15 +31,15 @@ const NAMES = [
     'insert_console_link_request', 'insert_console_log', 'insert_csr', 'insert_dvc', 'insert_dvi', 'insert_fcnt', 'insert_fwr',
     'insert_grp', 'insert_hd_bat', 'insert_hd_binSh', 'insert_hd_brigs', 'insert_hd_colSn', 'insert_hd_color', 'insert_hd_dooLk',
     'insert_hd_fauDn', 'insert_hd_tempe', 'insert_lcp', 'insert_lookup', 'insert_mms', 'insert_nod', 'insert_rbo', 'insert_smd',
-    'insert_sub', 'measure_cnt_counters', 'needs_cin_join', 'prune_acp_audit', 'purge_sweep', 'reconcile_cnt_counters',
+    'insert_sub', 'lock_lookup_row', 'measure_cnt_counters', 'needs_cin_join', 'prune_acp_audit', 'purge_sweep', 'reconcile_cnt_counters', 'reduce_cnt_hide',
     'reject_other_link_requests', 'resolve_acpi_entries', 'sanitize_discovery_query', 'scan_acpi_refs', 'scan_macp_refs',
     'search_lookup', 'search_parents_lookup_all', 'select_acp', 'select_acp_audit', 'select_acp_cnt', 'select_acp_detail',
     'select_acp_in', 'select_acp_list', 'select_ae', 'select_ae_rows_by_aei', 'select_all_ae_rows', 'select_ancestor_rows', 'select_children_page', 'select_cin_by_ri', 'select_cin_page',
-    'select_cin_side', 'select_cin_upto', 'select_cin_upto_stats', 'select_cni_parent', 'select_cnt_counters_in', 'select_cnt_cr', 'select_cnt_disr',
+    'select_cin_side', 'select_cin_upto', 'select_cin_upto_stats', 'select_cni_parent', 'select_cnt_counters_in', 'select_cnt_cr', 'select_cnt_disr', 'select_cnt_hide_in',
     'select_console_account', 'select_console_account_by_login', 'select_console_accounts', 'select_console_link',
     'select_console_link_request', 'select_console_link_requests', 'select_console_link_requests_by_aid',
     'select_console_links_all', 'select_console_links_by_aid', 'select_console_log', 'select_creators_under', 'select_csr', 'select_csr_like',
-    'select_expired_page', 'select_expired_resources', 'select_in_ri_list', 'select_latest_resource', 'select_lookup',
+    'select_expired_page', 'select_expired_resources', 'select_hide_containers', 'select_in_ri_list', 'select_latest_resource', 'select_lookup',
     'select_lookup_acpi_in', 'select_lookup_only_cin_page', 'select_member_types', 'select_oldest_after', 'select_oldest_resource',
     'select_orphan_page', 'select_over_limit', 'select_resource_from_url', 'select_resources_in', 'select_ri_lookup', 'select_spec_ri',
     'select_sub_endpoint_rollup', 'select_subs_by_endpoint', 'select_subs_by_pi', 'select_subs_under', 'select_sum_ae',
@@ -48,7 +48,7 @@ const NAMES = [
     'update_console_link_request', 'update_csr', 'update_dvc', 'update_dvi', 'update_fcnt', 'update_fwr', 'update_grp',
     'update_hd_bat', 'update_hd_binSh', 'update_hd_brigs', 'update_hd_colSn', 'update_hd_color', 'update_hd_dooLk', 'update_hd_fauDn',
     'update_hd_tempe', 'update_lcp', 'update_lookup', 'update_mms', 'update_nod', 'update_parent_by_delete', 'update_parent_counters',
-    'update_parent_st', 'update_rbo', 'update_smd', 'update_sub'
+    'update_parent_st', 'update_rbo', 'update_smd', 'update_sub', 'upsert_cnt_hide'
 ];
 
 // 영역 파일(모아 내보내는 것) — common.js 는 내보내지 않는 조각이라 뺀다
@@ -59,7 +59,7 @@ function areaFiles() {
 
 test('모아 내보낸 이름이 정리 뒤 목록과 같다', () => {
     const sa = require('../mobius/sql_action');
-    assert.strictEqual(NAMES.length, 175);
+    assert.strictEqual(NAMES.length, 181);
     assert.deepStrictEqual(Object.keys(sa).sort(), NAMES);
 });
 
