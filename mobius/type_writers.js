@@ -122,7 +122,8 @@ exports.create_write = function (request, obj, rootnm) {
 // ── Update ──
 //
 // Table value: function (request, obj, rootnm, callback). callback('200') on success, callback(reason code) on failure.
-// Updates are not wrapped in a transaction; they write through the request's connection (request.db_connection).
+// Updates are mostly not wrapped in a transaction; they write through the request's connection (request.db_connection). The exception is the container (3): when the body has mni or mbs,
+// update_cnt runs inside the transaction that stores the hiding boundary (cin_window.freeze; '3' below).
 
 function write_failed(ty, results) {
     console.log('[update_action] ty=' + ty + ' error: ' +
@@ -146,36 +147,43 @@ var UPDATE = {
     '1': update('update_acp'),
     '2': update('update_ae'),
 
-    // Raising a limit would make hidden cin visible again, so they are deleted before the new limits are written (mobius/cin_window.js). The purge computes the boundary from the limits currently in the DB, so cin that arrive meanwhile are handled too. Lowering a limit deletes nothing: the cin are hidden and the sweep removes them. This purge has no time budget, because anything left would become visible.
+    // Raising a limit would bring hidden cin (outside the old limits) back within the limits and make them visible again. Hidden cin are not deleted: the boundary in effect at that moment
+    // is stored as b and the new limits are written in the same transaction (freeze in mobius/cin_window.js); what is at or below b is hidden whatever the limits.
+    // Deleting them inside the request instead would have no time limit: lowering and then raising the limits of a large container could keep the request running for days. Only the periodic sweep deletes.
+    // The boundary is computed from the limits now in the DB (the old ones), so it is right for cin that arrived meanwhile too. It is not limited to raising: whenever the body has mni or mbs
+    // (also null, back to the retention policy value) the boundary is stored. Storing a boundary does not change the visible cin, so it is safe at any time, and deciding by the values in the DB
+    // is simpler. Without either in the body the limits stay as they are and nothing is locked.
     '3': function (request, obj, rootnm, callback) {
         var ty = request.ty;
-        var before = request.targetObject && request.targetObject[rootnm];
-        var raises = !!before && (parseInt(obj.mni, 10) > parseInt(before.mni, 10) ||
-                                  parseInt(obj.mbs, 10) > parseInt(before.mbs, 10));
-        var purge_first = raises ? function (cb) { cin_window.purge(request.db_connection, obj.ri, {}, cb); }
-                                 : function (cb) { cb(null); };
-        purge_first(function (perr, pres) {
-            if (perr) {
-                console.log('[update_action] ty=' + ty + ' 숨은 cin 정리 실패: ' + db_errors.text(pres));
-                return callback('500-1');
-            }
-            db_sql.get_cni_count(request.db_connection, obj, function (cni, cbs, st) {
+        var body = request.pc && request.pc[rootnm];
+        var limits = !!body && (Object.prototype.hasOwnProperty.call(body, 'mni') ||
+                                Object.prototype.hasOwnProperty.call(body, 'mbs'));
+        function write(conn, done) {
+            db_sql.get_cni_count(conn, obj, function (cni, cbs, st) {
                 obj.cni = cni;
                 obj.cbs = cbs;
                 obj.st = st + 1;
-                db_sql.update_cnt(request.db_connection, obj, function (err, results) {
-                    if (err) {
-                        write_failed(ty, results);
-                        return callback('500-1');
-                    }
-                    // cni and cbs in the response count visible cin only; update_cnt does not write them, so the stored values are unaffected.
-                    cin_window.present(request.db_connection, obj, function (verr, vres) {
-                        if (verr) {
-                            console.log('[update_action] ty=' + ty + ' 보이는 cin 을 세지 못했다: ' + db_errors.text(vres));
-                        }
-                        callback('200');
-                    });
+                db_sql.update_cnt(conn, obj, done);
+            });
+        }
+        var run = limits
+            ? function (cb) {
+                cin_window.freeze(request.db_connection, obj.ri, null, write, function (err, res) {
+                    cb(err, err ? res : res.res);
                 });
+            }
+            : function (cb) { write(request.db_connection, cb); };
+        run(function (err, results) {
+            if (err) {
+                console.log('[update_action] ty=' + ty + ' error: ' + db_errors.text(results));
+                return callback('500-1');
+            }
+            // cni and cbs in the response count only visible cin; update_cnt does not write them, so the stored values do not matter. This runs after the commit and sees the b just stored.
+            cin_window.present(request.db_connection, obj, function (verr, vres) {
+                if (verr) {
+                    console.log('[update_action] ty=' + ty + ' 보이는 cin 을 세지 못했다: ' + db_errors.text(vres));
+                }
+                callback('200');
             });
         });
     },

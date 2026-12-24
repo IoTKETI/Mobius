@@ -6,7 +6,7 @@
  *
  *   - subscription notifications: a delete notifies the subscriptions on the parent (sgn.check 4) and those on the deleted resource and its descendants (sgn.check_deleted); deleting a subscription sends it sud (128).
  *   - subtrees: after the root row is deleted, descendant deletion continues as a background job (delete_descendants_background in resource.js).
- *   - parent counters: deleting a CIN raises the parent CNT's st, and on a server without the counter triggers (026) the application also lowers cni/cbs. CINs outside the limits are deleted before a visible CIN (cin_window.purge).
+ *   - parent counters: deleting a CIN raises the parent CNT's st, and on a server without the counter triggers (026) the application also lowers cni/cbs. Deleting a visible CIN stores the hiding boundary (cin_window.freeze).
  *   - input checks and history: the et format and ACP pv/pvs are checked, and ACP and acpi changes are recorded in acp_audit (record_acp_change in resource.js).
  *
  * All of that lives in the application layer and is used as is.

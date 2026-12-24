@@ -21,11 +21,11 @@ var reconcile_failed = [];
 // Slices continue after this gap instead of waiting for the daily tick, so a full pass finishes within minutes rather than weeks.
 var RECONCILE_GAP_MS = 60 * 1000;
 
-// Retention sweep: deletes the cin that are outside a container's mni/mbs. Runs in this process only.
+// Retention sweep: deletes the hidden cin of containers (outside mni/mbs, or at or below a hiding boundary). Runs in this process only.
 //
-// A create does not delete; cin outside the limits are hidden when read (mobius/cin_window.js) and this sweep removes them. An update that raises a limit and the delete of a visible cin run the same purge first. Only rows at or below the boundary (already hidden) are deleted, so overlapping runs never remove a visible cin.
+// A create does not delete; cin outside the limits are hidden when read (mobius/cin_window.js), and only this sweep deletes hidden cin. An update whose body has a limit and the delete of a cin delete nothing and store a hiding boundary (cnt_hide, cin_window.freeze); the sweep first deletes what is at or below that boundary (stage 1) and, without a boundary, what is outside the limits (stage 2). Only hidden rows are deleted, so overlapping with requests never removes a visible cin.
 //
-// The query that finds the containers reads only those over their limit, through a functional index (migrations/027).
+// The query that finds the containers reads only those over their limit, through a functional index (migrations/027), and adds the containers with a boundary (cnt_hide).
 var purge_running = false;
 
 // Latch watch.
@@ -75,7 +75,7 @@ function purge_sweep_tick() {
                     }
                     // Silent when there is nothing to do.
                     if (report.scanned > 0) {
-                        console.log('[purge_sweep] 초과 ' + report.scanned + '개 중 ' +
+                        console.log('[purge_sweep] 넘었거나 경계가 있는 ' + report.scanned + '개 중 ' +
                                     report.purged + '개 정리, ' + report.deleted + '건 삭제' +
                                     (report.failed ? ', 실패 ' + report.failed : ''));
                     }

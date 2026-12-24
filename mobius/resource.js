@@ -49,7 +49,7 @@ var db_sql = require('./sql_action');
 var db_errors = require('./db/errors');
 var shape = require('./shape');
 var con_value = require('./con_value');   // restores cin con to its stored type (makeObject)
-var cin_window = require('./cin_window');   // hides cin outside the limits (mni, mbs) and deletes them before the boundary is lowered
+var cin_window = require('./cin_window');   // hides cin outside the limits (mni, mbs) and stores the hiding boundary when a cin is deleted
 
 var defaults = require('./defaults');
 var et_rules = require('./et_rules');
@@ -787,7 +787,8 @@ exports.retrieve = function (request, callback) {
     var resource_Obj = request.resourceObj;
 
     if (request.query.fu == 2 && request.query.rcn == 1) {
-        // cni and cbs of a container count only visible cin; those outside the limits are hidden (mobius/cin_window.js). No query when the container is within its limits.
+        // cni and cbs of a container count only visible cin; those outside the limits and those at or below the hiding boundary are hidden (mobius/cin_window.js). The boundary is not on the row,
+        // so the counters and the boundary are read again once (select_cni_parent). No cin rows are read within the limits.
         var shown = function (cb) {
             if (ty == '3') { return cin_window.present(request.db_connection, request.resourceObj[rootnm], cb); }
             cb(null);
@@ -830,7 +831,10 @@ exports.retrieve = function (request, callback) {
                     if (code === '200') {
                         db_sql.select_spec_ri(request.db_connection, foundObj, 0, function (code) {
                             if(code !== '200') { return callback(code); }
-                            // Removes the cin outside the limits (mobius/cin_window.js). Like the ACP filter it works after the SQL, so a page can be shorter than lim, and CTO still counts the rows the SQL read. For rcn=4, 5 and 6 the cni and cbs of container rows in the result are corrected too. No query when no container is over its limits.
+                            // Removes the cin outside the limits and those at or below the hiding boundary (mobius/cin_window.js). Like the ACP filter it works after the SQL,
+                            // so a page can be shorter than lim, and CTO still counts the rows the SQL read (as with the ACP filter).
+                            // For rcn=4, 5 and 6 the container rows in the result also get cni and cbs corrected to the visible values. The boundaries are read when the result has cin or (for rcn=4, 5 and 6)
+                            // containers: cnt_hide once for the containers in the result, and once with the counters for parents not in the result (select_cnt_counters_in). Without either there is no query.
                             cin_window.filter_found(request.db_connection, foundObj, request.query.fu != 1,
                                 function (werr, wstat) {
                             if (werr) {
@@ -1119,7 +1123,7 @@ exports._update_resource = update_resource;
 exports._check_acp_update_acpi = check_acp_update_acpi;
 // For tests: runs the create checks and type builders without a DB
 exports._build_resource = build_resource;
-// For tests: checks against a real DB that a container update and a cin delete remove hidden cin first
+// For tests: checks against a real DB that a container update and a cin delete store a hiding boundary instead of deleting hidden cin (cin_window.freeze)
 exports._update_action = update_action;
 exports._delete_action = delete_action;
 
@@ -1494,15 +1498,33 @@ function delete_descendants_background(root_ri, attempt) {
 function delete_action(request, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(request.resourceObj)[0];
+    var obj = resource_Obj[rootnm];
 
-    // Deleting a visible cin of a container over its limits frees a visible slot, and a hidden cin would reappear, so the hidden cin are deleted first (mobius/cin_window.js). Within the limits this is one cnt read by primary key. A hidden cin itself is 404 in the target lookup.
-    if (String(resource_Obj[rootnm].ty) === '4' && resource_Obj[rootnm].pi) {
-        cin_window.purge(request.db_connection, resource_Obj[rootnm].pi, {}, function (perr, pres) {
-            if (perr) {
-                console.log('[delete_action] 숨은 cin 정리 실패: ' + db_errors.text(pres));
+    // Deleting a visible cin of a container over its limits frees a visible slot, and one hidden cin would become visible again. Hidden cin are not deleted: the boundary in effect
+    // at that moment is stored as b and the cin is deleted in the same transaction (freeze in mobius/cin_window.js). Only the periodic sweep deletes hidden cin.
+    // The container lookup row is locked even when nothing is hidden: the target lookup ran before the lock, so whether a cin created meanwhile pushed the target out of the limits
+    // is checked again under the lock. If it did, the target is a hidden cin: 404-1, and nothing is deleted (no parent st and no notification).
+    // The oldest cin is the one the next create hides, so this happens most with DELETE …/ol.
+    // The parent update (update_parent_by_delete: the parent st, and cni and cbs on a server without the triggers) runs in the same transaction right after the row is deleted.
+    // Done separately after the commit, cni would exceed the real rows by one in that gap, and another freeze running in the gap (a delete or a limit update on the same container)
+    // would count the oldest side by that counter, hide one more and store that boundary: a cin of a container within its limits would stay hidden for good and the sweep would delete it.
+    // The lock order is unchanged: freeze has already locked the parent lookup row, and update_parent_by_delete raises the lookup st before it changes cnt. The transaction that function
+    // opens when the application counts is nested and only its body runs (db/index.js). On failure the cin delete is rolled back as well and the answer is 500-1: on a deadlock MySQL has
+    // already rolled the transaction back, so swallowing the error and committing would answer 200 with the cin not deleted (the same rule as the create transaction).
+    // The parent of a cin is always a container (4: [3] in child_types). cs is on the cin row to delete (given by the target lookup).
+    if (String(obj.ty) === '4' && obj.pi) {
+        cin_window.freeze(request.db_connection, obj.pi, { ct: obj.ct, ri: obj.ri }, function (t, done) {
+            db_sql.delete_ri_lookup(t, obj.ri, function (derr, dres) {
+                if (derr) { return done(derr, dres); }
+                db_sql.update_parent_by_delete(t, { ri: obj.pi, ty: 3 }, parseInt(obj.cs, 10) || 0, done);
+            });
+        }, function (ferr, fres) {
+            if (ferr) {
+                console.log('[delete_action] cin 삭제 실패 ri=' + obj.ri + ' : ' + db_errors.text(fres));
                 return callback('500-1');
             }
-            delete_resource_row(request, callback);
+            if (fres.hidden) { return callback('404-1'); }
+            after_row_deleted(request, callback);
         });
         return;
     }
@@ -1514,68 +1536,69 @@ function delete_resource_row(request, callback) {
     var rootnm = Object.keys(request.resourceObj)[0];
 
     db_sql.delete_ri_lookup(request.db_connection, resource_Obj[rootnm].ri, function (err) {
-        if(!err) {
-            if (child_types.has_children(resource_Obj[rootnm].ty)) {
-                setImmediate(delete_descendants_background, resource_Obj[rootnm].ri);
+        if (err) {
+            callback('500-1');
+            return;
+        }
+        after_row_deleted(request, callback);
+    });
+}
+
+// After the resource row is deleted: schedules the descendant cleanup, reads the parent row the notification looks at (request.targetObject) and updates the parent (sud and st for a subscription, st otherwise).
+// A cin comes here after the transaction that stored the boundary, deleted the row and updated the parent has committed (delete_action); only the parent row is read here.
+function after_row_deleted(request, callback) {
+    var resource_Obj = request.resourceObj;
+    var rootnm = Object.keys(request.resourceObj)[0];
+
+    if (child_types.has_children(resource_Obj[rootnm].ty)) {
+        setImmediate(delete_descendants_background, resource_Obj[rootnm].ri);
+    }
+
+    // for sgn
+    db_sql.select_lookup(request.db_connection, resource_Obj[rootnm].pi, function (err, results) {
+        if (!err) {
+            if (results.length === 0) {
+                // The parent row is already gone (orphan delete or a concurrent subtree delete). The resource itself is deleted, so the parent update is skipped and the delete succeeds.
+                callback('200');
+                return;
             }
+            var ty = results[0].ty;
+            request.targetObject = {};
+            request.targetObject[responder.typeRsrc[ty]] = results[0];
+            var parent_rootnm = Object.keys(request.targetObject)[0];
+            makeObject(request.targetObject[parent_rootnm]);
 
-                            // for sgn
-                            db_sql.select_lookup(request.db_connection, resource_Obj[rootnm].pi, function (err, results) {
-                                if (!err) {
-                                    if (results.length === 0) {
-                                        // The parent row is already gone (orphan delete or a concurrent subtree delete). The resource itself is deleted, so the parent update is skipped and the delete succeeds.
-                                        callback('200');
-                                        return;
-                                    }
-                                    var ty = results[0].ty;
-                                    request.targetObject = {};
-                                    request.targetObject[responder.typeRsrc[ty]] = results[0];
-                                    var parent_rootnm = Object.keys(request.targetObject)[0];
-                                    makeObject(request.targetObject[parent_rootnm]);
+            if (resource_Obj[rootnm].ty == '23') {
+                if(resource_Obj[rootnm].hasOwnProperty('su')) {
+                    if(resource_Obj[rootnm].su != '') {
+                        var notiObj = JSON.parse(JSON.stringify(resource_Obj[rootnm]));
+                        _this.remove_no_value(request, notiObj);
+                        sgn.check(request, notiObj, 128, function (code) {
 
-                                    if (resource_Obj[rootnm].ty == '23') {
-                                        if(resource_Obj[rootnm].hasOwnProperty('su')) {
-                                            if(resource_Obj[rootnm].su != '') {
-                                                var notiObj = JSON.parse(JSON.stringify(resource_Obj[rootnm]));
-                                                _this.remove_no_value(request, notiObj);
-                                                sgn.check(request, notiObj, 128, function (code) {
+                        });
+                    }
+                }
 
-                                                });
-                                            }
-                                        }
-
-                                        // Nothing else to do for the sub table: the row disappears by FK CASCADE, which ends delivery. The parent's stateTag goes up because a child was deleted; the response is sent after the update.
-                                        db_sql.update_parent_st(request.db_connection,
-                                            request.targetObject[parent_rootnm], function (err) {
-                                                if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
-                                                callback('200');
-                                            });
-                                    }
-                                    else if (resource_Obj[rootnm].ty == '4') {
-                                        // The parent was already read by select_lookup above. cs (the deleted CIN's contentSize) is passed so the parent's cbs is decremented correctly.
-                                        //
-                                        // The response waits for the update, as in the two branches around it: answering at once would leave the UPDATE running on this connection after the response, and on a server without the triggers the client could still see the old cni. The cin is already deleted, so a failed update still answers 200.
-                                        db_sql.update_parent_by_delete(request.db_connection,
-                                            request.targetObject[parent_rootnm],
-                                            parseInt(resource_Obj[rootnm].cs, 10) || 0,
-                                            function (err, results) {
-                                                if (err) { console.log('[delete_action] update_parent_by_delete failed: ' + db_errors.text(results)); }
-                                                callback('200');
-                                            });
-                                    }
-                                    else {
-                                        // Any deleted child raises the parent's stateTag; the response is sent after the update.
-                                        db_sql.update_parent_st(request.db_connection,
-                                            request.targetObject[parent_rootnm], function (err) {
-                                                if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
-                                                callback('200');
-                                            });
-                                    }
-                                }
-                                else {
-                                    callback('500-1');
-                                }
-                            });
+                // Nothing else to do for the sub table: the row disappears by FK CASCADE, which ends delivery. The parent's stateTag goes up because a child was deleted; the response is sent after the update.
+                db_sql.update_parent_st(request.db_connection,
+                    request.targetObject[parent_rootnm], function (err) {
+                        if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
+                        callback('200');
+                    });
+            }
+            else if (resource_Obj[rootnm].ty == '4') {
+                // The parent update (update_parent_by_delete) already ran inside the freeze transaction of delete_action; doing it again here would raise st twice
+                // and, on a server where the application counts, lower cni and cbs twice. The parent row was read above for the notification (request.targetObject of sgn.check).
+                callback('200');
+            }
+            else {
+                // Any deleted child raises the parent's stateTag; the response is sent after the update.
+                db_sql.update_parent_st(request.db_connection,
+                    request.targetObject[parent_rootnm], function (err) {
+                        if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
+                        callback('200');
+                    });
+            }
         }
         else {
             callback('500-1');
