@@ -325,15 +325,15 @@
   </p>
 
   <figure>
-    <svg viewBox="0 0 720 400" role="img" aria-label="Flow diagram: app.js to resource.js, then security, SQL and the database, with the response leaving through responder.js" style="max-width:720px;width:100%">
+    <svg viewBox="0 0 720 400" role="img" aria-label="Flow diagram: the checks in mobius/http/, then resource.js, security, SQL and the database, with the response leaving through mobius/http/reply.js" style="max-width:720px;width:100%">
       <rect class="dg-box" x="252" y="8" width="216" height="38" rx="8"/>
       <text class="dg-t" x="360" y="32" text-anchor="middle">HTTP request</text>
       <path class="dg-line-accent" d="M360 46v22" marker-end="url(#en-a2)"/>
 
       <rect class="dg-box-accent" x="180" y="70" width="360" height="62" rx="9"/>
-      <text class="dg-t-mono" x="196" y="92" style="font-weight:500">app.js</text>
-      <text class="dg-t-sm" x="196" y="110">body · header checks · type resolution · routing</text>
-      <text class="dg-t-sm" x="196" y="125">borrows a connection, opens the settler</text>
+      <text class="dg-t-mono" x="196" y="92" style="font-weight:500">mobius/http/</text>
+      <text class="dg-t-sm" x="196" y="110">header checks · type · target lookup · body</text>
+      <text class="dg-t-sm" x="196" y="125">makes a plain request, opens the settler</text>
       <path class="dg-line-accent" d="M360 132v22" marker-end="url(#en-a2)"/>
 
       <rect class="dg-box-deep" x="180" y="156" width="360" height="58" rx="9"/>
@@ -363,8 +363,8 @@
 
       <path class="dg-line-accent" d="M540 185h94v-88" marker-end="url(#en-a2)"/>
       <rect class="dg-box-accent" x="556" y="44" width="156" height="52" rx="9"/>
-      <text class="dg-t-mono" x="570" y="66" style="font-weight:500">responder.js</text>
-      <text class="dg-t-sm" x="570" y="84">JSON · single exit</text>
+      <text class="dg-t-mono" x="570" y="66" style="font-weight:500">http/reply.js</text>
+      <text class="dg-t-sm" x="570" y="84">the single exit</text>
 
       <defs>
         <marker id="en-a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -375,15 +375,22 @@
         </marker>
       </defs>
     </svg>
-    <figcaption><b>Figure 3.</b> A request clears its checks in <code>app.js</code> and moves on to <code>resource.js</code>. The response always leaves through <code>responder.js</code> and nowhere else.</figcaption>
+    <figcaption><b>Figure 3.</b> A request clears its checks in <code>mobius/http/</code> and moves on to <code>resource.js</code>. The response always leaves through <code>mobius/http/reply.js</code> and nowhere else.</figcaption>
   </figure>
 
   <p>
     Two rules hold this flow together. First, sending the response and returning the database
     connection happen <strong>exactly once</strong> per request. Second, the code that actually
-    writes a response lives in <code>responder.js</code> <strong>and nowhere else</strong>. Sending
+    writes a response lives in <code>mobius/http/reply.js</code> <strong>and nowhere else</strong>. Sending
     twice, or failing to send at all, would leave a connection stranded, so both rules are enforced
     by the structure of the code rather than by convention.
+  </p>
+  <p>
+    <code>resource.js</code> and the rest of the core never receive an HTTP request or response
+    object. <code>mobius/http/</code> copies an incoming request into a plain object and fills in the
+    oneM2M request fields by name, such as the originator (<code>fr</code>), the target (<code>to</code>)
+    and the content (<code>pc</code>). The core reads those and returns a result or a response code,
+    and turning that into an HTTP status and headers is left to <code>mobius/http/</code> alone.
   </p>
 
   <h3 id="arch-modules">How the modules divide</h3>
@@ -394,17 +401,17 @@
       <thead><tr><th>File</th><th>Responsibility</th></tr></thead>
       <tbody>
         <tr><td><code>mobius.js</code></td><td>The entry point. It only sequences the steps: read the configuration, check the port, write the boot record, start the server</td></tr>
-        <tr><td><code>app.js</code></td><td>The HTTP server and the routing. It forks the workers and receives incoming requests</td></tr>
-        <tr><td><code>mobius/resource.js</code></td><td>The core of resource handling, including per-type attribute checks and the create and update paths. The attribute list of each type is kept separately in <code>attr_lists.js</code></td></tr>
-        <tr><td><code>mobius/sql_action.js</code></td><td>Where every SQL statement is built, assembled by the query builder with values passed as bindings</td></tr>
+        <tr><td><code>app.js</code></td><td>Startup. It forks the workers and the child processes and attaches the routes from <code>mobius/http/</code> to the HTTP server</td></tr>
+        <tr><td><code>mobius/http/</code></td><td>The HTTP binding. It copies an incoming request into the plain object the core reads, takes it through header checks, target lookup and body parsing, calls the operation and writes the result as an HTTP response. The settler that guarantees the response and the connection return happen only once (<code>settle.js</code>) and the single exit a response leaves by (<code>reply.js</code>) are here too</td></tr>
+        <tr><td><code>mobius/resource.js</code></td><td>The core of resource handling, including per-type attribute checks and the create and update paths. The attribute list of each type is kept separately in <code>attr_lists.js</code>, and the function that stores each type in <code>type_writers.js</code></td></tr>
+        <tr><td><code>mobius/sql_action.js</code></td><td>Where every SQL statement is built, assembled by the query builder with values passed as bindings. The functions themselves are split by area under <code>mobius/sql/</code></td></tr>
         <tr><td><code>mobius/db/</code></td><td>The database facade together with the backend adapters and the schema files</td></tr>
         <tr><td><code>mobius/security.js</code></td><td>Checks the access policy to decide whether a requester may touch a resource</td></tr>
         <tr><td><code>mobius/sgn.js</code> · <code>sgn_man.js</code></td><td>Finds the subscriptions, builds the notification body and sends it over HTTP, CoAP or MQTT</td></tr>
-        <tr><td><code>mobius/responder.js</code> · <code>shape.js</code></td><td>The single exit a response leaves by, and the place the response body is assembled</td></tr>
-        <tr><td><code>mobius/settle.js</code></td><td>The per-request settler that guarantees the response and the connection return happen only once</td></tr>
+        <tr><td><code>mobius/responder.js</code> · <code>shape.js</code></td><td>Where the response body is shaped. The HTTP headers and the sending belong to <code>mobius/http/</code></td></tr>
         <tr><td><code>mobius/conf_load.js</code> · <code>conf_schema.js</code></td><td>Where the configuration is read, and the single source of truth for which settings exist</td></tr>
         <tr><td><code>tools/</code></td><td>The first-run wizard, the settings commands and the schema migration runner</td></tr>
-        <tr><td><code>admin/</code></td><td>The admin console, which runs as a process of its own. Mobius can also start it as a child process</td></tr>
+        <tr><td><code>mobius/manage/</code> · <code>admin/</code></td><td>The admin console. The management process of Mobius (<code>mobius/manage/</code>) serves its API, and the screens are in <code>admin/web/</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -413,7 +420,8 @@
   <p>
     Mobius forks one worker process per CPU core and spreads incoming requests across them. The
     master process takes no part in handling requests; it starts the workers and looks after them.
-    Two jobs that run on a schedule are handled by a separate process.
+    Two jobs that run on a schedule are handled by a separate process, and the management process that
+    serves the API of the admin console is also started separately by the master.
   </p>
   <ul>
     <li><strong>Retention sweep</strong>: deletes the oldest data once a container passes the count or size limit set on it. Data past the limit stops appearing in retrieves and discovery at once, and the sweep deletes only what is already hidden.</li>
@@ -429,7 +437,10 @@
   <p>
     The process that runs the scheduled jobs is always started again when it exits. If a job stops
     making progress, that process exits on its own and starts over, so the workers that handle
-    requests are not affected.
+    requests are not affected. The management process is started again in the same way, and the workers
+    keep handling requests while it is down. The workers count the requests (hit) and hand the
+    counts to the master, which passes them on to the management process, and that process writes them
+    to the database.
   </p>
 
   <h3 id="arch-db">The database layer</h3>
@@ -450,18 +461,23 @@
   <div class="code">
     <div class="code__head"><span class="dot"></span>Mobius/</div>
 <pre><span class="k">mobius.js</span>            <span class="c"># entry point — this is what you run</span>
-<span class="k">app.js</span>               <span class="c"># HTTP server, workers, routing</span>
+<span class="k">app.js</span>               <span class="c"># startup, cluster, child processes</span>
 <span class="k">package.json</span>         <span class="c"># dependencies and npm commands</span>
 <span class="k">conf.json</span>            <span class="c"># settings, written on the first start</span>
 
 <span class="k">mobius/</span>              <span class="c"># the core</span>
   resource.js        <span class="c"># resource handling</span>
-  sql_action.js      <span class="c"># SQL construction</span>
+  sql_action.js      <span class="c"># SQL construction (bodies in sql/)</span>
   security.js        <span class="c"># access control</span>
   sgn.js sgn_man.js  <span class="c"># subscription notifications</span>
-  responder.js       <span class="c"># response exit</span>
+  responder.js       <span class="c"># response body</span>
   conf_load.js …     <span class="c"># configuration loading</span>
   ae.js cnt.js …     <span class="c"># one file per resource type</span>
+  <span class="k">http/</span>              <span class="c"># HTTP binding</span>
+    routes.js        <span class="c"># routes and their steps</span>
+    settle.js        <span class="c"># settler</span>
+    reply.js         <span class="c"># response exit</span>
+  <span class="k">sql/</span>               <span class="c"># SQL functions by area</span>
   <span class="k">db/</span>
     index.js         <span class="c"># backend facade</span>
     mysql.js         <span class="c"># MySQL adapter</span>
@@ -470,7 +486,7 @@
     mobiusdb_sqlite.sql
 
 <span class="k">tools/</span>               <span class="c"># setup wizard, settings commands</span>
-<span class="k">admin/</span>               <span class="c"># admin console (separate process)</span>
+<span class="k">admin/</span>               <span class="c"># admin console screens (server side: mobius/manage/)</span>
 <span class="k">log/</span>                 <span class="c"># access log and boot record</span></pre>
   </div>
 </section>
@@ -743,6 +759,19 @@
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>Upgrading from 4.1 to 4.2</b>
+    <p>4.2 turns the admin console into a web portal with accounts. The management process now always starts
+    with Mobius and needs four new tables for the console accounts. With MySQL, apply migration 030 and start
+    Mobius again; it only creates empty tables, so it may run while 4.1 is still running. The steps are under
+    <a href="https://github.com/IoTKETI/Mobius#upgrading-from-41">Upgrading from 4.1</a> in the README on
+    GitHub. Without it the oneM2M API answers as before, but the console does not start. SQLite creates the
+    tables by itself at the next start. Build the console screens once in <code>admin/web</code>, and from the
+    server change the name and password of the <code>admin</code>/<code>admin</code> account that the first
+    start creates.</p>
+  </div>
+
+  <div class="note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>Running under a supervisor</b>
     <p>Started for the first time under pm2 or systemd, where no terminal is attached, Mobius cannot
     show the wizard and so exits without writing a configuration file. <strong>Run it once from a
@@ -819,52 +848,50 @@ Content-Type: application/json
 
   <h3 id="run-admin">Admin console</h3>
   <p>
-    The admin console ships in the same repository as Mobius but runs as a separate process. It is
-    an operator screen, organised under the menus below.
+    The admin console is a web portal you sign in to with an account. A user who signs up can see,
+    create, edit and delete the resources under the AEs linked to that account, and an administrator
+    also gets the operator screens below.
   </p>
   <div class="table-scroll">
     <table class="wrap-first">
       <thead><tr><th>Menu</th><th>Screens</th><th>What it does</th></tr></thead>
       <tbody>
+        <tr><td>My AEs (users)</td><td>AE list · Resources · cin · Device guide</td><td>Opens the resources under the linked AEs level by level, and creates, edits or deletes containers, subscriptions, access policies and contentInstances. The device guide shows the address to send data to for that AE and an example <code>X-M2M-Origin</code> header</td></tr>
         <tr><td>Status</td><td>Statistics · Jobs</td><td>Shows the daily request counts, the number of AEs and the stored contentInstance bytes, and the progress and outcome of batch jobs</td></tr>
         <tr><td>Resource management</td><td>Expired resources · Unconnected resources</td><td>Finds and clears resources past their expiry time and resources whose parent is gone. Unconnected resources are scanned in chunks by a background job, which can continue where the previous run stopped</td></tr>
         <tr><td>Access control</td><td>ACP problems · ACP list · ACP test</td><td>Reviews access policies, creates a policy under an AE and attaches or detaches it. Before saving you can see who will be allowed to do what, and a requester the policy would block is pointed out before it is attached</td></tr>
         <tr><td>Subscriptions</td><td>Endpoints</td><td>Groups subscriptions by notification address together with whether that address can be reached. Subscriptions whose notifications never arrive can be deleted as a batch</td></tr>
+        <tr><td>Operations</td><td>AE management · Link requests · Users · Console log</td><td>Finds any AE, assigns its owner and cleans up under it, and approves or rejects the link requests users send. Changes the role and status of users, and shows the writes of administrators and users as a log</td></tr>
         <tr><td>Verification</td><td>Self test</td><td>Will check Mobius against standard test cases; this screen is not ready yet</td></tr>
       </tbody>
     </table>
   </div>
   <p>
-    The console will not start without a password. Because the password is a secret,
-    <code>npm run conf</code> does not write it; open <code>conf.json</code> in an editor and add it
-    by hand. Only the database password and the super-user origin are sealed, so editing this value
-    by hand does not stop the next start.
+    The master always starts the management process together with <code>node mobius.js</code> and
+    starts it again when it exits. The screens have to be built once. Devices keep being served as
+    before even while the management process is down.
   </p>
   <div class="code">
-    <div class="code__head"><span class="dot"></span>conf.json</div>
-<pre>{
-  <span class="s">"adminPassword"</span>: <span class="s">"your-password"</span>
-}</pre>
-  </div>
-  <div class="code">
     <div class="code__head"><span class="dot"></span>terminal</div>
-<pre><span class="c"># start the console on its own</span>
-<span class="k">node</span> admin/server.js
-
-<span class="c"># or have Mobius start it (takes effect when Mobius restarts)</span>
-<span class="k">npm</span> run conf -- set adminAutoStart on</pre>
+<pre><span class="c"># build the screens once</span>
+<span class="k">cd</span> admin/web &amp;&amp; <span class="k">npm</span> install &amp;&amp; <span class="k">npm</span> run build</pre>
   </div>
   <p>
-    The console opens at <code>http://127.0.0.1:7580</code>. Even read-only access shows the whole
-    live resource tree, so by default it listens on the loopback address and can be reached only from
-    the server itself. Change the address and port with <code>adminHost</code> and
+    The console opens at <code>http://127.0.0.1:7580</code>. On the first start with no administrator,
+    an administrator account is created with both the login and the password set to
+    <code>admin</code>. Until that account changes them, nothing else in the console works and sign-up
+    stays closed. The default password is accepted only from a request made on the server itself, so
+    change it from a browser on the server or through a tunnel opened with
+    <code>ssh -L 7580:127.0.0.1:7580</code>. Change the address and port with <code>adminHost</code> and
     <code>adminPort</code>.
   </p>
   <p>
-    With <code>adminAutoStart</code> set to <code>on</code>, the Mobius master starts the console as a
-    child process. If the console exits it is started again a second later, and it stops when Mobius
-    stops. If it exits within five seconds of starting, because the password is missing or the port is
-    taken, it is not started again; the reason goes to the log and Mobius keeps running.
+    To reach the console from outside, let nginx receive HTTPS and pass the requests on to the
+    management process; the oneM2M port of Mobius stays on HTTP. The repository's
+    <code>admin/README.md</code> has an example server block and describes the accounts, roles and link
+    requests. Put the address that devices use to reach Mobius in <code>adminCsePublicUrl</code> for the
+    device guide, and if every administrator forgets the password, reset one on the server with
+    <code>node tools/console-account.js reset &lt;login&gt;</code>.
   </p>
   <p>
     Changing settings and controlling the process were deliberately left out of the console. Both of

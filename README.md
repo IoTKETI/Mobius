@@ -18,6 +18,45 @@ A single page per language covering the whole path from first install to daily u
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
 
+## What's New in 4.2.0
+
+### Admin console
+- The console is a web portal with accounts. A user signs up and then sees, creates, changes and deletes the resources under the AEs linked to the account. The console sends those writes to the oneM2M API with the AE's own identifier as the originator, so the access control policies apply to them as they apply to the device.
+- An AE is linked to an account when the user creates it in the console, or when an administrator approves the user's link request for an existing AE. The link follows the AE identifier, so an AE that is deleted and registered again with the same identifier stays linked.
+- Administrators manage the users and the AEs, approve link requests and read the console log, which records every write and every locked sign-in. The operator screens (expired and unconnected resources, access control policies, subscriptions, batch jobs) are for administrators only.
+- The master always starts the management process, which serves the console on `127.0.0.1:7580`, and starts it again when it stops. The keys `adminPassword` and `adminAutoStart` are no longer read. The new key `adminCsePublicUrl` is the address devices use to reach Mobius, shown in the device guide of the console.
+- On the first start an administrator `admin` with the password `admin` is created. It signs in only from the server itself and has to change its name and password first. Sign-in and sign-up are refused over plain HTTP from another host, so put nginx with HTTPS in front of the console (see Run, Admin console). `node tools/console-account.js reset <login>` resets a password on the server.
+- The daily request counts (hit) are written by the management process. Workers no longer write them to the database.
+
+### Access control
+- `acip` (the allowed IP addresses of an access control rule) is checked against the address of the connection only. The request header `remoteaddress` is no longer read, because a client could set it to pass the check.
+
+### Code structure
+- Request handling moved out of `app.js` into the HTTP binding `mobius/http/`, and the core reads the oneM2M request fields (`fr`, `to`, `pc` and so on) instead of the HTTP request. The SQL builders are split by area under `mobius/sql/`, and `mobius/sql_action.js` exports them all as before. Create and update choose the write for each resource type from one table in `mobius/type_writers.js`.
+- The oneM2M API answers every request as 4.1.0 did, apart from `acip` above.
+
+### Upgrading from 4.1
+1. Back up the database. There is no new dependency.
+2. With MySQL, apply migration `030-console-accounts`. It only creates four empty tables, so it may run while 4.1 is still running. On `lite` the next start applies it instead, and a fresh install already has the tables.
+   ```bash
+   git fetch origin lite
+   git restore --source=FETCH_HEAD -- migrations    # only on master
+   node tools/migrate.js --check                    # lists what is pending, changes nothing
+   node tools/migrate.js --apply
+   ```
+3. With SQLite there is nothing to apply: the next start creates the tables.
+4. Build the console screens once: `cd admin/web && npm install && npm run build`.
+5. Start Mobius. The keys `adminPassword` and `adminAutoStart` can be removed from `conf.json`; they are no longer read.
+6. Sign in to the console from the server as `admin` / `admin` and change the name and password.
+
+The management process holds its own connection pool, so Mobius needs `dbConnectionLimit` × (CPU cores + 3) connections. With MySQL it raises `max_connections` at start when that is lower, as before.
+
+The console changes a resource whose name contains characters outside ASCII, `?`, `#` or `%` only when `lookup.sri` has its unique index (migration `019-lookup-sri-unique`). Without it the console answers `BAD_PATH` for that resource and the management process logs a warning at start.
+
+If 4.2.0 starts on MySQL without migration 030, the oneM2M API answers as usual, but the management process stops at start and is started again, at most once a minute, until the tables exist.
+
+To go back to 4.1, stop Mobius and start the old code. 4.1 does not read the console tables, so they can stay.
+
 ## What's New in 4.1.0
 
 ### Creating resources
@@ -229,7 +268,7 @@ DELETE FROM schema_migrations WHERE id = '026-cnt-counter-triggers';
 ## What's New in 3.1.1
 
 ### Configuration
-- The database backend is chosen by the `db` key in `conf.json` only. A backend argument (`node mobius.js sqlite`, `node mobius.js mysql`) no longer overrides it, and the admin console (`node admin/server.js`) follows the same key. To switch, run `npm run conf -- set db sqlite` (or `mysql`) and start Mobius again.
+- The database backend is chosen by the `db` key in `conf.json` only. A backend argument (`node mobius.js sqlite`, `node mobius.js mysql`) no longer overrides it, and the admin console (`node mobius/manage/server.js`) follows the same key. To switch, run `npm run conf -- set db sqlite` (or `mysql`) and start Mobius again.
 - The first-start wizard always asks for the database, whatever arguments are given.
 
 ### Upgrading from 3.1.0
@@ -239,7 +278,7 @@ DELETE FROM schema_migrations WHERE id = '026-cnt-counter-triggers';
 ## What's New in 3.1
 
 ### Admin console
-- The console can run together with Mobius. With `adminAutoStart` set to `on`, `node mobius.js` starts `admin/server.js` as a child process of the master, starts it again when it dies and stops it when Mobius stops. A console that fails right after starting (no `adminPassword`, port in use) is not restarted, and Mobius keeps running.
+- The console runs together with Mobius: the master starts `mobius/manage/server.js` as a child process, starts it again when it dies and stops it when Mobius stops. This used to depend on the key `adminAutoStart`; the management process now always starts and that key is no longer read (see Run, Admin console).
 - The screens are reorganised under one navigation: status, resource management, access control, subscriptions and verification.
 - Access control: create an ACP under an AE and attach or detach `acpi` by picking from a list, with the verdict matrix previewed before saving.
 - Subscriptions are grouped by notification endpoint with the core's reachability verdict; broken subscriptions can be deleted as a batch.
@@ -252,7 +291,7 @@ DELETE FROM schema_migrations WHERE id = '026-cnt-counter-triggers';
 - The attribute lists per resource type moved from `mobius/resource.js` to `mobius/attr_lists.js`. `mobius/expiry_policy.js` derives from them which types accept an `et` update, and the console's expiry screen reads that instead of keeping its own constants.
 
 ### Configuration
-- New key `adminAutoStart` (`on` / `off`, default `off`).
+- New key `adminAutoStart` (`on` / `off`, default `off`); no longer read.
 - A port written as a JSON number in `conf.json` (`"csebaseport": 7579`) is accepted by `npm run conf` the same way the server accepts it.
 
 ### Upgrading from 3.0
@@ -304,7 +343,7 @@ The SQLite backend accepts the same resource types as MySQL and answers the same
 - A boot record (`log/mobius-boot.jsonl`) shows which configuration the running server actually applied.
 
 ### Admin console
-- `admin/` is an operator console that runs as a separate process (`node admin/server.js`): expired resources, orphan rows, access control policy review and simulation, batch deletion. It uses the core database facade and the core policy tables. Configuration and process control are deliberately not part of the web UI.
+- `admin/` is an operator console that runs as a separate process (since the console portal the master always starts it as the management process, `mobius/manage/server.js`, and the web UI has accounts; see Run, Admin console): expired resources, orphan rows, access control policy review and simulation, batch deletion. It uses the core database facade and the core policy tables. Configuration and process control are deliberately not part of the web UI.
 
 ### Removed
 - The MQTT, CoAP and WebSocket request bindings (the protocol proxies). HTTP is the only request binding; three years of traffic showed http 124,988,941 / mqtt 32 / coap 0 / ws 0.
@@ -357,24 +396,27 @@ To enable Internet of Things, things are connected to &Cube via TAS (Thing Adapt
 Mobius runs as a Node.js cluster: a master process and one worker per CPU core. Workers handle the
 requests. The master handles none of them; it starts the workers and restarts any that dies. A
 separate child process runs the two periodic jobs, the retention sweep and the counter reconcile. If
-a job stops making progress, that process exits and the master starts a new one.
+a job stops making progress, that process exits and the master starts a new one. The master also
+starts the management process, which serves the admin console.
 
-Inside a worker a request always takes the same path. `app.js` collects the body, validates the
-headers, resolves the resource type and routes the request; `security.js` checks it against the
-access policy; `resource.js` carries out the operation; and `sql_action.js` builds the statement.
-The facade in `mobius/db/` then hands that statement to the adapter for whichever backend is
-configured, which is why core code never mentions MySQL or SQLite by name. Every value reaches the
-database as a binding.
+Inside a worker a request always takes the same path. The HTTP binding in `mobius/http/` copies the
+request into a plain object, validates the headers, resolves the resource type, finds the target and
+parses the body; `security.js` checks it against the access policy; `resource.js` carries out the
+operation; and `sql_action.js` builds the statement. The facade in `mobius/db/` then hands that
+statement to the adapter for whichever backend is configured, which is why core code never mentions
+MySQL or SQLite by name. Every value reaches the database as a binding.
 
-The response leaves through `responder.js` and nowhere else, while `settle.js` guarantees that
-sending it and returning the database connection each happen exactly once. Subscription
-notifications are a separate path: `sgn.js` and `sgn_man.js` deliver them over HTTP, CoAP or MQTT,
-depending on the address the subscriber registered.
+The core never sees an HTTP request or response. It reads the oneM2M request fields (`fr`, `to`,
+`pc` and so on) and returns a result or a response code, and only `mobius/http/` turns that into
+an HTTP response. The response leaves through `mobius/http/reply.js` and nowhere else, while
+`mobius/http/settle.js` guarantees that sending it and returning the database connection each
+happen exactly once. Subscription notifications are a separate path: `sgn.js` and `sgn_man.js`
+deliver them over HTTP, CoAP or MQTT, depending on the address the subscriber registered.
 
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg">
-  <img src="assets/architecture.svg" alt="Mobius 3.0 architecture" width="820"/>
+  <img src="assets/architecture.svg" alt="Mobius architecture" width="820"/>
 </picture>
 </div>
 
@@ -501,6 +543,13 @@ forever.
 
 Once it is up, `npm run status` reports the master process, the port it is listening on and any
 setting that is waiting for a restart.
+
+### Admin console
+`node mobius.js` also starts the management process, which serves the admin console on `127.0.0.1:7580`. The console is a web portal with accounts: a user who signs up sees and edits the resources under the AEs linked to the account, and an administrator also gets the operator screens (expired and unconnected resources, access control policies, subscriptions, AE and user management). Requests that devices send to the oneM2M API on the HTTP port are judged and answered as before.
+
+The screens are built once with `cd admin/web && npm install && npm run build`. On the first start with no administrator, an account `admin` with the password `admin` is created. It can sign in only from the server itself (a browser on the server, or `ssh -L 7580:127.0.0.1:7580`), and it has to change its name and password before anything else works. To reach the console from outside, put nginx with HTTPS in front of it. The server block, the accounts and the roles are described in [admin/README.md](https://github.com/IoTKETI/Mobius/blob/lite/admin/README.md) on the `lite` branch.
+
+The keys of the console are `adminPort`, `adminHost`, `adminCseHost`, `adminCsePort`, `adminCsePublicUrl` (the address devices use to reach Mobius, shown in the device guide of the console) and `adminOrigin`. The keys `adminPassword` and `adminAutoStart` are no longer read, and `npm run conf` reports them as unknown. If every administrator forgets the password, reset one on the server with `node tools/console-account.js reset <login>`.
 
 ## Library Dependencies
 `npm install` brings in everything listed in `package.json`, and nothing has to be installed by
