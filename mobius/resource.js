@@ -1385,7 +1385,8 @@ exports._update_resource = update_resource;
 exports._check_acp_update_acpi = check_acp_update_acpi;
 // 시험용 — 생성 검사와 타입 빌더(속성 표 · Release 3 새 속성의 스위치)를 DB 없이 돈다
 exports._build_resource = build_resource;
-// 시험용 — 컨테이너 갱신 · cin 삭제가 숨은 cin 을 먼저 지우는지 실제 DB 로 돈다(test/cin-window)
+// 시험용 — 컨테이너 갱신 · cin 삭제가 숨은 cin 을 지우지 않고 숨김 경계를 세우는지(cin_window.freeze) 실제 DB 로 돈다
+// (test/cin-window · test/cin-hide · test/cin-hide-model · test/mysql/cin-hide)
 exports._update_action = update_action;
 exports._delete_action = delete_action;
 

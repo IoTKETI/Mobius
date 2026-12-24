@@ -792,6 +792,131 @@ function scenarios(mode) {
         assert.strictEqual(errors.length, 1, '실패를 한 줄로 남기지 않았다: ' + JSON.stringify(errors));
         assert.match(errors[0], /boom/);
     });
+
+    // ── 고아 lookup 행(cin 행이 없는 ty 4) ───────────────────────────────────────────────────
+    // 카운터(cni · cbs)와 hn · hb 는 cin 행의 단위다 — 029 의 트리거는 cin 행이 들어올 때 올리고 lookup 행을 지울 때 cin 행이
+    // 있어야 내리며, 정합 · 스윕의 실측도 cin 행을 센다. 고아는 옛 생성 실패로 남은 것과 같은 상태로 심는다 — cin 행을 지우고
+    // 카운터에서 그 몫을 뺀다(트리거가 센 적 없는 행). 정리는 고아도 지우지만 카운터 · hn · hb 에서 세면 안 된다 — 세면 hn 이
+    // b 이하에 남은 cin 보다 작아져 b 보다 새 cin 의 개수(cni - hn)가 부풀고 가장 오래된 보이는 cin 이 숨는다. 그 사이 freeze 가
+    // 돌면 그 숨음을 b 로 굳히고 스윕이 지운다(최종 리뷰 I-1).
+    async function orphan(c, rn) {
+        const ri = c + '/' + rn;
+        const cs = Number((await raw('select cs from cin where ri = ?', [ri]))[0].cs);
+        await raw('delete from cin where ri = ?', [ri]);
+        await raw('update cnt set cni = cni - 1, cbs = cbs - ? where ri = ?', [cs, c]);
+    }
+    // 실제 cin 행 — 카운터가 세는 단위
+    async function cin_rows(c) {
+        const r = (await raw('select count(*) n, coalesce(sum(cs), 0) s from cin where pi = ?', [c]))[0];
+        return { cni: Number(r.n), cbs: Number(r.s) };
+    }
+    // 보이는 것 · 컨테이너 표현 · la · ol
+    async function shown(c) {
+        const row = await target(c);
+        await p((cb) => win.present(conn, row, cb));
+        return { visible: await visible(c), present: [Number(row.cni), Number(row.cbs)], la: await la(c), ol: await ol(c) };
+    }
+
+    test('1단계 — b 이하의 고아 lookup 행은 지우되 hn · 카운터에서 세지 않는다 (보이는 것 · 표현 그대로, 그 사이의 freeze 가 더 숨기지 않는다)', async () => {
+        // mni 3 에 25건 — s5(첫 조각)와 s22(b 자신)가 고아다. PUT 이 새 쪽으로 세어 b 를 s22 에 세운다(b 이하 cin 20건)
+        const c = await make_cnt('orph1', 3, BIG);
+        await fill(c, names('s', 25));
+        await orphan(c, 's5');
+        await orphan(c, 's22');
+        assert.strictEqual((await put(c, { mni: '3' })).code, '200');
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s22', hn: 20, hb: 20 });
+        assert.deepStrictEqual(await counters(c), await cin_rows(c));
+        let want = { visible: ['s23', 's24', 's25'], present: [3, 3], la: ['s25'], ol: ['s23'] };
+        assert.deepStrictEqual(await shown(c), want);
+
+        // 첫 조각 — s1 ~ s10(그 가운데 s5 가 고아)을 지운다. 지운 lookup 행은 10, 센 cin 은 9
+        assert.deepStrictEqual(await purge(c, { budgetMs: -1 }), { deleted: 10, done: false });
+        assert.deepStrictEqual(await children(c), names('s', 25).slice(10));
+        assert.deepStrictEqual(await shown(c), want, '첫 조각 뒤 보이는 것 · 표현이 바뀌었다');
+        assert.deepStrictEqual(await counters(c), await cin_rows(c), '카운터가 실제 cin 행과 다르다');
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s22', hn: 11, hb: 11 }, 'hn · hb 가 b 이하에 남은 cin 과 다르다');
+
+        // 그 사이의 freeze — 보이는 cin 을 지운다. 새로 숨는 것이 없어 경계를 다시 쓰지 않는다
+        assert.strictEqual(await del(c + '/s25'), '200');
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s22', hn: 11, hb: 11 }, 'freeze 가 경계를 옮겼다');
+        assert.deepStrictEqual(await counters(c), await cin_rows(c));
+        want = { visible: ['s23', 's24'], present: [2, 2], la: ['s24'], ol: ['s23'] };
+        assert.deepStrictEqual(await shown(c), want, 'freeze 뒤 보이던 cin 이 숨었다');
+
+        // 둘째 조각 — s11 ~ s20
+        assert.deepStrictEqual(await purge(c, { budgetMs: -1 }), { deleted: 10, done: false });
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s22', hn: 1, hb: 1 });
+        assert.deepStrictEqual(await counters(c), await cin_rows(c));
+        assert.deepStrictEqual(await shown(c), want, '둘째 조각 뒤 보이는 것 · 표현이 바뀌었다');
+
+        // 셋째 조각 — s21 과 b 자신(고아 s22). b 이하가 남지 않아 경계 행을 지운다
+        assert.deepStrictEqual(await purge(c, { budgetMs: -1 }), { deleted: 2, done: false });
+        assert.strictEqual(await hide_row(c), null);
+        assert.deepStrictEqual(await children(c), ['s23', 's24']);
+        assert.deepStrictEqual(await counters(c), await cin_rows(c));
+        assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 2 });
+        assert.deepStrictEqual(await shown(c), want, '1단계를 마친 뒤 보이는 것 · 표현이 바뀌었다');
+
+        // 끝난 뒤의 freeze — 새로 숨기는 것이 없는 한도 PUT
+        assert.strictEqual((await put(c, { mni: '3' })).code, '200');
+        assert.strictEqual(await frozen(c), null, '숨은 것이 없는데 경계를 세웠다');
+        assert.deepStrictEqual(await shown(c), want);
+        assert.deepStrictEqual(await purge(c), { deleted: 0, done: true });
+    });
+
+    test('1단계 — b 위의 고아는 지우지 않는다 (보이는 것 · 표현 그대로)', async () => {
+        // b(s22)를 세운 뒤 다섯을 더 만들어 b 위가 lookup 8행이다 — 그 가운데 보이는 s29 가 고아, b 이하의 s5 도 고아.
+        // b 위가 한도의 두 배를 넘어 경계를 새 쪽으로 센다 — 행만 보므로 고아가 있어도 b 가 있을 때와 없을 때가 같다
+        // (오래된 쪽은 cin 단위 카운터로 lookup 행을 세어 b 위의 고아만큼 어긋난다 — 이 브랜치 앞의 창 의미, 최종 리뷰).
+        const c = await make_cnt('orph-above', 3, BIG);
+        await fill(c, names('s', 25));
+        await orphan(c, 's5');
+        assert.strictEqual((await put(c, { mni: '3' })).code, '200');
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s22', hn: 21, hb: 21 });
+        await fill(c, ['s26', 's27', 's28', 's29', 's30']);
+        await orphan(c, 's29');
+        const want = { visible: ['s28', 's29', 's30'], present: [3, 3], la: ['s30'], ol: ['s28'] };
+        assert.deepStrictEqual(await shown(c), want);
+        assert.deepStrictEqual(await counters(c), await cin_rows(c));
+
+        for (const [deleted, hn] of [[10, 12], [10, 2]]) {
+            assert.deepStrictEqual(await purge(c, { budgetMs: -1 }), { deleted: deleted, done: false });
+            assert.deepStrictEqual(await frozen(c), { cri: c + '/s22', hn: hn, hb: hn });
+            assert.deepStrictEqual(await counters(c), await cin_rows(c), '카운터가 실제 cin 행과 다르다');
+            assert.deepStrictEqual(await shown(c), want, '조각 뒤 보이는 것 · 표현이 바뀌었다');
+        }
+        assert.deepStrictEqual(await purge(c, { budgetMs: -1 }), { deleted: 2, done: false });
+        assert.strictEqual(await hide_row(c), null);
+        assert.deepStrictEqual(await children(c), ['s23', 's24', 's25', 's26', 's27', 's28', 's29', 's30'], 'b 위를 지웠다');
+        assert.deepStrictEqual(await counters(c), await cin_rows(c));
+        assert.deepStrictEqual(await shown(c), want, '1단계를 마친 뒤 보이는 것 · 표현이 바뀌었다');
+    });
+
+    test('2단계 — 경계 이하의 고아는 지우되 카운터에서 세지 않는다', async () => {
+        const c = await make_cnt('orph2', BIG, BIG);
+        await fill(c, names('s', 15));
+        await orphan(c, 's3');
+        await raw("update cnt set mni = '1' where ri = ?", [c]);   // 경계 없이 한도를 낮춘다 — s15 만 보인다
+        assert.deepStrictEqual(await purge(c, { budgetMs: -1 }), { deleted: 10, done: false });
+        assert.deepStrictEqual(await children(c), names('s', 15).slice(10));
+        assert.deepStrictEqual(await counters(c), await cin_rows(c), '카운터가 실제 cin 행과 다르다');
+        assert.deepStrictEqual(await counters(c), { cni: 5, cbs: 5 });
+        assert.deepStrictEqual(await visible(c), ['s15']);
+        assert.deepStrictEqual(await purge(c), { deleted: 4, done: true });
+        assert.deepStrictEqual(await children(c), ['s15']);
+        assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 1 });
+    });
+
+    // 앱이 세는 모드의 부모 갱신(update_parent_by_delete)은 cin DELETE 의 freeze 트랜잭션 안이다 — 실패하면 삭제째 되돌리고 500-1.
+    // 저장된 카운터가 어긋나 0 이면 빼기가 0 밑으로 가지 않아야 한다(MySQL 의 두 컬럼은 bigint unsigned 라 문장이 실패한다).
+    test('cin DELETE — 저장된 cni · cbs 가 0 이어도 200 이고 0 에서 멈춘다', async () => {
+        const c = await make_cnt('zero', BIG, BIG);
+        await fill(c, ['z1', 'z2']);
+        await raw("update cnt set cni = '0', cbs = '0' where ri = ?", [c]);
+        assert.strictEqual(await del(c + '/z2'), '200');
+        assert.deepStrictEqual(await children(c), ['z1']);
+        assert.deepStrictEqual(await counters(c), { cni: 0, cbs: 0 }, '0 밑으로 갔다');
+    });
     });
 }
 

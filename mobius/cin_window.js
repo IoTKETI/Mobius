@@ -9,7 +9,8 @@
 // 잡는 컨테이너가 생기면 그것이 곧 서버 지연이 된다.
 //
 // 생성은 이제 넣고 카운터를 올리기만 한다. 한도 밖은 **읽을 때 보이지 않게** 하고, 실제로 지우는 것은 주기 스윕이다
-// (sql_action 의 purge_sweep → 여기의 purge). 카운터(cni · cbs)는 숨은 행까지 센 물리 개수이고, 스윕의 선택 기준이다.
+// (sql_action 의 purge_sweep → 여기의 purge). 카운터(cni · cbs)는 숨은 행까지 센 cin 행의 물리 개수이고, 스윕은 카운터가 한도를
+// 넘은 컨테이너와 숨김 경계(cnt_hide)가 있는 컨테이너를 고른다.
 //
 // ── 무엇이 숨는가 ───────────────────────────────────────────────────────────
 //
@@ -460,15 +461,15 @@ function purge(conn, pi, opts, cb) {
                         db_sql.select_cin_upto(t, pi, { ct: h.ct, ri: h.ri }, PURGE_CHUNK, function (e2, crows) {
                             if (e2) { return finish(true, crows); }
                             crows = crows || [];
-                            remove(t, crows, function (e3, n, bytes) {
-                                if (e3) { return finish(true, n); }
-                                lower(t, n, bytes, true, function (e4, r4) {
+                            remove(t, crows, function (e3, r) {
+                                if (e3) { return finish(true, r); }
+                                lower(t, r.n, r.bytes, true, function (e4, r4) {
                                     if (e4) { return finish(true, r4); }
-                                    if (crows.length >= PURGE_CHUNK) { return finish(null, { n: n, last: false }); }
+                                    if (crows.length >= PURGE_CHUNK) { return finish(null, { n: r.rows, last: false }); }
                                     // b 이하가 남지 않았다 — hn 이 어긋나 0 이 아니어도 지운다(설계 4.7)
                                     db_sql.delete_cnt_hide(t, pi, function (e5, r5) {
                                         if (e5) { return finish(true, r5); }
-                                        finish(null, { n: n, last: true });
+                                        finish(null, { n: r.rows, last: true });
                                     });
                                 });
                             });
@@ -528,10 +529,10 @@ function purge(conn, pi, opts, cb) {
         })();
     }
 
-    // 2단계의 한 조각 — 트랜잭션 하나. callback(err, { n: 지운 건수, full: 조각을 다 채웠는가, stop: 경계가 생겨 멈춘다 })
+    // 2단계의 한 조각 — 트랜잭션 하나. callback(err, { n: 지운 lookup 행 수, full: 조각을 다 채웠는가, stop: 경계가 생겨 멈춘다 })
     // 경계가 생겼으면 아무것도 쓰지 않고 커밋한다(되돌릴 것이 없다).
-    // 1단계처럼 w 이하를 비잠금 읽기로 골라(select_cin_upto) 한 건씩 지운다 — 두 모드가 같다. 범위 DELETE(delete_cin_upto, 경계까지
-    // order by ct, ri limit)는 끝을 알려고 w 다음 레코드까지 잠그는데, 같은 초에 생긴 아직 커밋 안 된 cin 의 lookup 행이 거기 끼면
+    // 1단계처럼 w 이하를 비잠금 읽기로 골라(select_cin_upto) 한 건씩 지운다 — 두 모드가 같다. 범위 DELETE(경계까지 order by ct, ri
+    // limit 한 문장)는 끝을 알려고 w 다음 레코드까지 잠그는데, 같은 초에 생긴 아직 커밋 안 된 cin 의 lookup 행이 거기 끼면
     // 그것을 기다렸다 — 그 생성은 cin 삽입 트리거가 이 조각이 잠근 컨테이너 lookup 행을 기다려 교착이었다(2026-12-24 로컬 MySQL,
     // 같은 초 생성 둘과 조각을 20바퀴 겹쳐 생성 614~637건 + 조각 242~263건. test/mysql/cin-hide 의 같은 초 시험). 비잠금 읽기에는
     // 커밋 안 된 행이 안 보이고 ri 로 지우는 문장은 그 행만 잠근다.
@@ -545,11 +546,11 @@ function purge(conn, pi, opts, cb) {
                     db_sql.select_cin_upto(t, pi, w, PURGE_CHUNK, function (e2, crows) {
                         if (e2) { return finish(true, crows); }
                         crows = crows || [];
-                        remove(t, crows, function (e3, n, bytes) {
-                            if (e3) { return finish(true, n); }
-                            lower(t, n, bytes, false, function (e4, r4) {
+                        remove(t, crows, function (e3, r) {
+                            if (e3) { return finish(true, r); }
+                            lower(t, r.n, r.bytes, false, function (e4, r4) {
                                 if (e4) { return finish(true, r4); }
-                                finish(null, { n: n, full: crows.length >= PURGE_CHUNK });
+                                finish(null, { n: r.rows, full: crows.length >= PURGE_CHUNK });
                             });
                         });
                     });
@@ -558,18 +559,33 @@ function purge(conn, pi, opts, cb) {
         }, callback);
     }
 
-    // rows(ri, cs)를 한 건씩 지운다 — callback(err, 실제로 지운 건수, 그 바이트). 다른 주체가 먼저 지운 행은 affectedRows 가 0 이라
-    // 세지 않는다.
+    // rows(ri, cs)를 한 건씩 지운다 — callback(err, { rows: 실제로 지운 lookup 행 수, n · bytes: 그 가운데 cin 행이 있던 것의 건수 ·
+    // 바이트 }). 다른 주체가 먼저 지운 행은 affectedRows 가 0 이라 세지 않는다.
+    // 고른 행에는 cin 행 없는 lookup 행(고아 — 옛 실패한 생성이 남긴 것)이 섞일 수 있다. 그것도 지우지만(경계 이하는 숨으니 남길
+    // 까닭이 없다) n · bytes 에는 넣지 않는다 — 카운터 cni · cbs 와 hn · hb 가 cin 행 단위라서다(트리거는 cin 행이 있는 lookup
+    // 행만 빼고, freeze 의 hn 도 cin 개수에서 센다). 넣으면 hn 이 b 이하에 남은 cin 보다 작아져 그 사이의 freeze 가 b 위의 보이는
+    // cin 을 숨기고, 트리거가 없는 서버는 카운터가 실제 cin 보다 작아진다. cin 행이 있는지는 지우기 전에 조각을 한 문장으로 묻는다
+    // (select_cin_ri_in, 비잠금 읽기) — 고른 행은 커밋된 것이라 그 사이에 cin 행이 생기지 않는다(생성은 lookup · cin 을 한
+    // 트랜잭션으로 넣는다).
     function remove(t, rows, callback) {
-        var n = 0, bytes = 0;
-        (function one(i) {
-            if (i >= rows.length) { return callback(null, n, bytes); }
-            db_sql.delete_cin_one(t, rows[i].ri, function (e1, affected) {
-                if (e1) { return callback(e1, affected); }
-                if (affected) { n++; bytes += num(rows[i].cs) || 0; }
-                one(i + 1);
-            });
-        })(0);
+        var out = { rows: 0, n: 0, bytes: 0 };
+        if (rows.length === 0) { return callback(null, out); }
+        db_sql.select_cin_ri_in(t, rows.map(function (r) { return r.ri; }), function (e0, crows) {
+            if (e0) { return callback(e0, crows); }
+            var has = Object.create(null);
+            (crows || []).forEach(function (r) { has[r.ri] = true; });
+            (function one(i) {
+                if (i >= rows.length) { return callback(null, out); }
+                db_sql.delete_cin_one(t, rows[i].ri, function (e1, affected) {
+                    if (e1) { return callback(e1, affected); }
+                    if (affected) {
+                        out.rows++;
+                        if (has[rows[i].ri]) { out.n++; out.bytes += num(rows[i].cs) || 0; }
+                    }
+                    one(i + 1);
+                });
+            })(0);
+        });
     }
 
     // 지운 만큼 내린다 — 트리거가 없으면 cni · cbs 를 먼저(트리거가 있으면 지운 문장 안에서 트리거가 내렸다), b 이하를 지웠으면

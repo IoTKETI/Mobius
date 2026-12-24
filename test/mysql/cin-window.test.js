@@ -4,7 +4,6 @@
 // 스텁과 SQLite 가 못 보는 것:
 //   - 경계를 찾는 질의가 자식 수와 상관없이 (pi, ty, ct) 인덱스로 n 건만 읽는가 — 양쪽 끝 모두, 열쇠(ct, ri)로 쪽을
 //     넘길 때도. filesort 로 떨어지면 넘은 컨테이너의 조회마다 자식 전부를 읽는다(배포에 593만 건짜리 컨테이너가 있다)
-//   - 경계 이하를 지우는 한 문장이 INDEX 힌트로 정렬 없이 앞의 몇 행만 읽는가
 //   - 정리가 지운 뒤 cin 본문이 FK 로 따라 지워지고 카운터는 트리거만 내리는가(앱이 따로 내리지 않는다)
 //   - MySQL 이 숫자 컬럼을 수로 돌려줄 때(SQLite 는 TEXT) 경계 계산이 같은가
 //
@@ -191,13 +190,6 @@ test('경계 확인 한 문장은 cnt PK 와 (pi, ty, ct) 인덱스만 읽는다
     plan.forEach((r) => assert.notStrictEqual(r.type, 'ALL', '풀스캔: ' + JSON.stringify(plan)));
     const lk = plan.filter((r) => r.table === 'lookup');
     assert.ok(lk.length > 0 && lk.every((r) => /idx_lookup_pi_ty_ct/.test(String(r.key))), JSON.stringify(plan));
-});
-
-test('경계 이하를 지우는 한 문장은 INDEX 힌트로 정렬 없이 앞의 몇 행만 읽는다', async () => {
-    const w = await lookup_row('/Mobius/big/i0009');
-    const stmt = f.db.deleteCinUpTo('/Mobius/big', w.ct, w.ri, 1).toSQL();
-    const native = stmt.toNative ? stmt.toNative() : stmt;
-    on_index(await raw('explain ' + native.sql, native.bindings));
 });
 
 test('purge — 숨은 것만 지우고, cin 본문도 지우고, 카운터는 트리거만 내린다', async () => {

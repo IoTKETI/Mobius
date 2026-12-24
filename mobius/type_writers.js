@@ -137,7 +137,8 @@ exports.create_write = function (request, obj, rootnm) {
 // ── 갱신 ─────────────────────────────────────────────────────────────────────────────
 //
 // 표의 값: function (request, obj, rootnm, callback). callback('200') 성공 · callback(사유 코드) 실패.
-// 갱신은 묶지 않는다 — 요청의 커넥션(request.db_connection)으로 쓴다.
+// 갱신은 대개 묶지 않는다 — 요청의 커넥션(request.db_connection)으로 바로 쓴다. 예외는 컨테이너(3)다: 본문에 mni · mbs 가
+// 있으면 숨김 경계를 세우는 트랜잭션(cin_window.freeze) 안에서 update_cnt 를 쓴다(아래 '3').
 
 function write_failed(ty, results) {
     console.log('[update_action] ty=' + ty + ' error: ' +

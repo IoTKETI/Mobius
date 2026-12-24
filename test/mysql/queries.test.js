@@ -232,6 +232,17 @@ test('워커 카운터 — 상대 증분이 실제로 더해지고 빼진다', a
     await p((cb) => sql.update_parent_by_delete(f.conn, { ri: '/Mobius/ae1/c4', ty: '3' }, 7, cb));
     const after = (await raw('select cni, cbs from cnt where ri = ?', ['/Mobius/ae1/c4']))[0];
     assert.deepStrictEqual([after.cni, after.cbs], [before.cni, before.cbs]);
+
+    // 저장값이 0 이어도 빼기가 실패하지 않고 0 에서 멈춘다 — 두 컬럼이 bigint unsigned 라 그냥 빼면 문장이 실패해 cin DELETE 가
+    // 통째로 되돌려진다(500-1)
+    await raw('update cnt set cni = 0, cbs = 0 where ri = ?', ['/Mobius/ae1/c4']);
+    try {
+        await p((cb) => sql.update_parent_by_delete(f.conn, { ri: '/Mobius/ae1/c4', ty: '3' }, 7, cb));
+        const zero = (await raw('select cni, cbs from cnt where ri = ?', ['/Mobius/ae1/c4']))[0];
+        assert.deepStrictEqual([Number(zero.cni), Number(zero.cbs)], [0, 0]);
+    } finally {
+        await raw('update cnt set cni = ?, cbs = ? where ri = ?', [before.cni, before.cbs, '/Mobius/ae1/c4']);
+    }
 });
 
 test('카운터 정합(주기 작업) — 실측으로 cni/cbs 를 맞춘다', async () => {

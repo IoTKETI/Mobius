@@ -236,21 +236,6 @@ exports.numericExpr = function (expr) {
     return expr;
 };
 
-// 한 컨테이너에서 (ct, ri) 경계 이하인 cin 을 오래된 것부터 k 건 지우는 한 문장(파사드의 deleteCinUpTo,
-// 바인딩 [pi, ct, ct, ri, k]). 숨은 cin 의 정리가 쓰던 문장이다 — cin_window.purge 는 2026-12-24 부터 쓰지 않는다
-// (sql/counters.js 의 delete_cin_upto).
-// MySQL 은 DELETE 에 ORDER BY ... LIMIT 을 받는다. (pi, ty, ct) 인덱스가 ri(PK)까지 담고 있어 정렬이 인덱스 순서
-// 그대로다 — 자식 수와 상관없이 앞의 몇 행만 읽는다(test/mysql/cin-window 가 EXPLAIN 과 핸들러 읽기로 본다).
-// **INDEX 힌트가 필요하다.** 단일 표 DELETE 의 옵티마이저는 ORDER BY 를 인덱스 고르기에 넣지 않고 PRIMARY(pi, ri, ty)를
-// 골라 그 컨테이너의 자식 전부를 읽고 정렬한다 — 같은 조건의 SELECT 는 (pi, ty, ct) 를 고르는데도 그렇다(8.0.45 로컬
-// 실측: 자식 3,000 건에서 힌트 없이 Handler_read_next 2,998 · Sort_rows 2,998, 힌트로 Handler_read_key 2).
-// 단일 표 DELETE 문법에는 FORCE INDEX 자리가 없어 옵티마이저 힌트(8.0.20+)로 준다.
-exports.deleteCinUpToSql = function () {
-    return 'delete /*+ INDEX(`lookup` `idx_lookup_pi_ty_ct`) */ from `lookup`' +
-           ' where `pi` = ? and `ty` = 4 and (`ct` < ? or (`ct` = ? and `ri` <= ?))' +
-           ' order by `ct` asc, `ri` asc limit ?';
-};
-
 // 서버가 동시 접속을 최소 floor 개까지 받게 한다. **올리기만 한다.**
 //
 // ── 왜 어댑터가 갖는가 ──────────────────────────────────────────────────

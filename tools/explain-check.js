@@ -139,10 +139,32 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
 
         // 정리가 지울 행을 고르는 질의 — 두 단계 모두 경계 이하를 오래된 것부터 한 조각 읽고(select_cin_upto) ri 로 한 건씩
         // 지운다(2026-12-24 — 범위 DELETE 한 문장은 같은 초 생성과 교착해 쓰지 않는다, mobius/cin_window.js 의 take).
-        // 맞는 행이 없는 경계로 문장 모양만 얻는다. (pi, ty, ct) 를 정렬 없이 타야 한다 — filesort 면 컨테이너의 자식을 전부 읽는다.
+        // 경계는 그 컨테이너의 가장 새 cin 이다 — 운영에서 경계 이하에 행이 많을 때의 계획을 본다(맞는 행이 없는 경계는
+        // 옵티마이저가 범위가 비었다고 보고 다른 계획을 고를 수 있다). 문장은 DB 에 보내지 않고(inject) 모양만 얻어 EXPLAIN 한다.
+        // (pi, ty, ct) 를 정렬 없이 타야 한다 — filesort 면 컨테이너의 자식을 전부 읽는다.
         seen.length = 0;
-        await p((cb) => sql.select_cin_upto(conn, epi, W0, 10, cb));
-        await edge_plan('숨긴 cin 정리 고르기', /from `lookup` where/);
+        inject = { re: /from `lookup` where/, rows: [] };
+        await p((cb) => sql.select_cin_upto(conn, epi, newest ? { ct: newest.ct, ri: newest.ri } : W0, 10, cb));
+        inject = null;
+        await edge_plan('숨긴 cin 정리 고르기 (경계 = 가장 새 cin)', /from `lookup` where/);
+
+        // 고른 행 가운데 cin 행이 있는 것(select_cin_ri_in) — 한 조각(10건)의 ri 로 cin 의 ri 유일 인덱스를 찾아야 한다.
+        // 카운터와 hn · hb 를 cin 행 단위로 내리려고 정리가 조각마다 묻는다. ri 는 그 컨테이너의 오래된 cin 열 건(읽기 —
+        // 위 경계 질의와 같은 인덱스)이고, 문장은 DB 에 보내지 않고(inject) 모양만 얻어 EXPLAIN 한다.
+        {
+            const oldest = await p((cb) => sql.select_cin_side(conn, epi, 'asc', null, 10, cb));
+            const ris = (oldest || []).map((r) => r.ri);
+            seen.length = 0;
+            inject = { re: /from `cin` where `ri` in/, rows: [] };
+            await p((cb) => sql.select_cin_ri_in(conn, ris.length ? ris : [epi + '/none'], cb));
+            inject = null;
+            const ch = seen.filter((s) => /from `cin` where `ri` in/.test(s.sql)).pop();
+            if (ch) {
+                const cp = await raw('explain ' + ch.sql, ch.bindings);
+                check('숨긴 cin 정리: cin 행 가리기 (' + ris.length + '건)', cp.map((r) => ({ table: r.table, type: r.type, key: r.key })),
+                    ['cin'], ['ri_UNIQUE', 'PRIMARY'], true);
+            } else { console.log('??  숨긴 cin 정리: cin 행 가리기 — 기록된 문장이 없다'); problems.push('cin 행 가리기 (문장 없음)'); }
+        }
 
         // 사용자 화면의 조회(mobius/manage/routes_read.js) — 자식 목록과 cin 목록의 열쇠 쪽 나누기. 둘 다 (pi, ty, ct) 인덱스를
         // 정렬 없이 타야 한다(filesort 면 컨테이너의 자식을 전부 읽는다). 표본은 위와 같은 가장 큰 컨테이너다.

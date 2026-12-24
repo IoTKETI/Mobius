@@ -4,9 +4,7 @@
 // 스텁과 SQLite 가 못 보는 것:
 //   - mobiusdb.sql 을 넣으면 트리거가 서고 이력이 스위치를 켜는가 — mysql 클라이언트처럼 문장을 나눠 넣어도
 //   - cnt.cni · cbs 가 bigint unsigned 라 0 밑으로 가는 순간 **트리거의 오류가 곧 그 DELETE 의 오류**가 된다
-//   - 경계 이하를 지우는 DELETE ... ORDER BY ct, ri LIMIT k 가 (pi, ty, ct) 인덱스를 정렬 없이 타는가(배포에 593만 건짜리
-//     컨테이너) — 한도 밖 cin 을 지우는 문장이다(mobius/cin_window.js 의 purge)
-//   - 두 커넥션이 같은 경계 이하를 지우려 하면 뒤 커넥션이 기다렸다가 **다음 행**을 지우는가
+//   - 숨은 cin 의 정리(mobius/cin_window.js 의 purge)가 ri 로 한 건씩 지울 때 트리거가 내리고, 따로 내리지 않는가
 //   - 트리거는 만들 때의 sql_mode 로 돈다 — 파일이 만든 것과 마이그레이션이 만든 것이 같은 모드인가
 
 const test = require('node:test');
@@ -97,7 +95,7 @@ test('3,000 건을 넣는 동안 트리거가 센 값이 실측과 같다', asyn
     assert.deepStrictEqual(await counters('/Mobius/big'), [3000, 6000]);
 });
 
-test('지우는 경로마다 내려간다 — 단건 · 만료 · 배경 subtree(pi 일괄) · 한 문장 삭제', async () => {
+test('지우는 경로마다 내려간다 — 단건 · 만료 · 배경 subtree(pi 일괄) · 정리의 ri 하나 삭제', async () => {
     await p((cb) => sql.insert_cnt(f.conn, base('/Mobius/paths', 3, CNT), cb));
     for (let i = 0; i < 6; i++) { await put_cin('/Mobius/paths', 'p' + i, i + 1, { ct: '20261217T12000' + i }); }
     await put_cin('/Mobius/paths', 'old', 10, { et: '20200101T000000', ct: '20261217T120009' });
@@ -106,8 +104,10 @@ test('지우는 경로마다 내려간다 — 단건 · 만료 · 배경 subtree
     assert.deepStrictEqual(await counters('/Mobius/paths'), [6, 30]);
     await quietly(() => p((cb) => sql.delete_lookup_et(f.conn, '20210101T000000', 100, cb)));
     assert.deepStrictEqual(await counters('/Mobius/paths'), [5, 20]);
-    // 경계 p2 이하만 — 열 건을 달라고 해도 둘(p1 · p2)에서 멈춘다
-    assert.strictEqual(await p((cb) => sql.delete_cin_upto(f.conn, '/Mobius/paths', { ct: '20261217T120002', ri: '/Mobius/paths/p2' }, 10, cb)), 2);
+    // 정리(cin_window.purge)가 쓰는 ri 하나짜리 삭제 — p1 · p2
+    for (const rn of ['p1', 'p2']) {
+        assert.strictEqual(await p((cb) => sql.delete_cin_one(f.conn, '/Mobius/paths/' + rn, cb)), 1);
+    }
     assert.deepStrictEqual(await children('/Mobius/paths'), ['p3', 'p4', 'p5']);
     assert.deepStrictEqual(await counters('/Mobius/paths'), [3, 15]);
     await quietly(() => new Promise((resolve) => sql.delete_lookup(f.conn, ['/Mobius/paths'], 0, {}, 0, resolve)));
@@ -123,67 +123,7 @@ test('unsigned — 저장값이 지울 몫보다 작아도 DELETE 가 실패하�
     assert.deepStrictEqual(await counters('/Mobius/floor'), [0, 0]);
 });
 
-// 큰 컨테이너의 경계 — i0009 이하(열 건)
-const BIG_W = { ct: '20170101T000009', ri: '/Mobius/big/i0009' };
-
-test('한 문장 삭제는 (pi, ty, ct) 인덱스를 정렬 없이 타고, 3,000 건을 훑지 않는다', async () => {
-    const stmt = f.db.deleteCinUpTo('/Mobius/big', BIG_W.ct, BIG_W.ri, 1).toSQL();
-    const native = stmt.toNative ? stmt.toNative() : stmt;
-    const plan = await raw('explain ' + native.sql, native.bindings);
-    const l = plan.find((r) => r.table === 'lookup');
-    assert.ok(l, JSON.stringify(plan));
-    assert.match(String(l.key), /idx_lookup_pi_ty_ct/, JSON.stringify(plan));
-    assert.doesNotMatch(String(l.Extra), /filesort/i, '정렬이 filesort 다 — 자식 전부를 읽는다: ' + JSON.stringify(plan));
-
-    await raw('flush status');
-    assert.strictEqual(await p((cb) => sql.delete_cin_upto(f.conn, '/Mobius/big', BIG_W, 1, cb)), 1);
-    const st = await raw("show session status where variable_name like 'Handler_read%' or variable_name = 'Sort_rows'");
-    const total = st.reduce((s, r) => s + Number(r.Value), 0);
-    assert.ok(total < 50, '핸들러 읽기 · 정렬 ' + total + '건 — ' + JSON.stringify(st));
-    assert.deepStrictEqual(await counters('/Mobius/big'), [2999, 5998]);
-});
-
-test('작은 컨테이너(자식 30건)에서도 한 문장 삭제는 레코드 둘만 잠근다 — 힌트 없으면 PRIMARY + 정렬로 전부 잠근다', async () => {
-    // 2026-12-17 로컬 8.0.45 실측: 힌트 없는 DELETE 는 30 · 150 · 3,000 건 모두 PRIMARY + filesort 로 자식 전부(+2)를 잠갔다.
-    // 같은 컨테이너에 동시에 쓰는 요청이 모두 그 잠금을 기다린다. 큰 컨테이너만 보면 크기에 따라 갈리는 계획을 놓친다.
-    const pri = '/Mobius/small30';
-    await p((cb) => sql.insert_cnt(f.conn, base(pri, 3, CNT), cb));
-    for (let i = 0; i < 30; i++) { await put_cin(pri, 's' + String(i).padStart(2, '0'), 1, { ct: '20261217T1200' + String(i).padStart(2, '0') }); }
-    await raw('analyze table lookup');
-    const w = { ct: '20261217T120001', ri: pri + '/s01' };
-    const stmt = f.db.deleteCinUpTo(pri, w.ct, w.ri, 1).toSQL();
-    const native = stmt.toNative ? stmt.toNative() : stmt;
-    const l = (await raw('explain ' + native.sql, native.bindings)).find((r) => r.table === 'lookup');
-    assert.match(String(l.key), /idx_lookup_pi_ty_ct/, JSON.stringify(l));
-    assert.doesNotMatch(String(l.Extra), /filesort/i, JSON.stringify(l));
-    await raw('start transaction');
-    try {
-        assert.strictEqual(await p((cb) => sql.delete_cin_upto(f.conn, pri, w, 1, cb)), 1);
-        const locks = (await raw("select count(*) n from performance_schema.data_locks where object_schema = database() and object_name = 'lookup' and lock_type = 'RECORD'"))[0].n;
-        assert.ok(Number(locks) <= 4, 'lookup 레코드 잠금 ' + locks + '개 — 자식을 훑으며 잠갔다');
-    } finally { await raw('rollback'); }
-    assert.deepStrictEqual(await counters(pri), [30, 30], '되돌린 삭제가 카운터에 남았다');
-});
-
-test('두 커넥션이 같은 경계 이하를 지우려 하면 뒤 커넥션은 기다렸다가 다음 행을 지운다', async () => {
-    const other = await new Promise((res, rej) => f.db.getConnection((code, c) => (code === '200' ? res(c) : rej(new Error(code)))));
-    try {
-        const before = (await raw("select rn from lookup where pi = '/Mobius/big' and ty = 4 order by ct, ri limit 2")).map((r) => r.rn);
-        await raw('start transaction', [], other);
-        assert.strictEqual(await p((cb) => sql.delete_cin_upto(other, '/Mobius/big', BIG_W, 1, cb)), 1);
-        // 앞 커넥션이 잠금을 쥔 채로 — 뒤 커넥션의 같은 문장은 기다린다
-        const second = p((cb) => sql.delete_cin_upto(f.conn, '/Mobius/big', BIG_W, 1, cb));
-        await new Promise((r) => setTimeout(r, 200));
-        await raw('commit', [], other);
-        assert.strictEqual(await second, 1, '뒤 커넥션이 0건 — 다시 읽어야 하는 꼴이다');
-        for (const rn of before) {
-            assert.strictEqual((await raw("select count(*) n from lookup where pi = '/Mobius/big' and rn = ?", [rn]))[0].n, 0, rn + ' 가 남았다');
-        }
-        assert.deepStrictEqual(await counters('/Mobius/big'), [2997, 5994]);
-    } finally { f.db.release(other); }
-});
-
-// 지우는 문장은 ri 하나짜리다(2026-12-24) — 범위 DELETE(delete_cin_upto)는 같은 초 생성과 교착해 정리가 쓰지 않는다
+// 지우는 문장은 ri 하나짜리다(2026-12-24) — 경계까지의 범위 DELETE 는 같은 초 생성과 교착해 정리가 쓰지 않는다
 // (test/mysql/cin-hide 의 같은 초 시험).
 test('cin_window.purge 는 스위치가 켜지면 숨은 것만 ri 로 지우고 카운터를 따로 내리지 않는다', async () => {
     await p((cb) => sql.insert_cnt(f.conn, base('/Mobius/lim', 3, Object.assign({}, CNT, { mni: 2 })), cb));
@@ -213,7 +153,7 @@ const keys = (plan, table) => plan.filter((r) => r.table === table).map((r) => r
 
 test('실측: 맞는 컨테이너는 문장 하나 — cin 커버링 인덱스를 한 번만 훑는다', async () => {
     const r = await measure('/Mobius/big', 5000);
-    assert.deepStrictEqual([r.m.nc, r.m.sc, r.m.cni, r.m.cbs, r.m.d_cni, r.m.d_cbs], [2997, 5994, 2997, 5994, 0, 0]);
+    assert.deepStrictEqual([r.m.nc, r.m.sc, r.m.cni, r.m.cbs, r.m.d_cni, r.m.d_cbs], [3000, 6000, 3000, 6000, 0, 0]);
     assert.strictEqual(r.stmts.length, 1, r.stmts.map((s) => s.sql).join(' | '));
     assert.deepStrictEqual(keys(r.plans[0], 'cin'), ['cin_ri_idx']);
     assert.deepStrictEqual(keys(r.plans[0], 'lookup'), []);
@@ -224,7 +164,7 @@ test('실측: 어긋난 컨테이너도 문장 하나 — 고아 lookup 행이 �
     await raw("update cnt set cni = 10, cbs = 1 where ri = '/Mobius/big'");
     try {
         const r = await measure('/Mobius/big', 5000);
-        assert.deepStrictEqual([r.m.nc, r.m.d_cni, r.m.d_cbs], [2997, 2987, 5993]);
+        assert.deepStrictEqual([r.m.nc, r.m.d_cni, r.m.d_cbs], [3000, 2990, 5999]);
         assert.strictEqual(r.stmts.length, 1, r.stmts.map((s) => s.sql).join(' | '));
         assert.deepStrictEqual(keys(r.plans[0], 'cin'), ['cin_ri_idx']);
         assert.deepStrictEqual(keys(r.plans[0], 'lookup'), []);
@@ -235,7 +175,7 @@ test('실측: 어긋난 컨테이너도 문장 하나 — 고아 lookup 행이 �
 test('정합은 어긋난 만큼만 상대로 고친다 — 실제 MySQL', async () => {
     await raw("update cnt set cni = 10, cbs = 1 where ri = '/Mobius/big'");
     await quietly(() => p((cb) => sql.reconcile_cnt_counters(f.conn, { limit: 100, budgetMs: 20000, aggTimeoutMs: 10000, maxCni: 1e9, cursor: null }, cb)));
-    assert.deepStrictEqual(await counters('/Mobius/big'), [2997, 5994]);
+    assert.deepStrictEqual(await counters('/Mobius/big'), [3000, 6000]);
 });
 
 test('unsigned — 상대 보정이 빼는 몫이 저장값보다 커도 문장이 실패하지 않고 0 에서 멈춘다', async () => {

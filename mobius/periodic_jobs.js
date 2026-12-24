@@ -54,10 +54,11 @@ var RECONCILE_GAP_MS = 60 * 1000;
 // 필요 없고, 잠금이 없으니 백엔드를 가를 이유가 없다.
 //
 // 2026-12-18 부터 한도 밖 cin 은 생성이 지우지 않고 읽을 때 숨긴다(mobius/cin_window.js) — ATS 는 생성 직후
-// 오래된 cin 이 보이지 않기만 하면 된다. 실제로 지우는 것은 이 스윕이고, 한도를 높이는 PUT · 보이는 cin 의 DELETE 가
-// 그 앞에서 같은 정리를 부른다. 지우는 것이 경계 이하(이미 숨은 것)뿐이라 겹쳐도 보이는 cin 을 지우지 않는다.
+// 오래된 cin 이 보이지 않기만 하면 된다. 숨은 cin 을 지우는 것은 이 스윕뿐이다. 본문에 한도가 있는 PUT · cin 의 DELETE 는
+// 지우지 않고 숨김 경계(cnt_hide)를 세운다(cin_window.freeze) — 스윕은 그 경계 이하를 먼저 지우고(1단계), 경계가 없으면
+// 한도 밖을 지운다(2단계). 지우는 것이 숨은 것뿐이라 요청과 겹쳐도 보이는 cin 을 지우지 않는다.
 //
-// 넘은 컨테이너를 찾는 질의는 함수 인덱스(migrations/027)로 넘은 것만 읽는다.
+// 넘은 컨테이너를 찾는 질의는 함수 인덱스(migrations/027)로 넘은 것만 읽고, 경계가 있는 컨테이너(cnt_hide)를 더한다.
 var purge_running = false;
 
 // ── 래치 감시 ────────────────────────────────────────────────────────────
@@ -153,7 +154,7 @@ function purge_sweep_tick() {
                     }
                     // 할 일이 없으면 조용하다. 10초마다 한 줄씩 찍으면 로그가 밀린다.
                     if (report.scanned > 0) {
-                        console.log('[purge_sweep] 초과 ' + report.scanned + '개 중 ' +
+                        console.log('[purge_sweep] 넘었거나 경계가 있는 ' + report.scanned + '개 중 ' +
                                     report.purged + '개 정리, ' + report.deleted + '건 삭제' +
                                     (report.failed ? ', 실패 ' + report.failed : ''));
                     }

@@ -6,8 +6,8 @@
 // 경쟁자가 없는 **주기 작업 단독** 경로(보존 정책 스윕 · 카운터 정합)에서만 허용된다.
 //
 // 이 시험은 sql_action.js 에서 cni/cbs 를 절대값으로 쓰는 문장을 전부 찾아, 그 소속 함수가
-// 주기 작업 전용 목록 안인지 본다. 워커 경로 둘(update_parent_counters · update_parent_by_delete)
-// 은 raw('cni + 1') / raw('cni - 1') 꼴이어야 한다. 주기 작업 전용 함수가 워커 경로에서
+// 주기 작업 전용 목록 안인지 본다. 워커 경로 둘 가운데 update_parent_counters 는 raw('cni + 1') 꼴,
+// update_parent_by_delete 는 0 바닥의 상대 감산(decrement_cnt_counters)이어야 한다. 주기 작업 전용 함수가 워커 경로에서
 // 불리지 않는지(호출부의 소속)도 본다.
 
 const test = require('node:test');
@@ -47,18 +47,33 @@ test('cni/cbs 절대값 덮어쓰기는 주기 작업 전용 함수 안에만 �
     assert.deepStrictEqual(outside, [], '워커가 부를 수 있는 함수에서 카운터를 덮어쓴다 — 동시 증분이 사라진다');
 });
 
+// exports 정의 하나의 몸통(다음 exports 정의 전까지)
+function bodyOf(fn) {
+    const start = linesMatching(new RegExp('^exports\\.' + fn + '\\s*=\\s*function'))[0];
+    assert.ok(start, fn + ' 이 없다');
+    let end = LINES.length;
+    for (let i = start; i < LINES.length; i++) { if (/^exports\.[A-Za-z_]+\s*=\s*function/.test(LINES[i])) { end = i; break; } }
+    return LINES.slice(start, end).join('\n');
+}
+
 test('워커 경로(CIN 생성·삭제)는 raw 상대 증분이다', () => {
-    ['update_parent_counters', 'update_parent_by_delete'].forEach((fn) => {
-        const start = linesMatching(new RegExp('^exports\\.' + fn + '\\s*=\\s*function'))[0];
-        assert.ok(start, fn + ' 이 없다');
-        // 다음 exports 정의 전까지가 몸통
-        let end = LINES.length;
-        for (let i = start; i < LINES.length; i++) { if (/^exports\.[A-Za-z_]+\s*=\s*function/.test(LINES[i])) { end = i; break; } }
-        const body = LINES.slice(start, end).join('\n');
-        assert.match(body, /raw\(\s*'cni [+-] 1'\s*\)/, fn + ' 의 cni 가 상대 증분이 아니다');
-        assert.match(body, /raw\(\s*'cbs [+-] \?'/, fn + ' 의 cbs 가 상대 증분이 아니다');
-        assert.doesNotMatch(body, /cni\s*:\s*(obj|new_|actual_|real_)/, fn + ' 이 절대값을 쓴다');
-    });
+    // 생성 — 올리기만 하므로 그대로 더한다
+    const up = bodyOf('update_parent_counters');
+    assert.match(up, /raw\(\s*'cni \+ 1'\s*\)/, 'update_parent_counters 의 cni 가 상대 증분이 아니다');
+    assert.match(up, /raw\(\s*'cbs \+ \?'/, 'update_parent_counters 의 cbs 가 상대 증분이 아니다');
+    assert.doesNotMatch(up, /cni\s*:\s*(obj|new_|actual_|real_)/, 'update_parent_counters 이 절대값을 쓴다');
+
+    // 삭제 — 0 밑으로 가지 않는 상대 감산(decrement_cnt_counters)에 한 건과 그 바이트를 넘긴다(2026-12-24 — 그냥 'cni - 1' 이면
+    // 저장값 0 에서 SQLite 는 -1 을 저장하고 MySQL 은 unsigned 라 문장이 실패했다)
+    const down = bodyOf('update_parent_by_delete');
+    assert.match(down, /_this\.decrement_cnt_counters\(\s*conn\s*,\s*obj\.ri\s*,\s*1\s*,\s*cs\s*,/,
+        'update_parent_by_delete 가 decrement_cnt_counters 로 한 건을 내리지 않는다');
+    assert.doesNotMatch(down, /cni\s*:/, 'update_parent_by_delete 가 cni 를 직접 쓴다');
+    const dec = bodyOf('decrement_cnt_counters');
+    assert.match(dec, /cni:\s*facade\.raw\('case when ' \+ cni \+ ' > \? then ' \+ cni \+ ' - \? else 0 end'/,
+        'decrement_cnt_counters 의 cni 가 0 바닥의 상대 감산이 아니다');
+    assert.match(dec, /cbs:\s*facade\.raw\('case when ' \+ cbs \+ ' > \? then ' \+ cbs \+ ' - \? else 0 end'/,
+        'decrement_cnt_counters 의 cbs 가 0 바닥의 상대 감산이 아니다');
 });
 
 test('주기 작업 전용 함수는 그 경로에서만 불린다', () => {

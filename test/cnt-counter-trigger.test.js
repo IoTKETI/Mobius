@@ -233,22 +233,6 @@ test('컨테이너 갱신(update_cnt)은 cni·cbs 를 쓰지 않는다 — 요�
     assert.strictEqual((await raw('select mni from cnt where ri = ?', [c]))[0].mni, '50');
 });
 
-// ── 경계 이하의 cin 을 한 문장으로 (mobius/cin_window.js 의 정리) ───────────────────
-
-test('delete_cin_upto 는 경계 이하를 오래된 것부터 k 건 한 문장으로 지우고, 지운 건수를 준다 — 카운터는 트리거가 내린다', async () => {
-    const c = await make_cnt('upto');
-    const ris = [];
-    for (const rn of ['o1', 'o2', 'o3', 'o4']) { ris.push(await put_cin(c, rn, 1)); }
-    const row = async (ri) => (await raw('select ri, ct from lookup where ri = ?', [ri]))[0];
-    const w3 = await row(ris[2]);
-    const n = await p((cb) => db_sql.delete_cin_upto(conn, c, w3, 2, cb));
-    assert.strictEqual(n, 2);
-    assert.deepStrictEqual(await children(c), ['o3', 'o4'], '오래된 순으로 지우지 않았다');
-    assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 2 });
-    assert.strictEqual(await p((cb) => db_sql.delete_cin_upto(conn, c, w3, 5, cb)), 1, '경계 행 자신을 지우지 않았다');
-    assert.deepStrictEqual(await children(c), ['o4'], '경계보다 새 cin 을 지웠다');
-});
-
 // ── 정합(reconcile) — 스냅숏의 차이만 상대로 ──────────────────────────────────
 
 const REC = { limit: 1000, budgetMs: null, aggTimeoutMs: 0, maxCni: 0 };

@@ -841,7 +841,8 @@ exports.select_cin_side = function (connection, pi, dir, after, n, callback) {
 
 // 경계 w 이하의 cin 을 오래된 것부터 n 건(ri, cs) — cin_window.purge 가 한 건씩 지울 행이다. 두 단계 · 두 모드 모두. 1단계는 지운
 // 건수와 바이트를 행마다 알아야 hn · hb(와 cni · cbs)를 내리고, 2단계는 범위 DELETE 가 w 너머의 커밋 안 된 같은 초 cin 을
-// 기다려 생성과 교착해서 이것으로 고른다(비잠금 읽기 — cin_window 의 take).
+// 기다려 생성과 교착해서 이것으로 고른다(비잠금 읽기 — cin_window 의 take). 고른 행에는 cin 행이 없는 lookup 행(고아)도
+// 들어 있다 — 어느 것이 cin 인지는 select_cin_ri_in 으로 가린다.
 exports.select_cin_upto = function (connection, pi, w, n, callback) {
     facade.run(upto(facade.k('lookup')
         .select('ri', 'cs')
@@ -850,17 +851,11 @@ exports.select_cin_upto = function (connection, pi, w, n, callback) {
         .limit(n), connection, callback);
 };
 
-// 경계 w 이하의 cin 을 오래된 것부터 n 건 **한 문장으로** 지운다. **cin_window.purge 는 이제 쓰지 않는다**(2026-12-24) — 그
-// 범위 DELETE 가 끝을 알려고 w 다음 레코드까지 잠가, 같은 초에 생긴 커밋 안 된 cin 을 기다리다 그 생성의 삽입 트리거(컨테이너
-// lookup 행을 기다린다)와 교착했다. 2단계도 select_cin_upto 로 골라 delete_cin_one 으로 지운다. 이 함수와 어댑터의 문장
-// (deleteCinUpTo)은 시험(test/cnt-counter-trigger · test/mysql 의 cnt-counter-trigger · cin-window)이 부르는 채로 남겼다 — 지울 때
-// 그 시험과 test/db-adapter-contract · test/sql-split 의 이름을 같이 걷는다.
-// 카운터는 지운 문장 안에서 트리거가 내린다. 문장 모양이 백엔드마다 달라(MySQL 은 DELETE ... ORDER BY ... LIMIT 에
-// INDEX 힌트, SQLite 는 그 문법이 없어 하위 질의) 어댑터가 정한다. 콜백의 둘째 값은 지운 건수다.
-exports.delete_cin_upto = function (connection, pi, w, n, callback) {
-    facade.run(facade.deleteCinUpTo(pi, w.ct, w.ri, n), connection, function (err, res) {
-        callback(err, err ? res : ((res && res.affectedRows) || 0));
-    });
+// 고른 lookup 행 가운데 cin 행이 있는 것의 ri — cin_window.purge 가 한 조각(PURGE_CHUNK 건)마다 한 번 묻는다. 카운터(cni · cbs)와
+// hn · hb 는 cin 행 단위라(트리거는 cin 행이 있는 lookup 행만 뺀다 — 029) 고아를 지울 때 내리면 실제 cin 보다 적어진다.
+// cin 의 ri 유일 인덱스(MySQL ri_UNIQUE · SQLite PK)로 행마다 한 번 찾는다(test/mysql/cin-hide 가 EXPLAIN 으로 본다).
+exports.select_cin_ri_in = function (connection, ris, callback) {
+    facade.run(facade.k('cin').select('ri').whereIn('ri', ris), connection, callback);
 };
 
 // 경계를 **한 문장으로** 다시 본다 — 카운터 · 한도와 경계 이하의 개수(n_le) · 바이트(s_le)를 같은 스냅숏에서.
@@ -1067,9 +1062,11 @@ exports.update_parent_st = function (connection, obj, callback) {
 // cin DELETE 는 이것을 cin 행을 지운 그 트랜잭션(cin_window.freeze) 안에서 부른다 — 그래서 아래 transaction 은 중첩이라 본문만
 // 돈다(db/index.js). 커밋 뒤에 따로 부르면 그 틈에 cni 가 실제 행보다 많아 그 틈의 freeze 가 cin 하나를 더 숨긴다(resource.js 의
 // delete_action).
+//
+// cni · cbs 는 decrement_cnt_counters 로 내린다 — 0 밑으로 가지 않는다. 저장값이 이미 0 인 컨테이너(정합이 아직 못 맞춘 것)에서
+// 그냥 빼면 SQLite 는 -1 을 저장하고, MySQL 은 bigint unsigned 라 문장이 실패해 그 cin DELETE 가 통째로 되돌려졌다(500-1).
+// 부르는 곳은 cin DELETE 하나라 부모는 언제나 컨테이너(cnt)다.
 exports.update_parent_by_delete = function (connection, obj, cs, callback) {
-    var tableName = responder.typeRsrc[parseInt(obj.ty, 10)];
-
     if (global.cnt_counter_trigger) {
         facade.run(facade.k('lookup').update({ st: facade.raw('st + 1') }).where({ ri: obj.ri }), connection, callback);
         return;
@@ -1083,15 +1080,7 @@ exports.update_parent_by_delete = function (connection, obj, cs, callback) {
 
         facade.run(q1, conn, function (err1, r1) {
             if (err1) { return finish(err1, r1); }
-
-            var q2 = facade.k(tableName)
-                .update({
-                    cni: facade.raw('cni - 1'),
-                    cbs: facade.raw('cbs - ?', [cs])
-                })
-                .where({ ri: obj.ri });
-
-            facade.run(q2, conn, function (err2, r2) {
+            _this.decrement_cnt_counters(conn, obj.ri, 1, cs, function (err2, r2) {
                 finish(err2, r2);
             });
         });

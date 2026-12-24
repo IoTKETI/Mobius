@@ -12,7 +12,8 @@
 //   - 동시 — 생성 · 보이는 cin 삭제 · 한도 PUT · 스윕 조각 · 컨테이너 삭제를 연결 여럿으로 겹쳐도 교착이 없고, 끝난 뒤 카운터가 실제
 //     행과 같고 hn · hb 가 b 이하에 남은 실제 행과 같은가. 같은 초(같은 ct)에 이름 순서가 섞인 생성을 한도 1 컨테이너에 넣으면서 2단계
 //     조각을 돌리는 갈래를 함께 둔다 — 조각이 범위 DELETE 로 지우던 때 여기서 교착이 났다(그 시험의 머리말)
-//   - 스윕 1단계 — 조각마다 hn · hb 를 지운 만큼 줄이고 b 이하를 다 지우면 경계 행을 지우는가(조각 여럿)
+//   - 스윕 1단계 — 조각마다 hn · hb 를 지운 만큼 줄이고 b 이하를 다 지우면 경계 행을 지우는가(조각 여럿). 고아 lookup 행(cin 행 없음)은
+//     지우되 hn · hb 와 카운터에서 세지 않는가(029 의 삭제 트리거는 cin 행이 있는 행만 뺀다)
 //   - DELETE …/ol 과 생성이 겹칠 때 — 잠금 안에서 다시 본 대상이 숨었으면 404-1 이고 아무것도 지우지 않으며, 숨었던 cin 이 다시
 //     보이지 않는가
 // 교착은 재시도로 덮지 않는다 — 문장마다 드라이버 오류를 기록하고, 하나라도 있으면 그 문장과 InnoDB 의 마지막 교착 기록을 낸다.
@@ -339,6 +340,16 @@ test('경계 질의의 계획 — select_cnt_hide_in · lock_lookup_row · 경�
     let reads = await handler_reads(() => p((cb) => sql.select_cin_upto(f.conn, '/Mobius/big', b, 10, cb)));
     assert.ok(reads < 50, 'select_cin_upto 핸들러 읽기 · 정렬 ' + reads + '건');
 
+    // 고른 조각 가운데 cin 행이 있는 것 — cin 의 ri 유일 인덱스로 한 건씩 찾는다(정리가 조각마다 묻는다)
+    const has = await recorded(() => p((cb) => sql.select_cin_ri_in(f.conn, upto.map((r) => r.ri), cb)));
+    assert.deepStrictEqual(has.map((r) => r.ri).sort(), upto.map((r) => r.ri));
+    plan = await plan_of(/from `cin` where `ri` in/);
+    const ci = row_of(plan, 'cin');
+    assert.ok(['range', 'const', 'eq_ref'].indexOf(ci.type) >= 0 && ['ri_UNIQUE', 'PRIMARY'].indexOf(ci.key) >= 0,
+        'cin 을 ri 유일 인덱스로 찾지 않는다: ' + JSON.stringify(plan));
+    reads = await handler_reads(() => p((cb) => sql.select_cin_ri_in(f.conn, upto.map((r) => r.ri), cb)));
+    assert.ok(reads < 50, 'select_cin_ri_in 핸들러 읽기 · 정렬 ' + reads + '건');
+
     const after = await recorded(() => p((cb) => sql.select_cin_side(f.conn, '/Mobius/big', 'asc', b, 10, cb)));
     assert.deepStrictEqual(after.map((r) => r.ri), Array.from({ length: 10 }, (_, i) => '/Mobius/big/i' + (1500 + i)));
     on_index(await plan_of(/from `lookup` where/));
@@ -429,6 +440,64 @@ test('스윕 1단계 — 조각마다 b 이하를 오래된 것부터 지우며 
     await consistent(c, 'p1');
 });
 
+// 고아 lookup 행(cin 행이 없는 ty 4)은 정리가 지우되 카운터 · hn · hb 에서 세지 않는다 — 둘 다 cin 행 단위다(029 의 삭제 트리거는
+// cin 행이 있는 lookup 행만 뺀다). 세면 hn 이 b 이하에 남은 cin 보다 작아져 b 보다 새 cin 의 개수가 부풀고, 그 사이의 freeze 가
+// 보이는 cin 을 숨겨 굳힌다(test/cin-hide 의 같은 시험 — 여기서는 MySQL 의 트리거와 cin_counter_del 의 EXISTS 로 돈다).
+test('스윕 1단계 — b 이하의 고아 lookup 행은 지우되 hn · 카운터에서 세지 않는다 (보이는 것 · 표현 그대로)', async () => {
+    const c = await make_cnt('/Mobius/p1o', 3);
+    for (let i = 1; i <= 25; i++) { assert.strictEqual(await create(f.conn, c, 's' + String(i).padStart(2, '0'), stamp(++seq), 1), '200'); }
+    // 고아 — 옛 생성 실패가 남긴 것과 같은 상태(cin 행이 없고 트리거가 센 적 없다). s05 는 첫 조각에, s22 는 b 자신이다
+    for (const rn of ['s05', 's22']) {
+        await raw('delete from cin where ri = ?', [c + '/' + rn]);
+        await raw('update cnt set cni = cni - 1, cbs = cbs - 1 where ri = ?', [c]);
+    }
+    assert.strictEqual(await put_mni(f.conn, c, 3), '200');
+    assert.deepStrictEqual(await hide_row(c), { ri: c, ct: stamp(seq - 3), cri: c + '/s22', hn: 20, hb: 20 });
+
+    // b 이하에 남은 cin(고아 빼고) · 보이는 것 · 컨테이너 표현
+    const cin_below = async (h) => {
+        const r = (await raw('select count(*) n, coalesce(sum(l.cs), 0) s from lookup l join cin on cin.ri = l.ri' +
+            ' where l.pi = ? and l.ty = 4 and (l.ct < ? or (l.ct = ? and l.ri <= ?))', [c, h.ct, h.ct, h.cri]))[0];
+        return [Number(r.n), Number(r.s)];
+    };
+    const shown = async () => {
+        const w = await wnd(c);
+        const rows = await raw('select ri, ct, rn from lookup where pi = ? and ty = 4 order by ct, ri', [c]);
+        const row = await target(c);
+        await p((cb) => win.present(f.conn, row, cb));
+        return { visible: rows.filter((r) => !win.hidden(w, r)).map((r) => r.rn), present: [Number(row.cni), Number(row.cbs)] };
+    };
+    const check = async (what, hn, want) => {
+        const m = await drift(c);
+        assert.deepStrictEqual([m.d_cni, m.d_cbs], [0, 0], what + ' 카운터가 실제 cin 행과 다르다: ' + JSON.stringify(m));
+        const h = await hide_row(c);
+        if (hn === null) { assert.strictEqual(h, null, what + ' 경계 행이 남았다'); } else {
+            assert.deepStrictEqual([Number(h.hn), Number(h.hb)], [hn, hn], what + ' hn · hb');
+            assert.deepStrictEqual(await cin_below(h), [hn, hn], what + ' hn · hb 가 b 이하에 남은 cin 과 다르다');
+        }
+        assert.deepStrictEqual(await shown(), want, what + ' 보이는 것 · 표현이 바뀌었다');
+    };
+    let want = { visible: ['s23', 's24', 's25'], present: [3, 3] };
+    await check('처음', 20, want);
+
+    // 첫 조각 — s01 ~ s10(s05 가 고아). 지운 lookup 행은 10, 센 cin 은 9
+    assert.strictEqual(await sweep_one(f.conn, c), 'ok');
+    assert.strictEqual(Number((await raw('select count(*) n from lookup where pi = ? and ty = 4', [c]))[0].n), 15);
+    await check('첫 조각 뒤', 11, want);
+
+    // 그 사이의 freeze — 보이는 가장 새 cin 을 지운다. 새로 숨는 것이 없어 경계가 그대로다
+    assert.strictEqual(await del(f.conn, await target(c + '/s25')), '200');
+    want = { visible: ['s23', 's24'], present: [2, 2] };
+    await check('freeze 뒤', 11, want);
+
+    assert.strictEqual(await sweep_one(f.conn, c), 'ok');
+    await check('둘째 조각 뒤', 1, want);
+    assert.strictEqual(await sweep_one(f.conn, c), 'ok');   // s21 과 b 자신(고아 s22) — 경계 행까지 지운다
+    await check('1단계를 마친 뒤', null, want);
+    assert.deepStrictEqual((await raw('select rn from lookup where pi = ? and ty = 4 order by ct, ri', [c])).map((r) => r.rn), ['s23', 's24']);
+    assert.deepStrictEqual(await p((cb) => win.purge(f.conn, c, {}, cb)), { deleted: 0, done: true });
+});
+
 // ── 고정 씨앗의 난수(mulberry32) — 연산 고르기만. 겹치는 순서는 실행마다 다르다 ──
 function mulberry32(a) {
     return function () {
@@ -476,15 +545,20 @@ async function deadlock_report() {
 
 test('동시 — 생성 · 보이는 cin 삭제 · 한도 PUT · 스윕 조각 · 다른 컨테이너 삭제, 교착 0', async () => {
     // 연결 8개: K 에 여섯(무작위 연산), D 에 생성 하나 · 지우기 하나. 바퀴마다 새 K · D.
-    const ROUNDS = 20, K_WORKERS = 6;
+    // 갈래(REQUIRED)는 겹치는 순서에 달려 20바퀴에 한 번도 안 나올 수 있다 — 다 나올 때까지 바퀴를 더 돌되 기본의 세 배에서 멈춘다.
+    const ROUNDS = 20, MAX_ROUNDS = 60, K_WORKERS = 6;
+    // 경계를 세운 삭제 · PUT, 잠금 안에서 다시 본 대상이 숨은 404-1, 스윕, 지운 컨테이너
+    const REQUIRED = ['K 생성 200', 'K 삭제 200', 'K 삭제 404-1', 'K PUT 200', 'K 스윕 ok', 'D 생성 200', 'D PUT 200', 'D 삭제 ok'];
     const stats = {};
     const tally = (op, code) => { const k = op + ' ' + code; stats[k] = (stats[k] || 0) + 1; };
+    const missing = () => REQUIRED.filter((k) => !(stats[k] > 0));
     const f0 = failures.length;
-    let n = 0;
+    let n = 0, rounds = 0;
     collected = [];
     try {
         await with_conns(8, async (conns) => {
-            for (let k = 0; k < ROUNDS; k++) {
+            for (let k = 0; k < MAX_ROUNDS && (k < ROUNDS || missing().length); k++) {
+                rounds = k + 1;
                 const K = await make_cnt('/Mobius/ck' + k, BIG);
                 const D = await make_cnt('/Mobius/cd' + k, BIG);
                 // K 는 경계(b 이하 12건)를 세우고 시작한다 — 스윕의 1단계가 조각을 여럿 돌며 다른 연산과 겹친다
@@ -545,9 +619,9 @@ test('동시 — 생성 · 보이는 cin 삭제 · 한도 PUT · 스윕 조각 �
     assert.deepStrictEqual(errors, {}, '드라이버 오류(교착 · 잠금 대기 초과 포함)\n' + (Object.keys(errors).length ? await deadlock_report() : '') +
         '\n연산: ' + JSON.stringify(stats));
     assert.deepStrictEqual(out, [], '예상하지 않은 로그');
-    // 갈래를 다 지나갔는가 — 경계를 세운 삭제 · PUT, 잠금 안에서 다시 본 대상이 숨은 404-1, 스윕, 지운 컨테이너
-    for (const k of ['K 생성 200', 'K 삭제 200', 'K 삭제 404-1', 'K PUT 200', 'K 스윕 ok', 'D 생성 200', 'D PUT 200', 'D 삭제 ok']) {
-        assert.ok(stats[k] > 0, k + ' 가 한 번도 없었다 ' + JSON.stringify(stats));
+    // 갈래를 다 지나갔는가
+    for (const k of REQUIRED) {
+        assert.ok(stats[k] > 0, k + ' 가 ' + rounds + '바퀴 동안 한 번도 없었다 ' + JSON.stringify(stats));
     }
     assert.deepStrictEqual(Object.keys(stats).filter((k) => !/ (200|404-1|ok|보이는 것 없음|이미 없음|대상 조회 404|gone)$/.test(k)), [],
         '예상하지 않은 결과 ' + JSON.stringify(stats));
@@ -556,7 +630,7 @@ test('동시 — 생성 · 보이는 cin 삭제 · 한도 PUT · 스윕 조각 �
 // 같은 초(같은 ct)에 이름 순서가 섞인 생성 둘과 2단계 조각 하나를 한도 1 컨테이너에서 겹친다. 같은 초 cin 은 ri 로 줄을 서므로 새
 // 행이 경계 w 앞이나 바로 뒤에 낄 수 있다. 2단계 조각은 트랜잭션 하나에서 컨테이너 lookup 행을 먼저 잠그고 w 이하를 지우는데, 그 삭제가
 // w 너머의 레코드를 잠그려 들면 아직 커밋 안 된 그 새 행을 기다리고, 그 생성은 cin 삽입 트리거가 컨테이너 lookup 행을 기다려 교착이다
-// (2026-12-24 — 범위 DELETE(delete_cin_upto)로 지우던 판은 20바퀴에 생성 614~637건 + 조각 242~263건, 숨김 경계 앞 ea74838 도 생성
+// (2026-12-24 — 경계까지 한 문장으로 지우는 범위 DELETE 를 쓰던 판은 20바퀴에 생성 614~637건 + 조각 242~263건, 숨김 경계 앞 ea74838 도 생성
 // 405 · 406건). 지금 조각은 비잠금 읽기(select_cin_upto)로 고른 행을 하나씩 지운다 — 커밋 안 된 행은 읽기에 안 보이고 점 삭제는 w 너머를
 // 잠그지 않는다. 교착을 포함한 드라이버 오류가 하나라도 있으면 실패하고 InnoDB 의 마지막 교착 기록을 낸다.
 test('같은 초 생성과 2단계 조각 — 교착 0, 카운터 = 실제 행', async () => {
@@ -609,17 +683,20 @@ test('같은 초 생성과 2단계 조각 — 교착 0, 카운터 = 실제 행',
 // 숨는다 — freeze 가 잠금 안에서 다시 보고 404-1 로 되돌려야 하고(지우면 숨은 cin 이 지워진 것이고, 그 자리를 다음 행이 채워 숨었던
 // 것이 다시 보이게 된다), 숨었던 cin 은 계속 숨어 있어야 한다.
 test('DELETE /ol 과 cin 생성이 겹쳐도 — 404-1 이면 아무것도 지우지 않았고 숨었던 cin 이 다시 보이지 않는다', async () => {
-    const ROUNDS = 200, MNI = 3;
+    // 두 갈래(200 · 404-1)는 겹치는 순서에 달렸다 — 둘 다 나올 때까지 바퀴를 더 돌되 기본의 세 배에서 멈춘다
+    const ROUNDS = 200, MAX_ROUNDS = 600, MNI = 3;
     const C = await make_cnt('/Mobius/ol', MNI);
     for (let i = 0; i < MNI; i++) { assert.strictEqual(await create(f.conn, C, 'o' + i, stamp(++seq), 1 + (i % 3)), '200'); }
     const stats = {};
     const f0 = failures.length;
-    let n = MNI;
+    let n = MNI, rounds = 0;
     const rnd = mulberry32(77);
+    const both = () => stats['A 200'] > 0 && stats['A 404-1'] > 0;
     collected = [];
     try {
         await with_conns(2, async ([A, B]) => {
-            for (let k = 0; k < ROUNDS; k++) {
+            for (let k = 0; k < MAX_ROUNDS && (k < ROUNDS || !both()); k++) {
+                rounds = k + 1;
                 // 이 바퀴 앞에서 숨은 것(H0) — 바퀴 뒤에도 그대로 숨어 있어야 한다(스윕을 돌리지 않으므로 지워지지도 않는다)
                 const w0 = await wnd(C);
                 const rows0 = await raw('select ri, ct from lookup where pi = ? and ty = 4', [C]);
@@ -666,5 +743,5 @@ test('DELETE /ol 과 cin 생성이 겹쳐도 — 404-1 이면 아무것도 지�
     assert.deepStrictEqual(driver_errors(f0), {});
     assert.deepStrictEqual(out, [], '예상하지 않은 로그');
     // 두 갈래를 다 지나갔는가
-    assert.ok(stats['A 200'] > 0 && stats['A 404-1'] > 0, JSON.stringify(stats));
+    assert.ok(both(), rounds + '바퀴 동안 두 갈래(A 200 · A 404-1)를 다 지나가지 않았다 ' + JSON.stringify(stats));
 });
