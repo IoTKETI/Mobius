@@ -61,6 +61,54 @@ CREATE TABLE IF NOT EXISTS acp_audit (
 CREATE INDEX IF NOT EXISTS idx_acp_audit_ri ON acp_audit (ri);
 CREATE INDEX IF NOT EXISTS idx_acp_audit_ts ON acp_audit (ts);
 
+-- The four console portal tables (migrations/030; only MySQL records it in the migration history, SQLite gets the tables from this file).
+-- No foreign keys: deleting an account keeps its log. The log is paged by lid descending.
+CREATE TABLE IF NOT EXISTS console_account (
+  aid INTEGER PRIMARY KEY AUTOINCREMENT,
+  login TEXT NOT NULL UNIQUE,
+  pw_hash TEXT NOT NULL,
+  role TEXT NOT NULL,
+  status TEXT NOT NULL,
+  must_change INTEGER NOT NULL DEFAULT 0,
+  ae_quota INTEGER NOT NULL DEFAULT 20,
+  created_at TEXT NOT NULL,
+  last_login TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_console_account_role_status ON console_account (role, status);
+
+CREATE TABLE IF NOT EXISTS console_ae_link (
+  aei TEXT PRIMARY KEY,
+  aid INTEGER NOT NULL,
+  via TEXT NOT NULL,
+  linked_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_console_ae_link_aid ON console_ae_link (aid);
+
+CREATE TABLE IF NOT EXISTS console_link_request (
+  rid INTEGER PRIMARY KEY AUTOINCREMENT,
+  aid INTEGER NOT NULL,
+  aei TEXT NOT NULL,
+  memo TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  decided_at TEXT,
+  decided_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_console_link_request_status ON console_link_request (status, rid);
+CREATE INDEX IF NOT EXISTS idx_console_link_request_aei ON console_link_request (aei, status);
+CREATE INDEX IF NOT EXISTS idx_console_link_request_aid ON console_link_request (aid, status);
+
+CREATE TABLE IF NOT EXISTS console_log (
+  lid INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  aid INTEGER,
+  login TEXT NOT NULL,
+  role TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL
+);
+
 -- cb (CSEBase)
 CREATE TABLE IF NOT EXISTS cb (
   ri TEXT PRIMARY KEY,
