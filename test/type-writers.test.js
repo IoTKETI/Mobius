@@ -27,6 +27,7 @@ const shape = require(M('shape.js'));
 let calls = [];
 let fail = null;      // 이 이름의 쓰기는 실패로 답한다
 const CONN = { conn: 'request' };
+const FREEZE = { conn: 'freeze' };   // cin_window.freeze 가 연 트랜잭션의 커넥션
 
 function recorder(name) {
     return function () {
@@ -49,8 +50,13 @@ test.before(() => {
     saved.supported = db.supportedResourceTypes;
     db.transaction = function (conn, write, cb) { calls.push({ name: 'transaction', args: [conn] }); write('TX', cb); };
     db.supportedResourceTypes = function () { return null; };
-    saved.purge = cin_window.purge; saved.present = cin_window.present;
-    cin_window.purge = function (conn, ri, opts, cb) { calls.push({ name: 'cin_window.purge', args: [conn, ri] }); cb(null); };
+    saved.freeze = cin_window.freeze; saved.present = cin_window.present;
+    // 경계를 세우는 트랜잭션 — 잠금 · 경계는 test/cin-hide 가 실제 DB 로 본다. 여기서는 쓰기를 그 안에서 돌리는지만
+    cin_window.freeze = function (conn, pi, target, act, cb) {
+        calls.push({ name: 'cin_window.freeze', args: [conn, pi, target] });
+        if (fail === 'cin_window.freeze') { return cb(true, { code: 'ER_LOCK', message: 'm' }); }
+        act(FREEZE, function (err, res) { return err ? cb(err, res) : cb(null, { hidden: false, res: res }); });
+    };
     cin_window.present = function (conn, obj, cb) { calls.push({ name: 'cin_window.present', args: [conn] }); cb(null); };
 });
 
@@ -58,7 +64,7 @@ test.after(() => {
     WRITES.forEach((n) => { db_sql[n] = saved[n]; });
     db.transaction = saved.transaction;
     db.supportedResourceTypes = saved.supported;
-    cin_window.purge = saved.purge; cin_window.present = saved.present;
+    cin_window.freeze = saved.freeze; cin_window.present = saved.present;
 });
 
 const quietly = (fn) => { const q = console.log; console.log = () => {}; try { return fn(); } finally { console.log = q; } };
@@ -211,25 +217,47 @@ test('갱신 — 한 문장 타입은 그 update 하나를 요청의 커넥션�
     }
 });
 
-test('갱신 — cnt 는 카운터를 읽어 st + 1 로 쓰고, 보이는 cin 으로 응답을 고친다. 한도를 높일 때만 숨은 cin 을 먼저 지운다', () => {
-    let r = update('3', 'cnt', { mni: '10', mbs: '100' }, { targetObject: { cnt: { mni: '10', mbs: '100' } } });
+test('갱신 — cnt 는 카운터를 읽어 st + 1 로 쓰고, 보이는 cin 으로 응답을 고친다. 본문에 mni · mbs 가 있으면 경계를 세우는 트랜잭션 안에서 쓴다', () => {
+    const tgt = { targetObject: { cnt: { mni: '10', mbs: '100' } } };
+    const body = (b) => Object.assign({ pc: { cnt: b } }, tgt);
+
+    // 본문에 한도가 없으면 요청의 커넥션으로 바로 쓴다
+    let r = update('3', 'cnt', { mni: '10', mbs: '100' }, body({ lbl: ['k'] }));
     assert.deepStrictEqual([r.code, r.names], ['200', ['get_cni_count', 'update_cnt', 'cin_window.present']]);
     assert.deepStrictEqual([r.request.resourceObj.cnt.cni, r.request.resourceObj.cnt.cbs, r.request.resourceObj.cnt.st], [5, 100, 8]);
+    assert.deepStrictEqual(r.calls.map((c) => c.args[0]), [CONN, CONN, CONN]);
 
-    r = update('3', 'cnt', { mni: '11', mbs: '100' }, { targetObject: { cnt: { mni: '10', mbs: '100' } } });
-    assert.deepStrictEqual([r.code, r.names], ['200', ['cin_window.purge', 'get_cni_count', 'update_cnt', 'cin_window.present']]);
-    assert.strictEqual(r.calls[0].args[1], '/Mobius/ae/x');
+    // 본문이 없어도(해석 전 대역) 같다
+    assert.deepStrictEqual(update('3', 'cnt', { mni: '11' }, tgt).names, ['get_cni_count', 'update_cnt', 'cin_window.present']);
 
-    r = update('3', 'cnt', { mni: '10', mbs: '101' }, { targetObject: { cnt: { mni: '10', mbs: '100' } } });
-    assert.strictEqual(r.names[0], 'cin_window.purge', 'mbs 를 높여도 먼저 지운다');
+    // 올리든 낮추든, mni 든 mbs 든, null 이든 본문에 있으면 — 컨테이너 ri 로 경계를 세우고 그 트랜잭션에서 쓴다
+    for (const b of [{ mni: '11' }, { mni: '9' }, { mbs: '101' }, { mni: null }, { mni: '10', mbs: '100' }]) {
+        r = update('3', 'cnt', { mni: '10', mbs: '100' }, body(b));
+        assert.deepStrictEqual([r.code, r.names], ['200', ['cin_window.freeze', 'get_cni_count', 'update_cnt', 'cin_window.present']],
+            JSON.stringify(b));
+        assert.deepStrictEqual(r.calls[0].args, [CONN, '/Mobius/ae/x', null], JSON.stringify(b));
+        assert.deepStrictEqual(r.calls.slice(1).map((c) => c.args[0]), [FREEZE, FREEZE, CONN],
+            '쓰기는 경계의 트랜잭션 안, 응답의 present 는 커밋 뒤 요청 커넥션: ' + JSON.stringify(b));
+        assert.strictEqual(r.request.resourceObj.cnt.st, 8);
+    }
 
-    r = update('3', 'cnt', { mni: '9', mbs: '50' }, { targetObject: { cnt: { mni: '10', mbs: '100' } } });
-    assert.strictEqual(r.names[0], 'get_cni_count', '낮추면 지우지 않는다');
+    // 상속된 속성은 본문의 속성이 아니다
+    r = update('3', 'cnt', { mni: '10', mbs: '100' }, body(Object.create({ mni: '11' })));
+    assert.strictEqual(r.names[0], 'get_cni_count');
 
     fail = 'update_cnt';
     try {
-        r = update('3', 'cnt', { mni: '10', mbs: '100' }, { targetObject: { cnt: { mni: '10', mbs: '100' } } });
+        r = update('3', 'cnt', { mni: '10', mbs: '100' }, body({ lbl: ['k'] }));
         assert.deepStrictEqual([r.code, r.names], ['500-1', ['get_cni_count', 'update_cnt']]);
+        r = update('3', 'cnt', { mni: '11', mbs: '100' }, body({ mni: '11' }));
+        assert.deepStrictEqual([r.code, r.names], ['500-1', ['cin_window.freeze', 'get_cni_count', 'update_cnt']]);
+    } finally { fail = null; }
+
+    // 경계를 세우지 못하면(잠금 · 경계 읽기 실패) 쓰지 않고 500-1
+    fail = 'cin_window.freeze';
+    try {
+        r = update('3', 'cnt', { mni: '11', mbs: '100' }, body({ mni: '11' }));
+        assert.deepStrictEqual([r.code, r.names], ['500-1', ['cin_window.freeze']]);
     } finally { fail = null; }
 });
 

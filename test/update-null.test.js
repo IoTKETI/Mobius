@@ -154,14 +154,22 @@ test('null_on_update 는 cnt 의 mni·mbs 를 보존 정책 함수로 정한다'
 });
 
 // 갱신 경로를 실제로 돈다 — DB 쓰기·알림만 대역이다. 본문의 null 이 저장 직전에 무엇이 되는가
+// 본문에 mni · mbs 가 있는 cnt 갱신은 숨김 경계를 세우는 트랜잭션(cin_window.freeze) 안에서 쓴다 — 이 파일은 DB 가 없으니
+// 쓰기를 그대로 돌리는 대역으로 바꾸고 불린 것만 센다(잠금 · 경계는 test/cin-hide 가 실제 DB 로 본다)
 function update(rootnm, ty, target, body) {
     const sql = require(M('sql_action.js'));
     const sgn = require(M('sgn.js'));
+    const cin_window = require(M('cin_window.js'));
     const fn = 'update_' + rootnm;
-    const saved = { sql: sql[fn], sgn: sgn.check, audit: global.acp_audit };
+    const saved = { sql: sql[fn], sgn: sgn.check, audit: global.acp_audit, freeze: cin_window.freeze };
     let stored = null;
+    const froze = [];
     sql[fn] = function (conn, obj, cb) { stored = JSON.parse(JSON.stringify(obj)); cb(null, {}); };
     sgn.check = function (r, o, n, cb) { cb('200'); };
+    cin_window.freeze = function (conn, pi, tgt, act, cb) {
+        froze.push(pi);
+        act(conn, function (err, res) { return err ? cb(err, res) : cb(null, { hidden: false, res: res }); });
+    };
     global.acp_audit = 'off';
     const request = {
         ty: ty, to: target.ri, query: {},
@@ -174,8 +182,8 @@ function update(rootnm, ty, target, body) {
         const timer = setTimeout(function () { finish('콜백 없음'); }, 2000);
         function finish(code, out) {
             clearTimeout(timer);
-            sql[fn] = saved.sql; sgn.check = saved.sgn; global.acp_audit = saved.audit;
-            resolve({ code: code, stored: stored, out: out });
+            sql[fn] = saved.sql; sgn.check = saved.sgn; global.acp_audit = saved.audit; cin_window.freeze = saved.freeze;
+            resolve({ code: code, stored: stored, out: out, froze: froze });
         }
         try { resource.update(request, finish); }
         catch (e) { finish('던짐: ' + e.message); }
@@ -192,6 +200,8 @@ test('갱신 경로 — null 은 저장 직전에 기본값이 된다', async fu
     assert.strictEqual(c.stored.et, defaults.DEFAULT_ET);
     assert.deepStrictEqual(c.stored.lbl, []);
     assert.strictEqual(c.stored.mbs, '100', '보내지 않은 속성은 그대로다');
+    // mni 를 null 로 보내 보존 정책 값으로 되돌려도 한도를 바꾸는 갱신이다 — 숨김 경계를 세운다
+    assert.deepStrictEqual(c.froze, ['/Mobius/ae/c'], 'mni 가 null 인 갱신이 경계를 세우지 않았다');
 
     const s = await update('sub', '23', { ri: '/Mobius/ae/c/s', nu: ['http://h/x'], enc: { net: ['3'] }, nct: '3' },
         { enc: null, nct: null });

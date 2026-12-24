@@ -12,7 +12,9 @@
 //   - hn 이 cni 보다 커도(어긋남) 보이는 건수가 0 아래로 가지 않는다
 //   - 경계의 값은 리소스 행에 붙지 않는다(응답 · 알림에 새면 안 된다)
 //   - SQL 함수 — 경계 쓰기(있으면 바꾼다) · 줄이기(0 밑으로 안 간다) · 지우기 · 스윕의 목록 · lookup 행 잠금
-// 경계는 db_sql.upsert_cnt_hide 로 직접 심는다 — 세우는 연산과 떼어 읽는 쪽만 본다.
+//   - 경계를 세우는 두 연산(cin_window.freeze) — 한도를 바꾸는 PUT(본문에 mni · mbs) · cin 의 DELETE 는 숨은 cin 을 지우지
+//     않고 그 순간의 실제 경계를 b 로 저장한다. 잠금 안에서 다시 본 DELETE 대상이 숨었으면 404-1 이고 아무것도 쓰지 않는다
+// 읽는 쪽을 볼 때는 경계를 db_sql.upsert_cnt_hide 로 직접 심는다 — 세우는 연산과 떼어 본다.
 // 같은 장면을 두 모드로 돈다 — trigger(카운터를 트리거가 센다) · app(트리거가 없는 DB, 앱이 센다).
 
 const test = require('node:test');
@@ -131,6 +133,26 @@ async function mark(c, rn, hn, hb) {
 
 async function hide_row(c) {
     return (await raw('select ri, ct, cri, hn, hb from cnt_hide where ri = ?', [c]))[0] || null;
+}
+
+// 세운 경계 — 경계 cin 과 그 이하의 건수 · 바이트(SQLite 는 TEXT 라 수로 바꾼다), 없으면 null
+async function frozen(c) {
+    const h = await hide_row(c);
+    return h ? { cri: h.cri, hn: Number(h.hn), hb: Number(h.hb) } : null;
+}
+
+// 물리 행 — 숨은 것까지
+async function children(pri) {
+    return (await raw("select rn from lookup where pi = ? and ty = '4' order by ct, ri", [pri])).map((r) => r.rn);
+}
+
+async function counters(pri) {
+    const r = (await raw('select cni, cbs from cnt where ri = ?', [pri]))[0];
+    return { cni: parseInt(r.cni, 10), cbs: parseInt(r.cbs, 10) };
+}
+
+async function parent_st(pri) {
+    return Number((await raw('select st from lookup where ri = ?', [pri]))[0].st);
 }
 
 const wnd = (pi) => p((cb) => win.window(conn, pi, cb));
@@ -387,6 +409,182 @@ function scenarios(mode) {
         assert.strictEqual(ins.calls.length, 1);
         assert.strictEqual(hin.calls.length, 0, '결과에 컨테이너가 없는데 cnt_hide 를 따로 읽었다');
         assert.deepStrictEqual(Object.keys(found), [a + '/u2', a + '/u3']);
+    });
+
+    // ── 경계를 세우는 두 연산(cin_window.freeze) ─────────────────────────────────────────────
+    // 컨테이너 PUT — request.resourceObj 는 update_resource 가 만든 새 값, request.pc 는 해석한 본문이다
+    async function put(c, set, body) {
+        const row = await target(c);
+        const request = { ty: '3', rootnm: 'cnt', db_connection: conn,
+            targetObject: { cnt: JSON.parse(JSON.stringify(row)) }, resourceObj: { cnt: Object.assign(row, set) },
+            pc: { cnt: body === undefined ? Object.assign({}, set) : body } };
+        const code = await new Promise((resolve) => resource._update_action(request, resolve));
+        return { code, request };
+    }
+
+    // cin DELETE — row 를 주면 그 행(대상 조회가 앞서 준 것)으로 지운다
+    async function del(ri, row) {
+        const request = { db_connection: conn, resourceObj: { cin: row || await target(ri) } };
+        return new Promise((resolve) => resource._delete_action(request, resolve));
+    }
+
+    test('한도를 올리는 PUT 은 숨은 cin 을 지우지 않고 다시 보이지도 않는다', async () => {
+        const c = await make_cnt('raise', 1, BIG);
+        await fill(c, ['h1', 'h2', 'h3']);
+        const { code, request } = await put(c, { mni: '10' });
+        assert.strictEqual(code, '200');
+        assert.deepStrictEqual(await children(c), ['h1', 'h2', 'h3'], '숨은 cin 을 지웠다');
+        assert.deepStrictEqual(await visible(c), ['h3'], '숨어 있던 cin 이 다시 보인다');
+        assert.strictEqual(Number(request.resourceObj.cnt.cni), 1);
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/h2', hn: 2, hb: 2 });
+        assert.strictEqual(Number((await raw('select mni from cnt where ri = ?', [c]))[0].mni), 10, '새 한도를 쓰지 않았다');
+        assert.strictEqual(await is_hidden(c + '/h2'), true);
+        assert.deepStrictEqual(await la(c), ['h3']);
+        assert.deepStrictEqual(await ol(c), ['h3']);
+        no_hide_keys(request.resourceObj.cnt, 'PUT 응답');
+    });
+
+    test('보이는 cin 의 DELETE 는 숨은 cin 을 지우지 않는다', async () => {
+        const c = await make_cnt('delvis', 3, BIG);
+        await fill(c, names('k', 5));
+        assert.strictEqual(await del(c + '/k5'), '200');
+        assert.deepStrictEqual(await children(c), ['k1', 'k2', 'k3', 'k4'], '숨은 cin 을 지웠다');
+        assert.deepStrictEqual(await visible(c), ['k3', 'k4'], 'k2 가 다시 보인다');
+        assert.deepStrictEqual(await counters(c), { cni: 4, cbs: 4 });
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/k2', hn: 2, hb: 2 });
+    });
+
+    test('숨은 것이 없으면 경계를 쓰지 않는다 (PUT · DELETE)', async () => {
+        const c = await make_cnt('nohide', 5, BIG);
+        await fill(c, names('n', 3));
+        assert.strictEqual((await put(c, { mni: '10' })).code, '200');
+        assert.strictEqual(await frozen(c), null, 'PUT 이 숨은 것이 없는데 경계를 썼다');
+        assert.strictEqual(await del(c + '/n3'), '200');
+        assert.strictEqual(await frozen(c), null, 'DELETE 가 숨은 것이 없는데 경계를 썼다');
+        assert.deepStrictEqual(await children(c), ['n1', 'n2']);
+
+        // 경계가 이미 있고 그 위에 숨은 것이 없으면 있던 행을 그대로 둔다
+        await mark(c, 'n1', 1, 1);
+        const before = await hide_row(c);
+        const up = spy(db_sql, 'upsert_cnt_hide');
+        try {
+            assert.strictEqual((await put(c, { mni: '20' })).code, '200');
+            assert.strictEqual(await del(c + '/n2'), '200');
+        } finally { up.restore(); }
+        assert.strictEqual(up.calls.length, 0, '새로 숨은 것이 없는데 경계를 다시 썼다');
+        assert.deepStrictEqual(await hide_row(c), before);
+    });
+
+    test('경계가 있는데 그 위에 새로 숨은 것이 있으면 b 를 올린다 — hn · hb 는 새 b 이하 전부', async () => {
+        const c = await make_cnt('raiseb', 2, BIG);
+        await fill(c, names('a', 5));
+        await mark(c, 'a1', 1, 1);
+        // b(a1) 보다 새 것은 a2 ~ a5 넷 — 한도 2 라 a2 · a3 이 숨는다. hn 은 a1 까지 센 물리 개수에서 보이는 둘을 뺀 것이다
+        assert.strictEqual((await put(c, { mni: '10' })).code, '200');
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/a3', hn: 3, hb: 3 });
+        assert.deepStrictEqual(await children(c), names('a', 5));
+        assert.deepStrictEqual(await visible(c), ['a4', 'a5']);
+    });
+
+    test('본문에 mni · mbs 가 없는 PUT 은 잠그지 않는다', async () => {
+        const c = await make_cnt('nolock', 1, BIG);
+        await fill(c, names('a', 3));
+        const lock = spy(db_sql, 'lock_lookup_row');
+        const tx = spy(db, 'transaction');
+        let codes;
+        try {
+            codes = [
+                (await put(c, {}, { lbl: ['k'] })).code,
+                // 상속된 속성은 본문의 속성이 아니다 — 자기 속성만 본다
+                (await put(c, {}, Object.create({ mni: '10', mbs: '10' }))).code
+            ];
+        } finally { lock.restore(); tx.restore(); }
+        assert.deepStrictEqual(codes, ['200', '200']);
+        assert.strictEqual(lock.calls.length, 0, '본문에 한도가 없는데 lookup 행을 잠갔다');
+        assert.strictEqual(tx.calls.length, 0, '본문에 한도가 없는데 트랜잭션을 열었다');
+        assert.strictEqual(await frozen(c), null);
+
+        // mbs 하나만 있어도 잠근다
+        const lock2 = spy(db_sql, 'lock_lookup_row');
+        try { assert.strictEqual((await put(c, { mbs: String(BIG) })).code, '200'); } finally { lock2.restore(); }
+        assert.strictEqual(lock2.calls.length, 1);
+        assert.deepStrictEqual(lock2.calls[0][1], c);
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/a2', hn: 2, hb: 2 });
+    });
+
+    test('본문의 mni 가 null 이어도 경계를 세운다', async () => {
+        const c = await make_cnt('nullmni', 1, BIG);
+        await fill(c, ['h1', 'h2', 'h3']);
+        // update_resource 가 null 을 보존 정책 값으로 바꾼다(resource.null_on_update) — 본문에는 null 그대로 남는다
+        const policy = require(M('cnt.js')).retention_default(c, 'mni');
+        const { code, request } = await put(c, { mni: policy }, { mni: null });
+        assert.strictEqual(code, '200');
+        assert.deepStrictEqual(await children(c), ['h1', 'h2', 'h3']);
+        assert.deepStrictEqual(await visible(c), ['h3'], '보존 정책 값으로 한도가 올라 숨었던 cin 이 다시 보인다');
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/h2', hn: 2, hb: 2 });
+        assert.strictEqual(Number(request.resourceObj.cnt.cni), 1);
+    });
+
+    test('잠금 안 재확인 — 대상 조회 뒤 생긴 cin 이 대상을 숨기면 404-1, 아무것도 바뀌지 않는다', async () => {
+        const c = await make_cnt('recheck', 3, BIG);
+        await fill(c, ['o2', 'o3', 'o4']);
+        const tgt = await target(c + '/o2');
+        assert.strictEqual(await p((cb) => win.target_hidden(conn, tgt, cb)), false, '대상 조회 때는 보인다');
+        assert.strictEqual(await create_cin(c, 'o5', 'v'), '200');   // 대상 조회와 잠금 사이에 생긴 cin
+        const snap = async () => ({ children: await children(c), hide: await hide_row(c), counters: await counters(c), st: await parent_st(c) });
+        const before = await snap();
+        const code = await new Promise((r) => resource._delete_action({ db_connection: conn, resourceObj: { cin: tgt } }, r));
+        assert.strictEqual(code, '404-1');
+        assert.deepStrictEqual(await snap(), before, '숨은 cin 을 가리킨 DELETE 가 무언가를 바꿨다');
+        // 되돌린 뒤 커넥션이 트랜잭션 밖이다 — 다음 쓰기가 그대로 남는다
+        assert.strictEqual(await del(c + '/o5'), '200');
+        assert.deepStrictEqual(await children(c), ['o2', 'o3', 'o4']);
+    });
+
+    test('freeze 는 트랜잭션 안에서 lookup 행부터 잠근다', async () => {
+        const order = [];
+        function watch(obj, name) {
+            const orig = obj[name];
+            obj[name] = function () { order.push(name); return orig.apply(this, arguments); };
+            return () => { obj[name] = orig; };
+        }
+        const c = await make_cnt('order', 1, BIG);
+        await fill(c, names('a', 3));
+        const row = await target(c + '/a3');
+        let undo = ['lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_ri_lookup'].map((n) => watch(db_sql, n));
+        undo.push(watch(db, 'transaction'));
+        let code;
+        try { code = await del(null, row); } finally { undo.forEach((f) => f()); }
+        assert.strictEqual(code, '200');
+        // 앱이 세는 모드는 커밋 뒤 부모 카운터를 자기 트랜잭션으로 내린다(update_parent_by_delete) — 앞 다섯만 본다
+        assert.deepStrictEqual(order.slice(0, 5), ['transaction', 'lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_ri_lookup'],
+            'DELETE 의 순서');
+
+        order.length = 0;
+        undo = ['lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'update_cnt'].map((n) => watch(db_sql, n));
+        undo.push(watch(db, 'transaction'));
+        let r;
+        try { r = await put(c, { mni: '1' }); } finally { undo.forEach((f) => f()); }
+        assert.strictEqual(r.code, '200');
+        // get_cni_count 와 응답의 present 도 select_cni_parent 를 읽는다 — 잠금 뒤다
+        assert.deepStrictEqual(order.slice(0, 3), ['transaction', 'lock_lookup_row', 'select_cni_parent'], 'PUT 의 순서');
+        assert.ok(order.indexOf('update_cnt') > order.indexOf('lock_lookup_row'));
+    });
+
+    test('freeze — act 가 실패하면 세운 경계도 되돌리고 실패를 올린다', async () => {
+        const c = await make_cnt('rollback', 1, BIG);
+        await fill(c, ['r1', 'r2', 'r3']);
+        const out = await new Promise((resolve) => win.freeze(conn, c, null,
+            (t, done) => done(true, { code: 'ER_X', message: 'boom' }),
+            (err, res) => resolve({ err, res })));
+        assert.ok(out.err, '실패를 올리지 않았다');
+        assert.deepStrictEqual(out.res, { code: 'ER_X', message: 'boom' });
+        assert.strictEqual(await frozen(c), null, 'act 가 실패했는데 경계가 남았다');
+
+        const ok = await new Promise((resolve) => win.freeze(conn, c, null,
+            (t, done) => done(null, 'written'), (err, res) => resolve({ err, res })));
+        assert.deepStrictEqual(ok, { err: null, res: { hidden: false, res: 'written' } });
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/r2', hn: 2, hb: 2 });
     });
     });
 }

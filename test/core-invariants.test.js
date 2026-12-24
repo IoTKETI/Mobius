@@ -55,6 +55,8 @@ const INVARIANTS = [
       re: /admin_child|admin_auto_start|adminAutoStart/, scope: 'runtime' },
     { name: '클라이언트 IP 를 요청 헤더 remoteaddress 에서 읽음 (use_ra) — 아무나 IP 를 적어 acip 를 통과한다 (2026-12-23, test/acp-field-policy)',
       re: /remoteaddress|use_ra/, scope: 'runtime' },
+    { name: '숨은 cin 정리(cin_window.purge)를 요청 경로에서 부름 — 주기 스윕만 지운다 (2026-12-24, test/cin-hide)',
+      re: /cin_window['"]?\)?\.purge\(/, scope: 'runtime', allow: ['mobius/sql/counters.js'] },
 
     // ── 값이 오면 안 되는 곳 (보안·계약) ─────────────────────────────────
     { name: '생성자(cr)를 요청 본문에서 받음 — test/creator-assignment · body-insert-table',

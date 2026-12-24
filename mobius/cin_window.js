@@ -30,8 +30,8 @@
 // 모름 · 카운터가 부풀어 있고 실제는 한도 안).
 //
 // 한 번 숨은 행은 계속 숨는다 — 생성은 경계를 올리기만 하고, 경계를 내리는 두 연산(한도를 높이는 PUT · 보이는 cin 의
-// DELETE)은 숨은 행을 지우지 않고 그 순간의 실제 경계를 b 로 **저장한다**. 그래서 "경계 이하" 를 지우는 일은 누가 언제
-// 해도 보이는 행을 지우지 않는다.
+// DELETE)은 숨은 행을 지우지 않고 그 순간의 실제 경계를 b 로 **저장한다**(freeze). 그래서 "경계 이하" 를 지우는 일은 누가
+// 언제 해도 보이는 행을 지우지 않는다.
 //
 // b 는 이 파일이 DB 에서 읽는다 — 리소스 행에 실어 나르지 않는다. 행은 makeObject 와 JSON 복사를 거쳐 여기 닿는데, 숨은
 // 필드가 어느 복사에서 빠지면 오류 없이 틀린 개수가 나가고, 실린 값은 응답 · 알림에 샌다.
@@ -59,6 +59,7 @@
 // 트리거가 있으면 카운터는 지운 문장 안에서 트리거가 내리고, 없으면 실제로 지운 건수와 그 cs 만 상대로 내린다.
 
 var db_sql = require('./sql_action');
+var db = require('./db');
 
 var PAGE = 500;          // 경계를 찾을 때 한 질의에 읽는 행의 상한
 var PURGE_CHUNK = 10;    // 한 문장에 지우는 행 — 배포 cin 표에서 행당 약 40ms 라 잠금을 오래 쥐지 않게
@@ -354,6 +355,50 @@ function filter_found(conn, found, with_cnt, cb) {
     read_in_result(function () { read_missing(function () { each(0); }); });
 }
 
+// 잠금 안에서 본 대상이 숨은 cin 이었다는 표시 — 트랜잭션을 되돌리는 결과로 쓴다. finish(true, 오류) 와 가르려고 이 모듈
+// 안의 객체 하나로 둔다(오류 객체와 같은 모양이면 "되돌린 실패" 로 읽힌다).
+var HIDDEN = {};
+
+// 경계를 내리는 두 연산(본문에 mni · mbs 가 있는 컨테이너 PUT · cin 의 DELETE)의 트랜잭션. 숨은 cin 을 지우지 않고 그 순간의
+// 실제 경계를 b 로 저장한 뒤, 같은 트랜잭션에서 act(t, done) 로 그 연산의 쓰기를 한다.
+//   1. 컨테이너 pi 의 lookup 행을 잠근다 — cin 생성은 트리거가 부모 lookup 행을 잠그므로(029) 경계를 구하고 쓰는 동안 기다린다.
+//      잠그지 않으면 경계를 구한 뒤 생긴 cin 이 한도를 넘겨 숨은 cin 이 하나 더 생기고, 그 뒤의 DELETE 가 그것을 다시 보이게 한다.
+//      lookup 이 먼저다 — 한 컨테이너의 lookup · cnt · cnt_hide 를 함께 잠그면 lookup 을 먼저(migrations/029, 컨테이너 삭제가
+//      lookup → CASCADE 순서라서). 아래 upsert · act 의 cnt · cnt_hide 는 그 뒤다.
+//   2. 카운터 · 한도 · b 를 읽고(select_cni_parent) DB 에 있는 지금 한도로 실제 경계 E 를 구한다 — PUT 이면 새 한도를 쓰기 전이다.
+//   3. target(지울 cin 의 { ct, ri })이 E 이하면 되돌리고 cb(null, { hidden: true }) — 대상 조회는 잠금 전이라 그 사이 생긴 cin 이
+//      대상을 한도 밖으로 밀 수 있다. 숨은 cin 은 없는 것과 같으므로 아무것도 쓰지 않는다(사용자 결정 2026-12-24 — 호출부가 404).
+//      그대로 지우면 그 cin 이 hn 에 들어간 채 사라져 경계가 치워질 때까지 보이는 건수가 하나 틀린다.
+//   4. E 가 새로 구한 경계(저장된 b 보다 새 것)면 cnt_hide 에 쓴다 — hn · hb 는 보이지 않는 전부(cni · cbs 는 b 이하까지 센 물리
+//      개수다). E 가 b 이거나 없으면 쓰지 않는다(있던 행은 그대로 — 새로 숨은 것이 없다).
+//   5. act — 실패하면 경계까지 되돌린다. 성공하면 커밋하고 cb(null, { hidden: false, res })
+// 실패는 cb(err, detail) — 아무것도 남지 않는다.
+function freeze(conn, pi, target, act, cb) {
+    db.transaction(conn, function (t, finish) {
+        db_sql.lock_lookup_row(t, pi, function (e0, r0) {
+            if (e0) { return finish(true, r0); }
+            db_sql.select_cni_parent(t, pi, function (e1, rows) {
+                if (e1) { return finish(true, rows); }
+                var c = counters_of(rows && rows[0]);
+                edge_of(t, pi, c, {}, function (e2, E) {
+                    if (e2) { return finish(true, E); }
+                    if (target && hidden(E, target)) { return finish(true, HIDDEN); }
+                    if (!E || E.side === 'stored') { return act(t, finish); }
+                    db_sql.upsert_cnt_hide(t, pi, { ct: E.ct, ri: E.ri },
+                        Math.max(0, c.pcni - E.cni), Math.max(0, c.pcbs - E.cbs), function (e3, r3) {
+                            if (e3) { return finish(true, r3); }
+                            act(t, finish);
+                        });
+                });
+            });
+        });
+    }, function (err, result) {
+        if (err && result === HIDDEN) { return cb(null, { hidden: true }); }
+        if (err) { return cb(err, result); }
+        cb(null, { hidden: false, res: result });
+    });
+}
+
 // 경계 이하를 지운다. opts.budgetMs 를 넘기면 그 조각을 끝으로 멈춘다(done: false — 남은 것은 다음에).
 // opts.onProgress 는 경계를 한 쪽 읽거나 한 조각 지울 때마다 부른다. callback(err, { deleted, done })
 function purge(conn, pi, opts, cb) {
@@ -448,4 +493,5 @@ exports.select_latest = select_latest;
 exports.select_oldest = select_oldest;
 exports.present = present;
 exports.filter_found = filter_found;
+exports.freeze = freeze;
 exports.purge = purge;

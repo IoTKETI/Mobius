@@ -9,7 +9,7 @@
 //   - 무엇이 숨는가 — 최신부터 mni 건 안이면서 최신부터 더한 cs 가 mbs 를 넘지 않는 범위 밖(ATS DMR_CRE_007 · 008)
 //   - 경계를 구하는 비용 — 숨길 건수와 보이는 건수 중 작은 쪽만큼만 읽는다, 넘지 않았으면 읽지 않는다
 //   - 읽는 자리 — cin 대상 · la · ol · 컨테이너 표현 · discovery(rcn=4·5·6 포함)
-//   - 지우는 자리 — purge(경계 이하만), 한도를 높이는 PUT · 넘친 컨테이너에서 보이는 cin 을 지우는 DELETE 는 먼저 지운다
+//   - 지우는 자리 — purge(경계 이하만, 주기 스윕만)
 //   - 주기 스윕 — 한 바퀴 100건 상한 없이, 앞 바퀴 확인 없이
 // 같은 장면을 두 모드로 돈다 — trigger(카운터를 lookup 트리거 026 이 센다) · app(트리거가 없는 DB, 앱이 센다).
 
@@ -372,19 +372,6 @@ function scenarios(mode) {
         assert.deepStrictEqual(await children(c), [names[names.length - 1]]);
     });
 
-    test('PUT 으로 한도를 높이면 숨은 cin 을 먼저 지운다 — 다시 보이지 않는다', async () => {
-        const c = await make_cnt('raise', 1, BIG);
-        await fill(c, ['h1', 'h2', 'h3']);
-        const row = await target(c);
-        const request = { ty: '3', rootnm: 'cnt', db_connection: conn,
-            targetObject: { cnt: JSON.parse(JSON.stringify(row)) }, resourceObj: { cnt: Object.assign(row, { mni: '10' }) } };
-        const code = await new Promise((resolve) => resource._update_action(request, resolve));
-        assert.strictEqual(code, '200');
-        assert.deepStrictEqual(await children(c), ['h3'], '숨어 있던 cin 이 남아 다시 보인다');
-        assert.deepStrictEqual(await visible(c), ['h3']);
-        assert.strictEqual(Number(request.resourceObj.cnt.cni), 1);
-    });
-
     test('PUT 으로 한도를 낮추면 지우지 않고 응답의 cni · cbs 는 보이는 것만이다', async () => {
         const c = await make_cnt('lower', BIG, BIG);
         await fill(c, ['d1', 'd2', 'd3', 'd4', 'd5']);
@@ -395,16 +382,6 @@ function scenarios(mode) {
         assert.strictEqual(code, '200');
         assert.strictEqual((await children(c)).length, 5);
         assert.deepStrictEqual([Number(request.resourceObj.cnt.cni), Number(request.resourceObj.cnt.cbs)], [2, 2]);
-    });
-
-    test('넘친 컨테이너에서 보이는 cin 을 지우면 숨은 cin 을 먼저 지운다 — 다시 보이지 않는다', async () => {
-        const c = await make_cnt('delvis', 3, BIG);
-        await fill(c, ['k1', 'k2', 'k3', 'k4', 'k5']);
-        const request = { db_connection: conn, headers: {}, resourceObj: { cin: await target(c + '/k5') } };
-        const code = await new Promise((resolve) => resource._delete_action(request, resolve));
-        assert.strictEqual(code, '200');
-        assert.deepStrictEqual(await children(c), ['k3', 'k4'], 'k2 가 다시 보인다');
-        assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 2 });
     });
 
     // ── 주기 스윕 ─────────────────────────────────────────────────────────────────────────

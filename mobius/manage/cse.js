@@ -9,8 +9,8 @@
  *   - 하위 트리. 루트 행을 지운 뒤 자손 삭제가 배경 작업으로 이어진다
  *     (resource.js 의 delete_descendants_background).
  *   - 부모 카운터. CIN 삭제는 부모 CNT 의 st 를 올리고, 카운터 트리거(026)가 없는
- *     서버에서는 cni/cbs 도 앱이 되돌린다. 보이는 CIN 을 지우기 전에 한도 밖 CIN 을
- *     먼저 지운다(cin_window.purge).
+ *     서버에서는 cni/cbs 도 앱이 되돌린다. 보이는 CIN 을 지우면 숨김 경계를
+ *     세운다(cin_window.freeze).
  *   - 입구 검사와 이력. et 형식과 ACP pv/pvs 를 검사하고, ACP·acpi 변경을
  *     acp_audit 에 남긴다(resource.js 의 record_acp_change).
  *

@@ -52,7 +52,7 @@ var db_sql = require('./sql_action');
 var db_errors = require('./db/errors');
 var shape = require('./shape');
 var con_value = require('./con_value');   // cin con 을 저장한 타입으로 되돌린다 (makeObject)
-var cin_window = require('./cin_window');   // 한도(mni · mbs) 밖 cin 을 숨기고, 경계를 내리기 전에 지운다
+var cin_window = require('./cin_window');   // 한도(mni · mbs) 밖 cin 을 숨기고, cin 을 지울 때 숨김 경계를 세운다
 
 var defaults = require('./defaults');
 var et_rules = require('./et_rules');
@@ -936,7 +936,8 @@ exports.retrieve = function (request, callback) {
     var resource_Obj = request.resourceObj;
 
     if (request.query.fu == 2 && request.query.rcn == 1) {
-        // 컨테이너의 cni · cbs 는 보이는 cin 만 센다 — 한도 밖 cin 은 숨는다(mobius/cin_window.js). 넘지 않았으면 질의가 없다.
+        // 컨테이너의 cni · cbs 는 보이는 cin 만 센다 — 한도 밖 cin 과 숨김 경계 이하는 숨는다(mobius/cin_window.js). 경계가 행에
+        // 없어 카운터와 경계를 한 번 다시 읽는다(select_cni_parent). 넘지 않았으면 cin 행은 읽지 않는다.
         var shown = function (cb) {
             if (ty == '3') { return cin_window.present(request.db_connection, request.resourceObj[rootnm], cb); }
             cb(null);
@@ -996,9 +997,11 @@ exports.retrieve = function (request, callback) {
                     if (code === '200') {
                         db_sql.select_spec_ri(request.db_connection, foundObj, 0, function (code) {
                             if(code !== '200') { return callback(code); }
-                            // 한도 밖 cin 을 뺀다(mobius/cin_window.js) — ACP 필터와 같이 SQL 뒤에서 거른다. 그래서 한 쪽이
-                            // lim 보다 짧을 수 있고 CTO 는 SQL 이 읽은 행 수 그대로다(ACP 필터와 같다). rcn=4·5·6 은 결과의
-                            // 컨테이너 행도 cni · cbs 를 보이는 것으로 고친다. 넘은 컨테이너가 없으면 질의가 없다.
+                            // 한도 밖 cin 과 숨김 경계 이하의 cin 을 뺀다(mobius/cin_window.js) — ACP 필터와 같이 SQL 뒤에서
+                            // 거른다. 그래서 한 쪽이 lim 보다 짧을 수 있고 CTO 는 SQL 이 읽은 행 수 그대로다(ACP 필터와 같다).
+                            // rcn=4·5·6 은 결과의 컨테이너 행도 cni · cbs 를 보이는 것으로 고친다. 결과에 cin 이나 (rcn=4·5·6 의)
+                            // 컨테이너가 있으면 경계를 읽는다 — 결과에 있는 컨테이너는 cnt_hide 를 한 번, 결과에 없는 부모는
+                            // 카운터와 함께 한 번(select_cnt_counters_in). 둘 다 없으면 질의가 없다.
                             cin_window.filter_found(request.db_connection, foundObj, request.query.fu != 1,
                                 function (werr, wstat) {
                             if (werr) {
@@ -1819,16 +1822,24 @@ function delete_descendants_background(root_ri, attempt) {
 function delete_action(request, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(request.resourceObj)[0];
+    var obj = resource_Obj[rootnm];
 
-    // 한도를 넘은 컨테이너에서 보이는 cin 을 지우면 보이는 칸이 하나 비어 숨어 있던 cin 하나가 다시 보인다 — 숨은 cin 을
-    // 먼저 지운다(mobius/cin_window.js). 넘지 않았으면 cnt PK 한 행을 읽고 끝난다. 숨은 cin 자신은 대상 조회가 404 로 막는다.
-    if (String(resource_Obj[rootnm].ty) === '4' && resource_Obj[rootnm].pi) {
-        cin_window.purge(request.db_connection, resource_Obj[rootnm].pi, {}, function (perr, pres) {
-            if (perr) {
-                console.log('[delete_action] 숨은 cin 정리 실패: ' + db_errors.text(pres));
+    // 한도를 넘은 컨테이너에서 보이는 cin 을 지우면 보이는 칸이 하나 비어 숨어 있던 cin 하나가 다시 보인다. 숨은 cin 을 지우지
+    // 않고 그 순간의 실제 경계를 b 로 저장한 뒤 같은 트랜잭션에서 지운다(mobius/cin_window.js 의 freeze) — 숨은 cin 을 요청 안에서
+    // 지우던 판은 시간 제한이 없었다(2026-12-24 사용자 결정, 지우는 것은 주기 스윕뿐이다).
+    // 숨은 cin 이 없어도 컨테이너 lookup 행을 잠근다 — 대상 조회는 잠금 전이라, 그 사이 생긴 cin 이 대상을 한도 밖으로 밀었는지
+    // 잠금 안에서 다시 본다. 밀렸으면 숨은 cin 이라 404-1 이고 아무것도 지우지 않는다(부모 st · 알림도 없다, 사용자 결정 2026-12-24).
+    // 가장 오래된 cin 이 다음 생성 때 숨는 cin 이라 DELETE …/ol 에서 가장 잘 일어난다.
+    if (String(obj.ty) === '4' && obj.pi) {
+        cin_window.freeze(request.db_connection, obj.pi, { ct: obj.ct, ri: obj.ri }, function (t, done) {
+            db_sql.delete_ri_lookup(t, obj.ri, done);
+        }, function (ferr, fres) {
+            if (ferr) {
+                console.log('[delete_action] cin 삭제 실패 ri=' + obj.ri + ' : ' + db_errors.text(fres));
                 return callback('500-1');
             }
-            delete_resource_row(request, callback);
+            if (fres.hidden) { return callback('404-1'); }
+            after_row_deleted(request, callback);
         });
         return;
     }
@@ -1840,85 +1851,93 @@ function delete_resource_row(request, callback) {
     var rootnm = Object.keys(request.resourceObj)[0];
 
     db_sql.delete_ri_lookup(request.db_connection, resource_Obj[rootnm].ri, function (err) {
-        if(!err) {
-            if (child_types.has_children(resource_Obj[rootnm].ty)) {
-                setImmediate(delete_descendants_background, resource_Obj[rootnm].ri);
+        if (err) {
+            callback('500-1');
+            return;
+        }
+        after_row_deleted(request, callback);
+    });
+}
+
+// 리소스 행을 지운 뒤 — 자손 정리 예약 · 부모 갱신(구독이면 sud, cin 이면 카운터, 그 밖은 st). cin 은 경계를 세운 트랜잭션이
+// 커밋된 뒤에 온다(delete_action).
+function after_row_deleted(request, callback) {
+    var resource_Obj = request.resourceObj;
+    var rootnm = Object.keys(request.resourceObj)[0];
+
+    if (child_types.has_children(resource_Obj[rootnm].ty)) {
+        setImmediate(delete_descendants_background, resource_Obj[rootnm].ri);
+    }
+
+    // for sgn
+    db_sql.select_lookup(request.db_connection, resource_Obj[rootnm].pi, function (err, results) {
+        if (!err) {
+            if (results.length === 0) {
+                // 부모 행이 이미 없음(고아 리소스 삭제 또는 동시 subtree 삭제 경쟁).
+                // 리소스 자체는 지워졌으므로 부모 갱신만 생략하고 성공 처리.
+                callback('200');
+                return;
             }
+            var ty = results[0].ty;
+            request.targetObject = {};
+            request.targetObject[responder.typeRsrc[ty]] = results[0];
+            var parent_rootnm = Object.keys(request.targetObject)[0];
+            makeObject(request.targetObject[parent_rootnm]);
 
-                            // for sgn
-                            db_sql.select_lookup(request.db_connection, resource_Obj[rootnm].pi, function (err, results) {
-                                if (!err) {
-                                    if (results.length === 0) {
-                                        // 부모 행이 이미 없음(고아 리소스 삭제 또는 동시 subtree 삭제 경쟁).
-                                        // 리소스 자체는 지워졌으므로 부모 갱신만 생략하고 성공 처리.
-                                        callback('200');
-                                        return;
-                                    }
-                                    var ty = results[0].ty;
-                                    request.targetObject = {};
-                                    request.targetObject[responder.typeRsrc[ty]] = results[0];
-                                    var parent_rootnm = Object.keys(request.targetObject)[0];
-                                    makeObject(request.targetObject[parent_rootnm]);
+            if (resource_Obj[rootnm].ty == '23') {
+                if(resource_Obj[rootnm].hasOwnProperty('su')) {
+                    if(resource_Obj[rootnm].su != '') {
+                        var notiObj = JSON.parse(JSON.stringify(resource_Obj[rootnm]));
+                        _this.remove_no_value(request, notiObj);
+                        sgn.check(request, notiObj, 128, function (code) {
 
-                                    if (resource_Obj[rootnm].ty == '23') {
-                                        if(resource_Obj[rootnm].hasOwnProperty('su')) {
-                                            if(resource_Obj[rootnm].su != '') {
-                                                var notiObj = JSON.parse(JSON.stringify(resource_Obj[rootnm]));
-                                                _this.remove_no_value(request, notiObj);
-                                                sgn.check(request, notiObj, 128, function (code) {
+                        });
+                    }
+                }
 
-                                                });
-                                            }
-                                        }
-
-                                        // 부모 lookup 행의 subl 사본에서 이 구독을 빼던 자리다(update_subl).
-                                        // 여기가 실패하면 sub 행은 FK CASCADE 로 사라졌는데 사본에 남아
-                                        // **영구히 알림을 계속 보내는 유령**이 됐다 — 배포의 유령 9,475건.
-                                        // 원천이 sub 테이블로 옮겨진 뒤로(2026-09-05) 행이 사라지는 것이
-                                        // 곧 발송 중단이라 할 일이 없다.
-                                        //
-                                        // update_lookup 은 st 를 obj.st 그대로 다시 쓴다(대입).
-                                        // 자식이 지워졌으니 부모 stateTag 는 올라가야 한다.
-                                        // 갱신이 끝난 뒤 응답한다 — create_action 의 같은 자리 주석 참조 (§4.1).
-                                        db_sql.update_parent_st(request.db_connection,
-                                            request.targetObject[parent_rootnm], function (err) {
-                                                if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
-                                                callback('200');
-                                            });
-                                    }
-                                    else if (resource_Obj[rootnm].ty == '4') {
-                                        // 부모는 위 select_lookup 으로 이미 조회했다.
-                                        // 예전에는 update_cnt_by_delete 가 pi 로 한 번 더 찾았다 —
-                                        // 같은 행을 두 번 읽던 것이라 직접 부른다.
-                                        //
-                                        // cs(지워진 CIN 의 contentSize)를 빠뜨리면 부모 cbs 가
-                                        // 엉뚱한 값으로 줄거나 쿼리가 통째로 실패한다.
-                                        //
-                                        // 갱신이 끝난 뒤 응답한다 — 위아래 두 분기와 같다(§4.1). 빈 콜백을 주고 바로 응답하면 응답 뒤에도
-                                        // 이 커넥션 위에서 UPDATE 가 돌고, 트리거가 없는 서버는 응답을 받은 클라이언트가 줄지 않은 cni 를 본다.
-                                        // cin 은 이미 지워졌으므로 갱신이 실패해도 200 이다.
-                                        db_sql.update_parent_by_delete(request.db_connection,
-                                            request.targetObject[parent_rootnm],
-                                            parseInt(resource_Obj[rootnm].cs, 10) || 0,
-                                            function (err, results) {
-                                                if (err) { console.log('[delete_action] update_parent_by_delete failed: ' + db_errors.text(results)); }
-                                                callback('200');
-                                            });
-                                    }
-                                    else {
-                                        // CIN 외의 자식이 지워져도 부모 stateTag 는 올라가야 한다.
-                                        // 갱신이 끝난 뒤 응답한다 — create_action 의 같은 자리 주석 참조 (§4.1).
-                                        db_sql.update_parent_st(request.db_connection,
-                                            request.targetObject[parent_rootnm], function (err) {
-                                                if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
-                                                callback('200');
-                                            });
-                                    }
-                                }
-                                else {
-                                    callback('500-1');
-                                }
-                            });
+                // 부모 lookup 행의 subl 사본에서 이 구독을 빼던 자리다(update_subl).
+                // 여기가 실패하면 sub 행은 FK CASCADE 로 사라졌는데 사본에 남아
+                // **영구히 알림을 계속 보내는 유령**이 됐다 — 배포의 유령 9,475건.
+                // 원천이 sub 테이블로 옮겨진 뒤로(2026-09-05) 행이 사라지는 것이
+                // 곧 발송 중단이라 할 일이 없다.
+                //
+                // update_lookup 은 st 를 obj.st 그대로 다시 쓴다(대입).
+                // 자식이 지워졌으니 부모 stateTag 는 올라가야 한다.
+                // 갱신이 끝난 뒤 응답한다 — create_action 의 같은 자리 주석 참조 (§4.1).
+                db_sql.update_parent_st(request.db_connection,
+                    request.targetObject[parent_rootnm], function (err) {
+                        if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
+                        callback('200');
+                    });
+            }
+            else if (resource_Obj[rootnm].ty == '4') {
+                // 부모는 위 select_lookup 으로 이미 조회했다.
+                // 예전에는 update_cnt_by_delete 가 pi 로 한 번 더 찾았다 —
+                // 같은 행을 두 번 읽던 것이라 직접 부른다.
+                //
+                // cs(지워진 CIN 의 contentSize)를 빠뜨리면 부모 cbs 가
+                // 엉뚱한 값으로 줄거나 쿼리가 통째로 실패한다.
+                //
+                // 갱신이 끝난 뒤 응답한다 — 위아래 두 분기와 같다(§4.1). 빈 콜백을 주고 바로 응답하면 응답 뒤에도
+                // 이 커넥션 위에서 UPDATE 가 돌고, 트리거가 없는 서버는 응답을 받은 클라이언트가 줄지 않은 cni 를 본다.
+                // cin 은 이미 지워졌으므로 갱신이 실패해도 200 이다.
+                db_sql.update_parent_by_delete(request.db_connection,
+                    request.targetObject[parent_rootnm],
+                    parseInt(resource_Obj[rootnm].cs, 10) || 0,
+                    function (err, results) {
+                        if (err) { console.log('[delete_action] update_parent_by_delete failed: ' + db_errors.text(results)); }
+                        callback('200');
+                    });
+            }
+            else {
+                // CIN 외의 자식이 지워져도 부모 stateTag 는 올라가야 한다.
+                // 갱신이 끝난 뒤 응답한다 — create_action 의 같은 자리 주석 참조 (§4.1).
+                db_sql.update_parent_st(request.db_connection,
+                    request.targetObject[parent_rootnm], function (err) {
+                        if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
+                        callback('200');
+                    });
+            }
         }
         else {
             callback('500-1');

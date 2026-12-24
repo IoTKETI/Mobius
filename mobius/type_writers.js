@@ -161,38 +161,44 @@ var UPDATE = {
     '1': update('update_acp'),
     '2': update('update_ae'),
 
-    // 한도를 **높이면** 숨어 있던 cin(옛 한도 밖)이 다시 보이게 된다 — 새 한도를 쓰기 전에 지운다(mobius/cin_window.js).
-    // 정리는 DB 의 지금 한도(옛 한도)로 경계를 구하므로 그 사이 들어온 cin 까지 맞다. 낮추는 PUT 은 지우지 않는다 —
-    // 숨고, 주기 스윕이 지운다. 정리에 예산이 없다: 끝까지 지우지 않고 한도를 올리면 남은 것이 다시 보인다.
+    // 한도를 **높이면** 숨어 있던 cin(옛 한도 밖)이 한도 안에 들어와 다시 보이게 된다. 숨은 cin 을 지우지 않고 그 순간의 실제
+    // 경계를 b 로 저장한 뒤 새 한도를 같은 트랜잭션에서 쓴다(mobius/cin_window.js 의 freeze) — b 이하는 한도와 상관없이 숨는다.
+    // 숨은 cin 을 요청 안에서 지우던 판은 시간 제한이 없어, 큰 컨테이너(배포 최대 cin 593만 건)의 한도를 낮췄다 올리면 그 요청이
+    // 배포 속도로 이틀 넘게 돌 수 있었다(설계 2026-12-24 §1, 사용자 결정). 지우는 것은 주기 스윕뿐이다.
+    // 경계는 DB 의 지금 한도(옛 한도)로 구하므로 그 사이 들어온 cin 까지 맞다. 올리는 것만 고르지 않는다 — 본문에 mni · mbs 가
+    // 있으면(null 로 보존 정책 값에 되돌려도) 세운다. 경계를 세우는 것은 보이는 cin 을 바꾸지 않아 언제 해도 되고, 판단을 DB 의
+    // 값으로 하는 편이 단순하다. 본문에 둘이 없으면 한도가 그대로라 잠그지 않는다.
     '3': function (request, obj, rootnm, callback) {
         var ty = request.ty;
-        var before = request.targetObject && request.targetObject[rootnm];
-        var raises = !!before && (parseInt(obj.mni, 10) > parseInt(before.mni, 10) ||
-                                  parseInt(obj.mbs, 10) > parseInt(before.mbs, 10));
-        var purge_first = raises ? function (cb) { cin_window.purge(request.db_connection, obj.ri, {}, cb); }
-                                 : function (cb) { cb(null); };
-        purge_first(function (perr, pres) {
-            if (perr) {
-                console.log('[update_action] ty=' + ty + ' 숨은 cin 정리 실패: ' + db_errors.text(pres));
-                return callback('500-1');
-            }
-            db_sql.get_cni_count(request.db_connection, obj, function (cni, cbs, st) {
+        var body = request.pc && request.pc[rootnm];
+        var limits = !!body && (Object.prototype.hasOwnProperty.call(body, 'mni') ||
+                                Object.prototype.hasOwnProperty.call(body, 'mbs'));
+        function write(conn, done) {
+            db_sql.get_cni_count(conn, obj, function (cni, cbs, st) {
                 obj.cni = cni;
                 obj.cbs = cbs;
                 obj.st = st + 1;
-                db_sql.update_cnt(request.db_connection, obj, function (err, results) {
-                    if (err) {
-                        write_failed(ty, results);
-                        return callback('500-1');
-                    }
-                    // 응답의 cni · cbs 는 보이는 cin 만 — update_cnt 는 둘을 쓰지 않으므로 저장값과 상관없다.
-                    cin_window.present(request.db_connection, obj, function (verr, vres) {
-                        if (verr) {
-                            console.log('[update_action] ty=' + ty + ' 보이는 cin 을 세지 못했다: ' + db_errors.text(vres));
-                        }
-                        callback('200');
-                    });
+                db_sql.update_cnt(conn, obj, done);
+            });
+        }
+        var run = limits
+            ? function (cb) {
+                cin_window.freeze(request.db_connection, obj.ri, null, write, function (err, res) {
+                    cb(err, err ? res : res.res);
                 });
+            }
+            : function (cb) { write(request.db_connection, cb); };
+        run(function (err, results) {
+            if (err) {
+                console.log('[update_action] ty=' + ty + ' error: ' + db_errors.text(results));
+                return callback('500-1');
+            }
+            // 응답의 cni · cbs 는 보이는 cin 만 — update_cnt 는 둘을 쓰지 않으므로 저장값과 상관없다. 커밋 뒤라 방금 세운 b 를 본다.
+            cin_window.present(request.db_connection, obj, function (verr, vres) {
+                if (verr) {
+                    console.log('[update_action] ty=' + ty + ' 보이는 cin 을 세지 못했다: ' + db_errors.text(vres));
+                }
+                callback('200');
             });
         });
     },
