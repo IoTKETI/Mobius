@@ -44,9 +44,10 @@ test('자동 적용 대상은 명시적으로 밝힌 것뿐이다', function () 
     // 부모 st 문장을 멈추므로 026 과 같은 까닭으로 기동이 적용한다(손으로 치면 재기동까지 st 를 두 번 올린다).
     // 029 는 트리거 둘을 다시 만든다(CREATE · DROP TRIGGER, 메타데이터만). 바꾸는 사이에 쓰는 주체가 없어야 하므로
     // 워커를 포크하기 전에 기동이 적용한다.
+    // 031 은 새 빈 표 하나(cnt_hide)다 — 외래키가 cnt 의 메타데이터 잠금을 잡으므로 lock_wait_timeout 을 걸고 만든다.
     assert.deepStrictEqual(names, ['010-server-durability', '011-lookup-cin-attrs', '022-mgo-rename-dbl-dlb',
         '024-release3-attrs', '025-sub-nct-all-attributes', '026-cnt-counter-triggers', '028-cin-counter-trigger',
-        '029-counter-triggers-unify', '030-console-accounts'],
+        '029-counter-triggers-unify', '030-console-accounts', '031-cnt-hide'],
         '자동 적용 목록이 바뀌었다: ' + names.join(', ') +
         '\n새로 추가하려면 그 마이그레이션이 **데이터 양과 무관하게 즉시** ' +
         '끝나는지 확인할 것. 001 은 배포에서 20.6분 걸렸다.');
@@ -69,8 +70,9 @@ test('DDL 을 내는 마이그레이션에는 autoApply 가 없다', function ()
     const INSTANT = /algorithm\s*=\s*instant/i;
 
     // 새 빈 표만 만드는 것은 데이터 양과 무관하게 즉시 끝난다 — 소스 정규식 대신 up() 이 내는 문장을 본다.
-    // 030 은 콘솔 계정 표 넷(CREATE TABLE IF NOT EXISTS)뿐이다. 이 목록은 늘리지 않는다.
-    const NEW_TABLES_ONLY = ['030-console-accounts'];
+    // 030 은 콘솔 계정 표 넷, 031 은 cnt_hide 하나(CREATE TABLE IF NOT EXISTS)뿐이다.
+    // 새 빈 표만 만드는 것을 둔다. 검사는 up() 이 내는 문장이다.
+    const NEW_TABLES_ONLY = ['030-console-accounts', '031-cnt-hide'];
 
     for (const { file, mod } of migrations()) {
         if (mod.autoApply !== true) { continue; }
@@ -87,7 +89,8 @@ test('DDL 을 내는 마이그레이션에는 autoApply 가 없다', function ()
                     }
                 }
             }, function () {});
-            const ddl = out.filter((s) => !/information_schema/i.test(s));
+            // 031 이 내는 세션 설정(lock_wait_timeout)은 DDL 이 아니다.
+            const ddl = out.filter((s) => !/information_schema/i.test(s) && !/^\s*set session lock_wait_timeout\s*=\s*\d+\s*$/i.test(s));
             assert.ok(ddl.length > 0, file + ' 의 up() 이 문장을 내지 않았다');
             for (const s of ddl) {
                 assert.ok(/^\s*create table if not exists\b/i.test(s), file + ' 이 표 만들기가 아닌 문장을 낸다:\n  ' + s);

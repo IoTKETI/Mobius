@@ -174,6 +174,16 @@ CREATE TABLE IF NOT EXISTS cnt (
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
+-- cnt_hide (한도 밖으로 숨긴 cin 의 경계 — 컨테이너마다 한 행)
+CREATE TABLE IF NOT EXISTS cnt_hide (
+  ri TEXT PRIMARY KEY,
+  ct TEXT NOT NULL,
+  cri TEXT NOT NULL,
+  hn TEXT NOT NULL,
+  hb TEXT NOT NULL,
+  FOREIGN KEY (ri) REFERENCES cnt(ri) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
 -- cin (ContentInstance)
 CREATE TABLE IF NOT EXISTS cin (
   ri TEXT PRIMARY KEY,

@@ -79,5 +79,5 @@ test('마이그레이션 030 은 mysql 전용 · autoApply 이고 SQLite 이력 
     assert.deepStrictEqual(m.backends, ['mysql']);
     assert.strictEqual(m.autoApply, true);
     assert.ok(!/030-console-accounts/.test(SQLITE_SQL), 'SQLite 는 이력 행이 없다');
-    assert.ok(/\('030-console-accounts', '20261223T000000', NULL\);/.test(MYSQL_SQL));
+    assert.ok(/\('030-console-accounts', '20261223T000000', NULL\)[,;]/.test(MYSQL_SQL));
 });

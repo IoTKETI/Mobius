@@ -236,6 +236,25 @@ CREATE TABLE `cnt` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `cnt_hide`
+-- (migrations/031-cnt-hide.js — 한도 밖으로 숨긴 cin 의 경계, 컨테이너마다 한 행)
+--
+
+DROP TABLE IF EXISTS `cnt_hide`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `cnt_hide` (
+  `ri` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  `ct` varchar(21) NOT NULL,
+  `cri` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  `hn` bigint unsigned NOT NULL,
+  `hb` bigint unsigned NOT NULL,
+  PRIMARY KEY (`ri`),
+  CONSTRAINT `cnt_hide_ri` FOREIGN KEY (`ri`) REFERENCES `cnt` (`ri`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `csr`
 --
 
@@ -645,7 +664,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('027-cnt-over-limit-index', '20261219T000000', NULL),
 ('028-cin-counter-trigger', '20261221T000000', NULL),
 ('029-counter-triggers-unify', '20261221T000000', NULL),
-('030-console-accounts', '20261223T000000', NULL);
+('030-console-accounts', '20261223T000000', NULL),
+('031-cnt-hide', '20261224T000000', NULL);
 
 --
 -- Table structure for table `smd`
