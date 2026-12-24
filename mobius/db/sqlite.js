@@ -105,6 +105,29 @@ exports.resetSession = function (handle, callback) {
     callback(null, { reset: [] });
 };
 
+// Whether a table column has a unique index on that column alone (not a partial index; the PK included).
+// PRAGMA takes no bindings, so the names go into the statement as is: only identifier-shaped names are accepted (the facade checks too).
+// callback(null, true|false) / callback(true, err)
+var IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+exports.uniqueColumn = function (handle, table, column, callback) {
+    if (!IDENT.test(String(table)) || !IDENT.test(String(column))) {
+        return callback(true, { code: 'UNKNOWN', message: '식별자 모양이 아니다: ' + table + '.' + column });
+    }
+    exports.execute(handle, 'PRAGMA index_list("' + table + '")', [], function (err, list) {
+        if (err) { return callback(true, exports.normalizeError(err)); }
+        var cands = (list || []).filter(function (r) { return Number(r.unique) === 1 && Number(r.partial) !== 1; });
+        (function next(i) {
+            if (i >= cands.length) { return callback(null, false); }
+            var name = String(cands[i].name).replace(/"/g, '""');
+            exports.execute(handle, 'PRAGMA index_info("' + name + '")', [], function (err2, cols) {
+                if (err2) { return callback(true, exports.normalizeError(err2)); }
+                if (cols && cols.length === 1 && cols[0].name === column) { return callback(null, true); }
+                next(i + 1);
+            });
+        })(0);
+    });
+};
+
 // Reads configuration values; defaults apply when the global is absent (tests). The values go into PRAGMA statements verbatim (PRAGMA takes no bindings), so they are filtered through allow lists.
 var JOURNAL_MODES = ['WAL', 'DELETE', 'TRUNCATE', 'PERSIST', 'MEMORY', 'OFF'];
 var SYNC_MODES = ['FULL', 'NORMAL', 'OFF', 'EXTRA'];

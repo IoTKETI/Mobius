@@ -304,6 +304,23 @@ exports.resetSession = function (conn, callback) {
     adapter.resetSession(conn, callback);
 };
 
+// Whether a column of a table has a unique index on that column alone: callback(null, true|false) / callback(true, err).
+// The statement that lists indexes is dialect specific, so the adapter decides (MySQL information_schema, SQLite PRAGMA). Names must look like identifiers.
+// The management process asks about lookup.sri at boot (detect_sri_unique in mobius/manage/cse.js).
+exports.uniqueColumn = function (conn, table, column, callback) {
+    try {
+        assertReady();
+    } catch (e) {
+        return callback(true, adapter ? adapter.normalizeError(e)
+                                      : { code: 'UNKNOWN', message: e.message });
+    }
+    var ident = /^[A-Za-z_][A-Za-z0-9_]*$/;
+    if (!ident.test(String(table)) || !ident.test(String(column))) {
+        return callback(true, { code: 'UNKNOWN', message: '식별자 모양이 아니다: ' + table + '.' + column });
+    }
+    adapter.uniqueColumn(conn, table, column, callback);
+};
+
 // Returns the hint that limits one statement's execution time; null on a backend without it. Callers pass it to knex's .hintComment() and skip it when null.
 //
 //   var hint = db.statementTimeoutHint(5000);

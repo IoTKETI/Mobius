@@ -157,6 +157,20 @@ exports.resetSession = function (handle, callback) {
     });
 };
 
+// Whether a table column has a unique index (PRIMARY included) on that column alone, checked in information_schema of the connected DB.
+// A unique index over two or more columns does not make the column unique, so it does not count. A functional index part has column_name NULL,
+// so it counts in count(*) but not in max().
+// callback(null, true|false) / callback(true, err)
+exports.uniqueColumn = function (handle, table, column, callback) {
+    exports.execute(handle,
+        'select index_name as name, count(*) as n, max(column_name) as col from information_schema.statistics' +
+        ' where table_schema = database() and table_name = ? and non_unique = 0 group by index_name',
+        [table], function (err, rows) {
+            if (err) { return callback(true, exports.normalizeError(err)); }
+            callback(null, (rows || []).some(function (r) { return Number(r.n) === 1 && r.col === column; }));
+        });
+};
+
 exports.connect = function (callback) {
     var limit = (typeof global.use_db_connection_limit === 'number')
         ? global.use_db_connection_limit : 100;

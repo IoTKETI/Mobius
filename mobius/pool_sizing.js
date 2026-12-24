@@ -3,9 +3,9 @@
 
 var os = require('os');
 
-// Process count = workers + primary + the periodic job process. app.js forks os.cpus().length workers; the primary and its child (mobius/jobs_process.js) add one each.
+// Process count = workers + master + periodic job process + management process. app.js forks os.cpus().length workers; the master and its two children (mobius/jobs_process.js, mobius/manage/server.js) add one each.
 exports.processCount = function () {
-    return os.cpus().length + 2;
+    return os.cpus().length + 3;
 };
 
 // Total connections the application can demand; every process has its own pool.
