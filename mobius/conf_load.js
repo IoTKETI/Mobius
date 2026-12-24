@@ -7,8 +7,8 @@
  * Contract
  *   conf_load(opts, callback)     opts may be omitted
  *     opts.file    path of the conf.json to read. The default is conf.json in the
- *                  repository root, not cwd; admin/server.js and the CLI use the
- *                  same root, so the three agree.
+ *                  repository root, not cwd; mobius/manage/server.js and the CLI use
+ *                  the same root, so the three agree.
  *   callback(err, applied)
  *     applied      conf key -> the value just set on the global. The boot record
  *                  writes it. Only keys the core sets are included; adapter keys
@@ -102,7 +102,7 @@ function apply_conf(conf) {
         ? conf.latchStaleMs : 900000;
     applied.latchStaleMs = global.latchStaleMs;
 
-    // DB connection pool. One pool per process, so the total is dbConnectionLimit x process count (mobius/pool_sizing.js).
+    // DB connection pool. One pool per process (workers, master, periodic job process, management process), so the total is dbConnectionLimit x process count (mobius/pool_sizing.js).
     global.use_db_connection_limit =
         (typeof conf.dbConnectionLimit === 'number' && conf.dbConnectionLimit >= 1)
             ? conf.dbConnectionLimit : 25;
@@ -168,10 +168,6 @@ function apply_conf(conf) {
     applied.allowedAeIds = global.allowed_ae_ids;
     global.allowed_app_ids = Array.isArray(conf.allowedAppIds) ? conf.allowedAppIds : [];
     applied.allowedAppIds = global.allowed_app_ids;
-
-    // Console. The only console key the core reads: when on, the master runs admin/server.js as a child process (app.js, mobius/admin_child.js). The other admin* keys are read by the console itself.
-    global.admin_auto_start = (conf.adminAutoStart === 'on') ? 'on' : 'off';
-    applied.adminAutoStart = global.admin_auto_start;
 
     return applied;
 }

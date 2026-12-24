@@ -7,7 +7,9 @@
  *   { "key": <32 random bytes, hex>, "keys": ["dbpass","superUser"],
  *     "seal": HMAC-SHA256(key, JSON.stringify({dbpass: value|null, superUser: value|null})) hex, "at": … }
  *
- * Written by the first-run wizard (conf_load.first_run), ConfStore.create/setSecret and ConfStore.reseal; read by conf_load. The console secrets (adminPassword, adminOrigin) are not sealed.
+ * Written in three places: the first-run wizard (conf_load.first_run), ConfStore.create/setSecret, and ConfStore.reseal, which Enter at the re-entry prompt calls (the value stays, only the seal is renewed). There is no separate `--seal` command; sealing is always a side effect of a re-entry path. Read by conf_load.
+ *
+ * Limit: the same account can bypass the seal by computing the HMAC with the key. Owner and user are not separated, so this is not prevented. The console secret (adminOrigin) is not sealed: it is an advanced key and editing it by hand is intended.
  */
 var fs = require('fs');
 var path = require('path');

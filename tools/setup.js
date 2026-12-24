@@ -7,7 +7,7 @@
  *   npm run setup -- --dbpass     re-enters the DB password only (with an existing file)
  *   npm run setup -- --superuser  re-enters the superuser Origin only (with an existing file)
  *
- * The latter two are the only exception to 'secret keys cannot be changed from the CLI'. Values are taken from a prompt, never from command-line arguments, so they do not land in the shell history. The console's secrets (adminPassword, adminOrigin) are not handled here.
+ * The latter two are the only exception to 'secret keys cannot be changed from the CLI'. Values are taken from a prompt, never from command-line arguments, so they do not land in the shell history. The console's secret (adminOrigin) is not handled here.
  *
  * The load order differs from mobius.js because conf.json does not exist yet:
  *   1. only require('./db').backends() is called first (pick() is not)

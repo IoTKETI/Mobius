@@ -213,9 +213,9 @@ var SCHEMA = {
         help: 'HTTP(S) 가 듣는 포트. 마스터가 기동 전에 시험 바인드로 점유 여부를 본다.'
     },
 
-    // Console. Keys read only by the admin console (admin/server.js); the core sets no globals for them, so they are not in the boot record and the CLI shows them as not compared. The one exception is adminAutoStart, which the core (conf_load) reads because starting the console is the master's decision (app.js, mobius/admin_child.js).
+    // Console. Keys read only by the management process (mobius/manage/server.js); the core sets no globals for them, so they are not in the boot record and the CLI shows them as not compared. The master always starts the management process (app.js, mobius/manage_child.js); no key turns it on or off.
     //
-    // adminPassword and adminOrigin carry secret:true together with exposed:false; validate() gates on exposed.
+    // adminOrigin carries secret:true together with exposed:false; validate() gates on exposed, not on secret.
     adminPort: {
         group: '콘솔',
         type: 'number', integer: true, min: 1, dflt: 7580, apply: 'restart',
@@ -240,23 +240,19 @@ var SCHEMA = {
         label: '콘솔이 쓰기를 보낼 Mobius 포트',
         help: '0 이면 csebaseport 를 따른다.'
     },
-    adminPassword: {
+    adminCsePublicUrl: {
         group: '콘솔',
-        type: 'string', dflt: '', secret: true, exposed: false, apply: 'restart',
-        label: '콘솔 비밀번호',
-        help: '없으면 콘솔이 뜨지 않는다. 화면에도 CLI 에도 값을 내보내지 않는다.'
+        type: 'string', dflt: '', apply: 'restart',
+        valid: function (v) { return v === '' || /^https?:\/\/[^\s\/]+\/?$/.test(v); },
+        validHint: 'http:// 또는 https:// 로 시작하는 주소(경로 없이)이거나 비워 둔다',
+        label: '기기가 붙는 Mobius 주소',
+        help: '사용자 화면의 기기 연동 안내에만 쓴다. 예: http://203.0.113.10:7579 — 비우면 경로와 헤더만 보인다'
     },
     adminOrigin: {
         group: '콘솔',
         type: 'string', dflt: '', secret: true, exposed: false, apply: 'restart',
         label: '콘솔의 X-M2M-Origin',
-        help: '비면 superUser 로 떨어진다 — 그러면 콘솔 비밀번호가 곧 마스터 키다. ACP 로 제한하려면 별도 AE-ID 를 넣는다.'
-    },
-    adminAutoStart: {
-        group: '콘솔',
-        type: 'enum', valid: ['on', 'off'], dflt: 'off', apply: 'restart',
-        label: '콘솔을 Mobius 와 같이 띄운다',
-        help: 'on 이면 node mobius.js 가 관리 콘솔(admin/server.js)을 자식 프로세스로 같이 띄우고, 죽으면 다시 띄우며, Mobius 가 끝나면 같이 끝난다. adminPassword 가 없으면 콘솔은 곧바로 죽고 다시 띄우지 않는다 — Mobius 는 그대로 돈다.'
+        help: '비면 superUser 로 떨어진다 — 그러면 콘솔의 관리자 계정이 곧 마스터 키다. ACP 로 제한하려면 별도 AE-ID 를 넣는다.'
     },
 
     // CSE identity. Gate grade (grade:'gate'): the CLI prints gateWarn and requires the key name to be typed. The texts live here so the CLI carries no per-key policy.

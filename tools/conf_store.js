@@ -222,7 +222,7 @@ ConfStore.prototype.create = function (obj) {
     return { ok: true, errors: [] };
 };
 
-/** For `npm run setup -- --dbpass` / `-- --superuser` only; the other API that bypasses update(). The target key is limited to the two REENTRY_KEYS; the console's secrets (adminPassword, adminOrigin) cannot be changed here. The file must exist (a missing file must not be created on this path, so ENOENT is thrown first). */
+/** For `npm run setup -- --dbpass` / `-- --superuser` only; the other API that bypasses update(). The target key is limited to the two REENTRY_KEYS; the console's secret (adminOrigin) cannot be changed here. The file must exist (a missing file must not be created on this path, so this is checked first and ENOENT is thrown). */
 var REENTRY_KEYS = ['dbpass', 'superUser'];
 
 ConfStore.prototype.setSecret = function (key, value) {
