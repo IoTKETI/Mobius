@@ -18,6 +18,30 @@ A single page per language covering the whole path from first install to daily u
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
 
+## What's New in 4.3.0
+
+### Containers
+- A PUT that raises `mni` or `mbs` and a DELETE of a contentInstance no longer delete the contentInstances hidden outside the limits first. A PUT that sets `mni` or `mbs` and a DELETE of a contentInstance store a hiding boundary for the container in the new table `cnt_hide`, and the contentInstances at or below it stay hidden until the retention sweep deletes them. The time of these requests no longer grows with the number of hidden contentInstances: in a local MySQL test on a container holding 20,000 hidden ones, the DELETE took 8 ms and the PUT 5 ms.
+- The retention sweep first deletes the contentInstances at or below a boundary, then those outside the limits, one row at a time. A create no longer deadlocks with the sweep in a container that receives several contentInstances in the same second; such a create was answered with `500`. The sweep deletes fewer rows per second than 4.2 did, about 1,400 instead of 3,600 in a local test. On a large table the cascade of each deleted row takes most of the time, so the difference there is smaller.
+- A DELETE of a contentInstance updates the parent container in the same transaction. When that update fails, the DELETE answers `500` and deletes nothing; 4.2 deleted the contentInstance and answered `200`.
+- A DELETE of `…/ol` that runs while a create pushes the oldest contentInstance out of the limits answers `404` and deletes nothing.
+
+### Upgrading from 4.2
+1. Back up the database. There is no new dependency.
+2. With MySQL, apply migration `031-cnt-hide` before starting 4.3.0. It only creates one empty table, so it may run while 4.2 is still running. On `lite` the next start applies it instead, and a fresh install already has the table.
+   ```bash
+   git fetch origin lite
+   git restore --source=FETCH_HEAD -- migrations    # only on master
+   node tools/migrate.js --check                    # lists what is pending, changes nothing
+   node tools/migrate.js --apply
+   ```
+3. With SQLite there is nothing to apply: the next start creates the table.
+4. Start Mobius.
+
+If 4.3.0 starts on MySQL without migration 031, it still creates resources, but it answers `500` to retrieving a container or a contentInstance (also `la` and `ol`), to a discovery that finds contentInstances, to a DELETE of a contentInstance and to a PUT of `mni` or `mbs`, and the retention sweep deletes nothing. Applying the migration while 4.3.0 runs ends this without a restart.
+
+To go back to 4.2, wait until `cnt_hide` is empty (`SELECT COUNT(*) FROM cnt_hide;`); the retention sweep removes a row once it has deleted the contentInstances at or below that boundary. Then stop Mobius and start the old code. 4.2 does not read the table, so it can stay. If rows are left in it, 4.2 shows again those of their hidden contentInstances that its limits allow.
+
 ## What's New in 4.2.0
 
 ### Admin console

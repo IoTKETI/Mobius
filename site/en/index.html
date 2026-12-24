@@ -772,6 +772,17 @@
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>Upgrading from 4.2 to 4.3</b>
+    <p>4.3 stores, for each container, the boundary of the data hidden past its retention limits. Raising the
+    limits and deleting a contentInstance no longer delete the hidden data first, so they stay fast however
+    much is hidden. With MySQL, apply migration 031 before starting 4.3; it only creates one empty table, so it may
+    run while 4.2 is still running. Without it, retrieving a container or a contentInstance fails with 500. The
+    steps are under <a href="https://github.com/IoTKETI/Mobius#upgrading-from-42">Upgrading from 4.2</a> in the
+    README on GitHub. SQLite creates the table by itself at the next start.</p>
+  </div>
+
+  <div class="note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>Running under a supervisor</b>
     <p>Started for the first time under pm2 or systemd, where no terminal is attached, Mobius cannot
     show the wizard and so exits without writing a configuration file. <strong>Run it once from a
