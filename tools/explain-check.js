@@ -180,6 +180,59 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
             } else { console.log('??  ' + label + ' — 기록된 문장이 없다'); problems.push(label + ' (문장 없음)'); }
         }
 
+        // 숨김 경계(cnt_hide, 031 — mobius/cin_window.js). 컨테이너 조회 · cin 대상 조회 · /ol · 경계를 세우는 갱신 · 삭제가 카운터와
+        // 함께 읽고(select_cni_parent — cnt_hide LEFT JOIN), la 와 스윕 1단계는 cnt_hide 를 ri 로 읽고(select_cnt_hide_in), 스윕은 경계가
+        // 있는 컨테이너를 고른다(select_hide_containers). cnt · lookup 은 ri 로 한 행씩(PRIMARY · ri_UNIQUE)이어야 한다.
+        // cnt_hide 는 경계가 있는 동안만 행이 있어 운영에서는 보통 비었거나 몇 행이다 — 그때 옵티마이저가 통째로 읽거나(ALL) 해시
+        // 조인을 고르는 것은 맞다(로컬 8.0 실측 0 · 1행은 ALL, 10행부터 eq_ref). 그래서 cnt_hide 만 ALL 을 허용하고, 인덱스를 탄다면
+        // PRIMARY 인지만 본다. cnt · lookup 기준은 늦추지 않는다.
+        // 031 은 autoApply 라 재기동이 표를 만든다 — 이 도구는 재기동 전에 돌므로 표가 아직 없으면 그 셋은 판정하지 않고 알린다.
+        // 컨테이너 lookup 행 잠금(lock_lookup_row — freeze 와 스윕 조각이 트랜잭션 처음에 건다)은 FOR UPDATE 다. 운영에서 잠그지
+        // 않도록 그 문장은 DB 에 보내지 않고(inject) 모양만 얻어, FOR UPDATE 를 뗀 같은 select 를 EXPLAIN 한다.
+        {
+            const KEYS = ['PRIMARY', 'ri_UNIQUE'];
+            const hide_check = (label, plan) => {
+                const bad = plan.filter((r) => r.type !== null && (r.table === 'cnt_hide'
+                    ? (r.type !== 'ALL' && String(r.key) !== 'PRIMARY')
+                    : ((r.table === 'cnt' || r.table === 'lookup') && (r.type === 'ALL' || r.type === 'index' || KEYS.indexOf(String(r.key)) < 0))));
+                console.log((bad.length ? 'BAD ' : 'ok  ') + '  ' + label.padEnd(34) +
+                    (plan.length ? plan.map((r) => r.table + ':' + r.type + '/' + (r.key || '-')).join('  ') : '(계획 없음)'));
+                if (bad.length) { problems.push(label); }
+            };
+            const explain_seen = async (label, re) => {
+                const h = seen.filter((s) => !/^\s*explain/i.test(s.sql) && re.test(s.sql)).pop();
+                if (!h) { console.log('??  ' + label + ' — 기록된 문장이 없다'); problems.push(label + ' (문장 없음)'); return; }
+                hide_check(label, (await raw('explain ' + h.sql, h.bindings)).map((r) => ({ table: r.table, type: r.type, key: r.key })));
+            };
+
+            seen.length = 0;
+            inject = { re: /\sfor update\s*$/i, rows: [] };
+            await p((cb) => sql.lock_lookup_row(conn, epi, cb));
+            inject = null;
+            const lh = seen.filter((s) => /\sfor update\s*$/i.test(s.sql)).pop();
+            if (lh) {
+                const plain = lh.sql.replace(/\s+for update\s*$/i, '');
+                hide_check('컨테이너 행 잠금 (FOR UPDATE 뗌)', (await raw('explain ' + plain, lh.bindings)).map((r) => ({ table: r.table, type: r.type, key: r.key })));
+            } else { console.log('??  컨테이너 행 잠금 — FOR UPDATE 문장이 기록되지 않았다'); problems.push('컨테이너 행 잠금 (문장 없음)'); }
+
+            const has031 = Number((await raw("select count(*) as n from information_schema.tables where table_schema = database() and table_name = 'cnt_hide'"))[0].n) > 0;
+            if (has031) {
+                const hn = Number((await raw('select count(*) as n from cnt_hide'))[0].n);
+                console.log('    cnt_hide ' + hn + '행');
+                seen.length = 0;
+                await p((cb) => sql.select_cni_parent(conn, epi, cb));
+                await explain_seen('숨김 경계: 카운터와 b (컨테이너)', /from `cnt` inner join `lookup`.*left join `cnt_hide`/);
+                seen.length = 0;
+                await p((cb) => sql.select_cnt_hide_in(conn, [epi], cb));
+                await explain_seen('숨김 경계: b 읽기 (ri)', /from `cnt_hide` where `ri` in/);
+                seen.length = 0;
+                await p((cb) => sql.select_hide_containers(conn, cb));
+                await explain_seen('스윕 — 경계 있는 컨테이너', /from `cnt_hide` inner join `cnt`/);
+            } else {
+                console.log('--  ' + '숨김 경계 (cnt_hide)'.padEnd(34) + '031 이 아직 없다 — 재기동이 만든다(autoApply). 세 질의를 판정하지 않는다');
+            }
+        }
+
         seen.length = 0;
         const found = {};
         await p((cb) => sql.search_lookup(conn, cnt.pi, { fu: '1', ty: '4', lim: 20 }, 20, [cnt.pi], 0, found, 0, '0', '2026-01-02 00:00:00', 0, (code) => cb(code === '200' ? null : new Error(code))));
