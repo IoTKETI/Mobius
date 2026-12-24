@@ -50,13 +50,27 @@
 //
 // ── 지우기(purge) ───────────────────────────────────────────────────────────
 //
-// 경계를 한 번 구하고 그 이하를 PURGE_CHUNK 건씩 지운다. 지우는 것이 보이는 행이 아님을 보증하는 장치가 둘이다:
+// 숨은 cin 을 지우는 것은 주기 스윕 하나다(sql_action 의 purge_sweep → delete_oldest → 여기). 요청 경로는 부르지 않는다
+// (test/core-invariants). 두 단계이고, 한 조각(PURGE_CHUNK 건)이 트랜잭션 하나다. 조각마다 컨테이너의 lookup 행을 **먼저**
+// 잠근다 — 경계를 세우는 freeze 와 cin 생성(029 의 트리거)이 같은 행을 잠가, 조각을 지우는 동안 경계가 바뀌지 않는다. 잠금
+// 순서는 lookup → cnt → cnt_hide 다(029 의 규칙, freeze · 컨테이너 삭제와 같다).
+//
+//   1단계 — b 가 있으면 b 이하를 오래된 것부터 지운다. 조각마다 cnt_hide 행을 잠금 안에서 다시 읽고, b 이하 PURGE_CHUNK 건을
+//     읽어(ri, cs) ri 로 지운 뒤 **실제로 지운** 건수 · 바이트만큼 hn · hb 를 내린다(트리거가 없으면 cni · cbs 도 같은 트랜잭션에서
+//     먼저). b 이하는 이 단계만 지운다 — 2단계가 지우면 hn 을 줄이지 않고 지우게 되어 보이는 건수가 그만큼 틀린다.
+//     읽은 것이 PURGE_CHUNK 보다 적으면 b 이하가 남지 않은 것이다 — 같은 트랜잭션에서 cnt_hide 행을 지우고 2단계로 간다. hn 이
+//     어긋나 있어도(설계 4.7) 지우므로 그 오차는 경계와 함께 사라진다.
+//   2단계 — b 가 없을 때. 실제 경계 w 를 한 번 구하고 그 이하를 PURGE_CHUNK 건씩 지운다. 조각마다 잠금 안에서 cnt_hide 행이 없는지
+//     본다 — 그사이 두 연산(한도 PUT · cin DELETE)이 경계를 세웠으면 쓰지 않고 멈춘다(done: false — 다음 바퀴가 1단계부터).
+//     지우는 것이 보이는 행이 아님을 보증하는 장치가 둘이다:
 //   - 카운터 트리거(026)가 있으면 오래된 쪽 경계를 **한 문장으로 다시 확인**한다(select_cin_upto_stats — 카운터 ·
 //     한도 · 경계 이하의 개수와 바이트를 같은 스냅숏에서). 여러 문장에 걸쳐 센 경계는 그 사이 다른 정리 주체가 지운
 //     행만큼 밀릴 수 있어서다. 확인이 안 되면 새 쪽으로 다시 센다.
 //   - 트리거가 없으면(앱이 센다) 카운터가 행과 다른 문장에서 바뀌어 한 문장 안에서도 어긋날 수 있다. 새 쪽으로만 센다.
 // 숨은 행을 지우는 것은 보이는 상태를 바꾸지 않으므로 부모 st 를 올리지 않는다(숨는 순간인 생성이 이미 올렸다).
 // 트리거가 있으면 카운터는 지운 문장 안에서 트리거가 내리고, 없으면 실제로 지운 건수와 그 cs 만 상대로 내린다.
+// 조각 안의 실패는 그 조각을 되돌리고 올린다 — MySQL 은 교착이면 트랜잭션 전체를 이미 되돌렸으므로, 삼키고 커밋하면 지운 행과
+// 내린 카운터가 갈린다.
 
 var db_sql = require('./sql_action');
 var db = require('./db');
@@ -402,7 +416,8 @@ function freeze(conn, pi, target, act, cb) {
     });
 }
 
-// 경계 이하를 지운다. opts.budgetMs 를 넘기면 그 조각을 끝으로 멈춘다(done: false — 남은 것은 다음에).
+// 경계 이하를 지운다(머리말 「지우기」 — 1단계 b 이하, 2단계 b 가 없을 때 실제 경계 이하). opts.budgetMs 를 넘기면 그 조각을
+// 끝으로 멈춘다(done: false — 남은 것은 다음 바퀴에). 2단계 도중 경계가 생겨 멈춰도 done: false 다.
 // opts.onProgress 는 경계를 한 쪽 읽거나 한 조각 지울 때마다 부른다. callback(err, { deleted, done })
 function purge(conn, pi, opts, cb) {
     var o = opts || {};
@@ -412,14 +427,71 @@ function purge(conn, pi, opts, cb) {
     var tick = o.onProgress || no_tick;
     var deleted = 0;
 
+    function out_of_budget() { return Date.now() - t0 > budget; }
+
+    // b 가 있는지는 카운터와 같이 읽는다(select_cni_parent 의 LEFT JOIN) — b 가 없는 컨테이너(넘은 것 대부분)는 1단계의 트랜잭션을
+    // 열지 않는다. 1단계는 조각마다 잠금 안에서 다시 읽으므로 여기서 본 b 가 낡아도 된다.
     db_sql.select_cni_parent(conn, pi, function (err, rows) {
         if (err) { return cb(err, rows); }
         var c = counters_of(rows && rows[0]);
-        if (!over(c)) { return cb(null, { deleted: 0, done: true }); }
+        if (!c || !c.h) { return above(c); }
+        below(function () {
+            // 1단계가 지운 만큼 카운터가 줄었다 — 다시 읽는다
+            db_sql.select_cni_parent(conn, pi, function (e2, rows2) {
+                if (e2) { return cb(e2, rows2); }
+                above(counters_of(rows2 && rows2[0]));
+            });
+        });
+    });
+
+    // 1단계 — b 이하를 오래된 것부터. b 이하가 남지 않아 경계 행을 지웠으면 next()
+    function below(next) {
+        (function chunk() {
+            db.transaction(conn, function (t, finish) {
+                db_sql.lock_lookup_row(t, pi, function (e0, r0) {
+                    if (e0) { return finish(true, r0); }
+                    db_sql.select_cnt_hide_in(t, [pi], function (e1, hrows) {
+                        if (e1) { return finish(true, hrows); }
+                        var h = hide_of_row(hrows && hrows[0]);
+                        if (!h) { return finish(null, { n: 0, last: true }); }   // 그사이 없어졌다 — 2단계로
+                        db_sql.select_cin_upto(t, pi, { ct: h.ct, ri: h.ri }, PURGE_CHUNK, function (e2, crows) {
+                            if (e2) { return finish(true, crows); }
+                            crows = crows || [];
+                            remove(t, crows, function (e3, n, bytes) {
+                                if (e3) { return finish(true, n); }
+                                lower(t, n, bytes, true, function (e4, r4) {
+                                    if (e4) { return finish(true, r4); }
+                                    if (crows.length >= PURGE_CHUNK) { return finish(null, { n: n, last: false }); }
+                                    // b 이하가 남지 않았다 — hn 이 어긋나 0 이 아니어도 지운다(설계 4.7)
+                                    db_sql.delete_cnt_hide(t, pi, function (e5, r5) {
+                                        if (e5) { return finish(true, r5); }
+                                        finish(null, { n: n, last: true });
+                                    });
+                                });
+                            });
+                        });
+                    });
+                });
+            }, function (err, res) {
+                if (err) { return cb(err, res); }
+                deleted += res.n;
+                tick();
+                if (out_of_budget()) { return cb(null, { deleted: deleted, done: false }); }
+                if (res.last) { return next(); }
+                chunk();
+            });
+        })();
+    }
+
+    // 2단계 — b 가 없을 때 실제 경계 이하. c 는 카운터 · 한도 · b(select_cni_parent)
+    function above(c) {
+        // 1단계를 마친 사이 경계가 섰다 — 다음 바퀴가 1단계부터. 조각마다 하는 확인(take)도 잡지만 경계를 구하기 전에 멈춘다
+        if (c && c.h) { return cb(null, { deleted: deleted, done: false }); }
+        if (!over(c)) { return cb(null, { deleted: deleted, done: true }); }
 
         boundary(conn, pi, c, { newest: !by_trigger, onProgress: tick }, function (e1, w) {
             if (e1) { return cb(e1, w); }
-            if (!w) { return cb(null, { deleted: 0, done: true }); }
+            if (!w) { return cb(null, { deleted: deleted, done: true }); }
             if (w.side !== 'asc') { return go(w); }
 
             // 오래된 쪽 경계는 여러 문장에 걸쳐 셌다 — 한 문장으로 다시 확인한다
@@ -432,56 +504,84 @@ function purge(conn, pi, opts, cb) {
                 if (ok) { return go(w); }
                 boundary(conn, pi, sc || c, { newest: true, onProgress: tick }, function (e3, w2) {
                     if (e3) { return cb(e3, w2); }
-                    if (!w2) { return cb(null, { deleted: 0, done: true }); }
+                    if (!w2) { return cb(null, { deleted: deleted, done: true }); }
                     go(w2);
                 });
             });
         });
-    });
+    }
 
     function go(w) {
         (function chunk() {
-            take(w, function (err, n, full) {
-                if (err) { return cb(err, n); }
-                deleted += n;
+            take(w, function (err, res) {
+                if (err) { return cb(err, res); }
+                deleted += res.n;
                 tick();
-                if (!full) { return cb(null, { deleted: deleted, done: true }); }
-                if (Date.now() - t0 > budget) { return cb(null, { deleted: deleted, done: false }); }
+                if (res.stop) { return cb(null, { deleted: deleted, done: false }); }
+                if (!res.full) { return cb(null, { deleted: deleted, done: true }); }
+                if (out_of_budget()) { return cb(null, { deleted: deleted, done: false }); }
                 chunk();
             });
         })();
     }
 
-    // 한 조각 — callback(err, 지운 건수, 조각을 다 채웠는가)
+    // 2단계의 한 조각 — 트랜잭션 하나. callback(err, { n: 지운 건수, full: 조각을 다 채웠는가, stop: 경계가 생겨 멈춘다 })
+    // 경계가 생겼으면 아무것도 쓰지 않고 커밋한다(되돌릴 것이 없다).
     function take(w, callback) {
-        if (by_trigger) {
-            db_sql.delete_cin_upto(conn, pi, w, PURGE_CHUNK, function (err, n) {
-                if (err) { return callback(err, n); }
-                callback(null, n, n >= PURGE_CHUNK);
-            });
-            return;
-        }
-        db_sql.select_cin_upto(conn, pi, w, PURGE_CHUNK, function (err, rows) {
-            if (err) { return callback(err, rows); }
-            rows = rows || [];
-            var n = 0, bytes = 0;
-            (function one(i) {
-                if (i >= rows.length) {
-                    if (n === 0) { return callback(null, 0, rows.length >= PURGE_CHUNK); }
-                    // 실제로 지운 것만 내린다 — 다른 정리 주체가 먼저 지운 행은 affectedRows 가 0 이다
-                    return db_sql.decrement_cnt_counters(conn, pi, n, bytes, function (e2, r2) {
-                        if (e2) {
-                            console.error('[cin_window] 카운터 감산 실패 pi=' + pi + ' : ' + ((r2 && r2.message) || r2));
-                        }
-                        callback(null, n, rows.length >= PURGE_CHUNK);
+        db.transaction(conn, function (t, finish) {
+            db_sql.lock_lookup_row(t, pi, function (e0, r0) {
+                if (e0) { return finish(true, r0); }
+                db_sql.select_cnt_hide_in(t, [pi], function (e1, hrows) {
+                    if (e1) { return finish(true, hrows); }
+                    if (hrows && hrows.length) { return finish(null, { n: 0, stop: true }); }
+                    if (by_trigger) {
+                        return db_sql.delete_cin_upto(t, pi, w, PURGE_CHUNK, function (e2, n) {
+                            if (e2) { return finish(true, n); }
+                            finish(null, { n: n, full: n >= PURGE_CHUNK });
+                        });
+                    }
+                    db_sql.select_cin_upto(t, pi, w, PURGE_CHUNK, function (e2, crows) {
+                        if (e2) { return finish(true, crows); }
+                        crows = crows || [];
+                        remove(t, crows, function (e3, n, bytes) {
+                            if (e3) { return finish(true, n); }
+                            lower(t, n, bytes, false, function (e4, r4) {
+                                if (e4) { return finish(true, r4); }
+                                finish(null, { n: n, full: crows.length >= PURGE_CHUNK });
+                            });
+                        });
                     });
-                }
-                db_sql.delete_cin_one(conn, rows[i].ri, function (e1, affected) {
-                    if (e1) { return callback(e1, affected); }
-                    if (affected) { n++; bytes += num(rows[i].cs) || 0; }
-                    one(i + 1);
                 });
-            })(0);
+            });
+        }, callback);
+    }
+
+    // rows(ri, cs)를 한 건씩 지운다 — callback(err, 실제로 지운 건수, 그 바이트). 다른 주체가 먼저 지운 행은 affectedRows 가 0 이라
+    // 세지 않는다.
+    function remove(t, rows, callback) {
+        var n = 0, bytes = 0;
+        (function one(i) {
+            if (i >= rows.length) { return callback(null, n, bytes); }
+            db_sql.delete_cin_one(t, rows[i].ri, function (e1, affected) {
+                if (e1) { return callback(e1, affected); }
+                if (affected) { n++; bytes += num(rows[i].cs) || 0; }
+                one(i + 1);
+            });
+        })(0);
+    }
+
+    // 지운 만큼 내린다 — 트리거가 없으면 cni · cbs 를 먼저(트리거가 있으면 지운 문장 안에서 트리거가 내렸다), b 이하를 지웠으면
+    // hn · hb 를 다음에. cnt 다음 cnt_hide 인 것은 잠금 순서(머리말)라서다. 실제로 지운 것이 없으면 쓰지 않는다.
+    function lower(t, n, bytes, hide, callback) {
+        if (n === 0) { return callback(null); }
+        function hn_hb() {
+            if (!hide) { return callback(null); }
+            db_sql.reduce_cnt_hide(t, pi, n, bytes, callback);
+        }
+        if (by_trigger) { return hn_hb(); }
+        db_sql.decrement_cnt_counters(t, pi, n, bytes, function (e, r) {
+            if (e) { return callback(e, r); }
+            hn_hb();
         });
     }
 }

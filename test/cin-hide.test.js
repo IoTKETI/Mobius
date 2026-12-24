@@ -623,6 +623,175 @@ function scenarios(mode) {
         assert.deepStrictEqual(ok, { err: null, res: { hidden: false, res: 'written' } });
         assert.deepStrictEqual(await frozen(c), { cri: c + '/r2', hn: 2, hb: 2 });
     });
+
+    // ── 스윕(purge_sweep → delete_oldest → cin_window.purge) ─────────────────────────────────
+    // 경계는 실제 PUT 으로 세운다 — mni 1 에 cin n 건, PUT 으로 한도를 바꾸면 그 순간 숨은 n - 1 건이 b 이하다.
+    async function frozen_by_put(rn, n, mni) {
+        const c = await make_cnt(rn, 1, BIG);
+        await fill(c, names('s', n));
+        assert.strictEqual((await put(c, { mni: String(mni) })).code, '200');
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s' + (n - 1), hn: n - 1, hb: n - 1 });
+        return c;
+    }
+
+    const purge = (c, opts) => p((cb) => win.purge(conn, c, opts || {}, cb));
+
+    // 스윕 한 바퀴. 이 파일의 다른 시험이 남긴 컨테이너(경계 · 한도를 넘은 것 · 한도가 수가 아닌 것)를 건드리지 않게 두 목록을
+    // ris 로 줄인다 — 넘은 목록은 상한(limit)에 잘리지 않게 넉넉히 읽고 거른다. hides 를 주면 경계 목록 질의를 그것으로 바꾼다.
+    async function sweep(ris, hides) {
+        const over = db_sql.select_over_limit, hide = db_sql.select_hide_containers;
+        const keep = (cb) => (e, rows) => cb(e, e ? rows : (rows || []).filter((r) => ris.indexOf(r.ri) >= 0));
+        db_sql.select_over_limit = function (cn, limit, cb) { return over.call(this, cn, 100000, keep(cb)); };
+        db_sql.select_hide_containers = hides || function (cn, cb) { return hide.call(this, cn, keep(cb)); };
+        const errors = [];
+        const l = console.log, e = console.error;
+        console.log = () => {};
+        console.error = function () { errors.push(Array.prototype.join.call(arguments, ' ')); };
+        try {
+            const report = await p((cb) => db_sql.purge_sweep(conn, { limit: 100 }, cb));
+            return { report, errors };
+        } finally {
+            console.log = l; console.error = e;
+            db_sql.select_over_limit = over; db_sql.select_hide_containers = hide;
+        }
+    }
+
+    test('스윕은 경계가 있으면 한도 안인 컨테이너도 고른다', async () => {
+        const a = await frozen_by_put('sw-under', 25, 30);   // 물리 25 ≤ 새 한도 30 — 027 인덱스로는 못 찾는다
+        const b = await frozen_by_put('sw-both', 25, 2);     // 물리 25 > 2 — 두 목록에 다 있다
+        assert.deepStrictEqual(await visible(a), ['s25']);
+        assert.deepStrictEqual(await visible(b), ['s25']);
+        const { report, errors } = await sweep([a, b]);
+        assert.deepStrictEqual(errors, []);
+        assert.strictEqual(report.scanned, 2, 'scanned 는 두 목록을 ri 로 합친 수다(한도 안인 a 를 고르고, 두 목록에 다 있는 b 는 한 번)');
+        assert.deepStrictEqual([report.failed, report.purged, report.deleted], [0, 2, 48]);
+        for (const c of [a, b]) {
+            assert.deepStrictEqual(await children(c), ['s25'], c);
+            assert.strictEqual(await hide_row(c), null, c + ' 의 경계 행이 남았다');
+            assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 1 }, c);
+        }
+        // 숨었던 s24 가 다시 보이지 않았다 — b 는 한도가 2 라 s24 가 한도 안이다
+        assert.deepStrictEqual(await visible(b), ['s25']);
+    });
+
+    test('스윕은 한도가 수가 아니면 경계가 있어도 건너뛴다 — 숨은 것은 그대로 숨는다', async () => {
+        const c = await frozen_by_put('sw-nolimit', 4, 30);
+        await raw("update cnt set mni = 'x' where ri = ?", [c]);
+        const { report } = await sweep([c]);
+        assert.deepStrictEqual([report.scanned, report.failed, report.deleted], [1, 1, 0]);
+        assert.deepStrictEqual(await children(c), names('s', 4));
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s3', hn: 3, hb: 3 });
+        assert.deepStrictEqual(await visible(c), ['s4']);
+    });
+
+    test('1단계 — 오래된 것부터 지우며 hn · hb 를 줄인다', async () => {
+        const c = await frozen_by_put('ph1', 25, 30);
+        const r = await purge(c, { budgetMs: -1 });
+        assert.strictEqual(r.done, false, '예산을 넘겼는데 끝났다고 한다');
+        assert.strictEqual(r.deleted, win.PURGE_CHUNK, '한 조각만 지워야 한다');
+        assert.deepStrictEqual(await children(c), names('s', 25).slice(r.deleted), '오래된 것부터 지우지 않았다');
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s24', hn: 24 - r.deleted, hb: 24 - r.deleted },
+            'hn · hb 가 지운 만큼 줄지 않았다');
+        assert.deepStrictEqual(await counters(c), { cni: 25 - r.deleted, cbs: 25 - r.deleted },
+            '물리 카운터가 지운 만큼 줄지 않았다(또는 두 번 줄었다)');
+        assert.deepStrictEqual(await visible(c), ['s25']);
+        assert.deepStrictEqual(await la(c), ['s25']);
+        assert.deepStrictEqual(await ol(c), ['s25']);
+        const row = await target(c);
+        await p((cb) => win.present(conn, row, cb));
+        assert.deepStrictEqual([Number(row.cni), Number(row.cbs)], [1, 1]);
+    });
+
+    test('1단계 — 실제로 지운 것만 센다 (다른 주체가 먼저 지운 행은 hn · 카운터에서 빼지 않는다)', async () => {
+        const c = await frozen_by_put('ph1-gone', 25, 30);
+        const orig = db_sql.select_cin_upto;
+        let gone = null;
+        // 첫 조각의 행을 읽은 바로 뒤 그 가운데 가장 오래된 것을 따로 지운다 — 그 행의 delete_cin_one 은 0 건이다
+        db_sql.select_cin_upto = function (cn, pi, w, n, cb) {
+            orig.call(this, cn, pi, w, n, (e, rows) => {
+                if (e || gone || pi !== c || !rows.length) { return cb(e, rows); }
+                gone = rows[0].ri;
+                db.run(db.raw('delete from lookup where ri = ?', [gone]), cn, () => cb(e, rows));
+            });
+        };
+        let r;
+        try { r = await purge(c, { budgetMs: -1 }); } finally { db_sql.select_cin_upto = orig; }
+        assert.strictEqual(gone, c + '/s1');
+        assert.strictEqual(r.deleted, win.PURGE_CHUNK - 1, '지우지 않은 행까지 셌다');
+        assert.deepStrictEqual(await children(c), names('s', 25).slice(win.PURGE_CHUNK));
+        // hn 은 purge 가 지운 만큼만 준다 — 따로 지운 한 건은 어긋남(설계 4.7)으로 남고, 경계 행을 지울 때 함께 사라진다
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s24', hn: 24 - r.deleted, hb: 24 - r.deleted });
+        // 트리거는 따로 지운 행도 셌고, 앱이 세는 모드는 purge 가 지운 것만 내렸다
+        const n = (MODE === 'trigger') ? 15 : 16;
+        assert.deepStrictEqual(await counters(c), { cni: n, cbs: n });
+    });
+
+    test('1단계 — b 이하가 없으면 경계 행을 지운다', async () => {
+        const c = await frozen_by_put('ph1-end', 25, 30);
+        assert.deepStrictEqual(await purge(c), { deleted: 24, done: true });
+        assert.strictEqual(await hide_row(c), null);
+        assert.deepStrictEqual(await children(c), ['s25']);
+        assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 1 });
+        assert.deepStrictEqual(await visible(c), ['s25']);
+
+        // b 이하가 꼭 한 조각이면 다음 조각(0건)에서 지운다
+        const d = await frozen_by_put('ph1-full', win.PURGE_CHUNK + 1, 30);
+        assert.deepStrictEqual(await purge(d), { deleted: win.PURGE_CHUNK, done: true });
+        assert.strictEqual(await hide_row(d), null);
+        assert.deepStrictEqual(await children(d), ['s' + (win.PURGE_CHUNK + 1)]);
+
+        // hn 이 어긋나 있어도(남은 행보다 크다) b 이하가 남지 않으면 지운다 — 오차가 경계와 함께 사라진다
+        const e = await make_cnt('ph1-drift', 10, BIG);
+        await fill(e, names('a', 3));
+        await mark(e, 'a2', 99, 99);
+        assert.deepStrictEqual(await purge(e), { deleted: 2, done: true });
+        assert.strictEqual(await hide_row(e), null);
+        assert.deepStrictEqual(await children(e), ['a3']);
+        assert.deepStrictEqual(await counters(e), { cni: 1, cbs: 1 });
+    });
+
+    test('2단계는 조각마다 경계 행을 확인하고, 생기면 멈춘다', async () => {
+        const c = await make_cnt('ph2', BIG, BIG);
+        await fill(c, names('s', 25));
+        await raw("update cnt set mni = '1' where ri = ?", [c]);   // 경계 없이 한도를 낮춘다 — 24건이 숨는다
+        assert.strictEqual(await hide_row(c), null);
+        const b = (await raw('select ct, ri from lookup where ri = ?', [c + '/s20']))[0];
+        const orig = db_sql.select_cnt_hide_in;
+        let inserted = 0;
+        // 한 조각을 지운 뒤의 확인 앞에서, 그사이 두 연산이 경계를 세운 것처럼 같은 커넥션으로 cnt_hide 행을 끼워 넣는다
+        db_sql.select_cnt_hide_in = function (cn, ris, cb) {
+            const self = this, args = arguments;
+            db.run(db.raw("select count(*) n from lookup where pi = ? and ty = '4'", [c]), cn, (e, rows) => {
+                if (e || inserted || Number(rows[0].n) === 25) { return orig.apply(self, args); }
+                inserted++;
+                db_sql.upsert_cnt_hide(cn, c, { ct: b.ct, ri: b.ri }, 10, 10, () => orig.apply(self, args));
+            });
+        };
+        let r;
+        try { r = await purge(c); } finally { db_sql.select_cnt_hide_in = orig; }
+        assert.strictEqual(inserted, 1, '한 조각을 지운 뒤 경계를 다시 확인하지 않았다');
+        assert.deepStrictEqual(r, { deleted: win.PURGE_CHUNK, done: false }, '경계가 생겼는데 멈추지 않았다');
+        assert.deepStrictEqual(await children(c), names('s', 25).slice(win.PURGE_CHUNK), '끼워 넣은 b 이하를 지웠다');
+        assert.deepStrictEqual(await frozen(c), { cri: c + '/s20', hn: 10, hb: 10 });
+        assert.deepStrictEqual(await counters(c), { cni: 15, cbs: 15 });
+
+        // 다음 바퀴는 1단계부터 — b 이하를 hn 을 줄이며 지우고 경계 행을 지운 뒤 2단계가 나머지를 지운다
+        assert.deepStrictEqual(await purge(c), { deleted: 14, done: true });
+        assert.strictEqual(await hide_row(c), null);
+        assert.deepStrictEqual(await children(c), ['s25']);
+        assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 1 });
+    });
+
+    test('경계 목록 질의가 실패해도 넘은 컨테이너는 지운다', async () => {
+        const c = await make_cnt('sw-hidefail', 1, BIG);
+        await fill(c, names('s', 12));
+        const { report, errors } = await sweep([c], function (cn, cb) { cb(true, { message: 'boom' }); });
+        assert.deepStrictEqual([report.scanned, report.failed, report.purged, report.deleted], [1, 0, 1, 11]);
+        assert.deepStrictEqual(await children(c), ['s12']);
+        assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 1 });
+        assert.strictEqual(errors.length, 1, '실패를 한 줄로 남기지 않았다: ' + JSON.stringify(errors));
+        assert.match(errors[0], /boom/);
+    });
     });
 }
 

@@ -20,20 +20,16 @@ var keyset = common.keyset;
 //
 // **여기 있던 한도 정리(checkAndPurge -> delete_oldest)를 뺐다.**
 //
-// 이 함수의 유일한 호출부는 resource.js 의 update_action(ty=='3'), 즉 컨테이너
-// PUT 이고 그것은 **워커**가 처리한다. 그런데 한도 정리는 주기 작업의
-// purge_sweep 이 맡기로 했고, 그 "정리 주체가 하나" 라는 전제 위에서
-// delete_oldest 의 트랜잭션과 SELECT ... FOR UPDATE NOWAIT 를 걷어냈다.
-// 즉 이 호출이 남아 있는 한 전제가 거짓이고, 잠금을 뺀 것이 위험해진다.
-//
-// 구체적으로: 주기 작업이 컨테이너를 한도까지 내려놓은 직후, 낡은 cni 를 들고
-// 진입한 워커가 재확인 없이 다음 100건을 더 지운다. lookup 삭제는
+// 이 함수의 유일한 호출부는 컨테이너 PUT(type_writers.js 의 cnt 갱신)이고 그것은
+// **워커**가 처리한다. 한도 정리는 주기 작업의 purge_sweep 하나가 맡는다. 여기서
+// 정리하던 판은, 주기 작업이 컨테이너를 한도까지 내려놓은 직후 낡은 cni 를 들고
+// 진입한 워커가 재확인 없이 다음 100건을 더 지웠다. lookup 삭제는
 // FK(cin_ri ON DELETE CASCADE)라 cin 본문까지 되돌릴 수 없이 사라진다.
 //
-// mni 를 낮춘 PUT 은 지우지 않는다 — 한도 밖 cin 은 읽을 때 숨고(mobius/cin_window.js) 스윕 주기
-// (global.purge_sweep_ms) 안에 지워진다. 한도를 **높이는** PUT 은 숨은 cin 을 먼저 지운다(resource.js 의
-// update_action) — 안 그러면 숨었던 cin 이 다시 보인다. 그것은 delete_oldest 가 아니라 cin_window.purge 이고,
-// 경계 이하만 지우므로 스윕과 겹쳐도 보이는 행을 지우지 않는다.
+// 컨테이너 PUT 은 무엇도 지우지 않는다 — 한도 밖 cin 은 읽을 때 숨고(mobius/cin_window.js) 스윕 주기
+// (global.purge_sweep_ms) 안에 지워진다. 본문에 mni · mbs 가 있는 PUT 은 그 순간 숨어 있는 cin 의 경계를 cnt_hide 에
+// b 로 저장한다(type_writers.js 의 cnt 갱신 → cin_window.freeze) — 한도를 높여도 b 이하는 계속 숨는다. 숨은 cin 을
+// 지우는 것은 스윕(purge_sweep → delete_oldest → cin_window.purge) 하나다.
 exports.get_cni_count = function (connection, obj, callback) {
     _this.select_cni_parent(connection, obj.ri, function (err, rows) {
         if (err || !rows || rows.length !== 1) {
@@ -61,7 +57,7 @@ function upto(qb, w) {
 // select_st 는 여기 있었다. 호출부가 없어 지웠다 — st 는 select_cni_parent 가
 // lookup 조인으로 함께 읽는다.
 
-// 한 컨테이너에서 숨은 자식(한도 밖)을 지운다. **주기 작업의 purge_sweep 만 부른다.**
+// 한 컨테이너에서 숨은 자식(b 이하 · 한도 밖)을 지운다. **주기 작업의 purge_sweep 만 부른다.**
 //
 // 순서: **실측 -> 어긋남 보정 -> 정리.** 저장값(cnt.cni/cbs)으로는 지울지 말지를 정하지 않는다.
 //
@@ -75,9 +71,12 @@ function upto(qb, w) {
 // 자식 수만큼 cin 에 랜덤 접근해서 114,627행 기준 7.178s 대 0.142s 였다.
 // 12만 8천 행 컨테이너 실측 0.114s — 관문 값으로 충분히 싸다.
 //
-// 트랜잭션과 행 잠금은 없다. 지우는 것은 cin_window 의 경계 **이하**뿐이고, 한 번 숨은 행은 계속 숨는다(경계를 내리는
-// 두 연산 — 한도를 높이는 PUT · 보이는 cin 의 DELETE — 이 숨은 행을 먼저 지운다). 그래서 워커가 같은 컨테이너를
-// 같이 정리해도 보이는 행을 지우지 않는다. 카운터는 트리거가 내리거나(026) 실제로 지운 건수만 상대로 내린다.
+// 실측과 보정에는 트랜잭션과 행 잠금이 없다. 지우는 것은 cin_window 의 경계 **이하**뿐이고, 한 번 숨은 행은 계속 숨는다 —
+// 경계를 내리는 두 연산(본문에 한도가 있는 PUT · cin 의 DELETE)은 숨은 행을 지우지 않고 그 순간의 경계를 cnt_hide 에 b 로
+// 저장한다(cin_window.freeze). 지우는 쪽(cin_window.purge)은 조각마다 컨테이너 lookup 행을 잠그고, b 이하는 hn · hb 를 줄이며
+// 지우는 1단계만, 그 위는 b 가 없을 때만(2단계) 지운다. 카운터는 트리거가 내리거나(026) 실제로 지운 건수만 상대로 내린다.
+//
+// obj.hide 는 경계 목록(select_hide_containers)에서 온 컨테이너다 — 한도 안이어도 b 이하를 지우러 들어간다(아래 3).
 //
 // budgetMs 는 이 컨테이너에 쓸 시간이다. 넘기면 그 조각을 끝으로 멈추고 남은 것은 다음 바퀴가 지운다 — 한 컨테이너의
 // 큰 백로그(mni 를 낮춘 큰 컨테이너)가 다른 컨테이너를 밀어내지 않게. 한 바퀴 몇 건이라는 상한은 없다.
@@ -170,9 +169,11 @@ function delete_oldest(connection, obj, budgetMs, onProgress, callback) {
 
         fix(actual_cni, actual_cbs, snap, function () {
             // 3) 실측이 한도 안이면 지우지 않는다. 이 관문이 없으면 "cnt.cni 가 부풀어 있다" 가 곧 "멀쩡한 데이터를 지운다" 가 된다.
-            if (actual_cni <= mni && actual_cbs <= mbs) { return done(null, 0); }
+            //    숨김 경계가 있는 컨테이너(obj.hide — 경계 목록에서 왔다)는 예외다. 한도를 올린 뒤라 물리 개수가 한도 안이어도 b
+            //    이하가 숨어 남아 있다. 그것을 지우는 것은 보이는 행을 건드리지 않는다 — purge 의 1단계는 b 이하만 지운다.
+            if (!obj.hide && actual_cni <= mni && actual_cbs <= mbs) { return done(null, 0); }
 
-            // 4) 숨은 것만 지운다(경계 이하). 순환 require 를 피해 여기서 부른다 — cin_window 가 이 파일을 require 한다.
+            // 4) 숨은 것만 지운다(b 이하, 그다음 실제 경계 이하). 순환 require 를 피해 여기서 부른다 — cin_window 가 이 파일을 require 한다.
             require('../cin_window').purge(connection, obj.ri, { budgetMs: budgetMs, onProgress: onProgress }, function (e, r) {
                 if (e) { return done(e, r); }
                 done(null, r.deleted);
@@ -564,15 +565,37 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
 // 없으니 행 잠금이 필요 없고, 잠금이 없으니 백엔드를 가를 이유가 없다.
 //
 // 넘은 컨테이너를 찾는 질의는 함수 인덱스(027)로 넘은 것만 읽는다 — 아래 select_over_limit.
-// 보존 정책 스윕 한 바퀴. 한도를 넘긴 컨테이너를 찾아 숨은 자식(한도 밖)을 지운다.
+// 보존 정책 스윕 한 바퀴. 숨은 cin 이 있는 컨테이너를 골라 숨은 자식을 지운다.
 //
-// **주기 작업 프로세스에서만 돈다** (mobius/periodic_jobs.js). 한도 밖 cin 은 생성이 지우지 않고 읽을 때 숨긴다(mobius/cin_window.js) — 실제로
-// 지우는 것은 여기다. 워커도 한도를 높이는 PUT · 보이는 cin 의 DELETE 앞에서 같은 정리를 부르지만, 지우는 것이 경계
-// 이하뿐이라 겹쳐도 보이는 행을 지우지 않는다.
+// **주기 작업 프로세스에서만 돈다** (mobius/periodic_jobs.js). 숨은 cin 을 지우는 것은 여기 하나다 — 한도 밖 cin 은 생성이
+// 지우지 않고 읽을 때 숨기고(mobius/cin_window.js), 경계를 내리는 두 연산(본문에 한도가 있는 PUT · cin 의 DELETE)은 지우지
+// 않고 그 순간의 경계를 cnt_hide 에 b 로 저장한다(cin_window.freeze). 요청 경로는 cin_window.purge 를 부르지 않는다.
+//
+// 고르는 목록은 둘을 ri 로 합친 것이다(report.scanned 는 그 수).
+//   - 한도를 넘은 컨테이너(select_over_limit, 027 인덱스, opts.limit 개까지)
+//   - 경계가 있는 컨테이너 전부(select_hide_containers, cnt_hide) — 한도를 올린 뒤에는 물리 카운터가 한도 아래일 수 있어
+//     027 인덱스로는 못 찾는다. 이 목록에서 온 행은 hide: true 로 delete_oldest 의 "한도 안이면 지우지 않는다" 관문을 넘는다.
+//     이 질의가 실패하면 로그 한 줄을 남기고 넘은 목록만으로 이어 간다 — 넘은 컨테이너의 정리까지 멈추면 안 된다(다음 바퀴가
+//     다시 읽는다).
+// 한도가 수가 아닌 컨테이너는 경계가 있어도 건너뛴다(아래 step) — b 이하는 그대로 숨는다.
 //
 // 한 컨테이너에 쓰는 시간은 PURGE_BUDGET_MS 다(opts.budgetMs 로 바꾼다). 넘기면 그 컨테이너는 다음 바퀴가 이어서 한다.
 // 한 바퀴 몇 건이라는 상한은 없다 — 숨은 행은 이미 보이지 않으므로 늦게 지워져도 응답이 틀리지 않는다.
 var PURGE_BUDGET_MS = 2000;
+
+// 넘은 목록에 경계 목록을 더한다 — ri 로 하나씩, 넘은 목록의 순서를 지키고 경계 목록에만 있는 것을 뒤에. 경계 목록에 있는
+// 행은 hide: true 다.
+function with_hides(over_rows, hide_rows) {
+    var out = [];
+    var at = Object.create(null);
+    over_rows.forEach(function (r) { at[r.ri] = out.length; out.push(r); });
+    hide_rows.forEach(function (r) {
+        if (at[r.ri] === undefined) { at[r.ri] = out.length; out.push(r); }
+        out[at[r.ri]].hide = true;
+    });
+    return out;
+}
+
 exports.purge_sweep = function (connection, opts, callback) {
     var o = opts || {};
     var limit = o.limit || 100;
@@ -594,11 +617,22 @@ exports.purge_sweep = function (connection, opts, callback) {
         catch (e) { console.error('[purge_sweep] onProgress 실패: ' + e.message); }
     };
 
-    _this.select_over_limit(connection, limit, function (err, rows) {
-        if (err) { return callback(err, rows); }
+    _this.select_over_limit(connection, limit, function (err, over_rows) {
+        if (err) { return callback(err, over_rows); }
         // reconcile 과 같은 이유로 계약을 명시적으로 만든다. 배열이 아니면
         // rows.length 가 undefined 가 되어 루프를 통과하고 rows[0] 에서 던진다.
-        rows = Array.isArray(rows) ? rows : [];
+        over_rows = Array.isArray(over_rows) ? over_rows : [];
+        _this.select_hide_containers(connection, function (herr, hide_rows) {
+            if (herr) {
+                console.error('[purge_sweep] 경계 목록을 읽지 못했다 — 한도를 넘은 컨테이너만 본다 : ' +
+                              ((hide_rows && hide_rows.message) || hide_rows));
+                hide_rows = [];
+            }
+            sweep(with_hides(over_rows, Array.isArray(hide_rows) ? hide_rows : []));
+        });
+    });
+
+    function sweep(rows) {
         report.scanned = rows.length;
         if (!rows.length) { return callback(null, report); }
 
@@ -672,13 +706,14 @@ exports.purge_sweep = function (connection, opts, callback) {
             }
 
             console.log('[purge_sweep] ri=' + r.ri + ' cni=' + cni + '/' + mni +
-                        ' cbs=' + cbs + '/' + mbs);
+                        ' cbs=' + cbs + '/' + mbs + (r.hide ? ' (경계 있음)' : ''));
 
             // mni/mbs 를 함께 넘긴다. delete_oldest 는 이 둘로 **실측을 판정**해서
             // 한도 안이면 한 건도 지우지 않는다. 위 cni/cbs 는 저장값이라
             // 실제보다 클 수 있고(트리거 026 이 없으면 delete_lookup_et 등이 감산하지 않는다),
-            // 그것만 믿으면 멀쩡한 컨테이너를 비운다.
-            delete_oldest(connection, { ri: r.ri, ty: r.ty, mni: mni, mbs: mbs },
+            // 그것만 믿으면 멀쩡한 컨테이너를 비운다. 경계 목록에서 온 컨테이너(hide)는 한도 안이어도
+            // b 이하가 숨어 있으므로 그 관문을 넘는다.
+            delete_oldest(connection, { ri: r.ri, ty: r.ty, mni: mni, mbs: mbs, hide: !!r.hide },
                 budgetMs, onProgress && function () { onProgress(r.ri); }, function (e, deleted) {
                 if (e) {
                     report.failed++;
@@ -694,7 +729,7 @@ exports.purge_sweep = function (connection, opts, callback) {
         }
 
         next();
-    });
+    }
 };
 
 // 한도를 넘겼으면 1, 아니면 0 — idx_cnt_over_limit 의 식이다(migrations/027 · 스키마 파일 두 곳).
@@ -787,9 +822,11 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
 
 // ── 한도 밖 cin 의 숨김과 정리 (mobius/cin_window.js) ─────────────────────────
 //
-// 워커(조회 · 한도를 높이는 PUT · 보이는 cin 의 DELETE)와 주기 작업(스윕)이 같이 부른다. 그래서 잠그지 않고, 카운터는
-// 상대값으로만 고친다(test/counter-increment). 읽는 질의는 모두 (pi, ty, ct) 인덱스의 범위다 — 인덱스가 PK ri 까지
-// 담고 있어 (ct, ri) 순서가 인덱스 순서 그대로다(test/mysql/cin-window 가 EXPLAIN 으로 본다).
+// 워커(조회 · 경계를 세우는 두 연산 — 본문에 한도가 있는 PUT · cin 의 DELETE)와 주기 작업(스윕)이 같이 부른다. 지우는 것은
+// 스윕(cin_window.purge)뿐이다. 경계를 세우는 쪽(freeze)과 지우는 쪽(purge 의 조각)은 트랜잭션 안에서 컨테이너 lookup 행을
+// 먼저 잠그고(lock_lookup_row), 조회는 잠그지 않는다. 카운터는 상대값으로만 고친다(test/counter-increment). 읽는 질의는 모두
+// (pi, ty, ct) 인덱스의 범위다 — 인덱스가 PK ri 까지 담고 있어 (ct, ri) 순서가 인덱스 순서 그대로다(test/mysql/cin-window 가
+// EXPLAIN 으로 본다).
 
 // 한 컨테이너의 cin 을 한쪽 끝부터 n 건 — dir 'asc' 는 오래된 쪽, 'desc' 는 새 쪽. after 를 주면 그 다음부터(열쇠 쪽수 넘기기).
 // cs 는 lookup 의 사본(011 · 012)이다 — cin 본문을 읽지 않는다.
@@ -802,7 +839,8 @@ exports.select_cin_side = function (connection, pi, dir, after, n, callback) {
         .limit(n), connection, callback);
 };
 
-// 경계 w 이하의 cin 을 오래된 것부터 n 건(ri, cs) — 카운터 트리거가 없을 때 cin_window.purge 가 지울 행이다.
+// 경계 w 이하의 cin 을 오래된 것부터 n 건(ri, cs) — cin_window.purge 가 한 건씩 지울 행이다. 1단계(숨김 경계 b 이하)는 두 모드
+// 모두, 2단계(실제 경계 이하)는 카운터 트리거가 없을 때 — 지운 건수와 바이트를 행마다 알아야 hn · hb(와 cni · cbs)를 내린다.
 exports.select_cin_upto = function (connection, pi, w, n, callback) {
     facade.run(upto(facade.k('lookup')
         .select('ri', 'cs')
@@ -811,7 +849,8 @@ exports.select_cin_upto = function (connection, pi, w, n, callback) {
         .limit(n), connection, callback);
 };
 
-// 경계 w 이하의 cin 을 오래된 것부터 n 건 **한 문장으로** 지운다 — 카운터 트리거(026)가 있을 때 cin_window.purge 가 쓴다.
+// 경계 w 이하의 cin 을 오래된 것부터 n 건 **한 문장으로** 지운다 — 카운터 트리거(026)가 있을 때 cin_window.purge 의 2단계(숨김
+// 경계 b 가 없을 때)가 쓴다. b 이하를 지우는 1단계는 쓰지 않는다 — 지운 바이트만큼 hb 를 내려야 해 한 건씩 지운다.
 // 카운터는 지운 문장 안에서 트리거가 내린다. 문장 모양이 백엔드마다 달라(MySQL 은 DELETE ... ORDER BY ... LIMIT 에
 // INDEX 힌트, SQLite 는 그 문법이 없어 하위 질의) 어댑터가 정한다. 콜백의 둘째 값은 지운 건수다.
 exports.delete_cin_upto = function (connection, pi, w, n, callback) {
@@ -920,7 +959,7 @@ exports.select_hide_containers = function (connection, callback) {
 
 // cin 한 건을 지운다 — lookup 을 지우면 cin 본문은 FK(ON DELETE CASCADE)가 지운다.
 // 콜백의 둘째 값은 **실제로 지운 건수**다. 다른 정리 주체가 같은 행을 먼저 지웠으면 0 이고,
-// 그러면 호출부가 그 행을 감산하지 않는다 — 잠그지 않고도 카운터가 어긋나지 않는 근거다.
+// 그러면 호출부가 그 행을 감산하지 않는다 — 카운터와 hn · hb 를 실제로 지운 만큼만 내리는 근거다.
 exports.delete_cin_one = function (connection, ri, callback) {
     facade.run(facade.k('lookup').where({ ri: ri, ty: '4' }).del(), connection, function (err, res) {
         callback(err, err ? res : ((res && res.affectedRows) || 0));
