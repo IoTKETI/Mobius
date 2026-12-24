@@ -360,24 +360,27 @@ To enable Internet of Things, things are connected to &Cube via TAS (Thing Adapt
 Mobius runs as a Node.js cluster: a master process and one worker per CPU core. Workers handle the
 requests. The master handles none of them; it starts the workers and restarts any that dies. A
 separate child process runs the two periodic jobs, the retention sweep and the counter reconcile. If
-a job stops making progress, that process exits and the master starts a new one.
+a job stops making progress, that process exits and the master starts a new one. The master also
+starts the management process, which serves the admin console.
 
-Inside a worker a request always takes the same path. `app.js` collects the body, validates the
-headers, resolves the resource type and routes the request; `security.js` checks it against the
-access policy; `resource.js` carries out the operation; and `sql_action.js` builds the statement.
-The facade in `mobius/db/` then hands that statement to the adapter for whichever backend is
-configured, which is why core code never mentions MySQL or SQLite by name. Every value reaches the
-database as a binding.
+Inside a worker a request always takes the same path. The HTTP binding in `mobius/http/` copies the
+request into a plain object, validates the headers, resolves the resource type, finds the target and
+parses the body; `security.js` checks it against the access policy; `resource.js` carries out the
+operation; and `sql_action.js` builds the statement. The facade in `mobius/db/` then hands that
+statement to the adapter for whichever backend is configured, which is why core code never mentions
+MySQL or SQLite by name. Every value reaches the database as a binding.
 
-The response leaves through `responder.js` and nowhere else, while `settle.js` guarantees that
-sending it and returning the database connection each happen exactly once. Subscription
-notifications are a separate path: `sgn.js` and `sgn_man.js` deliver them over HTTP, CoAP or MQTT,
-depending on the address the subscriber registered.
+The core never sees an HTTP request or response. It reads the oneM2M request fields (`fr`, `to`,
+`pc` and so on) and returns a result or a response code, and only `mobius/http/` turns that into
+an HTTP response. The response leaves through `mobius/http/reply.js` and nowhere else, while
+`mobius/http/settle.js` guarantees that sending it and returning the database connection each
+happen exactly once. Subscription notifications are a separate path: `sgn.js` and `sgn_man.js`
+deliver them over HTTP, CoAP or MQTT, depending on the address the subscriber registered.
 
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg">
-  <img src="assets/architecture.svg" alt="Mobius 3.0 architecture" width="820"/>
+  <img src="assets/architecture.svg" alt="Mobius architecture" width="820"/>
 </picture>
 </div>
 

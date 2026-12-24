@@ -325,15 +325,15 @@
   </p>
 
   <figure>
-    <svg viewBox="0 0 720 400" role="img" aria-label="Flow diagram: app.js to resource.js, then security, SQL and the database, with the response leaving through responder.js" style="max-width:720px;width:100%">
+    <svg viewBox="0 0 720 400" role="img" aria-label="Flow diagram: the checks in mobius/http/, then resource.js, security, SQL and the database, with the response leaving through mobius/http/reply.js" style="max-width:720px;width:100%">
       <rect class="dg-box" x="252" y="8" width="216" height="38" rx="8"/>
       <text class="dg-t" x="360" y="32" text-anchor="middle">HTTP request</text>
       <path class="dg-line-accent" d="M360 46v22" marker-end="url(#en-a2)"/>
 
       <rect class="dg-box-accent" x="180" y="70" width="360" height="62" rx="9"/>
-      <text class="dg-t-mono" x="196" y="92" style="font-weight:500">app.js</text>
-      <text class="dg-t-sm" x="196" y="110">body · header checks · type resolution · routing</text>
-      <text class="dg-t-sm" x="196" y="125">borrows a connection, opens the settler</text>
+      <text class="dg-t-mono" x="196" y="92" style="font-weight:500">mobius/http/</text>
+      <text class="dg-t-sm" x="196" y="110">header checks · type · target lookup · body</text>
+      <text class="dg-t-sm" x="196" y="125">makes a plain request, opens the settler</text>
       <path class="dg-line-accent" d="M360 132v22" marker-end="url(#en-a2)"/>
 
       <rect class="dg-box-deep" x="180" y="156" width="360" height="58" rx="9"/>
@@ -363,8 +363,8 @@
 
       <path class="dg-line-accent" d="M540 185h94v-88" marker-end="url(#en-a2)"/>
       <rect class="dg-box-accent" x="556" y="44" width="156" height="52" rx="9"/>
-      <text class="dg-t-mono" x="570" y="66" style="font-weight:500">responder.js</text>
-      <text class="dg-t-sm" x="570" y="84">JSON · single exit</text>
+      <text class="dg-t-mono" x="570" y="66" style="font-weight:500">http/reply.js</text>
+      <text class="dg-t-sm" x="570" y="84">the single exit</text>
 
       <defs>
         <marker id="en-a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -375,15 +375,22 @@
         </marker>
       </defs>
     </svg>
-    <figcaption><b>Figure 3.</b> A request clears its checks in <code>app.js</code> and moves on to <code>resource.js</code>. The response always leaves through <code>responder.js</code> and nowhere else.</figcaption>
+    <figcaption><b>Figure 3.</b> A request clears its checks in <code>mobius/http/</code> and moves on to <code>resource.js</code>. The response always leaves through <code>mobius/http/reply.js</code> and nowhere else.</figcaption>
   </figure>
 
   <p>
     Two rules hold this flow together. First, sending the response and returning the database
     connection happen <strong>exactly once</strong> per request. Second, the code that actually
-    writes a response lives in <code>responder.js</code> <strong>and nowhere else</strong>. Sending
+    writes a response lives in <code>mobius/http/reply.js</code> <strong>and nowhere else</strong>. Sending
     twice, or failing to send at all, would leave a connection stranded, so both rules are enforced
     by the structure of the code rather than by convention.
+  </p>
+  <p>
+    <code>resource.js</code> and the rest of the core never receive an HTTP request or response
+    object. <code>mobius/http/</code> copies an incoming request into a plain object and fills in the
+    oneM2M request fields by name, such as the originator (<code>fr</code>), the target (<code>to</code>)
+    and the content (<code>pc</code>). The core reads those and returns a result or a response code,
+    and turning that into an HTTP status and headers is left to <code>mobius/http/</code> alone.
   </p>
 
   <h3 id="arch-modules">How the modules divide</h3>
@@ -394,14 +401,14 @@
       <thead><tr><th>File</th><th>Responsibility</th></tr></thead>
       <tbody>
         <tr><td><code>mobius.js</code></td><td>The entry point. It only sequences the steps: read the configuration, check the port, write the boot record, start the server</td></tr>
-        <tr><td><code>app.js</code></td><td>The HTTP server and the routing. It forks the workers and receives incoming requests</td></tr>
-        <tr><td><code>mobius/resource.js</code></td><td>The core of resource handling, including per-type attribute checks and the create and update paths. The attribute list of each type is kept separately in <code>attr_lists.js</code></td></tr>
-        <tr><td><code>mobius/sql_action.js</code></td><td>Where every SQL statement is built, assembled by the query builder with values passed as bindings</td></tr>
+        <tr><td><code>app.js</code></td><td>Startup. It forks the workers and the child processes and attaches the routes from <code>mobius/http/</code> to the HTTP server</td></tr>
+        <tr><td><code>mobius/http/</code></td><td>The HTTP binding. It copies an incoming request into the plain object the core reads, takes it through header checks, target lookup and body parsing, calls the operation and writes the result as an HTTP response. The settler that guarantees the response and the connection return happen only once (<code>settle.js</code>) and the single exit a response leaves by (<code>reply.js</code>) are here too</td></tr>
+        <tr><td><code>mobius/resource.js</code></td><td>The core of resource handling, including per-type attribute checks and the create and update paths. The attribute list of each type is kept separately in <code>attr_lists.js</code>, and the function that stores each type in <code>type_writers.js</code></td></tr>
+        <tr><td><code>mobius/sql_action.js</code></td><td>Where every SQL statement is built, assembled by the query builder with values passed as bindings. The functions themselves are split by area under <code>mobius/sql/</code></td></tr>
         <tr><td><code>mobius/db/</code></td><td>The database facade together with the backend adapters and the schema files</td></tr>
         <tr><td><code>mobius/security.js</code></td><td>Checks the access policy to decide whether a requester may touch a resource</td></tr>
         <tr><td><code>mobius/sgn.js</code> · <code>sgn_man.js</code></td><td>Finds the subscriptions, builds the notification body and sends it over HTTP, CoAP or MQTT</td></tr>
-        <tr><td><code>mobius/responder.js</code> · <code>shape.js</code></td><td>The single exit a response leaves by, and the place the response body is assembled</td></tr>
-        <tr><td><code>mobius/settle.js</code></td><td>The per-request settler that guarantees the response and the connection return happen only once</td></tr>
+        <tr><td><code>mobius/responder.js</code> · <code>shape.js</code></td><td>Where the response body is shaped. The HTTP headers and the sending belong to <code>mobius/http/</code></td></tr>
         <tr><td><code>mobius/conf_load.js</code> · <code>conf_schema.js</code></td><td>Where the configuration is read, and the single source of truth for which settings exist</td></tr>
         <tr><td><code>tools/</code></td><td>The first-run wizard, the settings commands and the schema migration runner</td></tr>
         <tr><td><code>mobius/manage/</code> · <code>admin/</code></td><td>The admin console. The management process of Mobius (<code>mobius/manage/</code>) serves its API, and the screens are in <code>admin/web/</code></td></tr>
@@ -454,18 +461,23 @@
   <div class="code">
     <div class="code__head"><span class="dot"></span>Mobius/</div>
 <pre><span class="k">mobius.js</span>            <span class="c"># entry point — this is what you run</span>
-<span class="k">app.js</span>               <span class="c"># HTTP server, workers, routing</span>
+<span class="k">app.js</span>               <span class="c"># startup, cluster, child processes</span>
 <span class="k">package.json</span>         <span class="c"># dependencies and npm commands</span>
 <span class="k">conf.json</span>            <span class="c"># settings, written on the first start</span>
 
 <span class="k">mobius/</span>              <span class="c"># the core</span>
   resource.js        <span class="c"># resource handling</span>
-  sql_action.js      <span class="c"># SQL construction</span>
+  sql_action.js      <span class="c"># SQL construction (bodies in sql/)</span>
   security.js        <span class="c"># access control</span>
   sgn.js sgn_man.js  <span class="c"># subscription notifications</span>
-  responder.js       <span class="c"># response exit</span>
+  responder.js       <span class="c"># response body</span>
   conf_load.js …     <span class="c"># configuration loading</span>
   ae.js cnt.js …     <span class="c"># one file per resource type</span>
+  <span class="k">http/</span>              <span class="c"># HTTP binding</span>
+    routes.js        <span class="c"># routes and their steps</span>
+    settle.js        <span class="c"># settler</span>
+    reply.js         <span class="c"># response exit</span>
+  <span class="k">sql/</span>               <span class="c"># SQL functions by area</span>
   <span class="k">db/</span>
     index.js         <span class="c"># backend facade</span>
     mysql.js         <span class="c"># MySQL adapter</span>

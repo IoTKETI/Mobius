@@ -324,15 +324,15 @@
   </p>
 
   <figure>
-    <svg viewBox="0 0 720 400" role="img" aria-label="요청이 app.js에서 resource.js를 거쳐 보안·SQL·데이터베이스로 가고 responder.js로 응답이 나가는 흐름도" style="max-width:720px;width:100%">
+    <svg viewBox="0 0 720 400" role="img" aria-label="요청이 mobius/http/의 검사를 지나 resource.js로 가고, 보안·SQL·데이터베이스를 거친 결과가 mobius/http/reply.js에서 응답으로 나가는 흐름도" style="max-width:720px;width:100%">
       <rect class="dg-box" x="252" y="8" width="216" height="38" rx="8"/>
       <text class="dg-t" x="360" y="32" text-anchor="middle">HTTP 요청</text>
       <path class="dg-line-accent" d="M360 46v22" marker-end="url(#ko-a2)"/>
 
       <rect class="dg-box-accent" x="180" y="70" width="360" height="62" rx="9"/>
-      <text class="dg-t-mono" x="196" y="92" style="font-weight:500">app.js</text>
-      <text class="dg-t-sm" x="196" y="110">본문 수집 · 헤더 검증 · 타입 결정 · 라우팅</text>
-      <text class="dg-t-sm" x="196" y="125">커넥션을 빌리고 정산기를 세운다</text>
+      <text class="dg-t-mono" x="196" y="92" style="font-weight:500">mobius/http/</text>
+      <text class="dg-t-sm" x="196" y="110">헤더 검증 · 타입 결정 · 대상 조회 · 본문 해석</text>
+      <text class="dg-t-sm" x="196" y="125">요청을 일반 객체로 옮기고 정산기를 세운다</text>
       <path class="dg-line-accent" d="M360 132v22" marker-end="url(#ko-a2)"/>
 
       <rect class="dg-box-deep" x="180" y="156" width="360" height="58" rx="9"/>
@@ -362,8 +362,8 @@
 
       <path class="dg-line-accent" d="M540 185h94v-88" marker-end="url(#ko-a2)"/>
       <rect class="dg-box-accent" x="556" y="44" width="156" height="52" rx="9"/>
-      <text class="dg-t-mono" x="570" y="66" style="font-weight:500">responder.js</text>
-      <text class="dg-t-sm" x="570" y="84">JSON 응답 · 단일 출구</text>
+      <text class="dg-t-mono" x="570" y="66" style="font-weight:500">http/reply.js</text>
+      <text class="dg-t-sm" x="570" y="84">응답을 쓰는 단일 출구</text>
 
       <defs>
         <marker id="ko-a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -374,15 +374,22 @@
         </marker>
       </defs>
     </svg>
-    <figcaption><b>그림 3.</b> 요청은 <code>app.js</code>에서 검증을 통과한 뒤 <code>resource.js</code>로 넘어갑니다. 응답은 언제나 <code>responder.js</code> 한 곳에서만 나갑니다.</figcaption>
+    <figcaption><b>그림 3.</b> 요청은 <code>mobius/http/</code>의 검사를 통과한 뒤 <code>resource.js</code>로 넘어갑니다. 응답은 언제나 <code>mobius/http/reply.js</code> 한 곳에서만 나갑니다.</figcaption>
   </figure>
 
   <p>
     이 흐름은 두 가지 규칙 위에서 유지됩니다. 첫째, 응답을 보내고 데이터베이스 커넥션을
     반납하는 일은 요청마다 <strong>반드시 한 번만</strong> 일어납니다. 둘째, 실제로 응답을
-    내보내는 코드는 <code>responder.js</code> <strong>한 곳에만</strong> 있습니다. 응답을 두 번
+    내보내는 코드는 <code>mobius/http/reply.js</code> <strong>한 곳에만</strong> 있습니다. 응답을 두 번
     보내거나 아예 보내지 못하면 커넥션이 반납되지 못한 채 묶이기 때문에, 이 두 규칙을 코드
     구조 자체로 고정해 두었습니다.
+  </p>
+  <p>
+    <code>resource.js</code>를 비롯한 코어는 HTTP 요청이나 응답 객체를 받지 않습니다.
+    <code>mobius/http/</code>가 들어온 요청을 일반 객체로 옮기고, 요청자(<code>fr</code>), 대상(<code>to</code>),
+    본문(<code>pc</code>)처럼 oneM2M 요청의 항목 이름으로 값을 넣어 둡니다. 코어는 그 값을 읽어 연산한
+    결과나 응답 코드만 돌려주고, 이것을 HTTP 상태 코드와 헤더로 바꾸어 내보내는 일은
+    <code>mobius/http/</code>만 합니다.
   </p>
 
   <h3 id="arch-modules">모듈이 나뉜 기준</h3>
@@ -393,14 +400,14 @@
       <thead><tr><th>파일</th><th>맡은 일</th></tr></thead>
       <tbody>
         <tr><td><code>mobius.js</code></td><td>진입점입니다. 설정을 읽고, 포트를 확인하고, 부팅 기록을 남긴 뒤 서버를 실행하는 순서만 잡습니다</td></tr>
-        <tr><td><code>app.js</code></td><td>HTTP 서버와 라우팅을 맡습니다. 워커를 만들고 들어오는 요청을 받습니다</td></tr>
-        <tr><td><code>mobius/resource.js</code></td><td>리소스 조작의 핵심입니다. 타입별 속성 검사와 생성·갱신 동작이 여기에 있고, 타입마다 다루는 속성 목록은 <code>attr_lists.js</code>에 따로 모아 두었습니다</td></tr>
-        <tr><td><code>mobius/sql_action.js</code></td><td>모든 SQL을 만드는 곳입니다. 질의 빌더로 조립하고 값은 바인딩으로 넘깁니다</td></tr>
+        <tr><td><code>app.js</code></td><td>기동을 맡습니다. 워커와 자식 프로세스를 띄우고 HTTP 서버에 <code>mobius/http/</code>의 라우트를 연결합니다</td></tr>
+        <tr><td><code>mobius/http/</code></td><td>HTTP 바인딩입니다. 들어온 요청을 코어가 읽는 일반 객체로 옮긴 뒤 헤더 검증, 대상 조회, 본문 해석을 차례로 거쳐 연산을 부르고, 그 결과를 HTTP 응답으로 씁니다. 응답 전송과 커넥션 반납이 한 번만 일어나도록 보장하는 정산기(<code>settle.js</code>)와 응답을 쓰는 유일한 출구(<code>reply.js</code>)도 여기에 있습니다</td></tr>
+        <tr><td><code>mobius/resource.js</code></td><td>리소스 조작의 핵심입니다. 타입별 속성 검사와 생성·갱신 동작이 여기에 있고, 타입마다 다루는 속성 목록은 <code>attr_lists.js</code>에, 타입마다 저장에 쓰는 함수는 <code>type_writers.js</code>에 따로 모아 두었습니다</td></tr>
+        <tr><td><code>mobius/sql_action.js</code></td><td>모든 SQL을 만드는 곳입니다. 질의 빌더로 조립하고 값은 바인딩으로 넘기며, 실제 함수는 영역별로 <code>mobius/sql/</code>에 나뉘어 있습니다</td></tr>
         <tr><td><code>mobius/db/</code></td><td>데이터베이스 파사드와 백엔드 어댑터, 스키마 파일이 모여 있습니다</td></tr>
         <tr><td><code>mobius/security.js</code></td><td>접근 정책을 검사해, 요청자가 그 리소스를 다룰 수 있는지 판단합니다</td></tr>
         <tr><td><code>mobius/sgn.js</code> · <code>sgn_man.js</code></td><td>구독을 찾아 알림 본문을 만들고 HTTP·CoAP·MQTT로 내보냅니다</td></tr>
-        <tr><td><code>mobius/responder.js</code> · <code>shape.js</code></td><td>응답이 나가는 유일한 출구와, 응답 본문을 만드는 곳입니다</td></tr>
-        <tr><td><code>mobius/settle.js</code></td><td>요청 하나의 정산기입니다. 응답 전송과 커넥션 반납이 한 번만 일어나도록 보장합니다</td></tr>
+        <tr><td><code>mobius/responder.js</code> · <code>shape.js</code></td><td>응답 본문의 모양을 만드는 곳입니다. HTTP 헤더와 전송은 <code>mobius/http/</code>가 맡습니다</td></tr>
         <tr><td><code>mobius/conf_load.js</code> · <code>conf_schema.js</code></td><td>설정을 읽어 들이는 곳과, 어떤 설정 항목이 있는지에 대한 단일 기준입니다</td></tr>
         <tr><td><code>tools/</code></td><td>첫 설치 마법사와 설정 명령, 스키마 마이그레이션 러너가 들어 있습니다</td></tr>
         <tr><td><code>mobius/manage/</code> · <code>admin/</code></td><td>관리 콘솔입니다. 관리 API는 Mobius의 관리 프로세스(<code>mobius/manage/</code>)가 내고, 화면은 <code>admin/web/</code>에 있습니다</td></tr>
@@ -449,18 +456,23 @@
   <div class="code">
     <div class="code__head"><span class="dot"></span>Mobius/</div>
 <pre><span class="k">mobius.js</span>            <span class="c"># 진입점. 이 파일을 실행한다</span>
-<span class="k">app.js</span>               <span class="c"># HTTP 서버 · 워커 · 라우팅</span>
+<span class="k">app.js</span>               <span class="c"># 기동 · 클러스터 · 자식 프로세스</span>
 <span class="k">package.json</span>         <span class="c"># 의존 모듈과 npm 명령</span>
 <span class="k">conf.json</span>            <span class="c"># 설정. 처음 실행할 때 만들어진다</span>
 
 <span class="k">mobius/</span>              <span class="c"># 코어</span>
   resource.js        <span class="c"># 리소스 조작의 핵심</span>
-  sql_action.js      <span class="c"># SQL 조립</span>
+  sql_action.js      <span class="c"># SQL 조립 (함수 본체는 sql/)</span>
   security.js        <span class="c"># 접근 정책</span>
   sgn.js sgn_man.js  <span class="c"># 구독 알림</span>
-  responder.js       <span class="c"># 응답 출구</span>
+  responder.js       <span class="c"># 응답 본문 모양</span>
   conf_load.js …     <span class="c"># 설정 로딩</span>
   ae.js cnt.js …     <span class="c"># 리소스 타입별 처리</span>
+  <span class="k">http/</span>              <span class="c"># HTTP 바인딩</span>
+    routes.js        <span class="c"># 라우트와 처리 단계</span>
+    settle.js        <span class="c"># 정산기</span>
+    reply.js         <span class="c"># 응답 출구</span>
+  <span class="k">sql/</span>               <span class="c"># 영역별 SQL 함수</span>
   <span class="k">db/</span>
     index.js         <span class="c"># 백엔드 파사드</span>
     mysql.js         <span class="c"># MySQL 어댑터</span>
