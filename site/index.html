@@ -32,7 +32,7 @@
           <path d="M26.48 26.48 12.62 12.62" stroke="#fd790d"/>
         </g>
       </svg>
-      Mobius <span>4.2.0</span>
+      Mobius <span>4.3.0</span>
     </a>
     <nav class="topnav">
       <a href="./" aria-current="page">한국어</a>
@@ -57,7 +57,7 @@
       서비스에서 사용하는 방법까지 순서대로 안내합니다.
     </p>
     <div class="hero__meta">
-      <span>버전 <b>4.2.0</b></span>
+      <span>버전 <b>4.3.0</b></span>
       <span>데이터베이스 <b>MySQL · SQLite</b></span>
       <span>런타임 <b>Node.js</b></span>
       <span>라이선스 <b>BSD 3-Clause</b></span>
@@ -759,6 +759,17 @@
     적용하지 않아도 oneM2M API는 그대로 응답하지만 콘솔은 뜨지 않습니다. SQLite는 다시 시작할 때 표가
     저절로 만들어집니다. 콘솔 화면은 <code>admin/web</code>에서 한 번 빌드하고, 처음 기동할 때 만들어지는
     <code>admin</code>/<code>admin</code> 계정의 이름과 비밀번호를 서버에서 바꿉니다.</p>
+  </div>
+
+  <div class="note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>4.2에서 4.3으로 올릴 때</b>
+    <p>4.3은 보관 한도를 넘어 가려진 데이터의 경계를 컨테이너마다 표에 저장하는 판입니다. 한도를 올리는 갱신과
+    contentInstance 삭제가 가려진 데이터를 먼저 지우지 않으므로, 가려진 데이터가 많아도 빨리 끝납니다.
+    MySQL은 4.3을 띄우기 전에 마이그레이션 031을 적용합니다. 빈 표 하나를 만들기만 하므로 4.2가 도는 중에 적용해도 됩니다.
+    적용하지 않으면 컨테이너와 contentInstance 조회가 500으로 실패합니다. 순서는 GitHub README의
+    <a href="https://github.com/IoTKETI/Mobius#upgrading-from-42">Upgrading from 4.2</a>에 있습니다.
+    SQLite는 다시 시작할 때 표가 저절로 만들어집니다.</p>
   </div>
 
   <div class="note">
