@@ -162,6 +162,16 @@ CREATE TABLE IF NOT EXISTS cnt (
   FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
 
+-- cnt_hide (hiding boundary of the cin hidden outside the limits, one row per container)
+CREATE TABLE IF NOT EXISTS cnt_hide (
+  ri TEXT PRIMARY KEY,
+  ct TEXT NOT NULL,
+  cri TEXT NOT NULL,
+  hn TEXT NOT NULL,
+  hb TEXT NOT NULL,
+  FOREIGN KEY (ri) REFERENCES cnt(ri) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
 -- cin (ContentInstance)
 CREATE TABLE IF NOT EXISTS cin (
   ri TEXT PRIMARY KEY,
