@@ -2,7 +2,7 @@
 oneM2M IoT Server Platform
 
 ## Version
-4.1.0
+4.2.0
 
 Mobius is actively maintained and keeps being updated. [Mobius4](https://github.com/iotketi/mobius4) is a **separate edition** of Mobius built for AI integration; it is not the successor of this project. Use Mobius for a standard oneM2M IN-CSE, and Mobius4 when you need the AI integration layer on top of oneM2M.
 
@@ -17,6 +17,45 @@ A single page per language covering the whole path from first install to daily u
 - **Installation** — the two routes, MySQL and SQLite, and what each one needs
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
+
+## What's New in 4.2.0
+
+### Admin console
+- The console is a web portal with accounts. A user signs up and then sees, creates, changes and deletes the resources under the AEs linked to the account. The console sends those writes to the oneM2M API with the AE's own identifier as the originator, so the access control policies apply to them as they apply to the device.
+- An AE is linked to an account when the user creates it in the console, or when an administrator approves the user's link request for an existing AE. The link follows the AE identifier, so an AE that is deleted and registered again with the same identifier stays linked.
+- Administrators manage the users and the AEs, approve link requests and read the console log, which records every write and every locked sign-in. The operator screens (expired and unconnected resources, access control policies, subscriptions, batch jobs) are for administrators only.
+- The master always starts the management process, which serves the console on `127.0.0.1:7580`, and starts it again when it stops. The keys `adminPassword` and `adminAutoStart` are no longer read. The new key `adminCsePublicUrl` is the address devices use to reach Mobius, shown in the device guide of the console.
+- On the first start an administrator `admin` with the password `admin` is created. It signs in only from the server itself and has to change its name and password first. Sign-in and sign-up are refused over plain HTTP from another host, so put nginx with HTTPS in front of the console (see Run, Admin console). `node tools/console-account.js reset <login>` resets a password on the server.
+- The daily request counts (hit) are written by the management process. Workers no longer write them to the database.
+
+### Access control
+- `acip` (the allowed IP addresses of an access control rule) is checked against the address of the connection only. The request header `remoteaddress` is no longer read, because a client could set it to pass the check.
+
+### Code structure
+- Request handling moved out of `app.js` into the HTTP binding `mobius/http/`, and the core reads the oneM2M request fields (`fr`, `to`, `pc` and so on) instead of the HTTP request. The SQL builders are split by area under `mobius/sql/`, and `mobius/sql_action.js` exports them all as before. Create and update choose the write for each resource type from one table in `mobius/type_writers.js`.
+- The oneM2M API answers every request as 4.1.0 did, apart from `acip` above.
+
+### Upgrading from 4.1
+1. Back up the database. There is no new dependency.
+2. With MySQL, apply migration `030-console-accounts`. It only creates four empty tables, so it may run while 4.1 is still running. On `lite` the next start applies it instead, and a fresh install already has the tables.
+   ```bash
+   git fetch origin lite
+   git restore --source=FETCH_HEAD -- migrations    # only on master
+   node tools/migrate.js --check                    # lists what is pending, changes nothing
+   node tools/migrate.js --apply
+   ```
+3. With SQLite there is nothing to apply: the next start creates the tables.
+4. Build the console screens once: `cd admin/web && npm install && npm run build`.
+5. Start Mobius. The keys `adminPassword` and `adminAutoStart` can be removed from `conf.json`; they are no longer read.
+6. Sign in to the console from the server as `admin` / `admin` and change the name and password.
+
+The management process holds its own connection pool, so Mobius needs `dbConnectionLimit` × (CPU cores + 3) connections. With MySQL it raises `max_connections` at start when that is lower, as before.
+
+The console changes a resource whose name contains characters outside ASCII, `?`, `#` or `%` only when `lookup.sri` has its unique index (migration `019-lookup-sri-unique`). Without it the console answers `BAD_PATH` for that resource and the management process logs a warning at start.
+
+If 4.2.0 starts on MySQL without migration 030, the oneM2M API answers as usual, but the management process stops at start and is started again, at most once a minute, until the tables exist.
+
+To go back to 4.1, stop Mobius and start the old code. 4.1 does not read the console tables, so they can stay.
 
 ## What's New in 4.1.0
 
@@ -312,7 +351,7 @@ The SQLite backend accepts the same resource types as MySQL and answers the same
 - The per-worker resource cache and the legacy database paths.
 
 ### Tests
-- `npm test` runs 2,122 tests under the Node.js test runner without MySQL. `npm run test:mysql` installs the schema into a scratch database, runs the request-path queries for real and checks their execution plans.
+- `npm test` runs 2,440 tests under the Node.js test runner without MySQL. `npm run test:mysql` installs the schema into a scratch database, runs the request-path queries for real and checks their execution plans.
 
 ### Upgrading from 2.x
 1. Apply pending migrations before starting the new core: `node tools/migrate.js --check mysql`, then `--apply`. Migration 018 rewrites the identifier columns and blocks writes for hours on a large database, so schedule it. For an existing SQLite file use `--check sqlite` / `--apply sqlite`.

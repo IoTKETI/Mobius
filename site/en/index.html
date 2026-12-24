@@ -32,7 +32,7 @@
           <path d="M26.48 26.48 12.62 12.62" stroke="#fd790d"/>
         </g>
       </svg>
-      Mobius <span>4.1.0</span>
+      Mobius <span>4.2.0</span>
     </a>
     <nav class="topnav">
       <a href="../">한국어</a>
@@ -57,7 +57,7 @@
       install and start it, and how to work with it in a real service.
     </p>
     <div class="hero__meta">
-      <span>Version <b>4.1.0</b></span>
+      <span>Version <b>4.2.0</b></span>
       <span>Database <b>MySQL · SQLite</b></span>
       <span>Runtime <b>Node.js</b></span>
       <span>License <b>BSD 3-Clause</b></span>
@@ -755,6 +755,19 @@
     <a href="https://github.com/IoTKETI/Mobius#upgrading-from-40">Upgrading from 4.0</a> in the README on
     GitHub. Mobius also runs without them and counts correctly, but concurrent writes to one container do not
     get faster. SQLite gets the new triggers by itself at the next start.</p>
+  </div>
+
+  <div class="note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>Upgrading from 4.1 to 4.2</b>
+    <p>4.2 turns the admin console into a web portal with accounts. The management process now always starts
+    with Mobius and needs four new tables for the console accounts. With MySQL, apply migration 030 and start
+    Mobius again; it only creates empty tables, so it may run while 4.1 is still running. The steps are under
+    <a href="https://github.com/IoTKETI/Mobius#upgrading-from-41">Upgrading from 4.1</a> in the README on
+    GitHub. Without it the oneM2M API answers as before, but the console does not start. SQLite creates the
+    tables by itself at the next start. Build the console screens once in <code>admin/web</code>, and from the
+    server change the name and password of the <code>admin</code>/<code>admin</code> account that the first
+    start creates.</p>
   </div>
 
   <div class="note">
