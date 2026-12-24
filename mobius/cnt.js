@@ -115,8 +115,8 @@ function retention_default(ri, attr) {
 
 exports.retention_default = retention_default;
 
-exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+exports.build_cnt = function(request, resource_Obj, body_Obj, callback) {
+    var rootnm = request.rootnm;
 
     // body
     resource_Obj[rootnm].disr = (body_Obj[rootnm].disr) ? body_Obj[rootnm].disr : attr_defaults.of('cnt', 'disr');
@@ -148,7 +148,7 @@ exports.build_cnt = function(request, response, resource_Obj, body_Obj, callback
     resource_Obj[rootnm].li = '';
     resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : attr_defaults.of('cnt', 'or');
     // cr is set by the server from the origin header. A cr in the body is ignored (oneM2M allows sending it), never trusted.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     resource_Obj[rootnm].cni = 0;
     resource_Obj[rootnm].cbs = 0;

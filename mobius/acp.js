@@ -148,8 +148,8 @@ exports.validate_privileges = function (obj, attr) {
     return { code: null, path: null, warnings: warnings };
 };
 
-exports.build_acp = function(request, response, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+exports.build_acp = function(request, resource_Obj, body_Obj, callback) {
+    var rootnm = request.rootnm;
 
     // Invalid pv/pvs would otherwise be stored silently and show up later as 403 or 500; reject at write time.
     var checked = ['pv', 'pvs'];

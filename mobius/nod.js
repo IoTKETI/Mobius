@@ -20,8 +20,8 @@ var responder = require('./responder');
 var attr_defaults = require('./attr_defaults');
 
 
-exports.build_nod = function(request, response, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+exports.build_nod = function(request, resource_Obj, body_Obj, callback) {
+    var rootnm = request.rootnm;
 
     // body
 
@@ -30,7 +30,7 @@ exports.build_nod = function(request, response, resource_Obj, body_Obj, callback
     resource_Obj[rootnm].hcl = (body_Obj[rootnm].hcl) ? body_Obj[rootnm].hcl : attr_defaults.of('nod', 'hcl');
     resource_Obj[rootnm].mgca = (body_Obj[rootnm].mgca) ? body_Obj[rootnm].mgca : attr_defaults.of('nod', 'mgca');
     // Creator. security.check compares it with the requester, as for mms.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

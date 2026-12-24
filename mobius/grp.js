@@ -278,14 +278,14 @@ global.remove_duplicated_mid = function(mid) {
 // macp is mediumtext, so the varchar(200) limit of acpi does not apply; a cap is still needed because the element count check derives from it.
 var MACP_MAX_JSON = 2000;
 
-exports.build_grp = function(request, response, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+exports.build_grp = function(request, resource_Obj, body_Obj, callback) {
+    var rootnm = request.rootnm;
 
     // macp goes through the same access check path as acpi (the group fan-out in app.js passes it to security.check), so it is validated like acpi.
     if (!body_Obj[rootnm].hasOwnProperty('macp')) {
         return build_rest();
     }
-    validate_acpi(request, response, body_Obj[rootnm].macp, { maxJson: MACP_MAX_JSON },
+    validate_acpi(request, body_Obj[rootnm].macp, { maxJson: MACP_MAX_JSON },
         function (code, normalized) {
             if (code) { return callback(code); }
             body_Obj[rootnm].macp = normalized;
@@ -298,7 +298,7 @@ exports.build_grp = function(request, response, resource_Obj, body_Obj, callback
     resource_Obj[rootnm].mid = remove_duplicated_mid(body_Obj[rootnm].mid);
 
     // cr is set by the server from the origin header.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
     resource_Obj[rootnm].macp = (body_Obj[rootnm].macp) ? body_Obj[rootnm].macp : attr_defaults.of('grp', 'macp');
     resource_Obj[rootnm].mt = (body_Obj[rootnm].mt) ? body_Obj[rootnm].mt : '0';
     resource_Obj[rootnm].csy = (body_Obj[rootnm].csy) ? body_Obj[rootnm].csy : '1'; // default : ABANDON_MEMBER
@@ -311,7 +311,7 @@ exports.build_grp = function(request, response, resource_Obj, body_Obj, callback
     }
 
     if(resource_Obj[rootnm].mt != MIXED) {
-        exports.validate_members(request.db_connection, request.headers['x-m2m-origin'], resource_Obj[rootnm], function (code) {
+        exports.validate_members(request.db_connection, request.fr, resource_Obj[rootnm], function (code) {
             if(code === '200') {
                 request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
                 resource_Obj = null;

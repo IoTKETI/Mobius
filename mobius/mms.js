@@ -32,8 +32,8 @@ function parent_lacks_scp(request) {
     return !Array.isArray(parent.scp) || parent.scp.length === 0;
 }
 
-exports.build_mms = function(request, response, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+exports.build_mms = function(request, resource_Obj, body_Obj, callback) {
+    var rootnm = request.rootnm;
 
     if (parent_lacks_scp(request)) {
         callback('403-9');
@@ -47,7 +47,7 @@ exports.build_mms = function(request, response, resource_Obj, body_Obj, callback
     resource_Obj[rootnm].sst = attr_defaults.of('mms', 'sst');
 
     // Creator. security.check compares it with the requester, so the creating AE can update and delete its own mms.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

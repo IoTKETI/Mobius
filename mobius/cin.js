@@ -19,8 +19,8 @@ var util = require('util');
 var responder = require('./responder');
 var con_value = require('./con_value');   // type of con: a JSON-shaped string becomes an object, "null" stays a string
 
-exports.build_cin = function(request, response, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+exports.build_cin = function(request, resource_Obj, body_Obj, callback) {
+    var rootnm = request.rootnm;
 
     // body
     // build_resource rejects a null con with 400-26 before this point.
@@ -53,8 +53,8 @@ exports.build_cin = function(request, response, resource_Obj, body_Obj, callback
     }
 
     // A single instance larger than the container's mbs is rejected (TS-0004 7.4.7.2.1), whatever the type of con. A total over mbs is not rejected here: the older cin that fall outside the limit are hidden when read (mobius/cin_window.js) and removed by the periodic purge_sweep.
-    if(request.headers.hasOwnProperty('mbs')) {
-        if(parseInt(request.headers.mbs) < parseInt(resource_Obj[rootnm].cs)) {
+    if(request.hasOwnProperty('parent_mbs')) {
+        if(parseInt(request.parent_mbs) < parseInt(resource_Obj[rootnm].cs)) {
             callback('406-3');
             return;
         }
@@ -70,7 +70,7 @@ exports.build_cin = function(request, response, resource_Obj, body_Obj, callback
 
     resource_Obj[rootnm].or = (body_Obj[rootnm].or) ? body_Obj[rootnm].or : '';
     // cr is set by the server from the origin header.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

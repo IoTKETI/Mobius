@@ -26,14 +26,14 @@ var HD_ATTRS = {
 };
 
 
-exports.build_fcnt = function(request, response, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+exports.build_fcnt = function(request, resource_Obj, body_Obj, callback) {
+    var rootnm = request.rootnm;
 
     // body
     // - specific attributes
     resource_Obj[rootnm].cnd = body_Obj[rootnm].cnd;
     // cr is set by the server from the origin header.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     if(rootnm == 'fcnt' && body_Obj[rootnm].cnd.includes('org.onem2m.home.device.')) {
     }

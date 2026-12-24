@@ -19,8 +19,11 @@ var util = require('util');
 var responder = require('./responder');
 var attr_defaults = require('./attr_defaults');
 
-exports.build_lcp = function(request, response, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+//var _this = this;
+
+
+exports.build_lcp = function(request, resource_Obj, body_Obj, callback) {
+    var rootnm = request.rootnm;
 
     // body
     resource_Obj[rootnm].los = body_Obj[rootnm].los;
@@ -32,7 +35,7 @@ exports.build_lcp = function(request, response, resource_Obj, body_Obj, callback
     resource_Obj[rootnm].lost = (body_Obj[rootnm].lost) ? body_Obj[rootnm].lost : '';
 
     // cr is set by the server from the origin header. A cr in the body is ignored, never trusted.
-    resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+    resource_Obj[rootnm].cr = request.fr;
 
     request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
     resource_Obj = null;

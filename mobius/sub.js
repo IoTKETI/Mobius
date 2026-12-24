@@ -22,8 +22,8 @@ var attr_defaults = require('./attr_defaults');
 var db_sql = require('./sql_action');
 var sub_enc = require('./sub_enc');
 
-function verify_nu(request, response, body_Obj, req_count, callback) {
-    var rootnm = request.headers.rootnm;
+function verify_nu(request, body_Obj, req_count, callback) {
+    var rootnm = request.rootnm;
     var nu_arr = body_Obj[rootnm].nu;
 
     if(req_count == nu_arr.length) {
@@ -59,7 +59,7 @@ function verify_nu(request, response, body_Obj, req_count, callback) {
                     }
 
                     results_ri = null;
-                    verify_nu(request, response, body_Obj, ++req_count, function (code) {
+                    verify_nu(request, body_Obj, ++req_count, function (code) {
                         callback(code);
                     });
                 });
@@ -67,14 +67,14 @@ function verify_nu(request, response, body_Obj, req_count, callback) {
         });
     }
     else {
-        verify_nu(request, response, body_Obj, ++req_count, function (code) {
+        verify_nu(request, body_Obj, ++req_count, function (code) {
             callback(code);
         });
     }
 }
 
-exports.build_sub = function(request, response, resource_Obj, body_Obj, callback) {
-    var rootnm = request.headers.rootnm;
+exports.build_sub = function(request, resource_Obj, body_Obj, callback) {
+    var rootnm = request.rootnm;
 
     // body
 
@@ -89,7 +89,7 @@ exports.build_sub = function(request, response, resource_Obj, body_Obj, callback
     }
 
     // verify nu
-    verify_nu(request, response, body_Obj, 0, function (code) {
+    verify_nu(request, body_Obj, 0, function (code) {
         if(code === '200') {
             resource_Obj[rootnm].nu = body_Obj[rootnm].nu;
 
@@ -107,7 +107,7 @@ exports.build_sub = function(request, response, resource_Obj, body_Obj, callback
             resource_Obj[rootnm].nec = (body_Obj[rootnm].nec) ? body_Obj[rootnm].nec : attr_defaults.of('sub', 'nec');
             resource_Obj[rootnm].su = (body_Obj[rootnm].su) ? body_Obj[rootnm].su : '';
             // cr is set by the server from the origin header.
-            resource_Obj[rootnm].cr = request.headers['x-m2m-origin'];
+            resource_Obj[rootnm].cr = request.fr;
 
             request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
             resource_Obj = null;
