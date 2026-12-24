@@ -372,6 +372,9 @@ var HIDDEN = {};
 //   4. E 가 새로 구한 경계(저장된 b 보다 새 것)면 cnt_hide 에 쓴다 — hn · hb 는 보이지 않는 전부(cni · cbs 는 b 이하까지 센 물리
 //      개수다). E 가 b 이거나 없으면 쓰지 않는다(있던 행은 그대로 — 새로 숨은 것이 없다).
 //   5. act — 실패하면 경계까지 되돌린다. 성공하면 커밋하고 cb(null, { hidden: false, res })
+//      act 는 카운터를 바꾸는 쓰기까지 여기서 끝낸다 — 2 의 경계는 오래된 쪽을 카운터로 세므로, 커밋과 카운터 갱신 사이에 틈이
+//      있으면 그 틈의 freeze 가 하나 더 숨긴다. cin DELETE 는 행을 지우고 부모 갱신(update_parent_by_delete)까지 act 안에서 한다
+//      (resource.js 의 delete_action).
 // 실패는 cb(err, detail) — 아무것도 남지 않는다.
 function freeze(conn, pi, target, act, cb) {
     db.transaction(conn, function (t, finish) {

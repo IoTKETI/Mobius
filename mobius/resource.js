@@ -1830,9 +1830,20 @@ function delete_action(request, callback) {
     // 숨은 cin 이 없어도 컨테이너 lookup 행을 잠근다 — 대상 조회는 잠금 전이라, 그 사이 생긴 cin 이 대상을 한도 밖으로 밀었는지
     // 잠금 안에서 다시 본다. 밀렸으면 숨은 cin 이라 404-1 이고 아무것도 지우지 않는다(부모 st · 알림도 없다, 사용자 결정 2026-12-24).
     // 가장 오래된 cin 이 다음 생성 때 숨는 cin 이라 DELETE …/ol 에서 가장 잘 일어난다.
+    // 부모 갱신(update_parent_by_delete — 부모 st, 트리거가 없는 서버면 cni · cbs 도)도 같은 트랜잭션에서 행을 지운 바로 뒤에
+    // 한다. 커밋 뒤에 따로 하면 그 틈에 cni 가 실제 행보다 하나 많고, 그 틈에 도는 다른 freeze(같은 컨테이너의 DELETE · 한도 PUT)가
+    // 오래된 쪽을 그 카운터로 세어 하나를 더 숨기고 그 경계를 저장한다 — 한도 안인 컨테이너의 cin 이 영영 숨고 스윕이 지운다
+    // (2026-12-24 리뷰, test/cin-hide 의 「커밋 직후 부모 카운터」). 잠금 순서는 그대로다 — 부모 lookup 행은 freeze 가 이미 잠갔고,
+    // update_parent_by_delete 도 lookup st 를 먼저 올린 뒤 cnt 를 바꾼다. 앱이 세는 모드의 그 함수가 여는 트랜잭션은 중첩이라 본문만
+    // 돈다(db/index.js). 실패하면 cin 삭제째 되돌리고 500-1 이다 — MySQL 은 교착이면 트랜잭션을 이미 되돌렸으므로 삼키고 커밋하면
+    // 지워지지 않은 cin 을 두고 200 을 답한다(생성 트랜잭션과 같은 규칙). cin 의 부모는 컨테이너뿐이다(child_types 의 4: [3]).
+    // cs 는 지울 cin 행(대상 조회가 준 것)에 있다.
     if (String(obj.ty) === '4' && obj.pi) {
         cin_window.freeze(request.db_connection, obj.pi, { ct: obj.ct, ri: obj.ri }, function (t, done) {
-            db_sql.delete_ri_lookup(t, obj.ri, done);
+            db_sql.delete_ri_lookup(t, obj.ri, function (derr, dres) {
+                if (derr) { return done(derr, dres); }
+                db_sql.update_parent_by_delete(t, { ri: obj.pi, ty: 3 }, parseInt(obj.cs, 10) || 0, done);
+            });
         }, function (ferr, fres) {
             if (ferr) {
                 console.log('[delete_action] cin 삭제 실패 ri=' + obj.ri + ' : ' + db_errors.text(fres));
@@ -1859,8 +1870,8 @@ function delete_resource_row(request, callback) {
     });
 }
 
-// 리소스 행을 지운 뒤 — 자손 정리 예약 · 부모 갱신(구독이면 sud, cin 이면 카운터, 그 밖은 st). cin 은 경계를 세운 트랜잭션이
-// 커밋된 뒤에 온다(delete_action).
+// 리소스 행을 지운 뒤 — 자손 정리 예약 · 알림이 볼 부모 행(request.targetObject) · 부모 갱신(구독이면 sud 와 st, 그 밖은 st).
+// cin 은 경계를 세우고 행을 지우고 부모를 갱신한 트랜잭션이 커밋된 뒤에 온다(delete_action) — 여기서는 부모 행만 읽는다.
 function after_row_deleted(request, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(request.resourceObj)[0];
@@ -1911,23 +1922,10 @@ function after_row_deleted(request, callback) {
                     });
             }
             else if (resource_Obj[rootnm].ty == '4') {
-                // 부모는 위 select_lookup 으로 이미 조회했다.
-                // 예전에는 update_cnt_by_delete 가 pi 로 한 번 더 찾았다 —
-                // 같은 행을 두 번 읽던 것이라 직접 부른다.
-                //
-                // cs(지워진 CIN 의 contentSize)를 빠뜨리면 부모 cbs 가
-                // 엉뚱한 값으로 줄거나 쿼리가 통째로 실패한다.
-                //
-                // 갱신이 끝난 뒤 응답한다 — 위아래 두 분기와 같다(§4.1). 빈 콜백을 주고 바로 응답하면 응답 뒤에도
-                // 이 커넥션 위에서 UPDATE 가 돌고, 트리거가 없는 서버는 응답을 받은 클라이언트가 줄지 않은 cni 를 본다.
-                // cin 은 이미 지워졌으므로 갱신이 실패해도 200 이다.
-                db_sql.update_parent_by_delete(request.db_connection,
-                    request.targetObject[parent_rootnm],
-                    parseInt(resource_Obj[rootnm].cs, 10) || 0,
-                    function (err, results) {
-                        if (err) { console.log('[delete_action] update_parent_by_delete failed: ' + db_errors.text(results)); }
-                        callback('200');
-                    });
+                // 부모 갱신(update_parent_by_delete)은 delete_action 의 freeze 트랜잭션 안에서 이미 했다 — 여기서 또 하면 st 가
+                // 두 번 오르고 앱이 세는 서버는 cni · cbs 를 두 번 내린다. 부모 행은 위에서 알림(sgn.check 의 request.targetObject)
+                // 때문에 읽었다.
+                callback('200');
             }
             else {
                 // CIN 외의 자식이 지워져도 부모 stateTag 는 올라가야 한다.

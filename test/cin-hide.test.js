@@ -541,6 +541,41 @@ function scenarios(mode) {
         assert.deepStrictEqual(await children(c), ['o2', 'o3', 'o4']);
     });
 
+    // cin DELETE 의 부모 갱신(st, 앱이 세는 모드면 cni · cbs 도)은 경계를 세우고 행을 지운 그 트랜잭션 안이다. 커밋 뒤 따로
+    // 내리면 그 틈에 카운터가 실제 행보다 하나 많고, 그 틈에 도는 다른 freeze(같은 컨테이너의 DELETE · 한도 PUT)가 오래된 쪽을
+    // 카운터로 세어 하나를 더 숨기고 그 경계를 저장한다 — 한도 안인 컨테이너에서 cin 하나가 영영 숨고 스윕이 지운다(리뷰 장면).
+    test('cin DELETE — 커밋 직후 부모 카운터 · st 가 이미 바뀌어 있고, 그 틈의 freeze 가 하나 더 숨기지 않는다', async () => {
+        const c = await make_cnt('gap', 3, BIG);
+        await fill(c, ['r1', 'r2', 'r3']);
+        const st0 = await parent_st(c);
+        const real = win.freeze;
+        let at_commit = null, inner = null, oops = null;
+        // A(r3 삭제)의 freeze 가 커밋한 바로 뒤, A 의 나머지(after_row_deleted)보다 먼저 끼어든다 — 한 번만
+        win.freeze = function (cn, pi, tg, act, cb) {
+            win.freeze = real;
+            real(cn, pi, tg, act, async function (e, r) {
+                try {
+                    at_commit = { counters: await counters(c), rows: (await children(c)).length, st: await parent_st(c) };
+                    // 그 틈에 r4 를 만들고 B 가 r2 를 지운다
+                    inner = { created: await create_cin(c, 'r4', 'v'), deleted: await del(c + '/r2') };
+                } catch (x) { oops = x; }
+                cb(e, r);
+            });
+        };
+        let code;
+        try { code = await del(c + '/r3'); } finally { win.freeze = real; }
+        if (oops) { throw oops; }
+        assert.strictEqual(code, '200');
+        assert.deepStrictEqual(inner, { created: '200', deleted: '200' });
+        assert.deepStrictEqual(await children(c), ['r1', 'r4']);
+        assert.deepStrictEqual(await counters(c), { cni: 2, cbs: 2 });
+        assert.deepStrictEqual(await visible(c), ['r1', 'r4'], '한도 안인 컨테이너에서 cin 이 숨었다');
+        assert.strictEqual(await frozen(c), null, '한도 안인데 경계를 세웠다');
+        assert.strictEqual(await parent_st(c), st0 + 3, '부모 st 를 두 번 올렸거나 빠뜨렸다');
+        assert.deepStrictEqual(at_commit, { counters: { cni: 2, cbs: 2 }, rows: 2, st: st0 + 1 },
+            '커밋 직후 부모 카운터 · st 가 지운 행을 아직 반영하지 않았다 — 부모 갱신이 트랜잭션 밖이다');
+    });
+
     test('freeze 는 트랜잭션 안에서 lookup 행부터 잠근다', async () => {
         const order = [];
         function watch(obj, name) {
@@ -551,14 +586,16 @@ function scenarios(mode) {
         const c = await make_cnt('order', 1, BIG);
         await fill(c, names('a', 3));
         const row = await target(c + '/a3');
-        let undo = ['lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_ri_lookup'].map((n) => watch(db_sql, n));
+        let undo = ['lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_ri_lookup', 'update_parent_by_delete'].map((n) => watch(db_sql, n));
         undo.push(watch(db, 'transaction'));
         let code;
         try { code = await del(null, row); } finally { undo.forEach((f) => f()); }
         assert.strictEqual(code, '200');
-        // 앱이 세는 모드는 커밋 뒤 부모 카운터를 자기 트랜잭션으로 내린다(update_parent_by_delete) — 앞 다섯만 본다
-        assert.deepStrictEqual(order.slice(0, 5), ['transaction', 'lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_ri_lookup'],
-            'DELETE 의 순서');
+        // 앱이 세는 모드의 update_parent_by_delete 는 안에서 transaction 을 한 번 더 부른다(중첩이라 본문만 돈다) — 앞 여섯만 본다.
+        // 트랜잭션 안에 있는지는 위 「커밋 직후 부모 카운터」 시험이 본다
+        assert.deepStrictEqual(order.slice(0, 6), ['transaction', 'lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_ri_lookup',
+            'update_parent_by_delete'], 'DELETE 의 순서');
+        assert.strictEqual(order.filter((n) => n === 'update_parent_by_delete').length, 1, '부모 갱신을 두 번 했다');
 
         order.length = 0;
         undo = ['lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'update_cnt'].map((n) => watch(db_sql, n));

@@ -1020,6 +1020,10 @@ exports.update_parent_st = function (connection, obj, callback) {
 // console.time 라벨이 'update_parent_by_insert' 였던 것은 복사 실수다.
 //
 // 카운터 트리거(026)가 있으면 cni · cbs 는 lookup 행을 지운 그 문장이 이미 내렸다 — 여기서는 st 만 올린다.
+//
+// cin DELETE 는 이것을 cin 행을 지운 그 트랜잭션(cin_window.freeze) 안에서 부른다 — 그래서 아래 transaction 은 중첩이라 본문만
+// 돈다(db/index.js). 커밋 뒤에 따로 부르면 그 틈에 cni 가 실제 행보다 많아 그 틈의 freeze 가 cin 하나를 더 숨긴다(resource.js 의
+// delete_action).
 exports.update_parent_by_delete = function (connection, obj, cs, callback) {
     var tableName = responder.typeRsrc[parseInt(obj.ty, 10)];
 
