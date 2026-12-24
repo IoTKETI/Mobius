@@ -32,7 +32,7 @@
           <path d="M26.48 26.48 12.62 12.62" stroke="#fd790d"/>
         </g>
       </svg>
-      Mobius <span>4.1.0</span>
+      Mobius <span>4.2.0</span>
     </a>
     <nav class="topnav">
       <a href="./" aria-current="page">한국어</a>
@@ -57,7 +57,7 @@
       서비스에서 사용하는 방법까지 순서대로 안내합니다.
     </p>
     <div class="hero__meta">
-      <span>버전 <b>4.1.0</b></span>
+      <span>버전 <b>4.2.0</b></span>
       <span>데이터베이스 <b>MySQL · SQLite</b></span>
       <span>런타임 <b>Node.js</b></span>
       <span>라이선스 <b>BSD 3-Clause</b></span>
@@ -324,15 +324,15 @@
   </p>
 
   <figure>
-    <svg viewBox="0 0 720 400" role="img" aria-label="요청이 app.js에서 resource.js를 거쳐 보안·SQL·데이터베이스로 가고 responder.js로 응답이 나가는 흐름도" style="max-width:720px;width:100%">
+    <svg viewBox="0 0 720 400" role="img" aria-label="요청이 mobius/http/의 검사를 지나 resource.js로 가고, 보안·SQL·데이터베이스를 거친 결과가 mobius/http/reply.js에서 응답으로 나가는 흐름도" style="max-width:720px;width:100%">
       <rect class="dg-box" x="252" y="8" width="216" height="38" rx="8"/>
       <text class="dg-t" x="360" y="32" text-anchor="middle">HTTP 요청</text>
       <path class="dg-line-accent" d="M360 46v22" marker-end="url(#ko-a2)"/>
 
       <rect class="dg-box-accent" x="180" y="70" width="360" height="62" rx="9"/>
-      <text class="dg-t-mono" x="196" y="92" style="font-weight:500">app.js</text>
-      <text class="dg-t-sm" x="196" y="110">본문 수집 · 헤더 검증 · 타입 결정 · 라우팅</text>
-      <text class="dg-t-sm" x="196" y="125">커넥션을 빌리고 정산기를 세운다</text>
+      <text class="dg-t-mono" x="196" y="92" style="font-weight:500">mobius/http/</text>
+      <text class="dg-t-sm" x="196" y="110">헤더 검증 · 타입 결정 · 대상 조회 · 본문 해석</text>
+      <text class="dg-t-sm" x="196" y="125">요청을 일반 객체로 옮기고 정산기를 세운다</text>
       <path class="dg-line-accent" d="M360 132v22" marker-end="url(#ko-a2)"/>
 
       <rect class="dg-box-deep" x="180" y="156" width="360" height="58" rx="9"/>
@@ -362,8 +362,8 @@
 
       <path class="dg-line-accent" d="M540 185h94v-88" marker-end="url(#ko-a2)"/>
       <rect class="dg-box-accent" x="556" y="44" width="156" height="52" rx="9"/>
-      <text class="dg-t-mono" x="570" y="66" style="font-weight:500">responder.js</text>
-      <text class="dg-t-sm" x="570" y="84">JSON 응답 · 단일 출구</text>
+      <text class="dg-t-mono" x="570" y="66" style="font-weight:500">http/reply.js</text>
+      <text class="dg-t-sm" x="570" y="84">응답을 쓰는 단일 출구</text>
 
       <defs>
         <marker id="ko-a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -374,15 +374,22 @@
         </marker>
       </defs>
     </svg>
-    <figcaption><b>그림 3.</b> 요청은 <code>app.js</code>에서 검증을 통과한 뒤 <code>resource.js</code>로 넘어갑니다. 응답은 언제나 <code>responder.js</code> 한 곳에서만 나갑니다.</figcaption>
+    <figcaption><b>그림 3.</b> 요청은 <code>mobius/http/</code>의 검사를 통과한 뒤 <code>resource.js</code>로 넘어갑니다. 응답은 언제나 <code>mobius/http/reply.js</code> 한 곳에서만 나갑니다.</figcaption>
   </figure>
 
   <p>
     이 흐름은 두 가지 규칙 위에서 유지됩니다. 첫째, 응답을 보내고 데이터베이스 커넥션을
     반납하는 일은 요청마다 <strong>반드시 한 번만</strong> 일어납니다. 둘째, 실제로 응답을
-    내보내는 코드는 <code>responder.js</code> <strong>한 곳에만</strong> 있습니다. 응답을 두 번
+    내보내는 코드는 <code>mobius/http/reply.js</code> <strong>한 곳에만</strong> 있습니다. 응답을 두 번
     보내거나 아예 보내지 못하면 커넥션이 반납되지 못한 채 묶이기 때문에, 이 두 규칙을 코드
     구조 자체로 고정해 두었습니다.
+  </p>
+  <p>
+    <code>resource.js</code>를 비롯한 코어는 HTTP 요청이나 응답 객체를 받지 않습니다.
+    <code>mobius/http/</code>가 들어온 요청을 일반 객체로 옮기고, 요청자(<code>fr</code>), 대상(<code>to</code>),
+    본문(<code>pc</code>)처럼 oneM2M 요청의 항목 이름으로 값을 넣어 둡니다. 코어는 그 값을 읽어 연산한
+    결과나 응답 코드만 돌려주고, 이것을 HTTP 상태 코드와 헤더로 바꾸어 내보내는 일은
+    <code>mobius/http/</code>만 합니다.
   </p>
 
   <h3 id="arch-modules">모듈이 나뉜 기준</h3>
@@ -393,17 +400,17 @@
       <thead><tr><th>파일</th><th>맡은 일</th></tr></thead>
       <tbody>
         <tr><td><code>mobius.js</code></td><td>진입점입니다. 설정을 읽고, 포트를 확인하고, 부팅 기록을 남긴 뒤 서버를 실행하는 순서만 잡습니다</td></tr>
-        <tr><td><code>app.js</code></td><td>HTTP 서버와 라우팅을 맡습니다. 워커를 만들고 들어오는 요청을 받습니다</td></tr>
-        <tr><td><code>mobius/resource.js</code></td><td>리소스 조작의 핵심입니다. 타입별 속성 검사와 생성·갱신 동작이 여기에 있고, 타입마다 다루는 속성 목록은 <code>attr_lists.js</code>에 따로 모아 두었습니다</td></tr>
-        <tr><td><code>mobius/sql_action.js</code></td><td>모든 SQL을 만드는 곳입니다. 질의 빌더로 조립하고 값은 바인딩으로 넘깁니다</td></tr>
+        <tr><td><code>app.js</code></td><td>기동을 맡습니다. 워커와 자식 프로세스를 띄우고 HTTP 서버에 <code>mobius/http/</code>의 라우트를 연결합니다</td></tr>
+        <tr><td><code>mobius/http/</code></td><td>HTTP 바인딩입니다. 들어온 요청을 코어가 읽는 일반 객체로 옮긴 뒤 헤더 검증, 대상 조회, 본문 해석을 차례로 거쳐 연산을 부르고, 그 결과를 HTTP 응답으로 씁니다. 응답 전송과 커넥션 반납이 한 번만 일어나도록 보장하는 정산기(<code>settle.js</code>)와 응답을 쓰는 유일한 출구(<code>reply.js</code>)도 여기에 있습니다</td></tr>
+        <tr><td><code>mobius/resource.js</code></td><td>리소스 조작의 핵심입니다. 타입별 속성 검사와 생성·갱신 동작이 여기에 있고, 타입마다 다루는 속성 목록은 <code>attr_lists.js</code>에, 타입마다 저장에 쓰는 함수는 <code>type_writers.js</code>에 따로 모아 두었습니다</td></tr>
+        <tr><td><code>mobius/sql_action.js</code></td><td>모든 SQL을 만드는 곳입니다. 질의 빌더로 조립하고 값은 바인딩으로 넘기며, 실제 함수는 영역별로 <code>mobius/sql/</code>에 나뉘어 있습니다</td></tr>
         <tr><td><code>mobius/db/</code></td><td>데이터베이스 파사드와 백엔드 어댑터, 스키마 파일이 모여 있습니다</td></tr>
         <tr><td><code>mobius/security.js</code></td><td>접근 정책을 검사해, 요청자가 그 리소스를 다룰 수 있는지 판단합니다</td></tr>
         <tr><td><code>mobius/sgn.js</code> · <code>sgn_man.js</code></td><td>구독을 찾아 알림 본문을 만들고 HTTP·CoAP·MQTT로 내보냅니다</td></tr>
-        <tr><td><code>mobius/responder.js</code> · <code>shape.js</code></td><td>응답이 나가는 유일한 출구와, 응답 본문을 만드는 곳입니다</td></tr>
-        <tr><td><code>mobius/settle.js</code></td><td>요청 하나의 정산기입니다. 응답 전송과 커넥션 반납이 한 번만 일어나도록 보장합니다</td></tr>
+        <tr><td><code>mobius/responder.js</code> · <code>shape.js</code></td><td>응답 본문의 모양을 만드는 곳입니다. HTTP 헤더와 전송은 <code>mobius/http/</code>가 맡습니다</td></tr>
         <tr><td><code>mobius/conf_load.js</code> · <code>conf_schema.js</code></td><td>설정을 읽어 들이는 곳과, 어떤 설정 항목이 있는지에 대한 단일 기준입니다</td></tr>
         <tr><td><code>tools/</code></td><td>첫 설치 마법사와 설정 명령, 스키마 마이그레이션 러너가 들어 있습니다</td></tr>
-        <tr><td><code>admin/</code></td><td>관리 콘솔입니다. 별도 프로세스로 실행되며, Mobius가 자식 프로세스로 함께 띄우게 할 수도 있습니다</td></tr>
+        <tr><td><code>mobius/manage/</code> · <code>admin/</code></td><td>관리 콘솔입니다. 관리 API는 Mobius의 관리 프로세스(<code>mobius/manage/</code>)가 내고, 화면은 <code>admin/web/</code>에 있습니다</td></tr>
       </tbody>
     </table>
   </div>
@@ -412,7 +419,7 @@
   <p>
     Mobius는 CPU 코어 수만큼 워커 프로세스를 띄워 요청을 나누어 처리합니다. 마스터 프로세스는
     요청 처리에 참여하지 않고 워커를 띄우고 관리합니다. 주기적으로 도는 두 가지 작업은 따로 띄운
-    프로세스 하나가 담당합니다.
+    프로세스 하나가 담당하고, 관리 콘솔의 API를 내는 관리 프로세스도 마스터가 따로 띄웁니다.
   </p>
   <ul>
     <li><strong>보관 한도 정리</strong>: 컨테이너에 지정한 개수나 용량 한도를 넘어선 오래된 데이터를 삭제합니다. 한도를 넘어선 데이터는 그 순간부터 조회와 탐색에 나타나지 않으며, 이 작업은 그렇게 가려진 데이터만 지웁니다.</li>
@@ -427,6 +434,9 @@
   <p>
     주기 작업 프로세스는 종료되면 언제나 다시 띄웁니다. 작업이 한동안 진전되지 않으면 그
     프로세스가 스스로 종료하고 새로 시작하므로, 요청을 처리하는 워커는 영향을 받지 않습니다.
+    관리 프로세스도 같은 방식으로 다시 띄우며, 뜨지 못하는 동안에도 워커는 요청을 계속 처리합니다.
+    요청 수 집계(hit)는 워커가 세어 마스터를 거쳐 관리 프로세스에 넘기고, 데이터베이스에 쓰는 일은
+    관리 프로세스가 합니다.
   </p>
 
   <h3 id="arch-db">데이터베이스 계층</h3>
@@ -446,18 +456,23 @@
   <div class="code">
     <div class="code__head"><span class="dot"></span>Mobius/</div>
 <pre><span class="k">mobius.js</span>            <span class="c"># 진입점. 이 파일을 실행한다</span>
-<span class="k">app.js</span>               <span class="c"># HTTP 서버 · 워커 · 라우팅</span>
+<span class="k">app.js</span>               <span class="c"># 기동 · 클러스터 · 자식 프로세스</span>
 <span class="k">package.json</span>         <span class="c"># 의존 모듈과 npm 명령</span>
 <span class="k">conf.json</span>            <span class="c"># 설정. 처음 실행할 때 만들어진다</span>
 
 <span class="k">mobius/</span>              <span class="c"># 코어</span>
   resource.js        <span class="c"># 리소스 조작의 핵심</span>
-  sql_action.js      <span class="c"># SQL 조립</span>
+  sql_action.js      <span class="c"># SQL 조립 (함수 본체는 sql/)</span>
   security.js        <span class="c"># 접근 정책</span>
   sgn.js sgn_man.js  <span class="c"># 구독 알림</span>
-  responder.js       <span class="c"># 응답 출구</span>
+  responder.js       <span class="c"># 응답 본문 모양</span>
   conf_load.js …     <span class="c"># 설정 로딩</span>
   ae.js cnt.js …     <span class="c"># 리소스 타입별 처리</span>
+  <span class="k">http/</span>              <span class="c"># HTTP 바인딩</span>
+    routes.js        <span class="c"># 라우트와 처리 단계</span>
+    settle.js        <span class="c"># 정산기</span>
+    reply.js         <span class="c"># 응답 출구</span>
+  <span class="k">sql/</span>               <span class="c"># 영역별 SQL 함수</span>
   <span class="k">db/</span>
     index.js         <span class="c"># 백엔드 파사드</span>
     mysql.js         <span class="c"># MySQL 어댑터</span>
@@ -466,7 +481,7 @@
     mobiusdb_sqlite.sql
 
 <span class="k">tools/</span>               <span class="c"># 설치 마법사 · 설정 명령</span>
-<span class="k">admin/</span>               <span class="c"># 관리 콘솔 (별도 프로세스)</span>
+<span class="k">admin/</span>               <span class="c"># 관리 콘솔 화면 (서버 쪽은 mobius/manage/)</span>
 <span class="k">log/</span>                 <span class="c"># 액세스 로그와 부팅 기록</span></pre>
   </div>
 </section>
@@ -736,6 +751,18 @@
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>4.1에서 4.2로 올릴 때</b>
+    <p>4.2는 관리 콘솔을 계정이 있는 웹 포털로 바꾼 판입니다. 관리 프로세스가 Mobius와 늘 함께 뜨고,
+    콘솔 계정을 담을 표 네 개가 필요합니다. MySQL은 마이그레이션 030을 적용한 뒤 다시 시작합니다.
+    빈 표를 만들기만 하므로 4.1이 도는 중에 적용해도 됩니다. 순서는 GitHub README의
+    <a href="https://github.com/IoTKETI/Mobius#upgrading-from-41">Upgrading from 4.1</a>에 있습니다.
+    적용하지 않아도 oneM2M API는 그대로 응답하지만 콘솔은 뜨지 않습니다. SQLite는 다시 시작할 때 표가
+    저절로 만들어집니다. 콘솔 화면은 <code>admin/web</code>에서 한 번 빌드하고, 처음 기동할 때 만들어지는
+    <code>admin</code>/<code>admin</code> 계정의 이름과 비밀번호를 서버에서 바꿉니다.</p>
+  </div>
+
+  <div class="note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>서비스로 등록할 때</b>
     <p>pm2나 systemd처럼 터미널이 없는 환경에서 처음 실행하면 마법사를 띄울 수 없기 때문에,
     설정 파일을 만들지 않고 그대로 종료합니다. <strong>터미널에서 한 번 실행해</strong>
@@ -812,53 +839,50 @@ Content-Type: application/json
 
   <h3 id="run-admin">관리 콘솔</h3>
   <p>
-    관리 콘솔은 Mobius와 같은 저장소에 들어 있지만 별도의 프로세스로 동작하는 운영자용
-    화면입니다. 화면은 아래 메뉴로 나뉩니다.
+    관리 콘솔은 계정으로 로그인하는 웹 화면입니다. 사용자는 가입한 뒤 자기에게 연결된 AE와 그 아래
+    리소스를 보고 만들고 고치고 지울 수 있고, 관리자는 여기에 더해 아래 운영 화면을 씁니다.
   </p>
   <div class="table-scroll">
     <table class="wrap-first">
       <thead><tr><th>메뉴</th><th>화면</th><th>하는 일</th></tr></thead>
       <tbody>
+        <tr><td>내 AE (사용자)</td><td>AE 목록 · 리소스 · cin · 기기 연동 안내</td><td>연결된 AE 아래의 리소스를 단계별로 펼쳐 보고, 컨테이너·구독·접근 정책·cin을 만들거나 고치거나 지웁니다. 기기 연동 안내는 그 AE로 데이터를 보낼 주소와 <code>X-M2M-Origin</code> 헤더 예시를 보여 줍니다</td></tr>
         <tr><td>현황</td><td>통계 · 작업</td><td>날짜별 요청 수와 AE 수, 저장된 contentInstance 용량을 보여 주고, 일괄 작업의 진행 상황과 결과를 보여 줍니다</td></tr>
         <tr><td>리소스 관리</td><td>만료 리소스 · 미연결 리소스</td><td>만료 시각이 지난 리소스와 부모가 사라진 리소스를 찾아 정리합니다. 미연결 리소스는 백그라운드 작업이 나누어 훑으며, 중단된 곳부터 이어서 찾을 수 있습니다</td></tr>
         <tr><td>접근권한</td><td>ACP 문제 · ACP 목록 · ACP 테스트</td><td>접근 정책을 검토하고, AE 아래에 정책을 만들거나 리소스에 붙이고 뗍니다. 저장하기 전에 누가 어떤 동작을 할 수 있게 되는지 미리 확인할 수 있고, 붙이면 막히게 될 요청자가 있으면 먼저 알려 줍니다</td></tr>
         <tr><td>구독</td><td>엔드포인트</td><td>구독을 알림 주소별로 묶어 도달 여부와 함께 보여 줍니다. 알림이 닿지 않는 구독은 한꺼번에 지울 수 있습니다</td></tr>
+        <tr><td>운영</td><td>AE 관리 · 연결 요청 · 사용자 · 콘솔 기록</td><td>전체 AE를 찾아 소유자를 지정하고 정리하며, 사용자가 보낸 연결 요청을 승인하거나 거절합니다. 사용자의 역할과 상태를 바꾸고, 관리자와 사용자가 한 쓰기를 기록으로 확인합니다</td></tr>
         <tr><td>검증</td><td>종합 테스트</td><td>표준 케이스로 Mobius를 검증하는 화면이며, 아직 준비 중입니다</td></tr>
       </tbody>
     </table>
   </div>
   <p>
-    콘솔은 비밀번호가 없으면 실행되지 않습니다. 비밀번호는 비밀 값이라 <code>npm run conf</code>로는
-    쓸 수 없으므로, <code>conf.json</code>을 편집기로 열어 직접 넣습니다. 봉인 대상은 데이터베이스
-    비밀번호와 수퍼유저 값 둘뿐이어서, 이 값은 손으로 고쳐도 실행이 거부되지 않습니다.
+    관리 프로세스는 <code>node mobius.js</code>를 실행하면 마스터가 항상 함께 띄우고, 죽으면 다시 띄웁니다.
+    화면은 한 번 빌드해 두어야 합니다. 관리 프로세스가 뜨지 못해도 기기가 보내는 요청은 그대로
+    처리됩니다.
   </p>
-  <div class="code">
-    <div class="code__head"><span class="dot"></span>conf.json</div>
-<pre>{
-  <span class="s">"adminPassword"</span>: <span class="s">"사용할-비밀번호"</span>
-}</pre>
-  </div>
   <div class="code">
     <div class="code__head"><span class="dot"></span>터미널</div>
-<pre><span class="c"># 콘솔만 따로 실행한다</span>
-<span class="k">node</span> admin/server.js
-
-<span class="c"># 또는 Mobius 가 함께 띄우게 한다 (Mobius 를 재시작하면 적용된다)</span>
-<span class="k">npm</span> run conf -- set adminAutoStart on</pre>
+<pre><span class="c"># 화면을 한 번 빌드한다</span>
+<span class="k">cd</span> admin/web &amp;&amp; <span class="k">npm</span> install &amp;&amp; <span class="k">npm</span> run build</pre>
   </div>
   <p>
-    콘솔은 <code>http://127.0.0.1:7580</code>에서 열립니다. 조회만 해도 운영 중인 리소스 트리가
-    그대로 보이기 때문에, 기본값은 서버 안에서만 접속할 수 있는 루프백 주소입니다. 주소와 포트는
-    <code>adminHost</code>와 <code>adminPort</code>로 바꿀 수 있습니다.
+    콘솔은 <code>http://127.0.0.1:7580</code>에서 열립니다. 처음 실행할 때 관리자가 한 명도 없으면
+    아이디와 비밀번호가 모두 <code>admin</code>인 관리자 계정이 만들어지고, 이 계정은 아이디와 비밀번호를
+    바꾸기 전에는 다른 화면을 쓸 수 없으며 가입도 열리지 않습니다. 기본 비밀번호는 서버에서 직접
+    접속한 요청에서만 로그인되므로, 서버의 브라우저나 <code>ssh -L 7580:127.0.0.1:7580</code>으로 연
+    터널을 통해 들어가 바꿉니다. 주소와 포트는 <code>adminHost</code>와 <code>adminPort</code>로 바꿀 수
+    있습니다.
   </p>
   <p>
-    <code>adminAutoStart</code>를 <code>on</code>으로 두면 Mobius의 마스터가 콘솔을 자식 프로세스로
-    띄웁니다. 콘솔이 종료되면 1초 뒤에 다시 띄우고, Mobius가 끝나면 콘솔도 함께 끝납니다. 다만
-    비밀번호가 없거나 포트가 이미 쓰이고 있어 실행 직후 5초 안에 종료되었다면 다시 띄우지 않고
-    로그만 남기며, Mobius는 그대로 실행됩니다.
+    바깥에서 접속하려면 nginx가 HTTPS를 받아 관리 프로세스로 넘기게 합니다. Mobius의 oneM2M 포트는
+    HTTP 그대로 둡니다. 서버 블록 예시와 계정, 역할, 연결 요청에 대한 설명은 저장소의
+    <code>admin/README.md</code>에 있습니다. 사용자 화면의 기기 연동 안내에 쓸 주소는
+    <code>adminCsePublicUrl</code>에 넣고, 모든 관리자가 비밀번호를 잊었다면 서버에서
+    <code>node tools/console-account.js reset &lt;아이디&gt;</code>로 재설정합니다.
   </p>
   <p>
-    설정 변경과 프로세스 제어 기능은 콘솔에 넣지 않았습니다. 이 두 가지는 앞서 설명한 명령으로만
+    설정 변경과 프로세스 제어 기능은 콘솔에 넣지 않았습니다. 둘 다 앞서 설명한 명령으로만
     다룹니다.
   </p>
 
