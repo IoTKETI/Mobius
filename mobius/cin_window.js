@@ -62,10 +62,13 @@
 //     어긋나 있어도(설계 4.7) 지우므로 그 오차는 경계와 함께 사라진다.
 //   2단계 — b 가 없을 때. 실제 경계 w 를 한 번 구하고 그 이하를 PURGE_CHUNK 건씩 지운다. 조각마다 잠금 안에서 cnt_hide 행이 없는지
 //     본다 — 그사이 두 연산(한도 PUT · cin DELETE)이 경계를 세웠으면 쓰지 않고 멈춘다(done: false — 다음 바퀴가 1단계부터).
+//     지우는 법은 1단계와 같다 — w 이하 PURGE_CHUNK 건을 비잠금 읽기로 골라 ri 로 한 건씩 지우고 실제로 지운 것만 센다(두 모드
+//     같은 코드). 범위 DELETE 는 w 너머의 커밋 안 된 같은 초 cin 을 기다려 생성과 교착했다(take 의 주석).
 //     지우는 것이 보이는 행이 아님을 보증하는 장치가 둘이다:
 //   - 카운터 트리거(026)가 있으면 오래된 쪽 경계를 **한 문장으로 다시 확인**한다(select_cin_upto_stats — 카운터 ·
 //     한도 · 경계 이하의 개수와 바이트를 같은 스냅숏에서). 여러 문장에 걸쳐 센 경계는 그 사이 다른 정리 주체가 지운
-//     행만큼 밀릴 수 있어서다. 확인이 안 되면 새 쪽으로 다시 센다.
+//     행만큼 밀릴 수 있어서다 — 밀린 w 는 보이는 행을 가리킨다. 지우는 법과 상관없이 w 를 고르는 일이라 점 삭제로 바꾼 뒤에도
+//     둔다. 확인이 안 되면 새 쪽으로 다시 센다.
 //   - 트리거가 없으면(앱이 센다) 카운터가 행과 다른 문장에서 바뀌어 한 문장 안에서도 어긋날 수 있다. 새 쪽으로만 센다.
 // 숨은 행을 지우는 것은 보이는 상태를 바꾸지 않으므로 부모 st 를 올리지 않는다(숨는 순간인 생성이 이미 올렸다).
 // 트리거가 있으면 카운터는 지운 문장 안에서 트리거가 내리고, 없으면 실제로 지운 건수와 그 cs 만 상대로 내린다.
@@ -76,7 +79,7 @@ var db_sql = require('./sql_action');
 var db = require('./db');
 
 var PAGE = 500;          // 경계를 찾을 때 한 질의에 읽는 행의 상한
-var PURGE_CHUNK = 10;    // 한 문장에 지우는 행 — 배포 cin 표에서 행당 약 40ms 라 잠금을 오래 쥐지 않게
+var PURGE_CHUNK = 10;    // 한 조각(트랜잭션)에 지우는 행 — 배포 cin 표에서 행당 약 40ms 라 잠금을 오래 쥐지 않게
 
 function num(v) {
     var x = parseInt(v, 10);
@@ -527,6 +530,11 @@ function purge(conn, pi, opts, cb) {
 
     // 2단계의 한 조각 — 트랜잭션 하나. callback(err, { n: 지운 건수, full: 조각을 다 채웠는가, stop: 경계가 생겨 멈춘다 })
     // 경계가 생겼으면 아무것도 쓰지 않고 커밋한다(되돌릴 것이 없다).
+    // 1단계처럼 w 이하를 비잠금 읽기로 골라(select_cin_upto) 한 건씩 지운다 — 두 모드가 같다. 범위 DELETE(delete_cin_upto, 경계까지
+    // order by ct, ri limit)는 끝을 알려고 w 다음 레코드까지 잠그는데, 같은 초에 생긴 아직 커밋 안 된 cin 의 lookup 행이 거기 끼면
+    // 그것을 기다렸다 — 그 생성은 cin 삽입 트리거가 이 조각이 잠근 컨테이너 lookup 행을 기다려 교착이었다(2026-12-24 로컬 MySQL,
+    // 같은 초 생성 둘과 조각을 20바퀴 겹쳐 생성 614~637건 + 조각 242~263건. test/mysql/cin-hide 의 같은 초 시험). 비잠금 읽기에는
+    // 커밋 안 된 행이 안 보이고 ri 로 지우는 문장은 그 행만 잠근다.
     function take(w, callback) {
         db.transaction(conn, function (t, finish) {
             db_sql.lock_lookup_row(t, pi, function (e0, r0) {
@@ -534,12 +542,6 @@ function purge(conn, pi, opts, cb) {
                 db_sql.select_cnt_hide_in(t, [pi], function (e1, hrows) {
                     if (e1) { return finish(true, hrows); }
                     if (hrows && hrows.length) { return finish(null, { n: 0, stop: true }); }
-                    if (by_trigger) {
-                        return db_sql.delete_cin_upto(t, pi, w, PURGE_CHUNK, function (e2, n) {
-                            if (e2) { return finish(true, n); }
-                            finish(null, { n: n, full: n >= PURGE_CHUNK });
-                        });
-                    }
                     db_sql.select_cin_upto(t, pi, w, PURGE_CHUNK, function (e2, crows) {
                         if (e2) { return finish(true, crows); }
                         crows = crows || [];

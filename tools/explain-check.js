@@ -137,17 +137,12 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
                 ['PRIMARY', 'idx_lookup_pi_ty_ct']);
         } else { console.log('??  숨김 경계 확인 — 기록된 문장이 없다'); problems.push('숨김 경계 확인 (문장 없음)'); }
 
-        // 카운터 트리거(026)가 있을 때 정리가 쓰는 한 문장 삭제 — EXPLAIN 만 한다(DELETE 는 실행되지 않는다).
-        // 단일 표 DELETE 의 옵티마이저는 ORDER BY 를 인덱스 고르기에 넣지 않아 힌트 없이는 PRIMARY + filesort 로
-        // 그 컨테이너의 자식을 전부 읽는다(mobius/db/mysql.js 의 deleteCinUpToSql). 힌트가 먹지 않으면 BAD.
-        const dq = db.deleteCinUpTo(epi, W0.ct, W0.ri, 10).toSQL();
-        const dn = dq.toNative ? dq.toNative() : dq;
-        const dp = await raw('explain ' + dn.sql, dn.bindings);
-        const dl = dp.find((r) => r.table === 'lookup');
-        const dbad = !dl || String(dl.key) !== 'idx_lookup_pi_ty_ct' || /filesort/i.test(String(dl.Extra));
-        console.log((dbad ? 'BAD ' : 'ok  ') + '  ' + '숨긴 cin 정리 삭제 (한 문장, 026)'.padEnd(34) +
-            dp.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
-        if (dbad) { problems.push('숨긴 cin 정리 삭제 (한 문장, 026)'); }
+        // 정리가 지울 행을 고르는 질의 — 두 단계 모두 경계 이하를 오래된 것부터 한 조각 읽고(select_cin_upto) ri 로 한 건씩
+        // 지운다(2026-12-24 — 범위 DELETE 한 문장은 같은 초 생성과 교착해 쓰지 않는다, mobius/cin_window.js 의 take).
+        // 맞는 행이 없는 경계로 문장 모양만 얻는다. (pi, ty, ct) 를 정렬 없이 타야 한다 — filesort 면 컨테이너의 자식을 전부 읽는다.
+        seen.length = 0;
+        await p((cb) => sql.select_cin_upto(conn, epi, W0, 10, cb));
+        await edge_plan('숨긴 cin 정리 고르기', /from `lookup` where/);
 
         // 사용자 화면의 조회(mobius/manage/routes_read.js) — 자식 목록과 cin 목록의 열쇠 쪽 나누기. 둘 다 (pi, ty, ct) 인덱스를
         // 정렬 없이 타야 한다(filesort 면 컨테이너의 자식을 전부 읽는다). 표본은 위와 같은 가장 큰 컨테이너다.

@@ -237,7 +237,8 @@ exports.numericExpr = function (expr) {
 };
 
 // 한 컨테이너에서 (ct, ri) 경계 이하인 cin 을 오래된 것부터 k 건 지우는 한 문장(파사드의 deleteCinUpTo,
-// 바인딩 [pi, ct, ct, ri, k]). 숨은 cin 의 정리다(mobius/cin_window.js).
+// 바인딩 [pi, ct, ct, ri, k]). 숨은 cin 의 정리가 쓰던 문장이다 — cin_window.purge 는 2026-12-24 부터 쓰지 않는다
+// (sql/counters.js 의 delete_cin_upto).
 // MySQL 은 DELETE 에 ORDER BY ... LIMIT 을 받는다. (pi, ty, ct) 인덱스가 ri(PK)까지 담고 있어 정렬이 인덱스 순서
 // 그대로다 — 자식 수와 상관없이 앞의 몇 행만 읽는다(test/mysql/cin-window 가 EXPLAIN 과 핸들러 읽기로 본다).
 // **INDEX 힌트가 필요하다.** 단일 표 DELETE 의 옵티마이저는 ORDER BY 를 인덱스 고르기에 넣지 않고 PRIMARY(pi, ri, ty)를

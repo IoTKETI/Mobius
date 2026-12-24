@@ -183,7 +183,9 @@ test('두 커넥션이 같은 경계 이하를 지우려 하면 뒤 커넥션은
     } finally { f.db.release(other); }
 });
 
-test('cin_window.purge 는 스위치가 켜지면 숨은 것만 한 문장으로 지우고 카운터를 따로 내리지 않는다', async () => {
+// 지우는 문장은 ri 하나짜리다(2026-12-24) — 범위 DELETE(delete_cin_upto)는 같은 초 생성과 교착해 정리가 쓰지 않는다
+// (test/mysql/cin-hide 의 같은 초 시험).
+test('cin_window.purge 는 스위치가 켜지면 숨은 것만 ri 로 지우고 카운터를 따로 내리지 않는다', async () => {
     await p((cb) => sql.insert_cnt(f.conn, base('/Mobius/lim', 3, Object.assign({}, CNT, { mni: 2 })), cb));
     for (const [rn, ct] of [['a', '20261217T120001'], ['b', '20261217T120002'], ['c', '20261217T120003']]) {
         await put_cin('/Mobius/lim', rn, 4, { ct });
@@ -194,6 +196,7 @@ test('cin_window.purge 는 스위치가 켜지면 숨은 것만 한 문장으로
     assert.deepStrictEqual(await children('/Mobius/lim'), ['b', 'c']);
     assert.deepStrictEqual(await counters('/Mobius/lim'), [2, 8]);
     assert.ok(!tap.seen.some((s) => /update `cnt`/.test(s.sql)), '카운터를 따로 내렸다: ' + tap.seen.map((s) => s.sql).join(' | '));
+    assert.ok(!tap.seen.some((s) => /^\s*delete\b[\s\S]*\border by\b/i.test(s.sql)), '범위 DELETE 로 지웠다: ' + tap.seen.map((s) => s.sql).join(' | '));
 });
 
 // 실측 문장의 계획 — 맞든 어긋났든 문장 하나이고, cin 커버링 인덱스를 한 번만 훑고 lookup 은 읽지 않는다.

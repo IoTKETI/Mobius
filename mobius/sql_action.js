@@ -39,7 +39,7 @@ global.max_lim = 2000;
 // MAX_PURGE_PER_PASS(한 바퀴 100건) 와 purge_plan(지울 건수 추정)은 여기 있었다. 한도 밖 cin 을 숨기게 되면서
 // (mobius/cin_window.js, 2026-12-18) 정리는 경계 이하를 PURGE_CHUNK 건씩, 컨테이너마다 시간 예산 안에서 지운다 —
 // 몇 건을 지울지 추정하지 않는다. lookup 삭제가 행당 약 40ms(265GB cin 표, FK CASCADE)라는 실측은 그대로이고,
-// 그래서 한 문장에 10건씩 지운다.
+// 그래서 한 조각(트랜잭션)에 10건씩 지운다.
 
 // set_tuning 은 여기 있었다. MySQL 인스턴스의 **전역** 설정 네 개를
 // 기동할 때마다 SET GLOBAL 로 바꾸는 함수였다:

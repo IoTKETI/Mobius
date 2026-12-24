@@ -591,7 +591,8 @@ exports.numericExpr = function (expr) {
 };
 
 // 한 컨테이너(pi)에서 (ct, ri) 가 (ct, ri) 경계 이하인 cin 을 오래된 것부터 k 건 지우는 **한 문장**. run 에 넘긴다.
-// 숨은 cin 의 정리다(mobius/cin_window.js). 문장 모양은 어댑터가 정한다 — MySQL 은 DELETE ... ORDER BY ... LIMIT 이고
+// 숨은 cin 의 정리가 쓰던 문장이다 — cin_window.purge 는 2026-12-24 부터 쓰지 않는다(sql/counters.js 의 delete_cin_upto).
+// 문장 모양은 어댑터가 정한다 — MySQL 은 DELETE ... ORDER BY ... LIMIT 이고
 // (knex 는 MySQL delete 의 orderBy 를 버린다), SQLite 는 그 문법이 없어 하위 질의다. 바인딩 순서는 둘 다 [pi, ct, ct, ri, k].
 exports.deleteCinUpTo = function (pi, ct, ri, k) {
     var kx = builder();

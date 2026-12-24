@@ -839,8 +839,9 @@ exports.select_cin_side = function (connection, pi, dir, after, n, callback) {
         .limit(n), connection, callback);
 };
 
-// 경계 w 이하의 cin 을 오래된 것부터 n 건(ri, cs) — cin_window.purge 가 한 건씩 지울 행이다. 1단계(숨김 경계 b 이하)는 두 모드
-// 모두, 2단계(실제 경계 이하)는 카운터 트리거가 없을 때 — 지운 건수와 바이트를 행마다 알아야 hn · hb(와 cni · cbs)를 내린다.
+// 경계 w 이하의 cin 을 오래된 것부터 n 건(ri, cs) — cin_window.purge 가 한 건씩 지울 행이다. 두 단계 · 두 모드 모두. 1단계는 지운
+// 건수와 바이트를 행마다 알아야 hn · hb(와 cni · cbs)를 내리고, 2단계는 범위 DELETE 가 w 너머의 커밋 안 된 같은 초 cin 을
+// 기다려 생성과 교착해서 이것으로 고른다(비잠금 읽기 — cin_window 의 take).
 exports.select_cin_upto = function (connection, pi, w, n, callback) {
     facade.run(upto(facade.k('lookup')
         .select('ri', 'cs')
@@ -849,8 +850,11 @@ exports.select_cin_upto = function (connection, pi, w, n, callback) {
         .limit(n), connection, callback);
 };
 
-// 경계 w 이하의 cin 을 오래된 것부터 n 건 **한 문장으로** 지운다 — 카운터 트리거(026)가 있을 때 cin_window.purge 의 2단계(숨김
-// 경계 b 가 없을 때)가 쓴다. b 이하를 지우는 1단계는 쓰지 않는다 — 지운 바이트만큼 hb 를 내려야 해 한 건씩 지운다.
+// 경계 w 이하의 cin 을 오래된 것부터 n 건 **한 문장으로** 지운다. **cin_window.purge 는 이제 쓰지 않는다**(2026-12-24) — 그
+// 범위 DELETE 가 끝을 알려고 w 다음 레코드까지 잠가, 같은 초에 생긴 커밋 안 된 cin 을 기다리다 그 생성의 삽입 트리거(컨테이너
+// lookup 행을 기다린다)와 교착했다. 2단계도 select_cin_upto 로 골라 delete_cin_one 으로 지운다. 이 함수와 어댑터의 문장
+// (deleteCinUpTo)은 시험(test/cnt-counter-trigger · test/mysql 의 cnt-counter-trigger · cin-window)이 부르는 채로 남겼다 — 지울 때
+// 그 시험과 test/db-adapter-contract · test/sql-split 의 이름을 같이 걷는다.
 // 카운터는 지운 문장 안에서 트리거가 내린다. 문장 모양이 백엔드마다 달라(MySQL 은 DELETE ... ORDER BY ... LIMIT 에
 // INDEX 힌트, SQLite 는 그 문법이 없어 하위 질의) 어댑터가 정한다. 콜백의 둘째 값은 지운 건수다.
 exports.delete_cin_upto = function (connection, pi, w, n, callback) {

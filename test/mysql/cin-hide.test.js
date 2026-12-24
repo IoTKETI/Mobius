@@ -11,12 +11,11 @@
 //     잠근다)이 기다리는가
 //   - 동시 — 생성 · 보이는 cin 삭제 · 한도 PUT · 스윕 조각 · 컨테이너 삭제를 연결 여럿으로 겹쳐도 교착이 없고, 끝난 뒤 카운터가 실제
 //     행과 같고 hn · hb 가 b 이하에 남은 실제 행과 같은가. 같은 초(같은 ct)에 이름 순서가 섞인 생성을 한도 1 컨테이너에 넣으면서 2단계
-//     조각(delete_cin_upto — 마지막 조각은 경계 너머의 행까지 읽는다)을 돌리는 갈래를 함께 둔다
+//     조각을 돌리는 갈래를 함께 둔다 — 조각이 범위 DELETE 로 지우던 때 여기서 교착이 났다(그 시험의 머리말)
 //   - 스윕 1단계 — 조각마다 hn · hb 를 지운 만큼 줄이고 b 이하를 다 지우면 경계 행을 지우는가(조각 여럿)
 //   - DELETE …/ol 과 생성이 겹칠 때 — 잠금 안에서 다시 본 대상이 숨었으면 404-1 이고 아무것도 지우지 않으며, 숨었던 cin 이 다시
 //     보이지 않는가
 // 교착은 재시도로 덮지 않는다 — 문장마다 드라이버 오류를 기록하고, 하나라도 있으면 그 문장과 InnoDB 의 마지막 교착 기록을 낸다.
-// 같은 초 갈래의 교착은 숨김 경계 앞부터 있던 모양이라 "교착 0" 을 todo 로 두었다(그 시험의 머리말) — 실행마다 건수와 기록이 나온다.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -554,18 +553,18 @@ test('동시 — 생성 · 보이는 cin 삭제 · 한도 PUT · 스윕 조각 �
         '예상하지 않은 결과 ' + JSON.stringify(stats));
 });
 
-// 같은 초(같은 ct)에 이름 순서가 섞인 생성 둘과 2단계 조각 하나를 한도 1 컨테이너에서 겹친다. 2단계 조각은 트랜잭션 하나에서
-// 컨테이너 lookup 행을 먼저 잠그고 delete_cin_upto(경계까지 order by ct, ri limit)를 보낸다. 그 범위 스캔은 끝을 알려고 경계 다음
-// 레코드까지 잠그는데, 같은 초에 생긴 아직 커밋 안 된 cin 의 lookup 행이 거기 끼면 기다린다 — 그 생성은 cin 삽입 트리거가 같은
-// 컨테이너 lookup 행을 잠그려고 기다리는 중이라 교착이다. 이 모양은 숨김 경계 앞(ea74838)에도 있었다: 같은 장면을 그 코드로 돌리면
-// 20바퀴에 생성 교착 405 · 406건(생성 약 2,100건 중), 지금 코드는 생성 617~634건 + 조각 242~259건이다(2026-12-24 로컬 8.0).
-// 카운터가 어긋나지 않는 것은 이 시험이 지킨다. 교착 0 은 아직 아니다 — todo 로 두고 건수와 InnoDB 기록을 낸다.
-test('같은 초 생성과 2단계 조각 — 카운터는 맞고, 교착은 생성 · 조각의 실패로만 나타난다', async (t) => {
+// 같은 초(같은 ct)에 이름 순서가 섞인 생성 둘과 2단계 조각 하나를 한도 1 컨테이너에서 겹친다. 같은 초 cin 은 ri 로 줄을 서므로 새
+// 행이 경계 w 앞이나 바로 뒤에 낄 수 있다. 2단계 조각은 트랜잭션 하나에서 컨테이너 lookup 행을 먼저 잠그고 w 이하를 지우는데, 그 삭제가
+// w 너머의 레코드를 잠그려 들면 아직 커밋 안 된 그 새 행을 기다리고, 그 생성은 cin 삽입 트리거가 컨테이너 lookup 행을 기다려 교착이다
+// (2026-12-24 — 범위 DELETE(delete_cin_upto)로 지우던 판은 20바퀴에 생성 614~637건 + 조각 242~263건, 숨김 경계 앞 ea74838 도 생성
+// 405 · 406건). 지금 조각은 비잠금 읽기(select_cin_upto)로 고른 행을 하나씩 지운다 — 커밋 안 된 행은 읽기에 안 보이고 점 삭제는 w 너머를
+// 잠그지 않는다. 교착을 포함한 드라이버 오류가 하나라도 있으면 실패하고 InnoDB 의 마지막 교착 기록을 낸다.
+test('같은 초 생성과 2단계 조각 — 교착 0, 카운터 = 실제 행', async () => {
     const ROUNDS = 20;
     const stats = {};
     const tally = (op, code) => { const k = op + ' ' + code; stats[k] = (stats[k] || 0) + 1; };
     const f0 = failures.length;
-    let n = 0;
+    let n = 0, purged = 0;
     collected = [];
     try {
         await with_conns(3, async (conns) => {
@@ -580,7 +579,13 @@ test('같은 초 생성과 2단계 조각 — 카운터는 맞고, 교착은 생
                         while (!stop) { tally('S 생성', await create(conns[w], S, 's' + Math.floor(rnd() * 1e9).toString(36) + '_' + (++n), CT, 1)); }
                     })());
                 }
-                workers.push((async () => { while (!stop) { tally('S 스윕', await sweep_one(conns[2], S)); } })());
+                workers.push((async () => {
+                    while (!stop) {
+                        const r = await new Promise((resolve) => win.purge(conns[2], S, { budgetMs: -1 }, (e, out) => resolve(e ? { code: 'err' } : { code: 'ok', n: out.deleted })));
+                        tally('S 스윕', r.code);
+                        purged += r.n || 0;
+                    }
+                })());
                 await sleep(170);
                 stop = true;
                 await Promise.all(workers);
@@ -593,22 +598,11 @@ test('같은 초 생성과 2단계 조각 — 카운터는 맞고, 교착은 생
         var out = collected; collected = null;
     }
     const errors = driver_errors(f0);
-    const count = (re) => Object.keys(errors).filter((k) => re.test(k)).reduce((a, k) => a + errors[k], 0);
-    const ins = count(/^ER_LOCK_DEADLOCK \| insert into `cin` .*\| \/Mobius\/cs$/);
-    const chunk = count(/^ER_LOCK_DEADLOCK \| delete \/\*\+ INDEX\(`lookup` `idx_lookup_pi_ty_ct`\).*\| \/Mobius\/cs$/);
-    // 교착 말고는 오류가 없고, 생성의 500-4 와 조각의 실패가 곧 그 교착이다(다른 까닭으로 실패하지 않았다)
-    assert.strictEqual(Object.values(errors).reduce((a, b) => a + b, 0), ins + chunk, '교착 아닌 드라이버 오류 ' + JSON.stringify(errors));
-    assert.strictEqual(stats['S 생성 500-4'] || 0, ins, JSON.stringify({ stats, errors }));
-    assert.strictEqual(stats['S 스윕 err'] || 0, chunk, JSON.stringify({ stats, errors }));
-    assert.ok(stats['S 생성 200'] > 0 && stats['S 스윕 ok'] > 0, JSON.stringify(stats));
-    // 실패한 생성마다 create_action 이 한 줄을 남긴다(교착은 파사드가 LOCK_CONFLICT 로 바꾼다). 그 밖의 로그는 없어야 한다
-    const create_err = (l) => /^log: \[create_action\] create resource error =+ LOCK_CONFLICT$/.test(l);
-    assert.strictEqual(out.filter(create_err).length, ins);
-    assert.deepStrictEqual(out.filter((l) => !create_err(l)), [], '예상하지 않은 로그');
-    const report = ins + chunk ? await deadlock_report() : '';
-    await t.test('교착 0', { todo: '같은 초 생성과 2단계 조각의 교착 — 숨김 경계 앞부터 있던 모양' }, () => {
-        assert.deepStrictEqual({ 생성: ins, 조각: chunk }, { 생성: 0, 조각: 0 }, JSON.stringify(stats) + '\n' + report);
-    });
+    const report = Object.keys(errors).length ? await deadlock_report() : '';
+    assert.deepStrictEqual(errors, {}, '드라이버 오류(교착 포함) — 연산 ' + JSON.stringify(stats) + '\n' + report);
+    assert.deepStrictEqual(Object.keys(stats).sort(), ['S 생성 200', 'S 스윕 ok'], JSON.stringify(stats));
+    assert.ok(purged > 0, '2단계 조각이 아무것도 지우지 않았다 — 장면이 성립하지 않는다');
+    assert.deepStrictEqual(out, [], '예상하지 않은 로그');
 });
 
 // DELETE …/ol 은 대상 조회(/ol 이 고른 행)와 freeze 의 잠금 사이에 틈이 있다. 그 틈에 생성이 커밋되면 고른 행이 한도 밖으로 밀려
