@@ -1,6 +1,6 @@
 {
   "name": "mobius",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "dependencies": {
     "coap": "^0.22.0",
     "cors": "^2.8.5",
