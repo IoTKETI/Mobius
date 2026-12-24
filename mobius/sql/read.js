@@ -223,10 +223,16 @@ exports.select_ri_lookup = function (connection, ri, callback) {
 
 
 // Reads the parent container's counters and limits in one query: cnt(cni, cbs, mni, mbs) and lookup(st), both a single primary-key row.
+//
+// The hiding boundary (cnt_hide, migrations/031) comes in the same query: hct and hri (ct and ri of the boundary cin), hn and hb, all null without a boundary
+// (LEFT JOIN; an inner join would lose the counters of containers without a boundary). cnt_hide is also one primary-key row, so the number of queries does not grow.
+// This row is a counter row read by cin_window, not a resource row; it is not a way to send the boundary values in a response.
 exports.select_cni_parent = function (connection, ri, callback) {
     var qb = facade.k('cnt')
         .join('lookup', 'lookup.ri', 'cnt.ri')
-        .select('cnt.cni', 'cnt.cbs', 'cnt.mni', 'cnt.mbs', 'lookup.st')
+        .leftJoin('cnt_hide', 'cnt_hide.ri', 'cnt.ri')
+        .select('cnt.cni', 'cnt.cbs', 'cnt.mni', 'cnt.mbs', 'lookup.st',
+                'cnt_hide.ct as hct', 'cnt_hide.cri as hri', 'cnt_hide.hn', 'cnt_hide.hb')
         .where('cnt.ri', ri);
 
     facade.run(qb, connection, callback);

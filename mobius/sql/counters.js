@@ -12,9 +12,9 @@ var keyset = common.keyset;
 
 // Returns the container's current cni / cbs / st from the stored counters. Read-only.
 //
-// An update that lowers mni deletes nothing: the cin outside the limits are hidden when read (mobius/cin_window.js) and removed by the sweep. An update that raises a limit deletes the hidden cin first (update_action in resource.js), otherwise they would become visible again.
-//
 // Drift of the stored values is corrected by reconcile_cnt_counters.
+//
+// A container update deletes nothing: cin outside the limits are hidden when read (mobius/cin_window.js) and deleted within the sweep period (global.purge_sweep_ms). An update whose body has mni or mbs stores the boundary of the cin hidden at that moment in cnt_hide as b (the cnt update in type_writers.js → cin_window.freeze), so what is at or below b stays hidden even when a limit is raised. Hidden cin are deleted only by the sweep (purge_sweep → delete_oldest → cin_window.purge).
 exports.get_cni_count = function (connection, obj, callback) {
     _this.select_cni_parent(connection, obj.ri, function (err, rows) {
         if (err || !rows || rows.length !== 1) {
@@ -40,15 +40,17 @@ function upto(qb, w) {
 }
 
 
-// Deletes the hidden children (outside the limits) of one container. Called only by the periodic purge_sweep.
+// Deletes the hidden children (at or below b, outside the limits) of one container. Called only by the periodic purge_sweep.
 //
 // Order: measure, correct the drift, purge. The stored values (cnt.cni/cbs) never decide whether to delete: they can exceed the real count (without the counter triggers, 026, delete_lookup_et and delete_descendants_background do not decrement; with them, drift from before may remain), and the purge counts the oldest side by the counter, so an inflated one would make visible cin look hidden. A lookup delete cascades to the cin body and cannot be undone.
 //
 // The measurement reads only the cin_ri_idx(pi, ri, cs) covering index.
 //
-// No transaction and no row lock: only rows at or below the boundary of cin_window are deleted, and a hidden row stays hidden, so a worker purging the same container at the same time never removes a visible row. The counters are lowered by the trigger (026) or by the number of rows actually deleted.
+// The measurement and the correction take no transaction and no row lock. Only rows at or below the boundary of cin_window are deleted, and a hidden row stays hidden: the two operations that lower the boundary (an update whose body has a limit, the delete of a cin) delete no hidden rows and store the boundary at that moment in cnt_hide as b (cin_window.freeze). The deleting side (cin_window.purge) locks the container lookup row for every chunk; what is at or below b is deleted only by stage 1, which lowers hn and hb, and what is above it only when there is no b (stage 2). The counters are lowered by the trigger (026) or by the number of rows actually deleted.
 //
-// budgetMs is the time for this container; after the chunk that passes it the rest is left for the next round, so one large backlog does not hold up the other containers.
+// obj.hide marks a container from the boundary list (select_hide_containers): it goes on to delete at or below b even within the limits (step 3 below).
+//
+// budgetMs is the time for this container; after the chunk that passes it the rest is left for the next round, so one large backlog (a large container whose mni was lowered) does not hold up the other containers. There is no per-round row cap.
 function delete_oldest(connection, obj, budgetMs, onProgress, callback) {
     var del_id = 'delete_oldest ' + obj.ri + ' - ' + require('shortid').generate() + '';
     console.time(del_id);
@@ -132,10 +134,11 @@ function delete_oldest(connection, obj, budgetMs, onProgress, callback) {
         }
 
         fix(actual_cni, actual_cbs, snap, function () {
-            // 3) Within the limits by measurement: delete nothing.
-            if (actual_cni <= mni && actual_cbs <= mbs) { return done(null, 0); }
+            // 3) Within the limits by measurement: delete nothing. Without this gate an inflated cnt.cni would mean deleting healthy data.
+            //    A container with a hiding boundary (obj.hide, from the boundary list) is the exception: after a limit was raised the physical count can be within the limits while rows at or below b are still hidden. Deleting those does not touch a visible row; stage 1 of the purge deletes only at or below b.
+            if (!obj.hide && actual_cni <= mni && actual_cbs <= mbs) { return done(null, 0); }
 
-            // 4) Delete only what is hidden (at or below the boundary). Required here to avoid a circular require: cin_window requires this file.
+            // 4) Delete only what is hidden (at or below b, then at or below the boundary in effect). Required here to avoid a circular require: cin_window requires this file.
             require('../cin_window').purge(connection, obj.ri, { budgetMs: budgetMs, onProgress: onProgress }, function (e, r) {
                 if (e) { return done(e, r); }
                 done(null, r.deleted);
@@ -379,12 +382,30 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
     });
 };
 
-// One round of the retention sweep: finds the containers over their limits and deletes their hidden children.
+// One round of the retention sweep: picks the containers that hold hidden cin and deletes their hidden children.
 //
-// Runs in the periodic job process only (mobius/periodic_jobs.js). A create does not delete cin outside the limits; they are hidden when read (mobius/cin_window.js) and deleted here. Workers run the same purge before an update that raises a limit and before the delete of a visible cin, but only rows at or below the boundary are deleted, so overlapping runs never remove a visible row.
+// Runs in the periodic job process only (mobius/periodic_jobs.js). This is the only place hidden cin are deleted: a create does not delete cin outside the limits, they are hidden when read (mobius/cin_window.js), and the two operations that lower the boundary (an update whose body has a limit, the delete of a cin) delete nothing and store the boundary at that moment in cnt_hide as b (cin_window.freeze). The request path never calls cin_window.purge.
 //
-// The time per container is PURGE_BUDGET_MS (opts.budgetMs overrides it); the next round continues where it stopped. The query that finds the containers reads only those over their limits through a functional index (027).
+// The containers are the union of two lists by ri (report.scanned is its size):
+//   - the containers over their limits (select_over_limit, through the functional index of 027, up to opts.limit)
+//   - every container with a boundary (select_hide_containers, cnt_hide). After a limit is raised the physical counters can be within the limits, so the 027 index does not find them. Rows from this list carry hide: true, which passes the 'within the limits, delete nothing' gate of delete_oldest. When this query fails, one line is logged and the round goes on with the containers over their limits only; their purge must not stop (the next round reads the list again).
+// A container whose limit is not a number is skipped even with a boundary (step below); what is at or below b stays hidden.
+//
+// The time per container is PURGE_BUDGET_MS (opts.budgetMs overrides it); the next round continues where it stopped. There is no per-round row cap: hidden rows are already invisible, so deleting them later does not make a response wrong.
 var PURGE_BUDGET_MS = 2000;
+
+// Adds the boundary list to the list of containers over their limits: one entry per ri, keeping the order of the first list and appending those only in the boundary list. Rows in the boundary list get hide: true.
+function with_hides(over_rows, hide_rows) {
+    var out = [];
+    var at = Object.create(null);
+    over_rows.forEach(function (r) { at[r.ri] = out.length; out.push(r); });
+    hide_rows.forEach(function (r) {
+        if (at[r.ri] === undefined) { at[r.ri] = out.length; out.push(r); }
+        out[at[r.ri]].hide = true;
+    });
+    return out;
+}
+
 exports.purge_sweep = function (connection, opts, callback) {
     var o = opts || {};
     var limit = o.limit || 100;
@@ -400,10 +421,21 @@ exports.purge_sweep = function (connection, opts, callback) {
         catch (e) { console.error('[purge_sweep] onProgress 실패: ' + e.message); }
     };
 
-    _this.select_over_limit(connection, limit, function (err, rows) {
-        if (err) { return callback(err, rows); }
+    _this.select_over_limit(connection, limit, function (err, over_rows) {
+        if (err) { return callback(err, over_rows); }
         // The contract is made explicit as in reconcile: a non-array would pass the length check and throw at rows[0].
-        rows = Array.isArray(rows) ? rows : [];
+        over_rows = Array.isArray(over_rows) ? over_rows : [];
+        _this.select_hide_containers(connection, function (herr, hide_rows) {
+            if (herr) {
+                console.error('[purge_sweep] 경계 목록을 읽지 못했다 — 한도를 넘은 컨테이너만 본다 : ' +
+                              ((hide_rows && hide_rows.message) || hide_rows));
+                hide_rows = [];
+            }
+            sweep(with_hides(over_rows, Array.isArray(hide_rows) ? hide_rows : []));
+        });
+    });
+
+    function sweep(rows) {
         report.scanned = rows.length;
         if (!rows.length) { return callback(null, report); }
 
@@ -460,10 +492,10 @@ exports.purge_sweep = function (connection, opts, callback) {
             }
 
             console.log('[purge_sweep] ri=' + r.ri + ' cni=' + cni + '/' + mni +
-                        ' cbs=' + cbs + '/' + mbs);
+                        ' cbs=' + cbs + '/' + mbs + (r.hide ? ' (경계 있음)' : ''));
 
-            // mni / mbs are passed along. delete_oldest measures against them and deletes nothing when the container is within its limits; the cni / cbs above are stored values that may exceed the real count.
-            delete_oldest(connection, { ri: r.ri, ty: r.ty, mni: mni, mbs: mbs },
+            // mni / mbs are passed along. delete_oldest measures against them and deletes nothing when the container is within its limits; the cni / cbs above are stored values that may exceed the real count (without the triggers, 026, delete_lookup_et and others do not decrement). A container from the boundary list (hide) passes that gate even within the limits, because rows at or below b are still hidden.
+            delete_oldest(connection, { ri: r.ri, ty: r.ty, mni: mni, mbs: mbs, hide: !!r.hide },
                 budgetMs, onProgress && function () { onProgress(r.ri); }, function (e, deleted) {
                 if (e) {
                     report.failed++;
@@ -479,7 +511,7 @@ exports.purge_sweep = function (connection, opts, callback) {
         }
 
         next();
-    });
+    }
 };
 
 // 1 when a container is over its limits, otherwise 0: the expression of idx_cnt_over_limit (migrations/027 and both schema files). The index is used only when the expression is identical; written differently the result is the same but cnt is scanned in full.
@@ -557,7 +589,7 @@ exports.update_parent_counters = function (connection, pi, cs, callback) {
 
 // ── Hiding and deleting cin outside the limits (mobius/cin_window.js) ──
 //
-// Called by workers (retrieve, an update that raises a limit, the delete of a visible cin) and by the periodic sweep, so nothing is locked and counters change by relative values only. Every read is a range on the (pi, ty, ct) index, which also holds the PK ri, so (ct, ri) order is the index order.
+// Called by workers (retrieves and the two operations that store a boundary: an update whose body has a limit, the delete of a cin) and by the periodic sweep. Only the sweep deletes (cin_window.purge). The side that stores the boundary (freeze) and the side that deletes (a purge chunk) lock the container lookup row first inside a transaction (lock_lookup_row); retrieves lock nothing. Counters change by relative values only. Every read is a range on the (pi, ty, ct) index, which also holds the PK ri, so (ct, ri) order is the index order.
 
 // n cin of one container from one end: dir 'asc' is the oldest side, 'desc' the newest. With after, starts behind it (keyset paging).
 // cs is the copy in lookup (011, 012); the cin body is not read.
@@ -570,7 +602,7 @@ exports.select_cin_side = function (connection, pi, dir, after, n, callback) {
         .limit(n), connection, callback);
 };
 
-// The n oldest cin at or below the boundary w (ri, cs): the rows cin_window.purge deletes when there are no counter triggers.
+// The n oldest cin at or below the boundary w (ri, cs): the rows cin_window.purge deletes one by one, in both stages and both modes. Stage 1 needs the count and bytes of every row to lower hn and hb (and cni and cbs); stage 2 picks its rows with this because a range DELETE waited on uncommitted cin of the same second beyond w and deadlocked with the create (a non-locking read; take in cin_window). The rows can include lookup rows without a cin row (orphans); select_cin_ri_in tells which are cin.
 exports.select_cin_upto = function (connection, pi, w, n, callback) {
     facade.run(upto(facade.k('lookup')
         .select('ri', 'cs')
@@ -579,11 +611,10 @@ exports.select_cin_upto = function (connection, pi, w, n, callback) {
         .limit(n), connection, callback);
 };
 
-// Deletes the n oldest cin at or below the boundary w in one statement; cin_window.purge uses it with the counter triggers (026), which lower the counters within that statement. The statement differs per backend (DELETE ... ORDER BY ... LIMIT with an INDEX hint on MySQL, a subquery on SQLite, which lacks that syntax), so the adapter builds it. The second callback argument is the number of deleted rows.
-exports.delete_cin_upto = function (connection, pi, w, n, callback) {
-    facade.run(facade.deleteCinUpTo(pi, w.ct, w.ri, n), connection, function (err, res) {
-        callback(err, err ? res : ((res && res.affectedRows) || 0));
-    });
+// The ri of the picked lookup rows that have a cin row; cin_window.purge asks once per chunk (PURGE_CHUNK rows). The counters (cni, cbs) and hn, hb count cin rows (the trigger lowers only for a lookup row with a cin row, 029), so lowering them for an orphan would leave them below the real cin.
+// Looked up row by row through the unique ri index of cin (MySQL ri_UNIQUE, SQLite PK).
+exports.select_cin_ri_in = function (connection, ris, callback) {
+    facade.run(facade.k('cin').select('ri').whereIn('ri', ris), connection, callback);
 };
 
 // Checks the boundary again in one statement: the counters, the limits, and the count (n_le) and bytes (s_le) at or below the boundary, from one snapshot. cin_window.purge uses it to tell whether a boundary counted over several statements has shifted because another purge deleted rows meanwhile.
@@ -596,14 +627,19 @@ exports.select_cin_upto_stats = function (connection, pi, w, callback) {
         .where({ ri: pi }), connection, callback);
 };
 
-// Counters and limits of several containers, for a discovery whose result has cin but not their parent containers (cin_window.filter_found). Read by the cnt primary key, 500 at a time.
+// Counters and limits of several containers, for a discovery whose result has cin but not their parent containers (cin_window.filter_found).
+// Read by the cnt primary key, 500 at a time. The hiding boundary comes along by LEFT JOIN under the same names as in select_cni_parent (hct, hri, hn, hb).
 exports.select_cnt_counters_in = function (connection, ris, callback) {
     var list = (ris || []).slice();
     var out = [];
     (function next() {
         if (list.length === 0) { return callback(null, out); }
         var chunk = list.splice(0, 500);
-        facade.run(facade.k('cnt').select('ri', 'cni', 'cbs', 'mni', 'mbs').whereIn('ri', chunk), connection,
+        facade.run(facade.k('cnt')
+            .leftJoin('cnt_hide', 'cnt_hide.ri', 'cnt.ri')
+            .select('cnt.ri', 'cnt.cni', 'cnt.cbs', 'cnt.mni', 'cnt.mbs',
+                    'cnt_hide.ct as hct', 'cnt_hide.cri as hri', 'cnt_hide.hn', 'cnt_hide.hb')
+            .whereIn('cnt.ri', chunk), connection,
             function (err, rows) {
                 if (err) { return callback(err, rows); }
                 out = out.concat(rows || []);
@@ -612,7 +648,70 @@ exports.select_cnt_counters_in = function (connection, ris, callback) {
     })();
 };
 
-// Deletes one cin: deleting the lookup row removes the cin body through the foreign key (ON DELETE CASCADE). The second callback argument is the number of rows actually deleted; it is 0 when another purge deleted the row first, and the caller then does not subtract it. That keeps the counters right without locking.
+// ── Hiding boundary cnt_hide (migrations/031) ──
+//
+// One row per container: ri (the container), ct and cri (ct and ri of the boundary cin), hn and hb (count and bytes of the cin left at or below the boundary).
+// What is at or below the boundary is hidden whatever the limits, and the limits apply to newer cin (mobius/cin_window.js). The row's ri is the container, so as a boundary it is { ct: row.ct, ri: row.cri }. Deleting the container deletes this row too through the foreign key CASCADE.
+
+// Boundaries of several containers, by the cnt_hide primary key, 500 at a time. A container without a boundary has no row.
+exports.select_cnt_hide_in = function (connection, ris, callback) {
+    var list = (ris || []).slice();
+    var out = [];
+    (function next() {
+        if (list.length === 0) { return callback(null, out); }
+        var chunk = list.splice(0, 500);
+        facade.run(facade.k('cnt_hide').select('ri', 'ct', 'cri', 'hn', 'hb').whereIn('ri', chunk), connection,
+            function (err, rows) {
+                if (err) { return callback(err, rows); }
+                out = out.concat(rows || []);
+                next();
+            });
+    })();
+};
+
+// Writes the boundary b = { ct, ri } (the boundary cin). An existing row gets the four values (knex onConflict().merge() picks ON DUPLICATE KEY UPDATE or ON CONFLICT DO UPDATE per backend, as bump_hit in hit.js does).
+exports.upsert_cnt_hide = function (connection, ri, b, hn, hb, callback) {
+    facade.run(facade.k('cnt_hide')
+        .insert({ ri: ri, ct: b.ct, cri: b.ri, hn: hn, hb: hb })
+        .onConflict('ri')
+        .merge(['ct', 'cri', 'hn', 'hb']), connection, callback);
+};
+
+// Lowers hn and hb by what was deleted at or below the boundary. Relative, and never below 0: both columns are bigint unsigned on MySQL, where the statement fails the moment a value would go negative. SQLite stores TEXT, so the comparison is numeric (numericExpr). The same shape as decrement_cnt_counters.
+exports.reduce_cnt_hide = function (connection, ri, n, cs, callback) {
+    var hn = facade.numericExpr('hn');
+    var hb = facade.numericExpr('hb');
+    facade.run(facade.k('cnt_hide').update({
+        hn: facade.raw('case when ' + hn + ' > ? then ' + hn + ' - ? else 0 end', [n, n]),
+        hb: facade.raw('case when ' + hb + ' > ? then ' + hb + ' - ? else 0 end', [cs, cs])
+    }).where({ ri: ri }), connection, callback);
+};
+
+exports.delete_cnt_hide = function (connection, ri, callback) {
+    facade.run(facade.k('cnt_hide').where({ ri: ri }).del(), connection, callback);
+};
+
+// Locks the lookup row of a container (MySQL SELECT … FOR UPDATE; on SQLite the transaction itself is the lock; lockRow of the facade).
+// The first statement of the transaction that computes and writes a boundary. A cin create locks the parent lookup row through the trigger (029), so it waits meanwhile.
+// When the lookup, cnt and cnt_hide rows of one container are locked together, lookup comes first (the rule of 029, because a container delete goes lookup → CASCADE).
+exports.lock_lookup_row = function (connection, ri, callback) {
+    facade.run(facade.lockRow(facade.k('lookup').select('ri').where({ ri: ri })), connection, callback);
+};
+
+// Every container with a boundary; the sweep adds them to those over their limits (select_over_limit). After a limit is raised the physical counters can be within the limits, so the 027 index alone does not find them. Rows exist only while there is a boundary, so the table is small.
+// The query starts from cnt_hide: the sweep's dead connection test (test/periodic-loop-sync-callback) recognises select_over_limit by its from `cnt`, and a query of the same shape would get the container list from that test's stand-in too.
+exports.select_hide_containers = function (connection, callback) {
+    facade.run(facade.k('cnt_hide')
+        .join('cnt', 'cnt.ri', 'cnt_hide.ri')
+        .join('lookup', 'lookup.ri', 'cnt_hide.ri')
+        .select('cnt_hide.ri as ri', 'lookup.ty as ty',
+                'cnt.cni as cni', 'cnt.cbs as cbs',
+                'cnt.mni as mni', 'cnt.mbs as mbs'), connection, callback);
+};
+
+// Deletes one cin: deleting the lookup row removes the cin body through the foreign key (ON DELETE CASCADE).
+// The second callback argument is the number of rows actually deleted. It is 0 when another purger deleted the row first, and the caller then does not subtract it,
+// which is why the counters and hn, hb are lowered only by what was actually deleted.
 exports.delete_cin_one = function (connection, ri, callback) {
     facade.run(facade.k('lookup').where({ ri: ri, ty: '4' }).del(), connection, function (err, res) {
         callback(err, err ? res : ((res && res.affectedRows) || 0));
@@ -688,9 +787,12 @@ exports.update_parent_st = function (connection, obj, callback) {
 // Lowers the parent's cni / cbs and raises its st, two statements in one transaction. Both backends run BEGIN/COMMIT.
 //
 // With the counter triggers (026) cni and cbs were already lowered by the statement that deleted the lookup row, so only st is raised here.
+//
+// A cin delete calls this inside the transaction that deleted the cin row (cin_window.freeze), so the transaction below is nested and only its body runs (db/index.js). Called separately after the commit, cni would exceed the real rows in that gap, and a freeze in the gap would hide one more cin (delete_action in resource.js).
+//
+// cni and cbs are lowered with decrement_cnt_counters and never go below 0. Subtracting from a container whose stored value is already 0 (not yet corrected by the reconcile) would store -1 on SQLite and fail the statement on MySQL (bigint unsigned), rolling back the whole cin delete (500-1).
+// The only caller is the cin delete, so the parent is always a container (cnt).
 exports.update_parent_by_delete = function (connection, obj, cs, callback) {
-    var tableName = responder.typeRsrc[parseInt(obj.ty, 10)];
-
     if (global.cnt_counter_trigger) {
         facade.run(facade.k('lookup').update({ st: facade.raw('st + 1') }).where({ ri: obj.ri }), connection, callback);
         return;
@@ -704,15 +806,7 @@ exports.update_parent_by_delete = function (connection, obj, cs, callback) {
 
         facade.run(q1, conn, function (err1, r1) {
             if (err1) { return finish(err1, r1); }
-
-            var q2 = facade.k(tableName)
-                .update({
-                    cni: facade.raw('cni - 1'),
-                    cbs: facade.raw('cbs - ?', [cs])
-                })
-                .where({ ri: obj.ri });
-
-            facade.run(q2, conn, function (err2, r2) {
+            _this.decrement_cnt_counters(conn, obj.ri, 1, cs, function (err2, r2) {
                 finish(err2, r2);
             });
         });
