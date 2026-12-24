@@ -20,7 +20,11 @@
  *   grouped   normalize(group)             two levels (typeCheckforJson2)
  *   uril      none
  *
+ * Applying it one level off silently skips the attribute conversion (ty goes out as a string, lbl as the string "[\"a\"]") while the response stays a valid 200. Passing the function in keeps this module free of a responder import and shows the depth at each call site.
+ *
  * The type tables typeRsrc and mgoType live here and are re-exported by responder.js.
+ *
+ * Odd-looking edge behaviour (the `m2m:undefined` key, `hd_` matched with includes, throwing on a body without rce) is kept as is because changing it would change the responses; each spot says so.
  */
 
 'use strict';

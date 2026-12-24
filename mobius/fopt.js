@@ -21,11 +21,11 @@ var fanout = require('./fanout');
 var once = require('./once');
 
 // release_db is called once the DB work (the two queries below) is done; it is release_now of the settlement (run_fanout in app.js). The connection is not held while waiting for the members. What follows the fan-out (aggregation, response, rt=2 notification) does not use the DB. When a query fails it is not called and the settlement releases the connection after the response.
-exports.check = function(request, response, grp, body_Obj, callback, release_db) {
+exports.check = function(request, grp, body_Obj, callback, release_db) {
     // Top-level callback of the fan-out; it leads to the response.
     callback = once(callback, 'fopt.check');
 
-    request.headers.rootnm = 'agr';
+    request.rootnm = 'agr';
     var cse_poa = {};
     update_route(request.db_connection, cse_poa, function (code) {
         if (code !== '200') {
@@ -38,7 +38,7 @@ exports.check = function(request, response, grp, body_Obj, callback, release_db)
         var folded = raw.slice();
         make_internal_ri(folded);
         var resolved = [];
-        get_ri_list_sri(request, response, raw.concat(folded), resolved, 0, function (code) {
+        get_ri_list_sri(request, raw.concat(folded), resolved, 0, function (code) {
             if (code !== '200') {
                 callback(code);
                 return;

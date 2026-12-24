@@ -271,16 +271,7 @@ exports.check = function(request, notiObj, check_value, callback, updated) {
         return;
     }
 
-    var rootnm = request.headers.rootnm;
-
-    if((request.method.toLowerCase() == "put" && check_value == 1)) {
-        var pi = notiObj.ri;
-    }
-    else if ((request.method.toLowerCase() == "post" && check_value == 3) || (request.method.toLowerCase() == "delete" && check_value == 4)) {
-        pi = notiObj.pi;
-    }
-
-    var ri = notiObj.ri;
+    var rootnm = request.rootnm;
 
     var noti_Str = JSON.stringify(notiObj);
     var noti_Obj = JSON.parse(noti_Str);
@@ -290,7 +281,6 @@ exports.check = function(request, notiObj, check_value, callback, updated) {
     var parentObj = request.targetObject[target_root];
 
     if(check_value != 128) {
-        var noti_ri = noti_Obj.ri;
         noti_Obj.ri = noti_Obj.sri;
         delete noti_Obj.sri;
         noti_Obj.pi = noti_Obj.spi;

@@ -1,14 +1,44 @@
 /** Settles one request: sends the response and releases the DB connection, exactly once. A second settlement attempt is logged with its call site and ignored. */
 
-var responder = require('./responder');
-var RSC = require('./rsc').RSC;
+// The body shape comes from the core (responder.body_of), sending from the HTTP writer (reply.respond)
+var responder = require('../responder');
+var reply = require('./reply');
+var RSC = require('../rsc').RSC;
 
+
+/**
+ * Moves the response parameters carried in the operation result (out) to HTTP headers (TS-0009); the core does not know headers.
+ *
+ *   location       address of the created resource (present only with rt=3)        → Content-Location
+ *   cnst · cnot    contentStatus · contentOffset of a truncated discovery result  → X-M2M-CTS · X-M2M-CTO
+ *   partial_scope  'ty!=4' when a lbl search without ty left out cin (a header of this CSE) → X-M2M-Partial-Scope
+ *
+ * null when there is none (no extra headers). With rt=2 these headers become cnst · cnot of the notification (m2m:rsp) (reply.send →
+ * request.deliver). test/settle-done.test.js · test/core-binding-boundary.test.js
+ */
+function out_headers(out) {
+    var h = null;
+    function put(name, v) {
+        if (v === undefined || v === null) { return; }
+        h = h || {};
+        h[name] = v;
+    }
+    put('Content-Location', out.location);
+    put('X-M2M-CTS', out.cnst);
+    put('X-M2M-CTO', out.cnot);
+    put('X-M2M-Partial-Scope', out.partial_scope);
+    return h;
+}
+exports.out_headers = out_headers;
 
 /**
  * @param request
  * @param response
- * @param connection  connection from db.getConnection, or null when none was acquired (then only the response is sent)
- * @param on_error    function that sends an error response for a reason code (app.js response_error_result)
+ * @param connection  connection from db.getConnection, or null when none was acquired (nothing to
+ *                   release, so only the response is sent)
+ * @param on_error    function that sends an error response for a reason code
+ *                   (response_error_result in mobius/http/routes.js). That function ties the reason catalogue
+ *                   to reply.respond, so it is not built here.
  */
 exports.make = function (request, response, connection, on_error, release) {
     var settled = false;
@@ -62,7 +92,7 @@ exports.make = function (request, response, connection, on_error, release) {
                     on_error(request, response, '500-8', finish);
                     return;
                 }
-                responder.respond(request, response, { status: c.http, rsc: c.rsc, body: body }, finish);
+                reply.respond(request, response, { status: c.http, rsc: c.rsc, body: body, headers: out_headers(out) }, finish);
                 return;
             }
             api.error(code);

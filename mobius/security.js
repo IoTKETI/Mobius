@@ -90,16 +90,21 @@ exports._evaluate_acp_rows = evaluate_acp_rows;
 
 // Privilege evaluation.
 //
-// Evaluation happens in evaluate_acr() only. The two evaluation paths differ in three things, held in the FIELD table:
+// The two evaluation paths differ in two things, held in the FIELD table below:
 //   field        'pv' for ordinary resources, 'pvs' for access to the ACP itself
-//   use_ra       whether the client IPv4 is read from the remoteaddress header first
-//   cr_fallback  whether a rule without acr ends the decision with a creator comparison (pv only; pvs moves on to the next ACP)
+//   cr_fallback  whether a rule without acr ends the decision with a creator (cr) comparison
+//                (pv only; pvs moves on to the next ACP)
 //
-// FIELD, field_of and INHERITS_ACPI live only here; other modules (acp_simulate) read them from this module.
+// acip looks only at the socket address, for both pv and pvs; no request header (such as remoteaddress) is read.
+// If a reverse proxy is put in front, trusting the header it adds only for connections from that proxy is a
+// separate change.
+//
+// FIELD, field_of and INHERITS_ACPI live **only here**; other modules (acp_simulate) read them from this
+// module. Do not copy the policy.
 
 var FIELD = Object.freeze({
-    pv:  Object.freeze({ use_ra: true,  cr_fallback: true }),
-    pvs: Object.freeze({ use_ra: false, cr_fallback: false })
+    pv:  Object.freeze({ cr_fallback: true }),
+    pvs: Object.freeze({ cr_fallback: false })
 });
 
 // Which field decides: the ACP itself (ty 1) is judged by its own pvs (selfPrivileges), everything else by pv.
@@ -115,22 +120,18 @@ exports.field_of = field_of;
 exports.INHERITS_ACPI = INHERITS_ACPI;
 
 /**
- * IPv4 address of the requester.
- *
- * @param use_ra  whether to read the remoteaddress header first
+ * IPv4 address of the requester: the socket address. Request headers are not read (see the comment before FIELD).
+ * The binding passes the socket address as request.remote_address (plain_request in mobius/http/routes.js).
  */
-function client_ipv4_of(request, use_ra) {
-    if (use_ra && request.headers.hasOwnProperty('remoteaddress')) {
-        return request.headers.remoteaddress;
-    }
-    if (request.connection.remoteAddress == '::1') {
+function client_ipv4_of(request) {
+    if (request.remote_address == '::1') {
         return local_ip.address();
     }
-    return request.connection.remoteAddress.replace('::ffff:', '');
+    return request.remote_address.replace('::ffff:', '');
 }
 
 /** Whether the acip (allowed IP) condition passes. An empty list means unrestricted. */
-function acip_allows(acip, request, use_ra) {
+function acip_allows(acip, request) {
     if (acip == null) {
         return true;                    // no acip at all: no IP restriction
     }
@@ -140,7 +141,7 @@ function acip_allows(acip, request, use_ra) {
         if (keys4.length === 0) {
             return true;                // empty list = unrestricted
         }
-        var mine = client_ipv4_of(request, use_ra);
+        var mine = client_ipv4_of(request);
         for (var i = 0; i < keys4.length; i++) {
             if (list4[keys4[i]] == mine) { return true; }
         }
@@ -153,7 +154,7 @@ function acip_allows(acip, request, use_ra) {
             return true;
         }
         for (var j = 0; j < keys6.length; j++) {
-            if (list6[keys6[j]] == request.connection.remoteAddress) { return true; }
+            if (list6[keys6[j]] == request.remote_address) { return true; }
         }
         return false;
     }
@@ -208,12 +209,12 @@ function acop_allows(rule, access_value) {
 }
 
 /** Evaluates one privilege rule (acr entry). With several acco (context constraints) it is enough that one of them satisfies acip and actw together; no acco or an empty one means no context constraint. */
-function evaluate_acr(rule, request, from, access_value, use_ra) {
-    return evaluate_acr_traced(rule, request, from, access_value, use_ra).allow;
+function evaluate_acr(rule, request, from, access_value) {
+    return evaluate_acr_traced(rule, request, from, access_value).allow;
 }
 
 /** Same decision as evaluate_acr, plus which condition failed. The three gates are checked in order: a failure at acco or acor leaves acop untouched. Gates not reached are null, not false. */
-function evaluate_acr_traced(rule, request, from, access_value, use_ra) {
+function evaluate_acr_traced(rule, request, from, access_value) {
     var acco_ok = true;
 
     if (rule.hasOwnProperty('acco')) {
@@ -226,7 +227,7 @@ function evaluate_acr_traced(rule, request, from, access_value, use_ra) {
             acco_ok = false;
             for (var i = 0; i < keys.length; i++) {
                 var one = acco[keys[i]];
-                if (acip_allows(one.acip, request, use_ra) && actw_allows(one.actw)) {
+                if (acip_allows(one.acip, request) && actw_allows(one.actw)) {
                     acco_ok = true;
                     break;
                 }
@@ -250,14 +251,16 @@ function evaluate_acr_traced(rule, request, from, access_value, use_ra) {
 /**
  * Decides from a list of ACP rows; a pure function without DB or callbacks, so the simulator can use the same code. The trace records why the decision was made: which ACP and rule decided, and which ACPs were not evaluated.
  *
+ * The simulator ('what happens if this is attached') depends on this function staying apart from the DB:
+ * it has to answer with the same code without actually sending a request.
+ *
  * @param rows         [{ri, pv, pvs}] as returned by select_acp_in
  * @param field        'pv' or 'pvs'
- * @param use_ra       whether the client IPv4 is read from the remoteaddress header first
  * @param cr_fallback  whether a rule without acr ends the decision with a creator comparison
  * @returns { code: '1'|'0'|'500-1', trace: {...} }
  */
-function evaluate_acp_rows(rows, request, cr, access_value, field, use_ra, cr_fallback) {
-    var from = request.headers['x-m2m-origin'];
+function evaluate_acp_rows(rows, request, cr, access_value, field, cr_fallback) {
+    var from = request.fr;
     var trace = {
         decided_by: null,
         field: field,
@@ -311,7 +314,7 @@ function evaluate_acp_rows(rows, request, cr, access_value, field, use_ra, cr_fa
         for (var j = 0; j < acr_keys.length; j++) {
             var rule = ruleObj.acr[acr_keys[j]];
             try {
-                var detail = evaluate_acr_traced(rule, request, from, access_value, use_ra);
+                var detail = evaluate_acr_traced(rule, request, from, access_value);
                 seen.rules.push({
                     i: j,
                     acor_ok: detail.acor_ok,
@@ -347,12 +350,13 @@ function evaluate_acp_rows(rows, request, cr, access_value, field, use_ra, cr_fa
 }
 
 /**
- * Decides access through the ACPs listed in acpiList, using field (pv|pvs). use_ra and cr_fallback come from FIELD[field].
+ * Decides access through the ACPs listed in acpiList, using field (pv|pvs).
+ *
+ * cr_fallback comes from FIELD[field].
  *
  * @param field  'pv' or 'pvs', from field_of(ty)
  */
-function security_check_action(request, response, acpiList, cr, access_value, field, callback) {
-    var use_ra = FIELD[field].use_ra;
+function security_check_action(request, acpiList, cr, access_value, field, callback) {
     var cr_fallback = FIELD[field].cr_fallback;
     make_internal_ri(acpiList);
     // Stored acpi entries are already in ri form (validate_acpi normalises them at write time) and make_internal_ri folds absolute and SP-relative notations, so the list is used as is. An sri-form entry finds no row and is denied.
@@ -364,27 +368,27 @@ function security_check_action(request, response, acpiList, cr, access_value, fi
             return;
         }
         var verdict = evaluate_acp_rows(results_acp, request, cr, access_value,
-                                        field, use_ra, cr_fallback);
+                                        field, cr_fallback);
         verdict.trace.acpi = ri_list;
         results_acp = null;
         callback(verdict.code, verdict.trace);
     });
 }
 
-function security_default_check_action(request, response, cr, access_value, callback) {
+function security_default_check_action(request, cr, access_value, callback) {
     // Default policy for resources without any acpi. useaccesscontrolpolicy decides what happens when no ACP applies, not whether ACP is used.
     var trace = {
         decided_by: 'default_policy',
         source: 'none',
         policy: useaccesscontrolpolicy,
         cr: cr,
-        from: request.headers['x-m2m-origin'],
-        cr_match: request.headers['x-m2m-origin'] == cr,
+        from: request.fr,
+        cr_match: request.fr == cr,
         access_value: access_value
     };
 
     if(useaccesscontrolpolicy == 'enable') {
-        if (request.headers['x-m2m-origin'] == cr) {
+        if (request.fr == cr) {
             callback('1', trace);
         }
         else {
@@ -392,7 +396,7 @@ function security_default_check_action(request, response, cr, access_value, call
         }
     }
     else {
-        if (request.headers['x-m2m-origin'] == cr) {
+        if (request.fr == cr) {
             callback('1', trace);
         }
         else {
@@ -417,8 +421,8 @@ exports._default_check = security_default_check_action;
  *
  * The creator gets no separate pass: once an ACP applies, its own or inherited, the creator must be listed in its acor, as oneM2M defines. The creator (cr) is looked at in three places only: the default policy when there is no ACP, a referenced ACP that does not exist (no_acp_row), and a pv without acr (no_acr_cr). The console simulator (acp_simulate) and the discovery filter (acp_filter) decide the same way.
  */
-exports.check = function(request, response, ty, acpiList, access_value, cr, callback) {
-    var from = request.headers['x-m2m-origin'];
+exports.check = function(request, ty, acpiList, access_value, cr, callback) {
+    var from = request.fr;
     var field = field_of(ty);
 
     function done(code, trace) {
@@ -437,10 +441,10 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
         if (field === 'pvs') { // the ACP itself: selfPrivileges
             var self_acp = false;
             if (acpiList.length == 0) {
-                acpiList = [url.parse(request.url).pathname.split('?')[0]];
+                acpiList = [url.parse(request.to).pathname.split('?')[0]];
                 self_acp = true;
             }
-            security_check_action(request, response, acpiList, cr, access_value, field, function (code, trace) {
+            security_check_action(request, acpiList, cr, access_value, field, function (code, trace) {
                 var t = trace || {};
                 t.path = 'pvs';
                 t.self = self_acp;
@@ -449,17 +453,17 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
         }
         else if (INHERITS_ACPI[ty]) { // cnt, cin, sub: an empty acpi uses the ancestors' acpi (up to the AE)
             if (acpiList.length == 0) {
-                var targetUri = request.url.split('?')[0];
+                var targetUri = request.to.split('?')[0];
                 var targetUri_arr = targetUri.split('/');
 
                 var loop_cnt = 0;
                 db_sql.select_acp_cnt(request.db_connection, loop_cnt, targetUri_arr, function (err, results_acpi, found_ri) {
                     if (!err) {
                         if (results_acpi.length == 0) {
-                            security_default_check_action(request, response, cr, access_value, done);
+                            security_default_check_action(request, cr, access_value, done);
                         }
                         else {
-                            security_check_action(request, response, results_acpi, cr, access_value, field, function (code, trace) {
+                            security_check_action(request, results_acpi, cr, access_value, field, function (code, trace) {
                                 var t = trace || {};
                                 // Record that the decision came from an ancestor's acpi, and from which one.
                                 t.source = 'inherited';
@@ -474,7 +478,7 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
                 });
             }
             else {
-                security_check_action(request, response, acpiList, cr, access_value, field, function (code, trace) {
+                security_check_action(request, acpiList, cr, access_value, field, function (code, trace) {
                     var t = trace || {};
                     t.source = 'own';
                     done(code, t);
@@ -483,10 +487,10 @@ exports.check = function(request, response, ty, acpiList, access_value, cr, call
         }
         else {
             if (acpiList.length == 0) {
-                security_default_check_action(request, response, cr, access_value, done);
+                security_default_check_action(request, cr, access_value, done);
             }
             else {
-                security_check_action(request, response, acpiList, cr, access_value, field, function (code, trace) {
+                security_check_action(request, acpiList, cr, access_value, field, function (code, trace) {
                     var t = trace || {};
                     t.source = 'own';
                     done(code, t);

@@ -10,7 +10,7 @@ var OPS = {
     DELETE: '8', NOTIFY: '16', DISCOVERY: '32'
 };
 
-// The inheriting types, the field per type and the use_ra/cr_fallback options all come from security (INHERITS_ACPI, field_of, FIELD).
+// The inheriting types, the field per type and cr_fallback all come from security (security.INHERITS_ACPI, field_of, FIELD). Do not keep a copy here; a copy drifts from security.js.
 
 function access_value_of(op) {
     if (op === undefined || op === null) { return OPS.RETRIEVE; }
@@ -39,11 +39,11 @@ function parse_acpi(v) {
     catch (e) { return []; }
 }
 
-// A synthetic request carrying only what security.js reads from a request.
+// A synthetic request carrying only what security.js reads from a request. acip looks only at the socket address (remote_address, where the binding puts it), so ip goes there.
 function fake_request(connection, params, ri) {
     return {
-        headers: { 'x-m2m-origin': params.origin, remoteaddress: params.ip || undefined },
-        connection: { remoteAddress: params.ip || '127.0.0.1' },
+        fr: params.origin,
+        remote_address: params.ip || '127.0.0.1',
         url: ri,
         db_connection: connection
     };
@@ -146,7 +146,7 @@ exports.simulate = function (connection, params, callback) {
 
         function finish_default(source, from) {
             // No acpi anywhere: security's own function decides, so the simulator cannot drift from the default policy.
-            security._default_check(fake_request(connection, p, target.ri), null, cr, access_value, function (code, trace) {
+            security._default_check(fake_request(connection, p, target.ri), cr, access_value, function (code, trace) {
                 callback(null, Object.assign(base, {
                     source: source, inherited_from: from, acpi: [], resolved: [],
                     allowed: code === '1', code: code, decided_by: 'default_policy',
@@ -204,7 +204,7 @@ exports.simulate = function (connection, params, callback) {
 
                 var verdict = security._evaluate_acp_rows(
                     use_rows, fake_request(connection, p, target.ri),
-                    cr, access_value, field, opt.use_ra, opt.cr_fallback);
+                    cr, access_value, field, opt.cr_fallback);
 
                 callback(null, Object.assign(base, {
                     source: source, inherited_from: from,
@@ -338,10 +338,12 @@ var ATTACH_ORIGINS = 300;
  */
 exports.attach_check = function (connection, params, callback) {
     var p = params || {};
-    db_sql.select_ae(connection, p.ri, function (err, rows) {
+    // p.aei: when checking a target that is not an AE (a container), the aei of the AE that owns it. Used by the user console (the admin route checks AEs only).
+    var target_query = p.aei ? db_sql.select_lookup : db_sql.select_ae;
+    target_query(connection, p.ri, function (err, rows) {
         if (err) { return callback(err, rows); }
         if (!rows || rows.length === 0) { return callback(true, { code: 'NOT_AE', message: 'AE 가 아니거나 없다: ' + p.ri }); }
-        var aei = rows[0].aei;
+        var aei = p.aei || rows[0].aei;
         var out = { ri: p.ri, aei: aei, ops: ATTACH_OPS.slice(), checked: 0, unchecked: 0, blocked: [] };
         if (!Array.isArray(p.acpi) || p.acpi.length === 0) { return callback(null, out); }
 
@@ -354,6 +356,20 @@ exports.attach_check = function (connection, params, callback) {
                 else { all.push({ origin: c.cr, self: false, n: c.n }); }
             });
             all.unshift({ origin: aei, self: true, n: self_n });
+            // With p.aei the target is a container, and the originator that created it can be blocked too (there is no creator bypass).
+            // select_creators_under counts only below ri, so the target's own cr is added separately.
+            function with_target_cr(next_step) {
+                if (!p.aei) { return next_step(); }
+                db_sql.select_cnt_cr(connection, p.ri, function (err_cr, cr_rows) {
+                    if (err_cr) { return callback(err_cr, cr_rows); }
+                    var cr = cr_rows && cr_rows[0] && cr_rows[0].cr;
+                    if (cr && !all.some(function (w) { return w.origin === cr; })) {
+                        all.splice(1, 0, { origin: cr, self: false, n: 1 });
+                    }
+                    next_step();
+                });
+            }
+            with_target_cr(function () {
             var who = all.slice(0, p.maxOrigins || ATTACH_ORIGINS);
             out.unchecked = all.length - who.length;
 
@@ -376,6 +392,7 @@ exports.attach_check = function (connection, params, callback) {
                     next();
                 });
             }());
+            });
         });
     });
 };

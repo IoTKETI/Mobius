@@ -3,7 +3,7 @@
 //
 // The RSC catalogue (mobius/rsc.js) holds the result codes; each entry here binds a reason key to one of them with a message. Several reasons share one code (BAD_REQUEST alone has dozens).
 //
-// Keys are 'HTTP status-number', e.g. '400-8'. detail is attached only where the code alone would not tell where the reason came from; it is not sent in the response, responder.respond logs it with console.error.
+// Keys are 'HTTP status-number', e.g. '400-8'. detail is attached only where the code alone would not tell where the reason came from; it is not sent in the response, reply.respond logs it with console.error. Attaching it to a common reason would fill the error log with normal traffic.
 
 var RSC = require('./rsc').RSC;
 var LIMITS = require('./name_limits');   // the numbers in the length messages; change in one place when the schema widens
@@ -67,7 +67,7 @@ var REASON = {
     '400-62': { code: RSC.BAD_REQUEST, msg: "acpi is too long to store (200 characters when serialized)", detail: 'acpi: length' },
     '400-63': { code: RSC.BAD_REQUEST, msg: "acpi refers to an accessControlPolicy that does not exist", detail: 'acpi: dangling' },
 
-    // This CSE handles JSON only; an xml/cbor request body is rejected here (4015, TS-0004 7.3.2.1). Responses are always JSON regardless of Accept. detail records the format that was sent.
+    // This CSE handles JSON only; an xml/cbor request body is rejected here (4015 UNSUPPORTED_MEDIA_TYPE, HTTP 415, TS-0004 7.3.2.1). Responses are always JSON regardless of Accept: a browser's default Accept includes application/xml, so rejecting it would fail every request opened in a browser. detail records the format that was sent. The key 400-64 is not reused.
     '415-1': { code: RSC.UNSUPPORTED_MEDIA_TYPE, msg: "only json is supported; send the request body as application/json", detail: 'json_only' },
     // The cty (contentType) filter is not supported. It compares against cin.cnf, which holds only what clients sent (mostly empty) and has no index, so the answer would be wrong and slow. Restoring it requires filling cnf first, then an index, then removing this gate.
     '400-65': { code: RSC.BAD_REQUEST,
@@ -91,7 +91,7 @@ var REASON = {
     // A remote CSE denied access (4103) to a group member; grp.validate_members.
     '403-10': { code: RSC.RECEIVER_HAS_NO_PRIVILEGE, msg: "no privilege to retrieve the resource type of a remote member" },
 
-    // No detail on purpose: this is the most common 404 in normal operation and detail would log every one of them.
+    // No detail on purpose: this is the most common 404 in normal operation, and reply.respond logs every reason that has a detail with console.error. Only get_target_url raises it.
     '404-1': { code: RSC.NOT_FOUND, msg: "resource does not exist" },
     '404-3': { code: RSC.NOT_FOUND, msg: "CSEBase was not found" },
     '404-4': { code: RSC.NOT_FOUND, msg: "group resource does not exist" },
@@ -196,6 +196,11 @@ var REASON = {
     '500-8': { code: RSC.INTERNAL_SERVER_ERROR,
                msg: "internal error",
                detail: 'settle.done: bad result object' },
+    // The last step of a route passed on with next() instead of answering (mobius/http/step_runner.js): a programming error in the step array.
+    // Left alone the request would hang with its connection held, so it ends with 500.
+    '500-9': { code: RSC.INTERNAL_SERVER_ERROR,
+               msg: "internal error: request was not answered",
+               detail: 'step_runner: last step passed on' },
     // The message does not name a backend: the reason is that the configured adapter declares supportedResourceTypes and the requested type is not in it.
     '501-2': { code: RSC.NOT_IMPLEMENTED,
                msg: "this resource type is not supported by the configured storage backend" },

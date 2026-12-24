@@ -37,14 +37,14 @@ function check(connection, target, callback) {
 
 /** Wraps resource.retrieve or resource.delete for the run slot of authorize_and_run. The callback is passed through unchanged. */
 function guard(run) {
-    return function (request, response, callback) {
+    return function (request, callback) {
         var target = request.targetObject[Object.keys(request.targetObject)[0]];
         check(request.db_connection, target, function (code) {
             if (code) {
                 callback(code);
                 return;
             }
-            run(request, response, callback);
+            run(request, callback);
         });
     };
 }

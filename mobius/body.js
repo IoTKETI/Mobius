@@ -1,7 +1,8 @@
 /** Request body collector. Exports one Express middleware (collect) and a response reader (read). Both work on plain streams, so they are testable without HTTP (test/body-collector.test.js). */
 'use strict';
 
-var responder = require('./responder');
+// The 413 response goes out through the HTTP write point (mobius/http/reply.js); this collector is part of the HTTP binding
+var reply = require('./http/reply');
 var reason = require('./reason');
 var log_safe = require('./log_safe');
 /**
@@ -29,7 +30,7 @@ function too_large(request, response, size) {
                   '  ' + size + ' > ' + limit() + ' bytes' +
                   '  origin=' + log_safe.origin(request.headers['x-m2m-origin']));
     var r = reason.get('413-1');
-    responder.respond(request, response, { code: r.code, dbg: r.msg }, function () {});
+    reply.respond(request, response, { code: r.code, dbg: r.msg }, function () {});
 }
 
 function collect(request, response, next) {

@@ -60,7 +60,7 @@ exports.filter_found = function (connection, request, root_ri, foundObj, callbac
         return callback(null, stats);
     }
 
-    var from = request.headers ? request.headers['x-m2m-origin'] : undefined;
+    var from = request.fr;
     var keys = Object.keys(foundObj);
     stats.kept = keys.length;
 
@@ -151,7 +151,7 @@ exports.filter_found = function (connection, request, root_ri, foundObj, callbac
                     var row = foundObj[ri];
                     stats.evaluated += 1;
                     var v = security._evaluate_acp_rows(
-                        acp_rows || [], request, cr_of(row), DISCOVERY, 'pv', true, true);
+                        acp_rows || [], request, cr_of(row), DISCOVERY, 'pv', security.FIELD.pv.cr_fallback);
                     if (v.code !== '1') {
                         delete foundObj[ri];
                         stats.removed += 1;
