@@ -223,6 +223,27 @@ test('비밀 — 뒤의 질문에서 위쪽 화살표를 눌러도 앞에 친 �
     assert.strictEqual(r.answers.superUser, 'Ssecretorigin');
 });
 
+test('비밀 — Ctrl-U 로 지운 비밀을 뒤의 질문에서 Ctrl-Y 로 붙일 수 없다', async function () {
+    const CTRL_U = '\x15', CTRL_Y = '\x19';
+    const r = await ask(['', '', '', '', 'Ssecretorigin' + CTRL_U + 'Vader', CTRL_Y, '', 'password1' + CTRL_U + 'password2', 'password2', CTRL_Y + 'y', 'y']);
+    assert.ok(!/password1|password2/.test(r.seen), '비밀번호가 화면에 나왔다');
+    assert.ok(!/Ssecretorigin/.test(r.seen), '수퍼유저 Origin 이 화면에 나왔다');
+    assert.ifError(r.err);
+    assert.strictEqual(r.answers.superUser, 'Vader');
+    assert.strictEqual(r.answers.csebaseport, '7579', '지운 비밀이 포트 답으로 들어갔다');
+    assert.strictEqual(r.answers.adminLan, 'on');
+    assert.strictEqual(r.isRaw, false, 'raw 모드가 안 돌아왔다');
+});
+
+test('비밀 뒤에 이어 붙인 답도 잃지 않는다 — 여러 줄을 한 번에 붙여 넣어도 된다', async function () {
+    const r = await ask([['', 'Vita', '', '', 'Vader', '7580', 'owner', 'password1', 'password1', 'n'].join('\n')]);
+    assert.ifError(r.err);
+    assert.strictEqual(r.answers.superUser, 'Vader');
+    assert.strictEqual(r.answers.csebaseport, '7580');
+    assert.strictEqual(r.admin.login, 'owner');
+    assert.strictEqual(r.answers.adminLan, 'off');
+});
+
 test('허용 — y · n 이 아니면 다시 묻는다. 허용으로 읽지 않는다', async function () {
     const HEAD = SQLITE.concat(['', 'password1', 'password1']);
     const r = await ask(HEAD.concat(['ㅛ', 'ㅜ', 'x', 'N']));

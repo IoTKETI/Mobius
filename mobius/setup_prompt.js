@@ -56,23 +56,38 @@ function make_output(stdout) {
 }
 
 function Prompter(io) {
-    var self = this;
+    this.stdin = io.stdin;
     this.stdout = io.stdout;
     this.out = make_output(io.stdout);
-    // historySize 0 — 이력을 두면 비밀도 이력에 들어가, 글자가 보이는 다음 질문에서 위쪽 화살표로 화면에 나온다
-    this.rl = readline.createInterface({ input: io.stdin, output: this.out, terminal: true, historySize: 0 });
+    this.rl = null;
     this.closed = false;
     this.pending = null;
-    // EOF(Ctrl-D)·입력 끝. 답을 기다리는 중이었으면 취소다.
-    this.rl.on('close', function () {
+}
+
+// 질문할 때 readline 이 없으면 연다 — 처음과, 비밀을 받은 뒤(ask 가 놓는다)다.
+Prompter.prototype.open = function () {
+    var self = this;
+    // historySize 0 — 이력을 두면 비밀도 이력에 들어가, 글자가 보이는 다음 질문에서 위쪽 화살표로 화면에 나온다
+    var rl = readline.createInterface({ input: this.stdin, output: this.out, terminal: true, historySize: 0 });
+    this.rl = rl;
+    // EOF(Ctrl-D)·입력 끝. 답을 기다리는 중이었으면 취소다. 우리가 놓은 것(self.rl 이 이미 다르다)은 취소가 아니다.
+    rl.on('close', function () {
+        if (self.rl !== rl) { return; }
         self.closed = true;
         var cb = self.pending;
         self.pending = null;
         if (cb) { self.out.muted = false; self.stdout.write('\n'); cb(cancelled()); }
     });
     // Ctrl-C. 리스너가 없으면 readline 은 pause 만 하고 매달린다.
-    this.rl.on('SIGINT', function () { self.rl.close(); });
-}
+    rl.on('SIGINT', function () { rl.close(); });
+};
+
+// readline 을 놓는다 — raw 모드가 돌아온다
+Prompter.prototype.drop = function () {
+    var rl = this.rl;
+    this.rl = null;
+    if (rl) { rl.close(); }
+};
 
 // hint 를 주면 안내 칸에 그대로 적는다
 Prompter.prototype.ask = function (label, dflt, secret, cb, hint) {
@@ -84,10 +99,16 @@ Prompter.prototype.ask = function (label, dflt, secret, cb, hint) {
                       : (dflt === undefined ? '' : String(dflt));
     }
     this.pending = cb;
+    if (!this.rl) { this.open(); }
     this.rl.question('  ' + pad(label, 14) + ' ' + pad(hint, 30) + ' > ', function (ans) {
         var done = self.pending;
         self.pending = null;
-        if (secret) { self.out.muted = false; self.stdout.write('\n'); }
+        if (secret) {
+            self.out.muted = false;
+            self.stdout.write('\n');
+            // readline 은 Ctrl-U · Ctrl-W 로 지운 글자를 들고 있다가 Ctrl-Y 로 붙인다. 비밀을 받은 것은 버리고 다음 질문이 새로 연다.
+            self.drop();
+        }
         if (done) { done(null, ans); }
     });
     if (secret) { this.out.muted = true; }   // question() 이 프롬프트를 쓴 **뒤에**
@@ -96,7 +117,7 @@ Prompter.prototype.ask = function (label, dflt, secret, cb, hint) {
 Prompter.prototype.close = function () {
     if (this.closed) { return; }
     this.closed = true;
-    this.rl.close();
+    this.drop();
 };
 
 /**
