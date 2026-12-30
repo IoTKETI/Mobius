@@ -32,6 +32,18 @@ let db = null, conn = null, resource = null, db_sql = null;
 const p = (fn) => new Promise((res, rej) => fn((e, r) => (e ? rej(r instanceof Error ? r : new Error(JSON.stringify(r))) : res(r))));
 const quietly = async (fn) => { const q = [console.log, console.error]; console.log = () => {}; console.error = () => {}; try { return await fn(); } finally { [console.log, console.error] = q; } };
 
+// 알림은 응답 뒤에 자기 커넥션을 빌려 나간다. 정해진 시간만 기다리면 바쁜 컴퓨터에서 모자라므로, 빌린 것을 모두 돌려줄 때까지 기다린다.
+let borrowed = 0;
+function count_connections() {
+    const get = db.getConnection, release = db.release;
+    db.getConnection = (cb) => { borrowed++; get((code, c) => { if (code !== '200') { borrowed--; } cb(code, c); }); };
+    db.release = (c) => { borrowed--; return release(c); };
+}
+async function notified() {
+    const end = Date.now() + 5000;
+    do { await new Promise((r) => setTimeout(r, 20)); } while (borrowed > 0 && Date.now() < end);
+}
+
 test.before(async () => {
     resource = require(M('resource.js'));
     db_sql = require(M('sql_action.js'));
@@ -44,6 +56,7 @@ test.before(async () => {
             });
         });
         await new Promise((r) => require(M('db_bootstrap.js')).readDataSwitches(r));
+        count_connections();
     });
 });
 
@@ -70,7 +83,7 @@ async function create(parent, rootnm, ty, nm, attrs, extra) {
             fr: 'Ctest', rqi: 'r1', nm: nm, to: parent.ri, ty: String(ty), rootnm: rootnm, pc: { [rootnm]: attrs },
             query: { rcn: 1, rt: 3 }, headers: {}, db_connection: conn, targetObject: { cnt: parent }
         }, extra), (c, out) => resolve(c || out.rsc)));
-        await new Promise((r2) => setTimeout(r2, 60));
+        await notified();
         return r;
     });
     return { code: code, sent: sent.slice() };

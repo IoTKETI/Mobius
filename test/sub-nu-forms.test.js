@@ -49,6 +49,18 @@ const make_sub = (parent, nm, attrs) => new Promise((resolve) => resource.create
     query: { rcn: 1, rt: 3 }, headers: {}, db_connection: conn, targetObject: { cnt: parent }
 }, (c, out) => resolve(c || out.rsc)));
 
+// 알림은 응답 뒤에 자기 커넥션을 빌려 나간다. 정해진 시간만 기다리면 바쁜 컴퓨터에서 모자라므로, 빌린 것을 모두 돌려줄 때까지 기다린다.
+let borrowed = 0;
+function count_connections() {
+    const get = db.getConnection, release = db.release;
+    db.getConnection = (cb) => { borrowed++; get((code, c) => { if (code !== '200') { borrowed--; } cb(code, c); }); };
+    db.release = (c) => { borrowed--; return release(c); };
+}
+async function notified() {
+    const end = Date.now() + 5000;
+    do { await new Promise((r) => setTimeout(r, 20)); } while (borrowed > 0 && Date.now() < end);
+}
+
 test.before(async () => {
     resource = require(M('resource.js'));
     db_sql = require(M('sql_action.js'));
@@ -61,6 +73,7 @@ test.before(async () => {
             });
         });
         await new Promise((r) => require(M('db_bootstrap.js')).readDataSwitches(r));
+        count_connections();
     });
     await ae('app', 'Capp', ['http://10.0.0.1:9000/in']);
     await ae('two', 'Ctwo', ['http://10.0.0.2/a', 'mqtt://10.0.0.2/b']);
@@ -77,9 +90,10 @@ async function delivered(nu) {
     return quietly(async () => {
         const cnt = await make_cnt('nu' + (++seq));
         const code = await make_sub(cnt, 'watch', { nu: nu, enc: { net: [3] } });
+        await notified();
         sent.length = 0;
         await make_sub(cnt, 'event', { nu: ['http://127.0.0.1:9/event'], enc: { net: [1] } });
-        await new Promise((r) => setTimeout(r, 40));
+        await notified();
         return { code: code, to: sent.map((s) => s.nu) };
     });
 }
@@ -95,9 +109,10 @@ async function delivered_after_put(nu) {
             db_connection: conn, targetObject: { sub: row } };
         let code = await new Promise((r) => resource._update_resource(request, r));
         if (code === '200') { code = await new Promise((r) => resource._update_action(request, r)); }
+        await notified();
         sent.length = 0;
         await make_sub(cnt, 'event', { nu: ['http://127.0.0.1:9/event'], enc: { net: [1] } });
-        await new Promise((r) => setTimeout(r, 40));
+        await notified();
         return { code: code, to: sent.map((s) => s.nu) };
     });
 }
