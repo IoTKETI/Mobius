@@ -602,11 +602,10 @@ exports.create = function (request, callback) {
                 function after_audit() {
                     _this.remove_no_value(request, request.resourceObj);
 
-                    if(request.ty != 23) {
-                        sgn.check(request, request.resourceObj[rootnm], 3, function (code) {
+                    // 구독(23)을 만든 것도 자식 생성이다 — 새 구독 자신은 sub_source 가 뺀다(2026-12-30)
+                    sgn.check(request, request.resourceObj[rootnm], 3, function (code) {
 
-                        });
-                    }
+                    });
 
                     // 생성한 리소스의 주소 — HTTP 바인딩이 Content-Location 으로 낸다(mobius/http/settle.js 의 out_headers).
                     // 블로킹(rt=3)일 때만 싣는다. rt=2 의 결과 알림(m2m:rsp)에는 들어가지 않는다.
