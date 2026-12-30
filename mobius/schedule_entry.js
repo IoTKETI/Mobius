@@ -37,7 +37,9 @@ function parse_field(text, d) {
  * @returns 7 자리의 [lo, hi, step] 목록, 형식이 틀리면 null
  */
 exports.parse = function (entry) {
-    var parts = String(entry).trim().split(/\s+/);
+    // 문자열만 창이다 — {"toString":1} 은 String() 이 던져 워커가 죽었다(ACP 쓰기의 actw, 2026-12-31)
+    if (typeof entry !== 'string') { return null; }
+    var parts = entry.trim().split(/\s+/);
     if (parts.length === 6) { parts.push('*'); }
     if (parts.length !== 7) { return null; }
     var fields = [];

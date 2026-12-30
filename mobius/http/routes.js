@@ -610,12 +610,32 @@ var DELETE_STEPS = [
 ];
 
 /**
+ * 쿼리 사본 — Object.prototype 에 있는 이름(toString · hasOwnProperty …)은 어느 깊이에서든 뺀다. 이 CSE 가 아는
+ * 쿼리에는 그런 이름이 없다.
+ *
+ * Express 의 해석기는 rcn[toString]=1 을 { rcn: { toString: '1' } } 로 낸다. 그 값을 견주거나(rcn == 0) 문자열로 바꾸면
+ * 던지고(Cannot convert object to primitive value) 그 자리가 DB 콜백 안이라 워커가 죽었다 — rcn · fu · rt · drt · ty · la 가
+ * 그랬다(2026-12-31 실측). 이름을 빼면 { rcn: {} } 라 보통의 틀린 값이 되어 각 관문이 거절하거나 무시한다. 목록
+ * (ty=2&ty=3 · ty[]=2)은 그대로 둔다. 깊이는 해석기가 막는다(5단).
+ */
+function plain_query(v) {
+    if (v === null || typeof v !== 'object') { return v; }
+    if (Array.isArray(v)) { return v.map(plain_query); }
+    var out = {};
+    Object.keys(v).forEach(function (k) {
+        if (!(k in Object.prototype)) { out[k] = plain_query(v[k]); }
+    });
+    return out;
+}
+
+/**
  * Express 요청을 단계 · 정산기 · 코어가 받을 일반 객체로 옮긴다(3단계 구조 개편 4번 2단계, 2026-12-24).
  * 소켓 · 스트림 · Express 도움 함수는 따라가지 않는다 — 코어가 그것에서 읽던 것은 소켓 주소 하나(acip)였다.
  *
  *   method · url · body   그대로. body 는 body.collect 가 모은 문자열이다
  *   headers · query       사본이다. 파이프라인이 고친다(X-M2M-RVI 를 1 로 채우기 · rcn 기본값). 접근 로그(morgan)는
- *                         Express 요청(originalUrl · user-agent …)을 읽으므로 고친 값과 상관없다
+ *                         Express 요청(originalUrl · user-agent …)을 읽으므로 고친 값과 상관없다. 쿼리는 이름을
+ *                         걸러서 옮긴다(plain_query)
  *   remote_address        소켓 주소 — security.js 의 acip 판정이 쓴다. 요청 헤더로는 받지 않는다
  *
  * 코어가 읽는 프리미티브 이름(4번 3단계)은 그 값이 정해지는 자리에서 세운다 — fr · rqi · rtu · nm 은 헤더 검사
@@ -632,7 +652,7 @@ function plain_request(req) {
         method: req.method,
         url: req.url,
         headers: Object.assign({}, req.headers),
-        query: Object.assign({}, req.query),
+        query: plain_query(req.query),
         body: req.body,
         remote_address: req.socket.remoteAddress
     };

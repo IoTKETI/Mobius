@@ -66,7 +66,7 @@ function parse_acp_rule(raw, attr, ri) {
 function actw_matches(window, now) {
     if (!schedule_entry.parse(window)) {
         // 판단할 수 없는 창은 허용하지 않는다.
-        console.error('[security] actw 형식이 m2m:scheduleEntry 가 아니다: ' + window);
+        console.error('[security] actw 형식이 m2m:scheduleEntry 가 아니다: ' + JSON.stringify(window));
         return false;
     }
     return schedule_entry.matches(window, now);

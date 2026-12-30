@@ -290,7 +290,9 @@ var REASON = {
     // csz 자체가 목록이 아니면 400-8 이다(lbl 의 400-9 와 원소 null 의 400-71 을 가른 것과 같다).
     // Release 3 맞추기 2단계(2026-12-15)에서 or·mei·egid·aid·nfu 와 새 목록 속성의 원소를 더했다(app.js 의 STRING_ATTRS ·
     // STRING_LIST_ATTRS). nu·poa·mid 의 원소는 2026-12-30 — 받아 두면 주소로 읽다가 워커가 죽었다.
-    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi, or, mei, egid, aid, nfu) attribute and (nu, poa, mid, csz, osd, asd, daci, scp, dcse, adri, " +
+    // rn 부터 cnd 까지는 2026-12-31 — 문자열로 바꾸거나 split 을 부르다가 워커가 죽었다.
+    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi, or, mei, egid, aid, nfu, rn, cnf, gpi, su, gn, api, apn, cb, csi, tri, lou, lot, " +
+                                            "lor, lon, ni, hcl, mgca, dcrp, dsp, soe, cnd) attribute and (nu, poa, mid, csz, osd, asd, daci, scp, dcse, adri, " +
                                             "apri, airi, hael, hsl) entries should be strings" },
     // 복합형 속성(esi·ape·spty·nar·conr)에 객체가 아닌 값 — 입구(app.js 의 OBJECT_ATTRS)가 본다(2026-12-15).
     // 저장·반환만 하는 속성이라 안은 보지 않는다. 받아 두면 문자열·목록이 JSON 으로 저장되어 규격과 다른
@@ -330,6 +332,9 @@ var REASON = {
     // 주소로 읽을 수 없는 nu · poa(mobius/poa.js 의 readable) — 'http://[abc' 나 포트 99999. 받아 두면 알림 · 원격 CSE 전달이
     // 그 값을 읽다가 워커가 죽었다(2026-12-30).
     '400-89': { code: RSC.BAD_REQUEST, msg: "(nu, poa) entries should be readable as an address (host, port up to 65535)" },
+    // ACP acip 의 ipv4 · ipv6 원소가 문자열이 아니다(acp.validate_privileges, 2026-12-31). {"toString":1} 을 받아 두면
+    // 평가의 비교가 던져, 그 ACP 가 붙은 리소스를 남이 부를 때마다 500 이었다.
+    '400-90': { code: RSC.BAD_REQUEST, msg: "acip entries (ipv4, ipv6) must be strings" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면

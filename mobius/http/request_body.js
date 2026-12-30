@@ -179,7 +179,13 @@ var STRING_LIST_ATTRS = ['nu', 'poa', 'mid', 'csz', 'osd', 'asd', 'daci', 'scp',
 // 문자열 하나인 속성 — nl(nodeLink)·or(ontologyRef)는 URI, soi 는 m2m:ID, mei·egid·aid 는 m2m:externalID,
 // sub nfu(notificationForwardingURI)는 URI 다. nfu 는 Release 3 에서 갱신할 수 있게 되며 더했다 — 목록·객체가
 // SQL 바인딩으로 가면 MySQL 이 500 이다.
-var STRING_ATTRS = ['nl', 'soi', 'or', 'mei', 'egid', 'aid', 'nfu'];
+// 둘째 줄부터는 2026-12-31 — {"toString":1} 같은 객체는 문자열로 바꾸는 순간 던지고(rn 의 중복 검사 · 갱신의 SQL
+// 바인딩), cnf 와 cnd 는 어떤 객체든 split · includes 에서 던져 워커가 죽었다. rn:{} 는 "[object Object]" 라는 이름의
+// 리소스가 됐다. 문자열을 받는 속성은 여기 모두 있어야 한다 — test/object-for-string.test.js 가 속성 목록 전부를 훑는다.
+// lcp lou 는 규격이 duration 의 목록이지만 저장 컬럼이 문자열 하나라 목록을 받지 않는다.
+var STRING_ATTRS = ['nl', 'soi', 'or', 'mei', 'egid', 'aid', 'nfu',
+                    'rn', 'cnf', 'gpi', 'su', 'gn', 'api', 'apn', 'cb', 'csi', 'tri', 'lou', 'lot', 'lor', 'lon',
+                    'ni', 'hcl', 'mgca', 'dcrp', 'dsp', 'soe', 'cnd'];
 
 // 복합형(객체) 속성 — 저장은 JSON 이고 안을 보지 않는다(저장·반환만). esi m2m:e2eSecInfo ·
 // ape m2m:activityPatternElements · spty m2m:specializationType · nar m2m:batchNotify · conr m2m:contentRef.

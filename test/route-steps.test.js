@@ -249,6 +249,25 @@ test('단계와 정산기가 받는 요청은 바인딩이 만든 일반 객체�
     });
 });
 
+// Express 의 쿼리 해석기는 rcn[toString]=1 을 { rcn: { toString: '1' } } 로 낸다. 그 값은 문자열로 바꾸는 순간 던지고
+// (rcn == 0 · 목록의 이어 붙이기) 그 자리가 DB 콜백 안이면 워커가 죽는다 — GET /Mobius?rcn[toString]=1 은 읽을 권한만
+// 있으면 됐다(2026-12-31 실측). 그런 이름은 이 CSE 가 모르는 이름이라 바인딩이 사본을 만들 때 뺀다.
+test('쿼리 사본에는 Object.prototype 에 있는 이름이 없다 — 어느 깊이든, 메서드마다', () => {
+    METHODS.forEach((m) => {
+        trace = [];
+        plan = {};
+        seen = {};
+        const query = {
+            hasOwnProperty: '1', toString: '1', zzz: '1', rcn: { toString: '1', a: '2' }, ty: ['2', { toString: '1' }],
+            fu: { valueOf: '1', b: { constructor: '1', c: '3' } }, lbl: ['a', 'b']
+        };
+        const before = JSON.stringify(query);
+        handlers[m](express_request(m, { query: query }), {});
+        assert.deepStrictEqual(seen.step.query, { zzz: '1', rcn: { a: '2' }, ty: ['2', {}], fu: { b: { c: '3' } }, lbl: ['a', 'b'] }, m);
+        assert.strictEqual(JSON.stringify(query), before, m + ' Express 요청의 쿼리를 고쳤다');
+    });
+});
+
 // 4번 3단계(2026-12-24) — 코어는 프리미티브 이름으로 읽는다. to 는 대상 조회가 끝난 뒤의 대상 ri 다(팬아웃이면 그룹).
 // 연산과 권한 검사가 그것을 본다. url 은 게이트 앞에서 대상 ri 로 바뀌지만 바인딩(응답 로그)만 읽는다.
 test('to 는 대상 조회 뒤의 대상 ri 다 — 권한 검사 · 연산 · 팬아웃이 같은 값을 본다', () => {

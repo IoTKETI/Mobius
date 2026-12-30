@@ -135,7 +135,7 @@ exports.validate_privileges = function (obj, attr) {
                             // m2m:scheduleEntry 가 아니면 평가할 때마다 로그를 찍고 언제나 거부한다.
                             return deny('400-59', ck + '.actw[' + w + ']');
                         }
-                        var fields = String(one.actw[w]).trim().split(/\s+/);
+                        var fields = one.actw[w].trim().split(/\s+/);
                         if (/^\d+$/.test(fields[0]) || /^\d+$/.test(fields[1])) {
                             warnings.push({ rule: 'actw_second_pinned', path: ck + '.actw[' + w + ']',
                                 message: '초 또는 분이 한 값이다 — 그 순간에만 열린다' });
@@ -146,6 +146,14 @@ exports.validate_privileges = function (obj, attr) {
                     if (Object.prototype.hasOwnProperty.call(one.acip, 'ipv4') && Object.prototype.hasOwnProperty.call(one.acip, 'ipv6')) {
                         // acip_allows 가 ipv4 에서 끝내므로 ipv6 는 죽은 값이다.
                         return deny('400-60', ck + '.acip');
+                    }
+                    // 주소는 문자열로 견준다 — 객체를 받아 두면 그 비교가 던져 이 ACP 가 붙은 리소스의 조회가 500 이다
+                    var family = Object.prototype.hasOwnProperty.call(one.acip, 'ipv4') ? 'ipv4' : 'ipv6';
+                    var ips = Array.isArray(one.acip[family]) ? one.acip[family] : [];
+                    for (var p = 0; p < ips.length; p++) {
+                        if (typeof ips[p] !== 'string') {
+                            return deny('400-90', ck + '.acip.' + family + '[' + p + ']');
+                        }
                     }
                 }
             }
