@@ -28,6 +28,7 @@ function app_fn(name) {
 }
 
 global.url = require('node:url');
+global.poa_util = require('../mobius/poa');
 global.usespid = '//sp.test';
 global.usecsebase = 'Mobius';
 const get_target_url = app_fn('get_target_url');

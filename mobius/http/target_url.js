@@ -7,7 +7,7 @@
 // 컨테이너 한도(mni · mbs) 밖의 cin 을 숨긴다 — 대상 조회 · la · ol 이 묻는다
 var cin_window = require('../cin_window');
 
-// DB 의 poa 컬럼을 안전하게 배열로 읽는다
+// DB 의 poa 컬럼을 안전하게 배열로 읽고(parse), 요청 주소를 던지지 않고 읽는다(parse_url)
 var poa_util = require('../poa');
 
 var url = require('url');
@@ -221,7 +221,8 @@ function get_resource_from_url(connection, ri, sri, option, sub_col, callback) {
 
 function get_target_url(request, callback) {
     request.url = request.url.replace('%23', '#'); // convert '%23' to '#' of url
-    request.hash = url.parse(request.url).hash;
+    var whole = poa_util.parse_url(request.url); // 읽을 수 없으면 null — url.parse 는 '//a@[abc' 에 던진다
+    request.hash = whole && whole.hash;
 
     var absolute_url = request.url.replace('\/_\/', '\/\/').split('#')[0];
     absolute_url = absolute_url.replace(usespid, '/~');
@@ -245,6 +246,16 @@ function get_target_url(request, callback) {
     // 덮어쓰면 안 된다 — 그러면 파싱이 다시 두 번이 된다.
     if (!request.bodyParsed) {
         request.pc = {};
+    }
+
+    // 경로가 없는 주소는 찾을 것이 없다 — '*'(빗금이 없다) · 'http://%23' · '//a@b'(호스트뿐이라 pathname 이 null) ·
+    // '//a@[abc'(읽을 수 없다). 막지 않으면 아래의 첫 조각이나 404 갈래의 pathname 을 읽다가 던지는데, DB 콜백 안이라
+    // 인증 없는 요청 하나로 워커가 죽었다(2026-12-30 실측). test/address-no-path.test.js
+    var parsed = poa_util.parse_url(absolute_url);
+    var pathname = (parsed && parsed.pathname) || '';
+    if (pathname.indexOf('/') < 0) {
+        callback('404-3');
+        return;
     }
 
     request.option = '';
@@ -355,7 +366,7 @@ function get_target_url(request, callback) {
     get_resource_from_url(request.db_connection, request.ri, request.sri, request.option, sub_col, (targetObject, status, has_sub) => {
         request.target_has_sub = has_sub;
         if (status == 404) {
-            if (url.parse(request.absolute_url).pathname.split('/')[1] == usecsebase) {
+            if (pathname.split('/')[1] == usecsebase) {
                 callback('404-1');
             }
             else {

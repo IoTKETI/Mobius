@@ -23,7 +23,7 @@ function app_fn(name) {
 test("요청 줄 '/<sri>' 는 비구조 주소로 읽혀 한글 이름의 행을 찾는다", async () => {
     const h = await boot({ cse: null });
     try {
-        global.url = require('node:url');
+        global.url = require('node:url'); global.poa_util = require('../mobius/poa');
         const get_target_url = app_fn('get_target_url');
         const o = { ae: { pi: '/Mobius', ri: '/Mobius/ae1', ty: 2, ct: T0, st: 0, rn: 'ae1', lt: T0, et: '20990101T000000', acpi: [], lbl: [], at: [], aa: [], sri: 'Cae1', spi: '/Mobius', cr: 'Cae1', or: '', apn: '', api: 'Napp', aei: 'Cae1', poa: [], nl: '', rr: 'true', csz: [], srv: [] } };
         await new Promise((res, rej) => h.db.execRaw("delete from cnt", h.conn, () => h.db.execRaw("delete from ae", h.conn, () => h.db.execRaw("delete from lookup", h.conn, () => res()))));
