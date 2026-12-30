@@ -1,11 +1,13 @@
 'use strict';
 // 콘솔 인증의 순수 부품 — 접속 종류 판정 · 세션 장부 · 시도 제한. DB 도 express 도 모른다.
 //
-// 관리 프로세스는 127.0.0.1 에서만 듣고, 바깥에서는 nginx 가 HTTPS 로 받아 넘긴다.
+// 관리 프로세스는 기본으로 127.0.0.1 에서만 듣고, 바깥에서는 nginx 가 HTTPS 로 받아 넘긴다.
 // 그래서 "누가 어디서 왔는가" 는 소켓 주소가 루프백인 요청에 한해 nginx 가 붙인
 // X-Forwarded-* 헤더로 읽는다. 루프백이 아닌 곳에서 온 요청의 헤더는 믿지 않는다.
+// conf 의 adminLan 이 on 이면 같은 네트워크(사설 주소)에서 직접 온 HTTP 요청도 받는다.
 
 var crypto = require('crypto');
+var net_addr = require('./net_addr');
 
 var SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 var COOKIE = 'mobius_console';
@@ -23,10 +25,6 @@ function remote_of(req) {
     return (req.socket && req.socket.remoteAddress) || (req.connection && req.connection.remoteAddress) || '';
 }
 
-function is_loopback(addr) {
-    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
-}
-
 function header(req, name) {
     var v = req.headers && req.headers[name];
     if (Array.isArray(v)) { v = v[0]; }
@@ -35,10 +33,16 @@ function header(req, name) {
 
 // 'local'    루프백에서 직접(헤더 없음) — 서버에 SSH 로 들어온 사람
 // 'https'    루프백의 프록시가 https 로 받았다고 알림
-// 'insecure' 그 밖 — 평문 http 로 받았거나 루프백이 아닌 곳에서 왔다
-exports.kind = function (req) {
-    if (!is_loopback(remote_of(req))) { return 'insecure'; }
+// 'lan'      같은 네트워크(사설 주소)에서 직접 — lan 이 true 일 때만(conf 의 adminLan, 라우트가 ctx.lan 을 넘긴다)
+// 'insecure' 그 밖 — 평문 http 로 받았거나 공인 주소에서 왔다
+exports.kind = function (req, lan) {
+    var addr = remote_of(req);
     var proto = header(req, 'x-forwarded-proto');
+    if (!net_addr.is_loopback(addr)) {
+        // 프록시 헤더가 있으면 다른 컴퓨터의 프록시를 거친 것이라 누가 보냈는지 모른다
+        var direct = proto === undefined && header(req, 'x-forwarded-for') === undefined;
+        return (lan === true && direct && net_addr.is_private(addr)) ? 'lan' : 'insecure';
+    }
     // 'local' 은 프록시 헤더가 **둘 다** 없을 때만이다 — 프록시가 Proto 줄을 빠뜨려도 For 는 늘 붙이므로(README 의 nginx 예시),
     // For 만 있는 루프백 요청은 서버 안에서 온 것이 아니다. 그 요청이 'local' 이면 바깥 요청이 기본 비밀번호로 로그인된다.
     if (proto === undefined) { return header(req, 'x-forwarded-for') === undefined ? 'local' : 'insecure'; }
@@ -48,7 +52,7 @@ exports.kind = function (req) {
 // 프록시가 덧붙인 마지막 값이 가장 믿을 만하다(앞은 클라이언트가 만든 것일 수 있다).
 exports.client_ip = function (req) {
     var addr = remote_of(req);
-    if (!is_loopback(addr)) { return addr; }
+    if (!net_addr.is_loopback(addr)) { return addr; }
     var xff = header(req, 'x-forwarded-for');
     if (xff === undefined) { return addr; }
     var parts = xff.split(',');

@@ -5,7 +5,7 @@
 // 뒤에 오는 라우트는 인증 여부를 다시 묻지 않는다. **게이트는 DB 를 읽지 않는다** — 세션
 // 장부(메모리)만 본다. 계정 상태(정지 · 역할 변경)는 세션을 끊는 쪽이 책임진다.
 //
-// ctx: { db, db_sql, sessions, auth: { login_account, login_ip, signup_ip } }
+// ctx: { db, db_sql, sessions, auth: { login_account, login_ip, signup_ip }, lan(같은 네트워크의 HTTP 를 받는가) }
 
 var moment = require('moment');
 var auth = require('./auth');
@@ -74,7 +74,7 @@ exports.install = function (app, ctx) {
 
     // ── 로그인 ────────────────────────────────────────────────────────────
     app.post('/api/login', function (req, res) {
-        var kind = auth.kind(req);
+        var kind = auth.kind(req, ctx.lan);
         if (kind === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
         var ip = auth.client_ip(req);
         if (lim.login_ip.hit(ip) > lim.login_ip.max) {
@@ -156,7 +156,7 @@ exports.install = function (app, ctx) {
     });
 
     app.post('/api/signup', function (req, res) {
-        if (auth.kind(req) === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
+        if (auth.kind(req, ctx.lan) === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
         if (lim.signup_ip.hit(auth.client_ip(req)) > lim.signup_ip.max) {
             return fail(res, 429, 'TOO_MANY', '시도가 너무 많다. 잠시 뒤에 다시 한다');
         }
@@ -191,7 +191,7 @@ exports.install = function (app, ctx) {
     // 세션 자체 응답(GET /api/session)은 api.js 가 화면용 설정과 함께 낸다 — login · role · mustChange 를 거기서 붙인다.
 
     app.post('/api/account/credentials', function (req, res) {
-        if (auth.kind(req) === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
+        if (auth.kind(req, ctx.lan) === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
         var s = req.console_session;
         var b = req.body || {};
         var key = s.login.slice(0, 64);

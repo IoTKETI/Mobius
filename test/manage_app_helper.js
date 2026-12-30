@@ -8,6 +8,7 @@
  *   - url · request(method, path, body, headers) · login(login, pw, headers) → 쿠키 — 실제 api.install 을 임시 포트에 띄운다
  *   - ctx   install 에 넘긴 ctx(sessions · auth 제한기)
  * opts: cse(가짜 CSE 기본 응답, null 이면 없음) · publicCseUrl · superUser · adminOrigin
+ *       lan(true 면 conf 의 adminLan 이 on 인 서버) · remote(보낸 쪽 소켓 주소를 이 값으로 바꾼다)
  * 시험 파일 하나가 프로세스 하나라 어댑터는 파일마다 새로 선다.
  */
 const fs = require('fs');
@@ -75,7 +76,7 @@ async function boot(opts) {
         });
     }
 
-    // HTTP — 실제 api.install 을 임시 포트에 띄운다. 보내는 쪽 주소는 언제나 127.0.0.1 이라 헤더가 없으면 'local' 이다.
+    // HTTP — 실제 api.install 을 임시 포트에 띄운다. 보내는 쪽 주소는 127.0.0.1 이라 헤더가 없으면 'local' 이다(opts.remote 를 주면 그 주소).
     const express = require('express');
     const http = require('http');
     const auth = require(path.join(ROOT, 'mobius', 'manage', 'auth.js'));
@@ -93,9 +94,16 @@ async function boot(opts) {
         cse: csePort > 0 ? new (require(path.join(ROOT, 'mobius', 'manage', 'cse.js')).Client)({ host: '127.0.0.1', port: csePort, origin: admin_origin, timeoutMs: 2000 }) : null,
         cseHost: '127.0.0.1', csePort: csePort, cseOrigin: admin_origin, superUser: su,
         publicCseUrl: opts.publicCseUrl || '',
+        lan: opts.lan === true,
         dataDir: os.tmpdir()
     };
     const app = express();
+    if (opts.remote) {
+        app.use((req, res, next) => {
+            Object.defineProperty(req.socket, 'remoteAddress', { value: opts.remote, configurable: true });
+            next();
+        });
+    }
     require(path.join(ROOT, 'mobius', 'manage', 'api.js')).install(app, ctx);
     const srv = http.createServer(app);
     const port = await listen(srv);
