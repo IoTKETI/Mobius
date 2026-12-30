@@ -15,63 +15,11 @@
  */
 
 
-var url = require('url');
 var util = require('util');
 var responder = require('./responder');
 var attr_defaults = require('./attr_defaults');
-var db_sql = require('./sql_action');
 var sub_enc = require('./sub_enc');
-
-function verify_nu(request, body_Obj, req_count, callback) {
-    var rootnm = request.rootnm;
-    var nu_arr = body_Obj[rootnm].nu;
-
-    if(req_count == nu_arr.length) {
-        callback('200');
-        return;
-    }
-
-    var nu = nu_arr[req_count];
-    var sub_nu = url.parse(nu);
-    if(sub_nu.protocol == null) { // ID format
-        if (nu.charAt(0) != '/') {
-            var absolute_url = '/' + nu;
-        }
-        else {
-            absolute_url = nu.replace(/\/\/[^\/]+\/?/, '\/');
-            absolute_url = absolute_url.replace(/\/[^\/]+\/?/, '/');
-        }
-
-        var absolute_url_arr = absolute_url.split('/');
-
-        db_sql.get_ri_sri(request.db_connection, absolute_url_arr[1].split('?')[0], function (err, results) {
-            if (err) {
-                callback('500-2');
-            }
-            else {
-                absolute_url = (results.length == 0) ? absolute_url : ((results[0].hasOwnProperty('ri')) ? absolute_url.replace('/' + absolute_url_arr[1], results[0].ri) : absolute_url);
-
-                results = null;
-                db_sql.select_ri_lookup(request.db_connection, absolute_url, function (err, results_ri) {
-                    if (results_ri.length == 0) {
-                        callback('500-2');
-                        return;
-                    }
-
-                    results_ri = null;
-                    verify_nu(request, body_Obj, ++req_count, function (code) {
-                        callback(code);
-                    });
-                });
-            }
-        });
-    }
-    else {
-        verify_nu(request, body_Obj, ++req_count, function (code) {
-            callback(code);
-        });
-    }
-}
+var nu_resolve = require('./nu_resolve');
 
 exports.build_sub = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.rootnm;
@@ -90,9 +38,9 @@ exports.build_sub = function(request, resource_Obj, body_Obj, callback) {
         return;
     }
 
-    // verify nu
-    verify_nu(request, body_Obj, 0, function (code) {
-        if(code === '200') {
+    // nu 확인 — 갱신(resource.update_resource)도 같은 것을 부른다
+    nu_resolve.verify(request.db_connection, body_Obj[rootnm].nu, function (ok) {
+        if(ok) {
             resource_Obj[rootnm].nu = body_Obj[rootnm].nu;
 
             resource_Obj[rootnm].enc = (body_Obj[rootnm].enc) ? body_Obj[rootnm].enc : attr_defaults.of('sub', 'enc');
@@ -114,10 +62,10 @@ exports.build_sub = function(request, resource_Obj, body_Obj, callback) {
             request.resourceObj = JSON.parse(JSON.stringify(resource_Obj));
             resource_Obj = null;
 
-            callback(code);
+            callback('200');
         }
         else {
-            callback(code)
+            callback('500-2');
         }
     });
 };

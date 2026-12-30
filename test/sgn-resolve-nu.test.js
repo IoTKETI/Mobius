@@ -76,6 +76,33 @@ test('poa 가 비면 빠진다', async () => {
     assert.ok(lines.some((l) => /받을 리소스에 poa 가 없다: \/Cae1/.test(l)), lines.join('\n'));
 });
 
+test('못 푼 nu 는 빼고 이어 간다 — 뒤의 ID 도 풀리고, 못 푼 것 하나에 로그 한 줄', async () => {
+    // 못 푼 문자열을 배열에 남기면 발송이 그것을 주소로 읽어 두 번째 실패 로그를 낸다.
+    stub([{ ri: '/Cempty', sri: 'Cempty', ty: '2', poa: '[]' }, { ri: '/Cae1', sri: 'Cae1', ty: '2', poa: '["http://a"]' }]);
+    const { v, lines } = await quiet(() => run(['Cnone', 'Cempty', 'Cae1', 'mqtt://ok'], '/M/s9'));
+    assert.deepStrictEqual(v, ['http://a', 'mqtt://ok']);
+    assert.deepStrictEqual(lines, [
+        '[noti] fail - sub=/M/s9 nu=Cnone (받을 리소스가 없다: /Cnone)',
+        '[noti] fail - sub=/M/s9 nu=Cempty (받을 리소스에 poa 가 없다: /Cempty)'
+    ]);
+});
+
+test('verify — 발송과 같은 규칙으로 찾고, 그 주소의 리소스가 있어야 통과한다', async () => {
+    const verify = (nu) => quiet(() => new Promise((r) => nu_resolve.verify({}, nu, r))).then((x) => x.v);
+    const AE = { ri: '/Mobius/ae1', sri: 'Cae1', ty: '2', poa: '[]' };
+    let s = stub([]);
+    assert.strictEqual(await verify(['mqtt://b/t', 'http://h/p']), true);
+    assert.strictEqual(s.sri_calls.length + s.res_calls.length, 0, '주소만 있으면 묻지 않는다');
+    stub([AE], { sriRows: [{ sri: 'Cae1', ri: '/Mobius/ae1' }] });
+    assert.strictEqual(await verify(['Cae1?ct=json', 'mqtt://b/t']), true, 'poa 는 비어 있어도 된다 — 나중에 채운다');
+    // 발송은 첫 조각의 sri 로도 찾지만(Cae1/none → Cae1), 확인은 그 주소 자체가 있어야 한다
+    assert.strictEqual(await verify(['Cae1/none']), false);
+    stub([]);
+    assert.strictEqual(await verify(['Cnone']), false);
+    stub([], { sriErr: new Error('x') });
+    assert.strictEqual(await verify(['Cae1']), false);
+});
+
 test('ri 매치가 sri 매치보다 먼저다 (옛 코드에서 미정의였던 순서를 고정)', async () => {
     stub([{ ri: '/other', sri: 'Cae1', ty: '2', poa: '["http://by-sri"]' }, { ri: '/Cae1', sri: 'zzz', ty: '2', poa: '["http://by-ri"]' }]);
     assert.deepStrictEqual(await run(['Cae1']), ['http://by-ri']);

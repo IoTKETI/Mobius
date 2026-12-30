@@ -58,6 +58,7 @@ var defaults = require('./defaults');
 var et_rules = require('./et_rules');
 var modified_attrs = require('./modified_attrs');
 var sub_enc = require('./sub_enc');
+var nu_resolve = require('./nu_resolve');   // 구독 nu 확인 (갱신)
 var child_types = require('./child_types');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
@@ -1529,12 +1530,28 @@ function update_resource(request, callback) {
                         callback(chty_code);
                         return;
                     }
-                    check_et();
+                    check_nu();
                 });
                 return;
             }
         }
-        check_et();
+        check_nu();
+
+        // 구독의 nu — 생성(sub.build_sub)과 같은 확인이다. 없는 리소스를 가리키면 받지 않는다(500-2, 2026-12-30). 그 앞은 확인하지
+        // 않아 200 을 답하고 알림만 안 갔다.
+        function check_nu() {
+            if (rootnm !== 'sub' || !body_Obj[rootnm].hasOwnProperty('nu')) {
+                check_et();
+                return;
+            }
+            nu_resolve.verify(request.db_connection, body_Obj[rootnm].nu, function (ok) {
+                if (!ok) {
+                    callback('500-2');
+                    return;
+                }
+                check_et();
+            });
+        }
 
         function check_et() {
         // et — 지난 값·틀린 형식만 거절한다. 앞당기든 늦추든 받은 값이고 자식은 보지 않는다(사용자 결정

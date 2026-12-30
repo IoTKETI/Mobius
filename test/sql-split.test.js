@@ -26,7 +26,7 @@ const NAMES = [
     'count_orphan_lookup', 'counter_drift', 'create_cin', 'decrement_cnt_counters', 'delete_cin_one', 'delete_cnt_hide',
     'delete_console_account', 'delete_console_link', 'delete_console_link_requests_by_aid', 'delete_console_links_by_aid',
     'delete_lookup', 'delete_lookup_et', 'delete_orphan_lookup', 'delete_ri_lookup', 'descendant_max_lvl', 'discovery_batch_size',
-    'fold_acpi_list', 'get_cni_count', 'get_hit_all', 'get_ri_sri', 'get_ri_sri_in', 'insert_acp', 'insert_acp_audit', 'insert_ae',
+    'fold_acpi_list', 'get_cni_count', 'get_hit_all', 'get_ri_sri_in', 'insert_acp', 'insert_acp_audit', 'insert_ae',
     'insert_bat', 'insert_cb', 'insert_cin', 'insert_cnt', 'insert_console_account', 'insert_console_link',
     'insert_console_link_request', 'insert_console_log', 'insert_csr', 'insert_dvc', 'insert_dvi', 'insert_fcnt', 'insert_fwr',
     'insert_grp', 'insert_hd_bat', 'insert_hd_binSh', 'insert_hd_brigs', 'insert_hd_colSn', 'insert_hd_color', 'insert_hd_dooLk',
@@ -59,7 +59,7 @@ function areaFiles() {
 
 test('모아 내보낸 이름이 정리 뒤 목록과 같다', () => {
     const sa = require('../mobius/sql_action');
-    assert.strictEqual(NAMES.length, 184);
+    assert.strictEqual(NAMES.length, 183);
     assert.deepStrictEqual(Object.keys(sa).sort(), NAMES);
 });
 

@@ -34,36 +34,20 @@ function classify(nu) {
     return { absolute_url: absolute_url, seg_raw: seg_raw, sri: seg_raw.split('?')[0] };
 }
 
-/**
- * @param connection  DB 핸들 (ID 형이 하나도 없으면 쓰지 않는다)
- * @param nu_arr      구독의 nu 목록
- * @param sub_ri      로그 역추적용 구독 ri
- * @param callback    callback(resolved) — URL 문자열 배열. 원래 순서, ID 는 늘어나거나 빠진다
- */
-exports.resolve = function (connection, nu_arr, sub_ri, callback) {
-    var items = nu_arr.map(function (nu) { return { nu: nu, id: classify(String(nu)), ri: null, out: null }; });
+// nu 목록의 ID 형 항목마다 가리키는 리소스를 찾는다 — 찾으면 it.row, 못 찾으면 it.why(까닭). URL 은 it.id 가 null 이다.
+// 발송(resolve)과 구독 생성 · 갱신의 확인(verify)이 같이 쓴다. ID 형이 하나도 없으면 질의하지 않는다.
+function locate(connection, nu_arr, callback) {
+    var items = nu_arr.map(function (nu) { return { nu: nu, id: classify(String(nu)), ri: null, row: null, why: null }; });
     var ids = items.filter(function (it) { return it.id; });
+    if (ids.length === 0) { callback(items); return; }
 
-    function fail(it, why) {
-        console.error('[noti] fail - sub=' + (sub_ri || '?') + ' nu=' + it.nu + ' (' + why + ')');
-        it.out = [];
+    function fail_all(why) {
+        ids.forEach(function (it) { it.why = why; });
+        callback(items);
     }
-    function finish() {
-        var out = [];
-        items.forEach(function (it) {
-            if (!it.id) { out.push(it.nu); }
-            else if (it.out) { Array.prototype.push.apply(out, it.out); }
-        });
-        callback(out);
-    }
-    if (ids.length === 0) { finish(); return; }
 
     db_sql.get_ri_sri_in(connection, ids.map(function (it) { return it.id.sri; }), function (err, rows) {
-        if (err) {
-            ids.forEach(function (it) { fail(it, 'nu 해석 중 DB 오류'); });
-            finish();
-            return;
-        }
+        if (err) { fail_all('nu 해석 중 DB 오류'); return; }
         var map = {};
         (rows || []).forEach(function (r) { if (!(r.sri in map)) { map[r.sri] = r.ri; } });
         ids.forEach(function (it) {
@@ -78,26 +62,59 @@ exports.resolve = function (connection, nu_arr, sub_ri, callback) {
             ids.map(function (it) { return it.ri; }),
             ids.map(function (it) { return it.id.sri; }),
             function (err2, found) {
-                if (err2) {
-                    ids.forEach(function (it) { fail(it, '받을 리소스 조회 중 DB 오류'); });
-                    finish();
-                    return;
-                }
+                if (err2) { fail_all('받을 리소스 조회 중 DB 오류'); return; }
                 ids.forEach(function (it) {
-                    var row = null;
-                    for (var i = 0; i < found.length && !row; i++) { if (found[i].ri === it.ri) { row = found[i]; } }
-                    for (var j = 0; j < found.length && !row; j++) { if (found[j].sri === it.id.sri) { row = found[j]; } }
-                    if (!row) { fail(it, '받을 리소스가 없다: ' + it.ri); return; }
-
-                    var poa_arr = poa_util.parse(row.poa, '[sgn_action] ' + it.ri);
-                    if (poa_arr === null || poa_arr.length === 0) { fail(it, '받을 리소스에 poa 가 없다: ' + it.ri); return; }
-
-                    it.out = poa_arr.map(function (p) {
-                        if (url.parse(p).protocol == null) { return 'http://localhost:7579' + it.id.absolute_url; }
-                        return (p.charAt(p.length - 1) == '/') ? p.slice(0, -1) : p;
-                    });
+                    for (var i = 0; i < found.length && !it.row; i++) { if (found[i].ri === it.ri) { it.row = found[i]; } }
+                    for (var j = 0; j < found.length && !it.row; j++) { if (found[j].sri === it.id.sri) { it.row = found[j]; } }
+                    if (!it.row) { it.why = '받을 리소스가 없다: ' + it.ri; }
                 });
-                finish();
+                callback(items);
             });
+    });
+}
+
+/**
+ * 구독 생성 · 갱신이 받은 nu 를 확인한다 — ID 형 항목이 가리키는 리소스가 이 CSE 에 있는가. 발송과 같은 규칙으로 찾으므로
+ * 통과한 nu 는 발송 때도 풀린다(2026-12-30 — 그 앞은 sub.js 가 규칙을 따로 두어 발송되는 형태를 거절했고, 갱신은 확인하지 않았다).
+ * URL 은 보지 않는다. poa 가 비어 있어도 된다 — AE 가 나중에 채울 수 있다.
+ *
+ * 발송은 그 주소에 리소스가 없으면 첫 조각의 sri 로도 찾는다(Cae1/none 이 Cae1 의 poa 로 간다). 확인은 그 주소 자체가 있어야 한다.
+ *
+ * @param callback    callback(ok) — 하나라도 없으면 false
+ */
+exports.verify = function (connection, nu_arr, callback) {
+    locate(connection, nu_arr, function (items) {
+        var bad = items.filter(function (it) { return it.id && !(it.row && it.row.ri === it.ri); });
+        bad.forEach(function (it) { console.log('[sub] nu 를 받지 않는다 - nu=' + it.nu + ' (' + (it.why || '받을 리소스가 없다: ' + it.ri) + ')'); });
+        callback(bad.length === 0);
+    });
+};
+
+/**
+ * @param connection  DB 핸들 (ID 형이 하나도 없으면 쓰지 않는다)
+ * @param nu_arr      구독의 nu 목록
+ * @param sub_ri      로그 역추적용 구독 ri
+ * @param callback    callback(resolved) — URL 문자열 배열. 원래 순서, ID 는 늘어나거나 빠진다
+ */
+exports.resolve = function (connection, nu_arr, sub_ri, callback) {
+    function fail(it, why) {
+        console.error('[noti] fail - sub=' + (sub_ri || '?') + ' nu=' + it.nu + ' (' + why + ')');
+    }
+
+    locate(connection, nu_arr, function (items) {
+        var out = [];
+        items.forEach(function (it) {
+            if (!it.id) { out.push(it.nu); return; }
+            if (!it.row) { fail(it, it.why); return; }
+
+            var poa_arr = poa_util.parse(it.row.poa, '[sgn_action] ' + it.ri);
+            if (poa_arr === null || poa_arr.length === 0) { fail(it, '받을 리소스에 poa 가 없다: ' + it.ri); return; }
+
+            poa_arr.forEach(function (p) {
+                if (url.parse(p).protocol == null) { out.push('http://localhost:7579' + it.id.absolute_url); return; }
+                out.push((p.charAt(p.length - 1) == '/') ? p.slice(0, -1) : p);
+            });
+        });
+        callback(out);
     });
 };

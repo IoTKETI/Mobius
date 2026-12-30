@@ -231,27 +231,7 @@ test('모든 신호에 구독 ri 가 붙는다', function () {
         'arm label 에 구독 ri 가 없다 — 타임아웃 로그를 역추적할 수 없다');
 });
 
-test('못 푼 nu 는 빼고 이어 간다 — 해석 실패 갈래 넷 전부', function () {
-    // 예전(get_nu_arr)에는 주석이 '순회만 이어 간다' 인데 코드는 callback 후 return 이라
-    // 거기서 끝났다. 그러면 뒤에 오는 ID 형식 nu 가 영영 안 풀린다. 그리고 못 푼
-    // 문자열을 배열에 남기면 발송 단계가 그것을 주소로 착각해 엉뚱한 두 번째 실패
-    // 로그를 낸다 — 구독 하나가 두 줄로 보인다.
-    //
-    // 지금은 mobius/nu_resolve.js 가 맡는다. 동작은 test/sgn-resolve-nu.test.js 가
-    // 실제로 돌려 본다. 여기서는 실패 사유 넷이 전부 "빼고 남긴다"(fail) 로 가는지만
-    // 소스로 잠근다 — 하나라도 return 으로 새면 그 nu 가 배열에 남는다.
-    const src = fs.readFileSync(path.join(ROOT, 'mobius', 'nu_resolve.js'), 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, ' ').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
-    const reasons = ['nu 해석 중 DB 오류', '받을 리소스 조회 중 DB 오류', '받을 리소스가 없다: ', '받을 리소스에 poa 가 없다: '];
-    reasons.forEach(function (r) {
-        assert.ok(new RegExp("fail\\(it, '" + r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(src),
-            '실패 사유가 fail() 로 가지 않는다: ' + r);
-    });
-    // 호출만 센다 — `function fail(it, why)` 정의는 따옴표가 뒤따르지 않는다.
-    assert.strictEqual((src.match(/fail\(it, '/g) || []).length, 4, '실패 갈래는 정확히 넷이다');
-    // 발송기가 쓰는 것은 finish() 가 재조립한 배열뿐이다 — 못 푼 항목은 out 이 [] 라 사라진다.
-    assert.ok(/else if \(it\.out\) \{ Array\.prototype\.push\.apply\(out, it\.out\); \}/.test(src));
-});
+// 못 푼 nu 를 빼고 이어 가는 것(실패 갈래 넷)은 test/sgn-resolve-nu.test.js 가 동작으로 본다.
 
 test('MQTT 알림이 브로커 단절 때 메모리에 무한히 쌓이지 않는다', function () {
     // mqtt.js 는 연결이 끊긴 동안 QoS 0 발행을 **크기 제한 없는 배열**에 쌓는다.
