@@ -133,7 +133,7 @@ function update_cols(seen, table) {
 
 const LISTS = ['acpi', 'lbl', 'aa', 'at', 'poa', 'srv', 'csz', 'nu', 'mid', 'macp', 'rels', 'uds', 'srt', 'osd', 'asd',
     'daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl'];
-const OBJS = ['enc', 'bn', 'pv', 'pvs', 'cas', 'esi', 'ape', 'spty', 'nar', 'conr'];
+const OBJS = ['enc', 'bn', 'rl', 'pv', 'pvs', 'cas', 'esi', 'ape', 'spty', 'nar', 'conr'];
 // 드라이버는 배열·객체 바인딩을 저마다 다르게 다룬다 — SQLite 는 "[object Object]", MySQL 은 원소를
 // 펼쳐 자리를 밀거나 첫 값만 남겼다(ae csz, 2026-12-10 실측). 쓰는 값은 전부 문자열·숫자·null 이어야 한다.
 function object_bindings(fn_name, seen) {
@@ -211,6 +211,20 @@ test('ae 의 csz 는 JSON 문자열로 저장한다 — 배열을 그대로 바�
         const st = seen.find((x) => /^(insert into|update) `ae`/.test(x.sql));
         assert.ok(st.bindings.indexOf('["application/json","application/cbor"]') >= 0, fn + ': ' + JSON.stringify(st.bindings));
     });
+});
+
+test('sub 의 rl 은 JSON 문자열로 저장하고 객체로 읽는다 — 안 보낸 행은 빈 값 그대로다', function () {
+    const rl = { mnn: 2, tww: 'PT1S' };
+    ['insert_sub', 'update_sub'].forEach(function (fn) {
+        const wrote = (v) => capture(fn, Object.assign(sample('sub'), { rl: v })).find((x) => /^(insert into|update) `sub`/.test(x.sql));
+        assert.ok(wrote(rl).bindings.indexOf('{"mnn":2,"tww":"PT1S"}') >= 0, fn + ': ' + JSON.stringify(wrote(rl).bindings));
+        assert.ok(wrote('').bindings.indexOf('""') < 0, fn + ' 가 빈 rl 을 \'""\' 로 적었다');
+    });
+    const row = (v) => { const o = { rl: v }; makeObject(o); return o.rl; };
+    assert.deepStrictEqual(row('{"mnn":2,"tww":"PT1S"}'), rl);
+    assert.strictEqual(row(''), '');
+    assert.strictEqual(row(null), null);
+    assert.strictEqual(row('[object Object]'), '[object Object]');   // 고치기 전 PUT 이 남긴 값 — 그대로 둔다
 });
 
 test('build_ae 가 보낸 nl 을 받는다 — 안 보내면 기본값(빈 값)', function () {

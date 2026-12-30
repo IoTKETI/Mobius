@@ -27,6 +27,15 @@ var ACP_R3 = ['adri', 'apri', 'airi'];
 var AE_R3 = ['esi', 'mei', 'regs', 'trps', 'scp', 'tren', 'ape'];
 var AE_R3_JSON = ['esi', 'scp', 'ape'];
 
+// 구독 rl(rateLimit) — 객체라 JSON 문자열로 쓴다. 그대로 바인딩하면 생성은 "[object Object]" 가 되거나 문장이 깨지고 갱신도
+// 그랬다. 보내지 않은 값은 빈 문자열이다. 읽을 때는 resource.js 의 makeObject 가 푼다.
+function rl_text(rl) {
+    if (rl === undefined || rl === null || rl === '') {
+        return '';
+    }
+    return (typeof rl === 'string') ? rl : JSON.stringify(rl);
+}
+
 // (ct, ri) 순서의 열쇠 조건 — after 보다 뒤(asc) 또는 앞(desc). (pi, ty, ct) 인덱스가 PK ri 까지 담고 있어 범위로 읽는다.
 // 튜플 비교 (ct, ri) > (?, ?) 대신 풀어 쓴다 — 두 백엔드에서 같은 모양으로 인덱스를 탄다.
 function keyset(qb, direction, after) {
@@ -49,6 +58,7 @@ function g(name) {
 }
 
 exports.put_r3 = put_r3;
+exports.rl_text = rl_text;
 exports.ACP_R3 = ACP_R3;
 exports.AE_R3 = AE_R3;
 exports.AE_R3_JSON = AE_R3_JSON;

@@ -894,6 +894,18 @@ global.makeObject = function (obj) {
                             }
                         }
                     }
+                    // sub rl(rateLimit) — JSON 으로 저장한다(sql/create.js · sql/update.js). 안 보낸 행은 빈 값이고 그대로 둔다
+                    // — 갱신이 읽은 행을 그대로 다시 쓴다. 풀리지 않는 값(고치기 전 PUT 이 남긴 "[object Object]")도 그대로다.
+                    else if (attr == 'rl') {
+                        if (obj.rl) {
+                            try {
+                                var rl = JSON.parse(obj.rl);
+                                if (rl && typeof rl === 'object') { obj.rl = rl; }
+                            }
+                            catch (e) {
+                            }
+                        }
+                    }
                     else if (attr == 'trqp') {
                         var trqp_type = getType(obj.trqp);
                         if (trqp_type === 'object' || trqp_type === 'array' || trqp_type === 'string_object') {
