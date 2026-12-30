@@ -25,7 +25,7 @@ var url = require('url');
 var db_sql = require('./sql_action');
 var poa_util = require('./poa');
 
-// 옛 get_nu_arr 의 ID 판정과 접기 그대로. URL 이면 null.
+// 옛 get_nu_arr 의 ID 판정과 접기 그대로. URL 이면 null. 부르기 전에 읽을 수 있는 값인지 본다(locate).
 function classify(nu) {
     if (url.parse(nu).protocol != null) { return null; }
     var absolute_url = nu.replace(usespid + usecseid + '/', '/').replace(usecseid + '/', '/');
@@ -35,9 +35,13 @@ function classify(nu) {
 }
 
 // nu 목록의 ID 형 항목마다 가리키는 리소스를 찾는다 — 찾으면 it.row, 못 찾으면 it.why(까닭). URL 은 it.id 가 null 이다.
+// 주소로 읽을 수 없는 항목은 it.id 없이 it.why 만 있다 — 입구가 막지만(400-89) 옛 행과 X-M2M-RTU 헤더(rt=2)로 온다.
 // 발송(resolve)과 구독 생성 · 갱신의 확인(verify)이 같이 쓴다. ID 형이 하나도 없으면 질의하지 않는다.
 function locate(connection, nu_arr, callback) {
-    var items = nu_arr.map(function (nu) { return { nu: nu, id: classify(String(nu)), ri: null, row: null, why: null }; });
+    var items = nu_arr.map(function (nu) {
+        var ok = poa_util.parse_url(String(nu)) !== null;
+        return { nu: nu, id: ok ? classify(String(nu)) : null, ri: null, row: null, why: ok ? null : '주소로 읽을 수 없다' };
+    });
     var ids = items.filter(function (it) { return it.id; });
     if (ids.length === 0) { callback(items); return; }
 
@@ -84,7 +88,7 @@ function locate(connection, nu_arr, callback) {
  */
 exports.verify = function (connection, nu_arr, callback) {
     locate(connection, nu_arr, function (items) {
-        var bad = items.filter(function (it) { return it.id && !(it.row && it.row.ri === it.ri); });
+        var bad = items.filter(function (it) { return it.id ? !(it.row && it.row.ri === it.ri) : it.why; });
         bad.forEach(function (it) { console.log('[sub] nu 를 받지 않는다 - nu=' + it.nu + ' (' + (it.why || '받을 리소스가 없다: ' + it.ri) + ')'); });
         callback(bad.length === 0);
     });
@@ -104,8 +108,8 @@ exports.resolve = function (connection, nu_arr, sub_ri, callback) {
     locate(connection, nu_arr, function (items) {
         var out = [];
         items.forEach(function (it) {
+            if (it.why) { fail(it, it.why); return; }
             if (!it.id) { out.push(it.nu); return; }
-            if (!it.row) { fail(it, it.why); return; }
 
             var poa_arr = poa_util.parse(it.row.poa, '[sgn_action] ' + it.ri);
             if (poa_arr === null || poa_arr.length === 0) { fail(it, '받을 리소스에 poa 가 없다: ' + it.ri); return; }

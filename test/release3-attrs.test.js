@@ -205,6 +205,7 @@ const parse_body_format = (function () {
     fs.writeFileSync(tmp,
         'function parse_to_json(request, callback) { callback(\'200\'); }\n' +
         'var numeric_attrs = require(' + JSON.stringify(M('numeric_attrs.js')) + ');\n' +
+        'var poa_util = require(' + JSON.stringify(M('poa.js')) + ');\n' +
         'var name_limits = require(' + JSON.stringify(M('name_limits.js')) + ');\n' +
         'var sub_enc = require(' + JSON.stringify(M('sub_enc.js')) + ');\n' +
         text + '\nmodule.exports = parse_body_format;\n', 'utf8');

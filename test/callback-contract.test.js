@@ -99,6 +99,21 @@ test('poa.parse 는 깨진 값에 던지지 않고 null 을 준다', function ()
     }
 });
 
+test('poa.parse 는 쓸 수 없는 항목만 뺀다 — 문자열이 아니거나, 주소로 읽을 수 없거나, 포트가 65535 를 넘는 것', function () {
+    // 호출부가 모두 url.parse 와 http.request 에 넣는다. 둘 다 이런 값에 던지고, DB 콜백 안이라 워커가 죽는다.
+    const lines = [];
+    const orig = console.error;
+    console.error = function (s) { lines.push(String(s)); };
+    try {
+        assert.deepStrictEqual(poa.parse('[123,"http://[abc","http://h:99999/x","http://ok:65535","Mobius/ae"]', '[어디서] ri'),
+            ['http://ok:65535', 'Mobius/ae']);
+        assert.deepStrictEqual(poa.parse(['http://a\u0000b/'], 'x'), []);
+    } finally {
+        console.error = orig;
+    }
+    assert.ok(/3개/.test(lines[0]) && /\[어디서\] ri/.test(lines[0]), lines.join('\n'));
+});
+
 test('poa.parse 는 읽을 수 없을 때 이유를 로그로 남긴다', function () {
     const lines = [];
     const orig = console.error;

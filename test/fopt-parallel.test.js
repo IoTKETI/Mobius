@@ -72,6 +72,20 @@ test('멤버 12개가 각 300ms 걸릴 때 동시에 8개까지만 나가고 전
     } finally { await s.close(); }
 });
 
+test('요청을 보낼 수 없는 멤버(이름이 한글)는 빼고 나머지를 집계한다 — 던지지 않는다', async () => {
+    // Node 는 인코딩하지 않은 한글 경로에 던진다(ERR_UNESCAPED_CHARACTERS). DB 콜백 안이라 워커가 죽었다(2026-12-30 실측).
+    const s = await memberServer(() => ({})).start();
+    const e = console.error, lines = [];
+    console.error = (m) => lines.push(String(m));
+    try {
+        const agr = await run(fakeRequest(), targets(s, ['m0', '한글', 'm2']));
+        assert.deepStrictEqual(Object.keys(agr).length, 2);
+        assert.deepStrictEqual(s.hits.sort(), ['/Remote/m0', '/Remote/m2']);
+        assert.deepStrictEqual(await run(fakeRequest(), targets(s, ['한글'])), {}, '하나뿐이어도 콜백이 온다');
+    } finally { console.error = e; await s.close(); }
+    assert.ok(lines.some((l) => /\/Remote\/한글/.test(l)), lines.join('\n'));
+});
+
 test('첫 멤버가 가장 늦게 답해도 agr 의 키 순서는 mid 순서다 — 응답 본문이 직렬일 때와 같다', async () => {
     const delay = { '/Remote/a': 400, '/Remote/b': 300, '/Remote/c': 200, '/Remote/d': 100 };
     const s = await memberServer((u) => ({ delay: delay[u] })).start();
@@ -200,7 +214,8 @@ test('fopt.js 는 멤버마다 조회하지 않는다 — 원값과 접은 값�
     assert.match(src, /fanout\.route\(ri_list, cse_poa/);
     assert.match(src, /fanout\.run\(request, targets/);
     // grp.mid 는 복사본을 접는다 — make_internal_ri 는 제자리에서 고친다
-    assert.match(src, /var raw = grp\.mid\.slice\(\)/);
+    // (filter 가 새 배열을 준다. 문자열이 아닌 멤버도 거기서 빠진다 — test/fopt-early-release.test.js)
+    assert.match(src, /var raw = grp\.mid\.filter\(/);
 });
 
 test('fanout.js 는 DB 와 전역을 모른다', () => {

@@ -308,7 +308,14 @@ exports.run = function (request, targets, callback) {
                 continue;
             }
             inflight++;
-            request_to_member(request, target, settle(i));
+            var done = settle(i);
+            try { request_to_member(request, target, done); }
+            catch (e) {
+                // Node 는 보낼 수 없는 요청에 그 자리에서 던진다 — 인코딩하지 않은 한글 이름의 멤버가 그렇다. 여기는 DB 콜백 안이라
+                // 워커가 죽었다(2026-12-30). 다른 실패처럼 그 멤버만 뺀다. 바로 부르면 launch 가 자기 안에서 다시 돈다.
+                console.error('[fopt_member] 요청을 보낼 수 없어 결과에서 제외한다: ' + target.ri + ' — ' + e.message);
+                setImmediate(done, null);
+            }
         }
         if (inflight === 0 && next >= targets.length) {
             finish();

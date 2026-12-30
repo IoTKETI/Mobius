@@ -46,7 +46,11 @@ exports.check = function(request, grp, body_Obj, callback, release_db) {
         // 합쳐 whereIn 한 번에 묻고 옛 우선순위대로 고른다. 멤버별 조회는 없다.
         // (배포 그룹 5개의 mid 는 전부 'Mobius/…' 형이라 접은 값 쪽으로 간다 — 2026-09-05 실측.)
         // grp.mid 는 그대로 둔다 — make_internal_ri 는 제자리에서 고친다.
-        var raw = grp.mid.slice();
+        // 문자열이 아닌 멤버는 뺀다 — 입구가 막지만(400-77) 그 전에 저장된 행은 fanout.route 의 split 에서 워커를 죽였다(2026-12-30).
+        var raw = grp.mid.filter(function (m) { return typeof m === 'string'; });
+        if (raw.length !== grp.mid.length) {
+            console.error('[fopt] 문자열이 아닌 mid ' + (grp.mid.length - raw.length) + '개를 건너뛴다 (' + grp.ri + ')');
+        }
         var folded = raw.slice();
         make_internal_ri(folded);
         var resolved = [];

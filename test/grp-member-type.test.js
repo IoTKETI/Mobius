@@ -208,6 +208,13 @@ test('원격 멤버 — 받은 타입으로 판정하고, 404 는 어긋남, 닿
     assert.strictEqual(String(n.grp.mtv), 'false');
 });
 
+test('물어볼 수 없는 원격 멤버(이름이 한글)는 판정하지 못한 것이다 — 남기고 mtv false', async function () {
+    const r = await create({ mt: 3, csy: 2, mid: ['/rcse/한글', C1] });
+    assert.strictEqual(r.code, '200');
+    assert.deepStrictEqual(r.grp.mid, ['/rcse/한글', C1]);
+    assert.strictEqual(String(r.grp.mtv), 'false');
+});
+
 test('5105 RECEIVER_HAS_NO_PRIVILEGE 는 HTTP 403 이다 — 사유 403-10', function () {
     const c = reason.get('403-10').code;
     assert.strictEqual(c.name, 'RECEIVER_HAS_NO_PRIVILEGE');

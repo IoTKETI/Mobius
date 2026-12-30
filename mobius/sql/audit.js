@@ -7,7 +7,6 @@ var _this = require('../sql_action');
 var facade = require('../db');
 
 // 구독 도달성 감사(audit_subscriptions)가 nu 와 poa 를 읽는다.
-var url = require('url');
 var poa_util = require('../poa');
 
 // req(ty=17) 관련 질의는 전부 걷어냈다 — insert_req / update_req / delete_req.
@@ -576,7 +575,11 @@ exports.audit_subscriptions = function (connection, opts, callback) {
                             return;
                         }
                         nu_arr.forEach(function (nu) {
-                            var parsed = url.parse(String(nu));
+                            var parsed = poa_util.parse_url(String(nu));
+                            if (parsed === null) {
+                                note(ri, row.pi, String(nu), SUB_AUDIT_REASON.NU_EMPTY, 'nu 를 주소로 읽을 수 없다');
+                                return;
+                            }
                             if (parsed.protocol === null) {
                                 // ID 형식이다. 대상 리소스를 확인해야 한다.
                                 var split = split_id_nu(nu);

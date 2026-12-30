@@ -87,6 +87,25 @@ test('못 푼 nu 는 빼고 이어 간다 — 뒤의 ID 도 풀리고, 못 푼 �
     ]);
 });
 
+test('주소로 읽을 수 없는 nu 는 빼고 이어 간다 — 저장된 구독 · rt=2 의 X-M2M-RTU', async () => {
+    const s = stub([]);
+    const { v, lines } = await quiet(() => run(['http://[abc', 'mqtt://ok'], '/M/s9'));
+    assert.deepStrictEqual(v, ['mqtt://ok']);
+    assert.deepStrictEqual(lines, ['[noti] fail - sub=/M/s9 nu=http://[abc (주소로 읽을 수 없다)']);
+    assert.strictEqual(s.sri_calls.length, 0, 'ID 가 아니다');
+    assert.strictEqual((await quiet(() => new Promise((r) => nu_resolve.verify({}, ['http://[abc'], r)))).v, false);
+});
+
+test('저장된 poa 에 문자열이 아닌 값이 있으면 그것만 뺀다 — 던지지 않는다', async () => {
+    stub([{ ri: '/Mobius/ae1', sri: 'Cae1', ty: '2', poa: '[123,"http://a",{"b":1},null]' }]);
+    const a = await quiet(() => run(['Cae1']));
+    assert.deepStrictEqual(a.v, ['http://a']);
+    stub([{ ri: '/Mobius/ae1', sri: 'Cae1', ty: '2', poa: '[123]' }]);
+    const b = await quiet(() => run(['Cae1', 'mqtt://ok']));
+    assert.deepStrictEqual(b.v, ['mqtt://ok']);
+    assert.ok(b.lines.some((l) => /받을 리소스에 poa 가 없다/.test(l)), b.lines.join('\n'));
+});
+
 test('verify — 발송과 같은 규칙으로 찾고, 그 주소의 리소스가 있어야 통과한다', async () => {
     const verify = (nu) => quiet(() => new Promise((r) => nu_resolve.verify({}, nu, r))).then((x) => x.v);
     const AE = { ri: '/Mobius/ae1', sri: 'Cae1', ty: '2', poa: '[]' };

@@ -97,6 +97,17 @@ test('fopt.check 는 질의 둘을 마친 뒤, 멤버 요청 전에 반납한다
     assert.deepStrictEqual(r.result, [null, 'OK']);
 });
 
+test('저장된 mid 에 문자열이 아닌 값이 있으면 그 멤버만 뺀다 — 목록을 풀 때도 보낼 때도', function () {
+    order.length = 0; fail_at = null;
+    let listed = null;
+    const list_sri = global.get_ri_list_sri;
+    global.get_ri_list_sri = (req, list, out, i, cb) => { listed = list.slice(); list_sri(req, list, out, i, cb); };
+    const quiet = console.error; console.error = () => {};
+    try { fopt.check({ headers: {}, db_connection: {} }, { ri: '/Mobius/g', mid: [123, 'Mobius/ae/c0', ['x'], null] }, {}, () => {}); }
+    finally { console.error = quiet; global.get_ri_list_sri = list_sri; }
+    assert.deepStrictEqual(listed, ['Mobius/ae/c0', 'Mobius/ae/c0']);   // 원값과 접은 값
+});
+
 test('질의가 실패하면 반납하지 않고 사유 코드를 올린다 — 반납은 정산기가 한다', function () {
     assert.deepStrictEqual(check('route'), { order: ['update_route'], result: ['500-1', undefined] });
     assert.deepStrictEqual(check('list'), { order: ['update_route', 'get_ri_list_sri'], result: ['500-1', undefined] });

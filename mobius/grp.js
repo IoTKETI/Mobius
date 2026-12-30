@@ -260,14 +260,22 @@ exports.validate_members = function (connection, origin, group, callback) {
                         next(k + 1);
                         return;
                     }
-                    fetch_member_type(origin, ris[i], poa[cb_name], group.mt, parts[i].fopt, function (v) {
-                        if (v === 'denied') {
-                            callback('403-10');
-                            return;
-                        }
-                        verdicts[i] = v;
+                    try {
+                        fetch_member_type(origin, ris[i], poa[cb_name], group.mt, parts[i].fopt, function (v) {
+                            if (v === 'denied') {
+                                callback('403-10');
+                                return;
+                            }
+                            verdicts[i] = v;
+                            next(k + 1);
+                        });
+                    }
+                    catch (e) {
+                        // 보낼 수 없는 요청(인코딩하지 않은 한글 이름)에 Node 가 던진다 — 워커가 죽었다(2026-12-30). 물어보지 못한 것이다.
+                        console.error('[grp member check] 요청을 보낼 수 없다: ' + ris[i] + ' — ' + e.message);
+                        verdicts[i] = 'unknown';
                         next(k + 1);
-                    });
+                    }
                 })(0);
             });
         });

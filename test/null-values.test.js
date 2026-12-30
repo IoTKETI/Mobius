@@ -103,6 +103,7 @@ const parse_body_format = (function () {
         'var numeric_attrs = require(' + JSON.stringify(M('numeric_attrs.js')) + ');\n' +
         'var name_limits = require(' + JSON.stringify(M('name_limits.js')) + ');\n' +
         'var sub_enc = require(' + JSON.stringify(M('sub_enc.js')) + ');\n' +
+        'var poa_util = require(' + JSON.stringify(M('poa.js')) + ');\n' +
         text + '\nmodule.exports = parse_body_format;\n', 'utf8');
     try { return require(tmp); }
     finally { fs.unlinkSync(tmp); }
@@ -144,6 +145,26 @@ const PARSE = [
     ['lbl=[null]',                { cnt: { lbl: [null] } },                       '400-71'],
     ['srv=[null]',                { ae: { srv: [null] } },                        '400-71'],
     ['rels=[null]',               { smd: { rels: [null] } },                      '400-71'],
+    // nu · poa · mid 의 원소가 문자열이 아니다 — 주소로 읽다가(url.parse · split) 워커가 죽었다(2026-12-30 실측).
+    // nu 는 구독을 만들 때, poa 는 그 AE 로 알림을 보낼 때마다, mid 는 /fopt 를 부를 때다.
+    ['nu=[123]',                  { sub: { nu: [123] } },                         '400-77'],
+    ['nu=[주소, {}]',             { sub: { nu: ['http://h/x', {}] } },            '400-77'],
+    ['nu=[["x"]]',                { sub: { nu: [['x']] } },                       '400-77'],
+    ['갱신 nu=[true]',            { sub: { nu: [true] } },                        '400-77', 'PUT'],
+    ['ae poa=[123]',              { ae: { poa: [123] } },                         '400-77'],
+    ['갱신 ae poa=[{}]',          { ae: { poa: [{}] } },                          '400-77', 'PUT'],
+    ['csr poa=[123]',             { csr: { poa: [123] } },                        '400-77'],
+    ['mid=[123]',                 { grp: { mid: [123] } },                        '400-77'],
+    ['갱신 mid=[["x"]]',          { grp: { mid: [['x']] } },                      '400-77', 'PUT'],
+    // 문자열이어도 주소로 읽을 수 없으면(url.parse 가 던진다 · 포트가 65535 를 넘는다) 같은 자리에서 워커가 죽었다
+    ['nu=["http://[abc"]',        { sub: { nu: ['http://[abc'] } },               '400-89'],
+    ['갱신 nu=["http://[abc"]',   { sub: { nu: ['mqtt://h/t', 'http://[abc'] } }, '400-89', 'PUT'],
+    ['ae poa=["http://[abc"]',    { ae: { poa: ['http://[abc'] } },               '400-89'],
+    ['csr poa 포트 99999',        { csr: { poa: ['http://h:99999/x'] } },         '400-89'],
+    ['갱신 csr poa 포트 99999',   { csr: { poa: ['http://h:99999/x'] } },         '400-89', 'PUT'],
+    ['nu 정상 — IPv6 · 포트 · ID', { sub: { nu: ['http://[::1]:80/x', 'mqtt://h:65535/t?ct=json', 'Mobius/ae', '//sp/cse/ae'] } }, '200'],
+    ['poa 정상',                  { ae: { poa: ['http://h/x', 'mqtt://h/t'] } },  '200'],
+    ['mid 정상',                  { grp: { mid: ['Mobius/ae/c', '3-2026'] } },    '200'],
     // 정상 값은 그대로 통과한다
     ['lbl=[""] 는 원소가 있다',   { cnt: { lbl: [''] } },                         '200'],
     ['nu 정상',                   { sub: { nu: ['http://h/x'], enc: { net: [1] } } }, '200'],

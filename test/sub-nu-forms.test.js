@@ -148,3 +148,13 @@ test('없는 리소스를 가리키는 nu 는 생성도 갱신도 5204 로 거�
         assert.deepStrictEqual(u.to, ['http://127.0.0.1:9/old']);
     }
 });
+
+test('구독 점검(관리 콘솔)은 저장된 nu 를 주소로 읽을 수 없어도 끝까지 돌고 그 구독을 알린다', async () => {
+    await quietly(() => p((cb) => db_sql.insert_sub(conn, base('badnu', 23, {
+        nu: ['http://[abc'], enc: { net: [3] }, exc: '', gpi: '', nfu: '', bn: '', rl: '', psn: '', pn: '', nsp: '', ln: '', nct: '1', nec: '', su: ''
+    }), cb)));
+    const r = await quietly(() => p((cb) => db_sql.audit_subscriptions(conn, {}, cb)));
+    const hit = r.findings.filter((x) => x.ri === '/Mobius/badnu');
+    assert.strictEqual(hit.length, 1);
+    assert.strictEqual(hit[0].reason, db_sql.SUB_AUDIT_REASON.NU_EMPTY);
+});

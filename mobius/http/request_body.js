@@ -12,6 +12,9 @@ var numeric_attrs = require('../numeric_attrs');
 // 구독 enc 의 모양 검사 — parse_body_format 이 부른다(400-82~84 · 501-8)
 var sub_enc = require('../sub_enc');
 
+// nu · poa 가 주소로 읽히는 값인가 — parse_body_format 이 부른다(400-89)
+var poa_util = require('../poa');
+
 exports.parse_body_format = parse_body_format;
 exports.parse_to_json = parse_to_json;
 
@@ -169,7 +172,9 @@ function all_strings(list) {
 
 // 원소가 문자열이어야 하는 목록 속성. ae csz(MIME 형식) · mms osd·asd(SDP)와 Release 3 의 새 목록
 // (2026-12-15) — daci·adri·apri·airi 는 m2m:listOfURIs, scp 는 MediaType, dcse·hael·hsl 은 m2m:listOfM2MID.
-var STRING_LIST_ATTRS = ['csz', 'osd', 'asd', 'daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl'];
+// nu·poa·mid 는 주소 · 리소스 ID 다 — 숫자·객체를 받아 두면 주소로 읽다가(url.parse · split) 워커가 죽었다. nu 는 구독을 만들 때,
+// poa 는 그 AE 로 알림을 보낼 때마다, mid 는 /fopt 를 부를 때다(2026-12-30 실측).
+var STRING_LIST_ATTRS = ['nu', 'poa', 'mid', 'csz', 'osd', 'asd', 'daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl'];
 
 // 문자열 하나인 속성 — nl(nodeLink)·or(ontologyRef)는 URI, soi 는 m2m:ID, mei·egid·aid 는 m2m:externalID,
 // sub nfu(notificationForwardingURI)는 URI 다. nfu 는 Release 3 에서 갱신할 수 있게 되며 더했다 — 목록·객체가
@@ -215,6 +220,12 @@ function parse_body_format(request, callback) {
                                 // 규격의 모양이 어긋난다. mms(46)의 osd·asd 도 SDP 문자열의 목록이다.
                                 else if (STRING_LIST_ATTRS.indexOf(attr) !== -1 && !all_strings(body_Obj[prop][attr])) {
                                     callback('400-77');
+                                    return;
+                                }
+                                // 주소로 읽을 수 없는 값('http://[abc' · 포트 99999)은 문자열이어도 url.parse · http.request 가
+                                // 던져 같은 자리에서 워커가 죽었다(2026-12-30 실측). 배포의 nu · poa 는 모두 읽힌다.
+                                else if ((attr == 'nu' || attr == 'poa') && !body_Obj[prop][attr].every(poa_util.readable)) {
+                                    callback('400-89');
                                     return;
                                 }
                             }

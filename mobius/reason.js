@@ -289,8 +289,8 @@ var REASON = {
     // 열 수가 어긋난다), 갱신은 보낸 값을 돌려주면서 "[object Object]" 를 저장했다(2026-12-10 실측).
     // csz 자체가 목록이 아니면 400-8 이다(lbl 의 400-9 와 원소 null 의 400-71 을 가른 것과 같다).
     // Release 3 맞추기 2단계(2026-12-15)에서 or·mei·egid·aid·nfu 와 새 목록 속성의 원소를 더했다(app.js 의 STRING_ATTRS ·
-    // STRING_LIST_ATTRS).
-    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi, or, mei, egid, aid, nfu) attribute and (csz, osd, asd, daci, scp, dcse, adri, " +
+    // STRING_LIST_ATTRS). nu·poa·mid 의 원소는 2026-12-30 — 받아 두면 주소로 읽다가 워커가 죽었다.
+    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi, or, mei, egid, aid, nfu) attribute and (nu, poa, mid, csz, osd, asd, daci, scp, dcse, adri, " +
                                             "apri, airi, hael, hsl) entries should be strings" },
     // 복합형 속성(esi·ape·spty·nar·conr)에 객체가 아닌 값 — 입구(app.js 의 OBJECT_ATTRS)가 본다(2026-12-15).
     // 저장·반환만 하는 속성이라 안은 보지 않는다. 받아 두면 문자열·목록이 JSON 으로 저장되어 규격과 다른
@@ -327,6 +327,9 @@ var REASON = {
     // 구독의 net 6(AE 트리거) · 7(Blocking_Update)은 혼자만 쓴다(TS-0001 V3.22 표 9.6.8-3 · 9.6.8-4, mobius/sub_enc.js).
     '400-88': { code: RSC.BAD_REQUEST,
                 msg: "(enc.net) notificationEventType 6 and 7 can not be combined with other values" },
+    // 주소로 읽을 수 없는 nu · poa(mobius/poa.js 의 readable) — 'http://[abc' 나 포트 99999. 받아 두면 알림 · 원격 CSE 전달이
+    // 그 값을 읽다가 워커가 죽었다(2026-12-30).
+    '400-89': { code: RSC.BAD_REQUEST, msg: "(nu, poa) entries should be readable as an address (host, port up to 65535)" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면
