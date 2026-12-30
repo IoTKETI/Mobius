@@ -17,8 +17,10 @@
  */
 
 var fs = require('fs');
+var os = require('os');
 var path = require('path');
 var express = require('express');
+var net_addr = require('./net_addr');
 
 var ROOT = path.join(__dirname, '..', '..');
 
@@ -55,9 +57,9 @@ function start(conf_file) {
     }
 
     // 기본은 루프백이다. 조회 전용이라도 운영 리소스 트리를 그대로 보여 주므로
-    // 기본값이 0.0.0.0 이면 안 된다. 외부에 열려면 명시적으로 바꾼다.
-    var HOST = (typeof conf.adminHost === 'string' && conf.adminHost !== '')
-        ? conf.adminHost : '127.0.0.1';
+    // 기본값이 0.0.0.0 이면 안 된다. 같은 네트워크에 여는 것은 adminLan 이다.
+    var LAN = exports.lan_of(conf);
+    var HOST = net_addr.listen_host(conf.adminHost, LAN);
     var PORT = (typeof conf.adminPort === 'number' && conf.adminPort > 0)
         ? conf.adminPort : 7580;
 
@@ -131,6 +133,7 @@ function start(conf_file) {
         cse: cse,
         cseHost: CSE_HOST, csePort: CSE_PORT, cseOrigin: CSE_ORIGIN, superUser: SUPER_USER,
         publicCseUrl: PUBLIC_CSE_URL,
+        lan: LAN,
         dataDir: DATA_DIR
     });
 
@@ -200,13 +203,24 @@ function start(conf_file) {
             app.listen(PORT, HOST, function () {
                 console.log('[admin] 관리 콘솔 ' + HOST + ':' + PORT +
                             ' (backend=' + db.backendName() + ')');
-                if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
-                    console.warn('[admin] 경고: 루프백이 아닌 주소에 바인드했다 — 접근 통제를 확인할 것.');
+                var ifaces = os.networkInterfaces();
+                net_addr.console_urls(HOST, PORT, LAN, ifaces).forEach(function (u) { console.log('콘솔: ' + u); });
+                if (net_addr.has_public(HOST, ifaces)) {
+                    console.warn('[admin] 경고: 공인 주소에서도 듣는다 — 방화벽에서 ' + PORT +
+                                 ' 를 막을 것. 공인 주소로 온 HTTP 로그인은 거절한다');
                 }
             });
         });
     }
 }
+
+/**
+ * 같은 네트워크에서 온 HTTP 로그인을 받는가. 정확히 'on' 일 때만이다 — conf.json 을 손으로 고쳐 true · "ON" 을
+ * 적은 것을 허용으로 읽지 않는다(npm run conf 는 그 값을 받지 않는다).
+ */
+exports.lan_of = function (conf) {
+    return conf.adminLan === 'on';
+};
 
 /**
  * 기본 관리자를 바꾸러 서버 안에서 들어갈 주소. 기본 비밀번호는 루프백 소켓에서 온 요청(auth.kind 'local')만 받으므로

@@ -300,6 +300,16 @@ var SCHEMA = {
         label: '콘솔 바인드 주소',
         help: '기본은 루프백이다. 조회만 해도 운영 리소스 트리를 그대로 보여 주므로 기본값이 외부 공개면 안 된다.'
     },
+    adminLan: {
+        group: '콘솔',
+        type: 'enum', valid: ['on', 'off'], dflt: 'off', apply: 'restart',
+        grade: 'gate',
+        gateWarn: '⚠ adminLan 을 켜면 같은 네트워크의 다른 컴퓨터에서 콘솔에 로그인할 수 있다.\n' +
+                  '  · 이 접속은 암호화되지 않는다 — 같은 네트워크에서 통신을 엿볼 수 있는 사람은 비밀번호를 볼 수 있다\n' +
+                  '  · adminHost 가 없거나 루프백이면 콘솔이 0.0.0.0 에서 듣는다',
+        label: '같은 네트워크 접속',
+        help: "사설 주소에서 온 HTTP 로그인을 받을지 정한다. 'on' 이 아닌 값은 모두 off 로 본다."
+    },
     adminCseHost: {
         group: '콘솔',
         type: 'string', dflt: '127.0.0.1', apply: 'restart',

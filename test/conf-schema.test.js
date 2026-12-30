@@ -590,3 +590,14 @@ test('conf_schema 에 adminCsePublicUrl 이 콘솔 그룹 고급 키로 있다',
     assert.ok(!d.valid('ftp://x'));
     assert.ok(!d.valid('http://x/path'));
 });
+
+test('adminLan 은 on · off 만 받고 기본은 off, 관문 키다', function () {
+    const d = schema.get('adminLan');
+    assert.ok(d, 'adminLan 이 표에 없다');
+    ['on', 'off'].forEach((v) => assert.strictEqual(schema.checkValue('adminLan', v).ok, true, v));
+    [true, 'ON', 'yes'].forEach((v) => assert.strictEqual(schema.checkValue('adminLan', v).ok, false, String(v)));
+    assert.strictEqual(d.dflt, 'off', '키가 없는 서버가 저절로 열리면 안 된다');
+    assert.strictEqual(d.grade, 'gate');
+    assert.ok(d.gateWarn, '켤 때 보일 경고가 없다');
+    assert.strictEqual(d.group, '콘솔');
+});
