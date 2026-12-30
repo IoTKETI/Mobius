@@ -11,6 +11,7 @@ const M = require('../tools/ats/lib/match');
 const Receiver = require('../tools/ats/lib/receiver');
 const run = require('../tools/ats/run');
 const PROFILE = require('../tools/ats/profile/in-profile.json').tests;
+const RELEASE3 = require('../tools/ats/profile/release3.json').tests;
 
 const cfg = { cseName: 'Mobius', cseRi: 'cb-ri', cseId: '/Mobius2', spId: '//keti.re.kr' };
 const ae = { rn: 'ae1', ri: 'Cae1' };
@@ -203,6 +204,32 @@ test('옮긴 시험: 이름이 겹치지 않고 모두 IN 프로파일에 있다
     cases.forEach((c) => assert.strictEqual(typeof c.run, 'function', c.id));
     PROFILE.forEach((e) => run.pics_off(e));
     assert.strictEqual(PROFILE.length, 512);
+});
+
+test('Release 3 시험(cases/r3): 이름이 모두 release3.json 에 있고, 그냥 돌리는 IN 프로파일 시험과 섞이지 않는다', () => {
+    const names = new Set(RELEASE3.map((e) => e.id));
+    assert.strictEqual(RELEASE3.length, 625);
+    assert.deepStrictEqual(PROFILE.filter((e) => names.has(e.id)).map((e) => e.id), []);
+    const cases = run.load_cases(undefined, true);
+    assert.deepStrictEqual(cases.filter((c) => !names.has(c.id)).map((c) => c.id), []);
+    cases.forEach((c) => assert.strictEqual(typeof c.run, 'function', c.id));
+    const plain = new Set(run.load_cases().map((c) => c.id));
+    assert.deepStrictEqual(cases.filter((c) => plain.has(c.id)).map((c) => c.id), []);
+});
+
+test('Release 3 구독 시험 54건은 모두 옮겼거나 decisions.js 에 이유가 있다', () => {
+    const have = new Set(run.load_cases(undefined, true).map((c) => c.id));
+    const sub = RELEASE3.map((e) => e.id).filter((id) => /^TC_CSE_SUB_/.test(id));
+    assert.strictEqual(sub.length, 54);
+    assert.deepStrictEqual(sub.filter((id) => !have.has(id) && !run.decision_of(id)), []);
+});
+
+test('expect_notify 는 따로 연 수신기를 주면 그 수신기에서 기다린다', async () => {
+    const { Tester, Fail } = require('../tools/ats/lib/tester');
+    const other = { wait: async (pred) => [{ name: 'b' }].find(pred) || null };
+    const t = new Tester({ cfg: { notify_ms: 10 }, receiver: { wait: async () => null } }, { id: 'TC_X' });
+    assert.deepStrictEqual(await t.expect_notify((x) => x.name === 'b', null, '알림', other), { name: 'b' });
+    await assert.rejects(t.expect_notify((x) => x.name === 'b', null, '알림'), Fail);
 });
 
 test('load_cases(파일 목록) 은 그 파일의 시험만 읽는다 — 작성 중인 다른 파일이 깨져 있어도 돈다', () => {

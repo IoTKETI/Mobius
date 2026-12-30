@@ -253,9 +253,9 @@ Tester.prototype.expect_no_body = function (r, what) {
     if (r.text && r.text.length) { this.fail((what || '본문') + ': 없어야 하는데 ' + snippet(r)); }
 };
 
-// 알림 — 수신기에서 pred 에 맞는 것을 기다린다. 오지 않으면 fail
-Tester.prototype.expect_notify = async function (pred, ms, what) {
-    var rec = await this.recv.wait(pred, ms || this.cfg.notify_ms);
+// 알림 — 수신기에서 pred 에 맞는 것을 기다린다. 오지 않으면 fail. recv 는 시험이 따로 연 수신기(기본은 시험기의 것)
+Tester.prototype.expect_notify = async function (pred, ms, what, recv) {
+    var rec = await (recv || this.recv).wait(pred, ms || this.cfg.notify_ms);
     if (!rec) { this.fail((what || '알림') + ': ' + (ms || this.cfg.notify_ms) + 'ms 안에 오지 않았다'); }
     return rec;
 };

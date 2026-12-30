@@ -5,6 +5,12 @@
 - `id` 는 ATS 시험 이름 그대로다(`TC_CSE_...`). `profile/in-profile.json` 에 없는 이름이면 `test/ats-harness.test.js` 가 실패한다.
 - `run(t)` 는 ATS 의 그 시험이 부르는 `f_CSE_...` 함수를 옮긴 것이다. 원문은 ATS ttcn 에서 이름으로 찾는다.
 
+## Release 3 시험
+
+`r3/` 에는 ATS 의 Release 3 시험 파일(`OneM2M_Testcases_CSE_Release_3.ttcn`, 625건)에서 옮긴 시험을 둔다. IN 프로파일에 없는 시험이라
+`node tools/ats/run.js --r3` 로 따로 돌린다. 그냥 돌리면 IN 프로파일 시험만 돈다. 이름은 `profile/release3.json` 에 있어야 하고,
+여러 파일이 같이 쓰는 함수는 `_sub.js`(구독) · `_remote_cse.js`(원격 CSE 등록)처럼 이름이 `_` 로 시작하는 파일에 둔다.
+
 ## 옮기는 순서
 
 1. ATS 에서 `testcase TC_...` 를 찾아 어떤 함수를 어떤 인자로 부르는지 본다.

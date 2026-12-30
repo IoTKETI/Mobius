@@ -8,6 +8,7 @@
  *   node tools/ats/run.js GEN_CRE DMR_CRE_015   이름에 그 글자가 든 것만(정규식)
  *   node tools/ats/run.js --list                옮긴 시험 목록
  *   node tools/ats/run.js --coverage            IN 프로파일 512건 중 옮긴 것 · 돌리지 않는 것(PICS · 결정) · 남은 것
+ *   node tools/ats/run.js --r3 [이름 …]          Release 3 시험(cases/r3/ — IN 프로파일에 없다). --list · --coverage · --out 도 같이 쓴다
  *   node tools/ats/run.js --out a.json          결과를 JSON 으로(요청마다 단계 포함)
  *   node tools/ats/run.js --diff a.json b.json  두 결과에서 판정이 바뀐 시험
  *
@@ -15,10 +16,10 @@
  *   --base URL        IUT 주소. 기본 http://127.0.0.1:<conf.json csebaseport | 7579>
  *   --cb NAME         CSEBase 이름. 기본 conf.json cseBase | Mobius
  *   --spi ID          SP-ID. 기본 conf.json spId | //keti.re.kr
- *   --recv-port N     알림 수신기 포트(기본 3041 — ATS PX_TS_AE1 mcaPortIn)
+ *   --recv-port N     알림 수신기 포트(기본 3041 — ATS PX_TS_AE1 mcaPortIn). SUB_NTF_005·006 은 그 다음 포트도 연다
  *   --recv-host H     수신기가 IUT 에 알리는 주소(기본 127.0.0.1). 원격 IUT 면 IUT 에서 닿는 이 PC 의 주소
  *   --notify-ms N     알림을 기다리는 시간(기본 3000)
- *   --file a.js,b.js  cases/ 의 그 파일만 읽는다(작성 중인 다른 파일과 섞이지 않게)
+ *   --file a.js,b.js  cases/(--r3 면 cases/r3/) 의 그 파일만 읽는다(작성 중인 다른 파일과 섞이지 않게)
  *   --keep            뒷정리(만든 리소스 삭제)를 하지 않는다
  *   -v                시험마다 요청 단계(메서드 · 경로 · rsc)를 찍는다
  *
@@ -39,6 +40,7 @@ var client = require('./lib/client');
 var PICS = require('./pics');
 var DECISIONS = require('./decisions');
 var PROFILE = require('./profile/in-profile.json').tests;
+var RELEASE3 = require('./profile/release3.json').tests;
 
 var ROOT = path.join(__dirname, '..', '..');
 
@@ -47,7 +49,7 @@ function parse_args(argv) {
     for (var i = 0; i < argv.length; i++) {
         var a = argv[i];
         if (a === '-v') { o.verbose = true; }
-        else if (a === '--list' || a === '--coverage' || a === '--keep') { o[a.slice(2)] = true; }
+        else if (a === '--list' || a === '--coverage' || a === '--keep' || a === '--r3') { o[a.slice(2)] = true; }
         else if (a === '--diff') { o.diff = [argv[++i], argv[++i]]; }
         else if (a.indexOf('--') === 0) { o[a.slice(2).replace(/-/g, '_')] = argv[++i]; }
         else { o.names.push(a); }
@@ -59,14 +61,14 @@ function read_conf() {
     try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'conf.json'), 'utf8')); } catch (e) { return {}; }
 }
 
-// files 를 주면 그 파일만(cases/ 안의 이름) — 다른 파일이 작성 중이라 깨져 있어도 돈다
-function load_cases(files) {
-    var dir = path.join(__dirname, 'cases');
+// files 를 주면 그 파일만(cases/ 안의 이름) — 다른 파일이 작성 중이라 깨져 있어도 돈다. r3 면 cases/r3/
+function load_cases(files, r3) {
+    var dir = r3 ? path.join(__dirname, 'cases', 'r3') : path.join(__dirname, 'cases');
     var all = [];
     var seen = {};
     var names = fs.readdirSync(dir).filter(function (f) { return /\.js$/.test(f) && f[0] !== '_'; }).sort();
     if (files) {
-        files.forEach(function (f) { if (names.indexOf(f) < 0) { throw new Error('cases/ 에 없는 파일: ' + f); } });
+        files.forEach(function (f) { if (names.indexOf(f) < 0) { throw new Error((r3 ? 'cases/r3/' : 'cases/') + ' 에 없는 파일: ' + f); } });
         names = names.filter(function (f) { return files.indexOf(f) >= 0; });
     }
     names.forEach(function (f) {
@@ -99,19 +101,20 @@ function pics_off(entry) {
     return off.length ? off.join(' and ') + ' = false' : null;
 }
 
-function coverage(cases) {
+function coverage(cases, r3) {
+    var profile = r3 ? RELEASE3 : PROFILE;
     var have = {};
     cases.forEach(function (c) { have[c.id] = c; });
     var rows = { done: [], na: [], skip: [], todo: [] };
-    PROFILE.forEach(function (e) {
+    profile.forEach(function (e) {
         var off = pics_off(e), dec = decision_of(e.id);
         if (off) { rows.na.push(e.id + '  (' + off + ')'); }
         else if (dec) { rows.skip.push(e.id + '  (' + dec + ')'); }
         else if (have[e.id]) { rows.done.push(e.id); }
         else { rows.todo.push(e.id); }
     });
-    var extra = cases.filter(function (c) { return !profile_entry(c.id); }).map(function (c) { return c.id; });
-    console.log('IN 프로파일 ' + PROFILE.length + '건');
+    var extra = cases.filter(function (c) { return !profile.some(function (e) { return e.id === c.id; }); }).map(function (c) { return c.id; });
+    console.log((r3 ? 'Release 3 시험 ' : 'IN 프로파일 ') + profile.length + '건');
     console.log('  옮김       ' + rows.done.length);
     console.log('  n/a(PICS)  ' + rows.na.length);
     console.log('  skip(결정) ' + rows.skip.length);
@@ -159,8 +162,8 @@ function git_head() {
 async function main() {
     var o = parse_args(process.argv.slice(2));
     if (o.diff) { return diff(o.diff[0], o.diff[1]); }
-    var cases = load_cases(o.file ? o.file.split(',') : undefined);
-    if (o.coverage) { return coverage(o.file ? load_cases() : cases); }
+    var cases = load_cases(o.file ? o.file.split(',') : undefined, o.r3);
+    if (o.coverage) { return coverage(o.file ? load_cases(undefined, o.r3) : cases, o.r3); }
     if (o.names.length) {
         var res = o.names.map(function (n) { return new RegExp(n); });
         cases = cases.filter(function (c) { return res.some(function (re) { return re.test(c.id); }); });
