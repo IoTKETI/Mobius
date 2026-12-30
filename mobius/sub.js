@@ -80,7 +80,7 @@ exports.build_sub = function(request, resource_Obj, body_Obj, callback) {
 
     // enc 의 모양은 입구(app.js 의 parse_body_format)가 봤다. 여기서는 구독할 리소스를 알아야 하는 둘을 본다
     // (Release 3 맞추기 4단계, 2026-12-16, mobius/sub_enc.js) — chty 가 그 리소스의 자식 타입인가(Recv-6.5, 400-85),
-    // nct 4 면 net 6 이 있는가(400-86). nu 검증(DB 조회)보다 먼저 본다.
+    // nct 가 enc 의 net 과 맞는가(400-86). nu 검증(DB 조회)보다 먼저 본다.
     var parent = request.targetObject ? request.targetObject[Object.keys(request.targetObject)[0]] : null;
     var enc_given = body_Obj[rootnm].enc ? body_Obj[rootnm].enc : attr_defaults.of('sub', 'enc');
     var enc_code = sub_enc.check_chty(enc_given, parent ? parent.ty : null) ||
@@ -105,7 +105,7 @@ exports.build_sub = function(request, resource_Obj, body_Obj, callback) {
             resource_Obj[rootnm].pn = (body_Obj[rootnm].pn) ? body_Obj[rootnm].pn : attr_defaults.of('sub', 'pn');
             resource_Obj[rootnm].nsp = (body_Obj[rootnm].nsp) ? body_Obj[rootnm].nsp : attr_defaults.of('sub', 'nsp');
             resource_Obj[rootnm].ln = (body_Obj[rootnm].ln) ? body_Obj[rootnm].ln : attr_defaults.of('sub', 'ln');
-            resource_Obj[rootnm].nct = (body_Obj[rootnm].nct) ? body_Obj[rootnm].nct : attr_defaults.of('sub', 'nct');
+            resource_Obj[rootnm].nct = (body_Obj[rootnm].nct) ? body_Obj[rootnm].nct : sub_enc.default_nct(enc_given);
             resource_Obj[rootnm].nec = (body_Obj[rootnm].nec) ? body_Obj[rootnm].nec : attr_defaults.of('sub', 'nec');
             resource_Obj[rootnm].su = (body_Obj[rootnm].su) ? body_Obj[rootnm].su : '';
             // cr 은 서버가 정한다 — 이유는 mobius/cnt.js 의 같은 자리 주석 참조.

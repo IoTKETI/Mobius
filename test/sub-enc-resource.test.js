@@ -3,7 +3,7 @@
 // (Release 3 맞추기 4단계, 2026-12-16. 모양 검사는 입구 parse_body_format 이 먼저 한다 — test/sub-enc.test.js)
 //
 //   chty 에 구독한 리소스의 자식이 될 수 없는 타입이 있으면 400-85 (TS-0004 7.4.8.2.1 Recv-6.5 · 7.4.8.2.3 Recv-6.5)
-//   nct 4(Trigger Payload)는 net 6 이 있을 때만 — 아니면 400-86 (TS-0001 9.6.8)
+//   nct 는 net 마다 받는 값만(net 6 은 4, net 7 은 2) — 아니면 400-86 (TS-0001 V3.22 표 9.6.8-4)
 const test = require('node:test');
 const assert = require('node:assert');
 const os = require('node:os');
@@ -48,6 +48,15 @@ test('생성 — nct 4 는 net 6 이 있을 때만, 없으면 400-86', function 
     assert.strictEqual(create({ nct: '4' }, 2).code, '400-86', 'enc 를 안 주면 기본값 net 1');
     assert.strictEqual(create({ nct: '5' }, 2).code, '400-86');
     assert.strictEqual(create({ nct: '2', enc: { net: [3] } }, 3).code, '200');
+    assert.strictEqual(create({ nct: '1', enc: { net: [6] } }, 2).code, '400-86', 'net 6 은 nct 4 만');
+    assert.strictEqual(create({ nct: '1', enc: { net: [7] } }, 2).code, '400-86', 'net 7 은 nct 2 만');
+});
+
+test('생성 — nct 를 안 주면 net 6 은 4, net 7 은 2 로 채운다', function () {
+    const six = create({ enc: { net: [6] } }, 2);
+    assert.deepStrictEqual([six.code, six.made.sub.nct], ['200', '4']);
+    const seven = create({ enc: { net: ['7'] } }, 2);
+    assert.deepStrictEqual([seven.code, seven.made.sub.nct], ['200', '2']);
 });
 
 test('생성 — enc 를 안 주면 기본값, nct 를 안 주면 1', function () {
@@ -114,4 +123,25 @@ test('갱신 — nct 4 는 갱신 뒤의 enc 에 net 6 이 있을 때만', async
     assert.strictEqual(await update({ nct: '4', enc: '{"net":[6]}' }, { enc: { net: [1] } }), '400-86', '저장된 nct 4 인데 net 6 을 뺐다');
     assert.strictEqual(await update({ nct: '4', enc: '{"net":[6]}' }, { enc: { net: [1] }, nct: '1' }), '200');
     assert.strictEqual(await update({}, { nct: '0' }), '400-86');
+    assert.strictEqual(await update({}, { enc: { net: [6] } }), '400-86', '저장된 nct 1 인데 net 6 으로 바꿨다');
+    assert.strictEqual(await update({}, { enc: { net: [6] }, nct: '4' }), '200');
+    assert.strictEqual(await update({ nct: '2', enc: '{"net":[7]}' }, { nct: '1' }), '400-86', '저장된 net 7');
+});
+
+test('갱신 — nct 를 null 로 지우면 갱신 뒤의 net 이 정한 기본값으로 돌아간다', async function () {
+    const six = { nct: null };
+    assert.strictEqual(await update({ nct: '4', enc: '{"net":[6]}' }, six), '200');
+    assert.strictEqual(six.nct, '4');
+    const seven = { nct: null };
+    assert.strictEqual(await update({ nct: '2', enc: '{"net":[7]}' }, seven), '200');
+    assert.strictEqual(seven.nct, '2');
+    const back = { nct: null, enc: { net: [1] } };
+    assert.strictEqual(await update({ nct: '4', enc: '{"net":[6]}' }, back), '200', '본문의 enc 로 정한다');
+    assert.strictEqual(back.nct, '1');
+});
+
+test('갱신 — enc · nct 를 안 건드리면 저장된 조합을 보지 않는다(검사 전에 만든 구독도 고칠 수 있다)', async function () {
+    assert.strictEqual(await update({ nct: '1', enc: '{"net":[1,6]}' }, { lbl: ['a'] }), '200');
+    assert.strictEqual(await update({ nct: '1', enc: '{"net":[7]}' }, { lbl: ['a'] }), '200');
+    assert.strictEqual(await update({ nct: '1', enc: '{"net":[7]}' }, { nct: '3' }), '400-86', '건드리면 본다');
 });

@@ -317,12 +317,16 @@ var REASON = {
     '400-84': { code: RSC.BAD_REQUEST, msg: "(enc.net) Blocking_Update (7) can not be set by an update" },
     // chty 에 구독한 리소스의 자식이 될 수 없는 타입이 있다(TS-0004 7.4.8.2.1 · 7.4.8.2.3 Recv-6.5) — 표는 mobius/child_types.js.
     '400-85': { code: RSC.BAD_REQUEST, msg: "(enc.chty) contains a type that can not be a child of the subscribed-to resource" },
-    // nct 는 1~4, 4(Trigger Payload)는 net 6 이 있을 때만(TS-0001 9.6.8).
+    // nct 는 1~4 이고 net 마다 받는 값이 정해져 있다(TS-0001 V3.22 표 9.6.8-4).
     '400-86': { code: RSC.BAD_REQUEST,
-                msg: "(nct) must be 1, 2, 3, or 4 — 4 (Trigger Payload) only with notificationEventType 6" },
+                msg: "(nct) must be 1, 2, 3, or 4 and fit (enc.net) — notificationEventType 6 only with 4 (Trigger Payload), " +
+                     "7 only with 2 (modified attributes), 4 only with notificationEventType 6" },
     // filterCriteria 의 숫자 조건(TS-0004 6.3.5.8, mobius/filter_criteria.js) — ATS DIS_007. ofst 0 은 받는다(배포 클라이언트).
     '400-87': { code: RSC.BAD_REQUEST,
                 msg: "filter criteria has an invalid value — sts/szb/lvl integers >= 1, stb/sza/lim/ofst integers >= 0" },
+    // 구독의 net 6(AE 트리거) · 7(Blocking_Update)은 혼자만 쓴다(TS-0001 V3.22 표 9.6.8-3 · 9.6.8-4, mobius/sub_enc.js).
+    '400-88': { code: RSC.BAD_REQUEST,
+                msg: "(enc.net) notificationEventType 6 and 7 can not be combined with other values" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면

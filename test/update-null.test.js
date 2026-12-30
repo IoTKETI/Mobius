@@ -266,6 +266,14 @@ test('생성 빌더는 기본값을 표에서 읽는다', function () {
                 }
                 continue;
             }
+            // nct 의 기본값은 enc 의 net 에 달려 있다(net 6 은 4, 7 은 2) — sub_enc.default_nct 가 그 밖을 표에서 읽는다
+            if (rootnm === 'sub' && attr === 'nct') {
+                if (src.indexOf('sub_enc.default_nct(') === -1 ||
+                    fs.readFileSync(M('sub_enc.js'), 'utf8').indexOf("attr_defaults.of('sub', 'nct')") === -1) {
+                    bad.push('sub.js 가 nct 를 sub_enc.default_nct 로 안 채운다');
+                }
+                continue;
+            }
             const reads = src.indexOf("attr_defaults.of('" + rootnm + "', '" + attr + "')") !== -1 ||
                 src.indexOf("attr_defaults.of(rootnm, '" + attr + "')") !== -1;
             if (!reads) { bad.push(FILE[rootnm] + ' 가 ' + rootnm + '.' + attr + ' 를 표에서 안 읽는다'); }

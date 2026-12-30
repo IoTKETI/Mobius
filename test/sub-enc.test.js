@@ -2,7 +2,7 @@
 // 구독 enc(eventNotificationCriteria)·nct 의 입구 검사 — mobius/sub_enc.js (Release 3 맞추기 4단계, 2026-12-16).
 //
 //   TS-0004 6.3.5.x(m2m:eventNotificationCriteria) · 7.4.8.2.1 Recv-6.5(생성) · 7.4.8.2.3 Recv-6.4·6.5(갱신)
-//   TS-0001 9.6.8 (nct 기본값 · Trigger Payload 는 net 6 과만)
+//   TS-0001 V3.22 표 9.6.8-4 (net 마다 받는 nct 와 기본값) · 표 9.6.8-3 (net 7 은 다른 net 과 묶지 않는다)
 //
 // 사용자 결정(2026-12-16): om(operationMonitor)은 받지 않는다(501). md(missingData)는 timeSeries 용이라 이 CSE 에
 // timeSeries 가 없어 같은 501 이다.
@@ -15,7 +15,7 @@ const reason = require('../mobius/reason');
 const ok = (enc, opts) => sub_enc.check_enc(enc, opts);
 
 test('사유는 카탈로그에 있다', function () {
-    ['400-82', '400-83', '400-84', '400-85', '400-86', '501-8'].forEach(function (k) {
+    ['400-82', '400-83', '400-84', '400-85', '400-86', '400-88', '501-8'].forEach(function (k) {
         assert.ok(reason.get(k), k + ' 가 reason.js 에 없다');
     });
     assert.strictEqual(reason.REASON['501-8'].code.http, 501);
@@ -28,7 +28,7 @@ test('정상 — net 만, net 없이, 조건 섞어서', function () {
         { cra: '20261216T000000', crb: '20261217T000000,123', ms: '20261216T000000', us: '20261216T000000',
           exa: '20261216T000000', exb: '20291216T000000' },
         { sts: 1, stb: 0, sza: '0', szb: '1' }, { atr: ['lbl', 'et'] }, { fo: 1 }, { fo: '2' },
-        { net: [5, 6, 7, 8] },
+        { net: [5, 8] }, { net: [6] }, { net: ['7'] }, { net: [6, '6'] },
         // null 인 조건은 없는 것과 같다
         { net: null, chty: null, om: null, md: null, fo: null, cra: null },
         // 모르는 키는 보지 않는다(이 CSE 가 모르는 Release 4 이후의 조건)
@@ -62,8 +62,21 @@ test('net — 배열이 아니면 400-10, null 원소는 400-71, 1~8 이 아니�
 test('갱신에서 net 7(Blocking_Update)은 400-84 — 생성에서는 받는다', function () {
     assert.strictEqual(ok({ net: [1, 7] }, { update: true }), '400-84');
     assert.strictEqual(ok({ net: ['7'] }, { update: true }), '400-84');
-    assert.strictEqual(ok({ net: [1, 7] }), null);
+    assert.strictEqual(ok({ net: [7] }), null);
     assert.strictEqual(ok({ net: [1, 3] }, { update: true }), null);
+});
+
+// ATS Release 3 의 SUB_CRE_009 · 010. net 6 은 nct 4 만, 다른 net 은 nct 4 를 뺀 값만 받아 둘 다에 맞는 nct 가 없다
+test('net 6(AE 트리거) · 7(Blocking_Update)은 다른 net 과 묶지 않는다 — 400-88', function () {
+    [1, 2, 3, 4, 5, 7, 8].forEach(function (n) {
+        assert.strictEqual(ok({ net: [6, n] }), '400-88', '6 과 ' + n);
+        assert.strictEqual(ok({ net: [String(n), '6'] }), '400-88', n + ' 와 6 (문자열 · 거꾸로)');
+    });
+    [1, 2, 3, 4, 5, 6, 8].forEach(function (n) {
+        assert.strictEqual(ok({ net: [7, n] }), '400-88', '7 과 ' + n);
+    });
+    assert.strictEqual(ok({ net: [6, 1] }, { update: true }), '400-88', '갱신도 같다');
+    assert.strictEqual(ok({ net: [6, 9] }), '400-83', '모르는 값이 먼저다');
 });
 
 test('시각 조건은 m2m:timestamp 여야 한다 — 아니면 400-83', function () {
@@ -113,12 +126,12 @@ test('chty — 구독한 리소스의 자식이 될 수 없는 타입이면 400-
     assert.strictEqual(sub_enc.check_chty('{"chty":[4]}', 2), '400-85');
 });
 
-test('nct — 1~4, 4(Trigger Payload)는 net 6 이 있을 때만 — 아니면 400-86 (TS-0001 9.6.8)', function () {
+test('nct — 1~4, net 마다 받는 값만 — 아니면 400-86 (TS-0001 V3.22 표 9.6.8-4)', function () {
     assert.strictEqual(sub_enc.check_nct('1', { net: [1] }), null);
     assert.strictEqual(sub_enc.check_nct(2, { net: [3] }), null, 'nct 2 와 net 3 은 받는다 — 공개 nCube 가 이렇게 만든다');
     assert.strictEqual(sub_enc.check_nct('3', {}), null);
     assert.strictEqual(sub_enc.check_nct('4', { net: [6] }), null);
-    assert.strictEqual(sub_enc.check_nct('4', { net: ['1', '6'] }), null);
+    assert.strictEqual(sub_enc.check_nct('4', { net: ['1', '6'] }), '400-86', '4 는 net 6 하나와만');
     assert.strictEqual(sub_enc.check_nct('4', { net: [1] }), '400-86');
     assert.strictEqual(sub_enc.check_nct('4', {}), '400-86', 'net 이 없으면 1 이다');
     assert.strictEqual(sub_enc.check_nct('0', {}), '400-86');
@@ -126,6 +139,31 @@ test('nct — 1~4, 4(Trigger Payload)는 net 6 이 있을 때만 — 아니면 4
     assert.strictEqual(sub_enc.check_nct(null, {}), null, '없으면 기본값이 채운다');
     assert.strictEqual(sub_enc.check_nct('', {}), null);
     assert.strictEqual(sub_enc.check_nct('4', '{"net":[6]}'), null, '저장된 JSON 문자열도 읽는다');
+    // 6 은 4 만, 7 은 2 만 (ATS Release 3 의 SUB_CRE_011 · 012 · 014_NET_6)
+    [1, 2, 3].forEach(function (n) {
+        assert.strictEqual(sub_enc.check_nct(n, { net: [6] }), '400-86', 'net 6 과 nct ' + n);
+    });
+    [1, 3, 4].forEach(function (n) {
+        assert.strictEqual(sub_enc.check_nct(String(n), { net: ['7'] }), '400-86', 'net 7 과 nct ' + n);
+    });
+    assert.strictEqual(sub_enc.check_nct('2', { net: [7] }), null);
+    // 표는 nct 2 를 net 1 · 7 에만 두지만 2~5 와 묶은 것도 받는다(사용자 결정 2026-12-16 — 공개 nCube)
+    [1, 2, 3, 4, 5].forEach(function (n) {
+        assert.strictEqual(sub_enc.check_nct(2, { net: [n] }), null, 'nct 2 와 net ' + n);
+    });
+});
+
+test('default_nct — nct 를 안 주면 net 6 은 4, net 7 은 2, 그 밖은 1 (표 9.6.8-4 의 default)', function () {
+    assert.strictEqual(sub_enc.default_nct({ net: [6] }), '4');
+    assert.strictEqual(sub_enc.default_nct({ net: ['7'] }), '2');
+    assert.strictEqual(sub_enc.default_nct('{"net":[6]}'), '4', '저장된 JSON 문자열도 읽는다');
+    [{ net: [1] }, { net: [3, 4] }, { net: [] }, {}, null, '깨진 값'].forEach(function (enc) {
+        assert.strictEqual(sub_enc.default_nct(enc), '1', JSON.stringify(enc));
+    });
+    // 기본값은 언제나 check_nct 를 지난다 — 아니면 CSE 가 채운 구독을 다음 갱신이 거절한다
+    [1, 2, 3, 4, 5, 6, 7, 8].forEach(function (n) {
+        assert.strictEqual(sub_enc.check_nct(sub_enc.default_nct({ net: [n] }), { net: [n] }), null, 'net ' + n);
+    });
 });
 
 test('net_of — net 이 없으면 1(Update_of_Resource) 이다 (TS-0004 7.5.1.2.2 1.0)', function () {

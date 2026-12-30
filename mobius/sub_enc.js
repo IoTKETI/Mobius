@@ -8,18 +8,23 @@
  *   net   notificationEventType 목록. 1 갱신 · 2 삭제 · 3 자식 생성 · 4 자식 삭제 · 5~8 은 받지만 일어나지 않는다
  *         (5 자식 없는 컨테이너 조회 · 6 AE 트리거 · 7 Blocking_Update · 8 missingData — 이 CSE 가 하지 않는 일이다).
  *         없으면 1 이다(7.5.1.2.2 1.0). 갱신으로 7 을 넣으면 400-84(7.4.8.2.3 Recv-6.4)
+ *         6 · 7 은 다른 net 과 묶지 않는다(400-88). 7 은 원문이 그렇게 적고, 6 은 아래 nct 의 표에서 다른 net 과 함께
+ *         받는 nct 가 없다(ATS Release 3 의 SUB_CRE_009 · 010)
  *   om·md operationMonitor · missingData — 받지 않는다(501-8, 사용자 결정 2026-12-16. md 는 timeSeries 용이다)
  *   crb cra ms us exb exa   m2m:timestamp
  *   sts szb  1 이상의 정수 · stb sza  0 이상의 정수
  *   atr   속성 이름 목록 · chty  자식 타입 목록 — 구독한 리소스의 자식이 될 수 없는 타입이면 400-85(Recv-6.5)
  *   fo    1 AND(기본) · 2 OR
- *   nct   1 all attributes(기본) · 2 modified attributes · 3 ResourceID · 4 Trigger Payload — 4 는 net 6 이
- *         있을 때만(TS-0001 9.6.8). 그 밖은 400-86
+ *   nct   1 all attributes · 2 modified attributes · 3 ResourceID · 4 Trigger Payload. net 마다 받는 값이 정해져
+ *         있다(TS-0001 V3.22 표 9.6.8-4) — net 6 은 4 만, net 7 은 2 만, 그 밖의 net 은 4 를 뺀 값. 어긋나면 400-86.
+ *         표는 2 를 net 1 · 7 에만 두지만 2~5 와 묶은 것도 받는다(공개 nCube 가 nct 2 · net 3 으로 구독한다,
+ *         사용자 결정 2026-12-16). 안 주면 표의 기본값 — net 6 은 4, net 7 은 2, 그 밖은 1(default_nct)
  *
  * null 인 조건은 없는 것과 같다. 모르는 키는 보지 않는다. 입구(app.js 의 parse_body_format)는 enc 의 숫자를
  * 문자열로 바꾸지 않으므로(맨 위 속성만 바꾼다) 숫자와 숫자 문자열을 모두 받는다.
  */
 
+var attr_defaults = require('./attr_defaults');
 var et_rules = require('./et_rules');
 var child_types = require('./child_types');
 var modified_attrs = require('./modified_attrs');
@@ -30,6 +35,8 @@ var MIN_ZERO = ['stb', 'sza'];       // nonNegativeInteger
 var UNSUPPORTED = ['om', 'md'];
 var NET_MAX = 8;
 var NCT_MAX = 4;
+// 받는 nct 가 하나뿐인 net 과 그 값(표 9.6.8-4) — 다른 net 과 묶지 않는다
+var ONLY_NCT = { 6: 4, 7: 2 };
 
 function is_object(v) {
     return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -72,6 +79,11 @@ function check_list(v, each) {
     return null;
 }
 
+// 6 이나 7 이 다른 net 과 함께 있는가
+function mixes_alone(net) {
+    return net.some(function (n) { return ONLY_NCT[n] && net.some(function (m) { return m !== n; }); });
+}
+
 /**
  * 입구의 모양 검사. 통과하면 null, 아니면 사유 키. opts.update 면 갱신이다.
  */
@@ -90,6 +102,7 @@ exports.check_enc = function (enc, opts) {
             if (n === null || n < 1 || n > NET_MAX) { return '400-83'; }
             if (n === 7 && opts && opts.update) { return '400-84'; }
         }
+        if (mixes_alone(enc.net.map(int_of))) { return '400-88'; }
     }
 
     for (var t = 0; t < TIMESTAMPS.length; t++) {
@@ -144,17 +157,26 @@ exports.net_of = function (enc) {
 };
 
 /**
- * nct 가 1~4 이고, 4 면 net 에 6 이 있는가. 없거나 빈 값이면 기본값(1)이 채우므로 보지 않는다.
+ * nct 가 1~4 이고 net 마다 받는 값인가 — 6 은 4 만, 7 은 2 만, 그 밖은 4 를 뺀 값. 없거나 빈 값이면 기본값
+ * (default_nct)이 채우므로 보지 않는다. 읽을 수 없는 enc 는 4 만 막는다.
  */
 exports.check_nct = function (nct, enc) {
     if (nct == null || nct === '') { return null; }
     var n = int_of(nct);
     if (n === null || n < 1 || n > NCT_MAX) { return '400-86'; }
-    if (n === 4) {
-        var net = exports.net_of(enc) || [];
-        if (net.indexOf(6) === -1) { return '400-86'; }
-    }
-    return null;
+    var net = exports.net_of(enc) || [];
+    if (n === 4 && !net.length) { return '400-86'; }
+    var fits = net.every(function (e) { return ONLY_NCT[e] ? n === ONLY_NCT[e] : n !== 4; });
+    return fits ? null : '400-86';
+};
+
+/**
+ * nct 를 안 준 구독의 값 — net 6 은 '4', net 7 은 '2', 그 밖은 attr_defaults 의 값('1'). 6 · 7 에 1 을 채우면
+ * CSE 가 만든 조합을 다음 갱신의 check_nct 가 거절한다.
+ */
+exports.default_nct = function (enc) {
+    var only = ONLY_NCT[(exports.net_of(enc) || [])[0]];
+    return only ? String(only) : attr_defaults.of('sub', 'nct');
 };
 
 // ── 알림 판정 (TS-0004 7.5.1.2.2 Step 1.0) ──────────────────────────────────

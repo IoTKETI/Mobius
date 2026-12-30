@@ -1411,6 +1411,8 @@ function update_resource(request, callback) {
         }
 
         var mandatory_check_count = 0;
+        // 구독의 nct:null — 돌아갈 기본값이 갱신 뒤의 net 에 달려 있어 아래에서 정한다
+        var nct_cleared = rootnm === 'sub' && body_Obj[rootnm].nct === null;
 
         // check Not Present and check Option and check Mandatory
         for (var attr in body_Obj[rootnm]) {
@@ -1490,14 +1492,17 @@ function update_resource(request, callback) {
             return;
         }
 
-        // 구독 — 갱신 뒤의 nct 가 갱신 뒤의 enc 와 맞는가(4 는 net 6 이 있을 때만, 400-86), 본문 enc 의 chty 가 구독한
-        // 리소스의 자식 타입인가(TS-0004 7.4.8.2.3 Recv-6.5, 400-85). 모양은 입구가 봤다(mobius/sub_enc.js, 4단계 2026-12-16).
+        // 구독 — 갱신 뒤의 nct 가 갱신 뒤의 enc 의 net 과 맞는가(400-86), 본문 enc 의 chty 가 구독한 리소스의 자식
+        // 타입인가(TS-0004 7.4.8.2.3 Recv-6.5, 400-85). 모양은 입구가 봤다(mobius/sub_enc.js, 4단계 2026-12-16).
+        // 본문에 enc 도 nct 도 없으면 조합을 보지 않는다 — 이 검사 전에 만든 구독의 다른 속성은 고칠 수 있어야 한다.
         // 구독한 리소스(부모)의 타입은 chty 를 보낸 갱신에서만 읽는다. 부모 행이 없으면(옛 데이터) 막지 않는다.
         if (rootnm === 'sub') {
             var sub_body = body_Obj[rootnm];
             var enc_after = sub_body.hasOwnProperty('enc') ? sub_body.enc : resource_Obj[rootnm].enc;
             var nct_after = sub_body.hasOwnProperty('nct') ? sub_body.nct : resource_Obj[rootnm].nct;
-            var nct_code = sub_enc.check_nct(nct_after, enc_after);
+            if (nct_cleared) { nct_after = sub_body.nct = sub_enc.default_nct(enc_after); }
+            var combined = sub_body.hasOwnProperty('enc') || sub_body.hasOwnProperty('nct');
+            var nct_code = combined ? sub_enc.check_nct(nct_after, enc_after) : null;
             if (nct_code) {
                 callback(nct_code);
                 return;

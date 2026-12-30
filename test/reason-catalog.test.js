@@ -16,7 +16,7 @@ const reason = require('../mobius/reason');
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
 
-test('사유 119개가 있다', function () {
+test('사유 120개가 있다', function () {
     // 501-1 과 400-4 를 걷어내고, 301-5 / 404-8 을 더했다.
     // 400-4("not parse your body")는 check_resource_supported 가 파싱 실패를
     // 전부 이 하나로 뭉개던 코드였다. 파싱이 한 곳으로 모이면서
@@ -66,7 +66,8 @@ test('사유 119개가 있다', function () {
     // ATS 맞추기(2026-12-18): 예약어 rn 400-66 을 405-16(4005)으로 옮기고(개수 그대로), filterCriteria 숫자 조건(400-87)을 더해 117.
     // 그룹의 원격 멤버를 읽을 권한이 없을 때(403-10, 5105 — ATS GMG_CRE_002 · UPD_001, 2026-12-19)를 더해 118.
     // 라우트의 마지막 단계가 응답하지 않고 넘긴 경우(500-9 — 단계 실행기, 2026-12-24)를 더해 119.
-    assert.strictEqual(Object.keys(reason.REASON).length, 119);
+    // 구독의 net 6 · 7 을 다른 net 과 묶은 것(400-88 — ATS Release 3 의 SUB_CRE_009 · 010, 2026-12-30)을 더해 120.
+    assert.strictEqual(Object.keys(reason.REASON).length, 120);
 });
 
 test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', function () {
@@ -82,7 +83,7 @@ test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', functi
 
 test('toLegacyTable 이 app.js 가 쓰던 형태를 만든다', function () {
     const t = reason.toLegacyTable();
-    assert.strictEqual(Object.keys(t).length, 119);
+    assert.strictEqual(Object.keys(t).length, 120);
 
     Object.keys(t).forEach(function (k) {
         const row = t[k];
