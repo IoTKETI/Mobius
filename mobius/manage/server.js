@@ -166,7 +166,7 @@ function start(conf_file) {
         hit_sink.install(process, {
             getConnection: db.getConnection, release: db.release, write: db_sql.set_hit_n
         });
-        // 활성 관리자가 없으면 기본 관리자를 세운 뒤에 듣는다 — 듣기 전에 계정이 있어야 첫 로그인이 된다.
+        // 활성 관리자가 없으면 첫 설정에서 정한 관리자(없으면 기본 관리자)를 세운 뒤에 듣는다 — 듣기 전에 계정이 있어야 첫 로그인이 된다.
         // 커넥션을 쥔 채 listen 하지 않는다(풀이 작아도 요청이 빌릴 수 있어야 한다).
         db.getConnection(function (code, conn) {
             if (code !== '200') {
@@ -187,13 +187,14 @@ function start(conf_file) {
     });
 
     function ensure_admin_then_listen(conn) {
-        require('./accounts').ensure_default_admin(conn, function (err, created) {
+        require('./first_admin').ensure(conn, conf_file, function (err, r) {
             db.release(conn);
             if (err) {
-                console.error('[manage] 기본 관리자를 확인하지 못했다: ' + ((err && err.message) || err));
+                console.error('[manage] 첫 관리자를 확인하지 못했다: ' + ((err && err.message) || err));
                 process.exit(1);
             }
-            if (created) {
+            r.notes.forEach(function (n) { console.log('[manage] ' + n); });
+            if (r.created === 'default') {
                 var url = exports.local_login_url(HOST, PORT);
                 console.log(url
                     ? '[manage] 기본 관리자 admin/admin 을 만들었다 — 서버에서 ' + url + ' (또는 ssh -L 로 ' + PORT + ' 을 당겨) 로그인해 바꾼다'
