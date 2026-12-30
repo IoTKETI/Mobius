@@ -19,18 +19,16 @@ export interface ExpiredRow {
 export interface ExpiredPage {
   asOf: string
   rows: ExpiredRow[]
-  /** 다음 쪽이 더 있는가. 전체 건수는 세지 않는다 — 5,740만 행에 et 인덱스가 없다. */
+  /** 다음 쪽이 더 있는가. */
   more: boolean
   nextEt: string | null
   nextRi: string | null
   typeNames: Record<string, string>
 }
 
+/** cin 을 뺀 만료 리소스 수. */
 export interface ExpiredSummary {
   asOf: string
-  /** 센 상한. 여기서 끊었으면 capped 가 true 다. */
-  cap: number
-  capped: boolean
   counted: number
   byType: Record<string, number>
   typeNames: Record<string, string>
@@ -70,9 +68,36 @@ export interface OrphanScanResult {
   typeNames: Record<string, string>
 }
 
+/** 안 쓰는 가지의 맨 위 하나. 건수와 크기는 그 아래 전부의 합이다. */
+export interface UnusedRow {
+  ri: string
+  ct: string
+  /** 마지막 활동 — 자신과 자손의 ct · lt · 마지막 cin 가운데 가장 늦은 것 */
+  last: string
+  cni: number
+  cbs: number
+  /** 아래 컨테이너 수 */
+  below: number
+}
+
+/** 오래 쓰지 않은 리소스 찾기의 결과 파일. rows 는 큰 것부터이고 상한에서 잘릴 수 있다(count·cni·cbs 는 전체). */
+export interface UnusedResult {
+  runId: string
+  startedAt: string
+  endedAt: string
+  months: number
+  cutoff: string
+  checked: { ae: number; cnt: number }
+  /** 부모 행이 없어 확인하지 못한 AE · 컨테이너 수 */
+  unreached: number
+  truncated: boolean
+  ae: { count: number; cni: number; cbs: number; rows: UnusedRow[] }
+  cnt: { count: number; cni: number; cbs: number; groups: { pi: string; count: number; cni: number; cbs: number; rows: UnusedRow[] }[] }
+}
+
 // ── 일괄 작업 ──────────────────────────────────────────────────────────────
 
-export type JobKind = 'expired-delete' | 'expired-extend' | 'orphan-delete' | 'orphan-scan' | 'cin-missing-delete' | 'sub-delete' | 'selftest'
+export type JobKind = 'expired-delete' | 'expired-extend' | 'orphan-delete' | 'orphan-scan' | 'unused-scan' | 'cin-missing-delete' | 'sub-delete' | 'selftest'
 export type JobState = 'running' | 'done' | 'cancelled' | 'failed'
 
 /**

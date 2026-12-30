@@ -24,41 +24,24 @@ exports.select_expired_resources = function (connection, et, limit, callback) {
 
 // 관리자 콘솔용 만료 조회. select_expired_resources 와 두 가지가 다르다.
 //
-//  1. **타입을 제외하지 않는다.** 삭제 경로가 AE(2)·CNT(3)·CSEBase(5)를 빼는 것은
+//  1. **AE·CNT·CSEBase 를 제외하지 않는다.** 삭제 경로가 AE(2)·CNT(3)·CSEBase(5)를 빼는 것은
 //     자동 삭제의 안전장치이지, 관리자가 그것들을 *보면* 안 된다는 뜻이 아니다.
 //     오히려 자동 정리에서 빠지기 때문에 계속 쌓이는 쪽이 이들이다 — 관리자가
 //     실제 규모를 보려면 반드시 보여야 한다.
-//  2. 키셋 커서를 받는다. 배포의 lookup 은 5,740만 행이고 et 가 지난 행이
-//     표본의 81% 라, 화면이 오프셋 페이징을 쓰면 뒤로 갈수록 느려진다.
+//  2. 키셋 커서를 받는다. 화면이 오프셋 페이징을 쓰면 뒤로 갈수록 느려진다.
 //
 // 커서는 (et, ri) 쌍이다. et 만으로는 같은 et 를 가진 행이 잘려 유실된다.
 //
 // @param opts.limit   한 페이지 크기
-// @param opts.types   볼 ty 목록. 비우면 전부
+// @param opts.types   볼 ty 목록. 비우면 cin 을 뺀 전부
 // @param opts.afterEt / opts.afterRi  직전 페이지의 마지막 행 (없으면 처음부터)
-// **이 질의에는 쓸 인덱스가 없다. 시간 상한을 반드시 건다.**
 //
-// MySQL lookup 에 et 인덱스가 없다(mobius/db/mobiusdb.sql 의 KEY 목록 참고).
-// 바로 아래 형제 count_expired_by_type 은 order by 가 없고 상한이 있어서
-// 조건을 만족하는 행을 cap 만큼 찾으면 멈춘다 — 배포는 et 가 지난 행이
-// 표본의 81% 라 거의 즉시 끝난다.
+// **타입을 고르지 않으면 cin 을 뺀다**(2026-12-30). MySQL lookup 에는 et 인덱스가 없어, 타입 조건이 없으면 표 전체를
+// 읽고 정렬한다 — 배포(cin 7,800만 건)에서 10초 상한에 걸려 목록이 나오지 않았다. cin 이 아닌 타입만 고르면
+// idx_lookup_ty 로 그 행들만 읽는다(배포 44,411행, 153ms). cin 은 컨테이너와 함께 지워지므로 하나씩 고를 대상이 아니다.
 //
-// **이쪽은 order by 때문에 그 이점을 못 쓴다.** LIMIT 51 을 정하려면 조건을
-// 통과한 행을 전부 보고 정렬해야 한다. 배포 EXPLAIN:
-//
-//   select_expired_page       type ALL  rows 60,105,584  Using where; Using filesort
-//   count_expired_by_type     type ALL  rows 60,105,584  Using where          <- limit 으로 조기 종료
-//
-// 키셋 커서(afterEt/afterRi)도 인덱스가 없으니 시크가 안 된다 — "더 보기"
-// 를 누를 때마다 같은 스캔이 반복된다.
-//
-// 그래서 여기서 하는 것은 **폭주를 막는 것뿐이다.** 제대로 고치려면 둘 중
-// 하나이고 둘 다 콘솔 작업의 결정이다:
-//   (a) lookup(et) 인덱스를 마이그레이션으로 추가 — 커서 시크까지 산다
-//   (b) order by 를 버리고 형제와 같은 규약(cap + capped 보고)으로 바꾼다
-//
-// 상한에 걸리면 파사드가 STATEMENT_TIMEOUT 으로 정규화해 돌려준다.
-// 화면은 그것을 "지금은 못 센다" 로 말해야지, 빈 목록으로 보이면 안 된다.
+// types 에 4 를 주면 cin 도 본다. 그때는 여전히 표 전체를 읽으므로 시간 상한을 건다. 상한에 걸리면 파사드가
+// STATEMENT_TIMEOUT 으로 정규화해 돌려준다 — 화면은 빈 목록이 아니라 오류로 보여야 한다.
 var EXPIRED_PAGE_TIMEOUT_MS = 10000;
 
 exports.select_expired_page = function (connection, et, opts, callback) {
@@ -72,13 +55,8 @@ exports.select_expired_page = function (connection, et, opts, callback) {
         .orderBy('ri', 'asc')
         .limit(limit + 1);          // +1 로 "다음 쪽이 있는가" 만 본다
 
-    // 인덱스가 없어 최악이 6,000만 행 스캔 + filesort 다. 운영 DB 의 버퍼
-    // 풀을 통째로 밀어내면 그 사이 CSE 의 discovery 가 30초 상한에 걸린다.
     qb = facade.withStatementTimeout(qb, EXPIRED_PAGE_TIMEOUT_MS);
-
-    if (opts.types && opts.types.length) {
-        qb = qb.whereIn('ty', opts.types);
-    }
+    qb = qb.whereIn('ty', opts.types && opts.types.length ? opts.types : _this._non_cin_ty_list());
     if (opts.afterEt) {
         // (et, ri) 사전식 비교. knex 에 행 값 비교가 없어 풀어 쓴다.
         qb = qb.andWhere(function () {
@@ -104,32 +82,20 @@ exports.select_expired_page = function (connection, et, opts, callback) {
     });
 };
 
-// 만료 리소스를 타입별로 센다. **상한을 두고 센다** — 배포의 MySQL lookup 에는
-// et 인덱스가 없어(SQLite 에만 idx_lookup_et 이 있다) 끝까지 세면 5,740만 행
-// 풀스캔이다. 화면은 "많다"만 알면 되므로 limit 에서 끊고 capped 로 알린다.
-//
-// count_orphan_lookup 의 { count, capped } 규약을 따른다.
-exports.count_expired_by_type = function (connection, et, limit, callback) {
-    if (typeof limit === 'function') { callback = limit; limit = 1000; }
-    var cap = limit > 0 ? limit : 1000;
+// 만료 리소스를 타입별로 센다. cin 은 빼고(위 select_expired_page 와 같은 까닭) 나머지는 끝까지 센다 — 배포 101ms.
+// callback(err, { byType: { '<ty>': 개수 }, count })
+exports.count_expired_by_type = function (connection, et, callback) {
+    var qb = facade.k('lookup').select('ty').count('* as n')
+        .whereIn('ty', _this._non_cin_ty_list()).where('et', '<', et).groupBy('ty');
 
-    var qb = facade.k('lookup')
-        .select('ty')
-        .where('et', '<', et)
-        .limit(cap + 1);
-
-    facade.run(qb, connection, function (err, rows) {
+    facade.run(facade.withStatementTimeout(qb, EXPIRED_PAGE_TIMEOUT_MS), connection, function (err, rows) {
         if (err) { return callback(err, rows); }
-        rows = rows || [];
-        var capped = rows.length > cap;
-        if (capped) { rows = rows.slice(0, cap); }
-
-        var by_type = {};
-        for (var i = 0; i < rows.length; i++) {
-            var ty = String(rows[i].ty);
-            by_type[ty] = (by_type[ty] || 0) + 1;
-        }
-        callback(null, { byType: by_type, count: rows.length, capped: capped });
+        var out = { byType: {}, count: 0 };
+        (rows || []).forEach(function (r) {
+            out.byType[String(r.ty)] = Number(r.n);
+            out.count += Number(r.n);
+        });
+        callback(null, out);
     });
 };
 

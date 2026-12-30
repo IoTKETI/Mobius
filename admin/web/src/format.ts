@@ -38,3 +38,12 @@ export function stringList(v: unknown): string[] {
 export function splitList(s: string): string[] {
   return s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)
 }
+
+/** 바이트를 KB·MB·GB 로(1024 단위). 1 KB 미만만 B 그대로. */
+export function bytes(n: number | null): string {
+  if (n === null) return '—'
+  if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + ' GB'
+  if (n >= 1024 ** 2) return (n / 1024 ** 2).toFixed(1) + ' MB'
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB'
+  return n.toLocaleString() + ' B'
+}

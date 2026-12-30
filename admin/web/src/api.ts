@@ -25,7 +25,7 @@ import type {
   HitRow,
   Identity,
   Job,
-  OrphanScanResult,
+  OrphanScanResult, UnusedResult,
   SessionInfo,
   SubsEndpointsPage,
   SubsSamplePage,
@@ -214,8 +214,8 @@ export function etAfterDays(days: number): string {
   )
 }
 
-export function expiredSummary(cap = 5000) {
-  return get<ExpiredSummary>(`/api/expired/summary?cap=${cap}`)
+export function expiredSummary() {
+  return get<ExpiredSummary>('/api/expired/summary')
 }
 
 export function expiredPage(opts: {
@@ -574,4 +574,12 @@ export function errorText(e: unknown): string {
     return CODE_TEXT[e.code] ?? e.message
   }
   return e instanceof Error ? e.message : String(e)
+}
+
+/** 오래 쓰지 않은 리소스 찾기. months 는 6 · 12 · 24 · 36 가운데 하나. */
+export function startUnusedScan(months: number) {
+  return post<Job>('/api/jobs/unused-scan', { months })
+}
+export function unusedLast() {
+  return get<UnusedResult | { none: true }>('/api/unused/last')
 }

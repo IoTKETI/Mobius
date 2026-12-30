@@ -382,6 +382,33 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
         seen.length = 0;
         await p((cb) => sql.select_cnt_cr(conn, cnt ? cnt.pi : ae.ri, cb));
         await explainMatching(/from `cnt` where `ri` = \?/, '콘솔: 컨테이너 생성자', ['cnt'], RI_KEYS, true);
+
+        // 만료 목록과 오래 쓰지 않은 리소스 찾기(2026-12-30) — 넷은 idx_lookup_ty 로 cin 이 아닌 행만 읽어야 한다. 컨테이너의
+        // 마지막 cin 은 (pi, ty, ct) 를 거꾸로 한 칸이다 — filesort 면 컨테이너마다 cin 을 전부 읽는다.
+        // 앞의 넷은 cin 이 표의 대부분일 때만 뜻이 있다. 작은 표에서는 옵티마이저가 ALL 을 골라도 맞아 판정하지 않는다.
+        const by_type = async (label, re, call) => {
+            seen.length = 0;
+            await p(call);
+            if (big) { return explainMatching(re, label, ['lookup'], ['idx_lookup_ty', 'idx_lookup_pi_notcin'], true); }
+            const h = seen.filter((s) => re.test(s.sql)).pop();
+            const rows = h ? await raw('explain ' + h.sql, h.bindings) : [];
+            console.log('--  ' + label.padEnd(34) + rows.map((r) => r.table + ':' + r.type + '/' + (r.key || '-')).join('  ') + '   (표가 작아 판정하지 않는다)');
+        };
+        await by_type('콘솔: 만료 목록 (cin 뺌)', /from `lookup` where `et` < \?/, (cb) => sql.select_expired_page(conn, '20000101T000000', { limit: 50 }, cb));
+        await by_type('콘솔: 만료 집계 (cin 뺌)', /group by `ty`/, (cb) => sql.count_expired_by_type(conn, '20000101T000000', cb));
+        await by_type('콘솔: 컨테이너 ri 전부', /select `ri` from `lookup` where `ty` = \?/, (cb) => sql.select_container_ris(conn, cb));
+        await by_type('콘솔: cin · 컨테이너가 아닌 행', /from `lookup` where `ty` in/, (cb) => sql.select_non_cin_rows(conn, cb));
+        if (bigcnt) {
+            seen.length = 0;
+            await p((cb) => sql.select_containers_last_cin(conn, [bigcnt.ri], cb));
+            const h = seen.filter((s) => /from `lookup` as `p`/.test(s.sql)).pop();
+            const plan = h ? await raw('explain ' + h.sql, h.bindings) : [];
+            const pp = plan.find((r) => r.table === 'p'), pc = plan.find((r) => r.table === 'c');
+            const bad = !pp || pp.type === 'ALL' || pp.type === 'index' || !pc || pc.key !== 'idx_lookup_pi_ty_ct' || /filesort/i.test(String(pc.Extra));
+            console.log((bad ? 'BAD ' : 'ok  ') + '  ' + '콘솔: 컨테이너의 마지막 cin'.padEnd(34) +
+                plan.map((r) => r.table + ':' + r.type + '/' + (r.key || '-') + (/filesort/i.test(String(r.Extra)) ? '+filesort' : '')).join('  '));
+            if (bad) { problems.push('콘솔: 컨테이너의 마지막 cin'); }
+        }
     }
 
     console.log((problems.length ? 'FAILED ' + problems.length + '건: ' + problems.join(', ') : 'ALL OK') + ' (' + (Date.now() - t0) + 'ms)');

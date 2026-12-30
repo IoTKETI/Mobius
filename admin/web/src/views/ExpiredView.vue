@@ -131,7 +131,7 @@ const typeChips = computed(() => {
 
 async function loadSummary() {
   try {
-    summary.value = await expiredSummary(5000)
+    summary.value = await expiredSummary()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
@@ -217,8 +217,7 @@ onMounted(async () => {
       삭제할지, 연장할지를 결정해서 정리할 수 있습니다.
     </p>
 
-    <!-- 화면을 열기만 해서는 훑지 않는다. 배포의 lookup 은 5,740만 행이고 et 인덱스가
-         없어 조회가 곧 스캔이다 — 누른 사람이 그 비용을 알고 부른다. -->
+    <!-- 화면을 열기만 해서는 조회하지 않는다 — 누른 사람이 부른다. -->
     <div class="queryline">
       <button class="primary" :disabled="loading" @click="runQuery">
         {{ loading ? '조회 중…' : queried ? '다시 조회' : '만료 리소스 조회' }}
@@ -232,13 +231,8 @@ onMounted(async () => {
     <div v-if="summary" class="tiles">
       <div class="tile">
         <div class="k">확인된 만료 리소스</div>
-        <div class="v">
-          {{ summary.counted.toLocaleString() }}<span v-if="summary.capped">+</span>
-        </div>
-        <div class="s" v-if="summary.capped">
-          {{ summary.cap.toLocaleString() }}건에서 세기를 멈췄습니다 — 실제로는 더 많습니다
-        </div>
-        <div class="s" v-else>전수 확인</div>
+        <div class="v">{{ summary.counted.toLocaleString() }}</div>
+        <div class="s">데이터(CIN)는 빼고 센 수입니다</div>
       </div>
       <div class="tile" v-for="c in typeChips.slice(0, 4)" :key="c.ty">
         <div class="k">{{ c.label }}</div>
@@ -247,9 +241,8 @@ onMounted(async () => {
       </div>
     </div>
 
-    <p v-if="summary?.capped" class="note">
-      전체 건수를 세지 않습니다. 배포의 <code>lookup</code> 은 5,740만 행이고 MySQL 에는
-      <code>et</code> 인덱스가 없어, 끝까지 세면 풀스캔이 됩니다.
+    <p v-if="summary" class="note">
+      데이터(CIN)는 이 목록에 나오지 않습니다. 컨테이너를 지우면 그 안의 데이터도 함께 지워집니다.
     </p>
 
     <div v-if="queried" class="filters">

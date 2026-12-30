@@ -139,26 +139,13 @@ exports.install = function (app, ctx) {
         });
     });
 
-    /**
-     * 만료 리소스 요약. 타입별 개수를 상한 안에서 센다.
-     *
-     * 전역 COUNT(*) 를 하지 않는 이유: 배포의 MySQL lookup 에는 et 인덱스가 없고
-     * 행이 5,740만이다. 화면은 "많다"만 알면 되므로 상한에서 끊고 capped 를 준다.
-     */
+    /** 만료 리소스 요약. cin 을 뺀 타입별 개수 — 끝까지 센다(mobius/sql/expiry.js). */
     app.get('/api/expired/summary', function (req, res) {
-        var cap = Math.min(parseInt(req.query.cap, 10) || 5000, 20000);
         with_connection(res, function (conn, done) {
-            db_sql.count_expired_by_type(conn, now_et(), cap, function (err, result) {
+            db_sql.count_expired_by_type(conn, now_et(), function (err, result) {
                 done();
                 if (err) { return res.status(500).json({ error: String((result && result.message) || err) }); }
-                res.json({
-                    asOf: now_et(),
-                    cap: cap,
-                    capped: result.capped,
-                    counted: result.count,
-                    byType: result.byType,
-                    typeNames: responder.typeRsrc
-                });
+                res.json({ asOf: now_et(), counted: result.count, byType: result.byType, typeNames: responder.typeRsrc });
             });
         });
     });
@@ -166,7 +153,7 @@ exports.install = function (app, ctx) {
     /**
      * 만료 리소스 목록. (et, ri) 키셋 페이징.
      *
-     * types 를 주지 않으면 AE·CNT 를 포함한 전부를 보여 준다 — 자동 정리에서
+     * types 를 주지 않으면 cin 을 뺀 전부를 보여 준다. AE·CNT 도 들어간다 — 자동 정리에서
      * 빠지기 때문에 계속 쌓이는 쪽이 이들이라, 관리자가 보려는 것이 바로 이것이다.
      */
     app.get('/api/expired', function (req, res) {
@@ -226,6 +213,28 @@ exports.install = function (app, ctx) {
         r.typeNames = responder.typeRsrc;
         res.json(r);
     });
+
+    // ── 오래 쓰지 않은 리소스 ─────────────────────────────────────────────────
+    //
+    // 미연결과 같은 틀이다 — 작업이 한 번 훑어 결과를 admin/data/unused/ 에 남기고 화면은 마지막 결과만 본다.
+    // 찾기만 한다. mobius/manage/unused_scan.js.
+    var unused_scan = require('./unused_scan');
+
+    app.post('/api/jobs/unused-scan', function (req, res) {
+        var months = req.body && req.body.months !== undefined ? req.body.months : 12;
+        if (unused_scan.MONTHS.indexOf(months) < 0) {
+            return res.status(400).json({ error: '기간은 ' + unused_scan.MONTHS.join(' · ') + '개월 가운데 하나입니다.' });
+        }
+        var job = unused_scan.start(ctx, { months: months, by: req.console_session && req.console_session.login });
+        if (!job) {
+            return audit(req, 'job_start', 'unused-scan', 'conflict', function () {
+                res.status(409).json({ error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.', active: jobs.active().view() });
+            });
+        }
+        audit(req, 'job_start', 'unused-scan', 'ok', function () { res.status(202).json(job.view()); });
+    });
+
+    app.get('/api/unused/last', function (req, res) { res.json(unused_scan.last_result(ctx) || { none: true }); });
 
     // ── 설정과 프로세스 제어는 여기 없다 ──────────────────────────────────────
     //

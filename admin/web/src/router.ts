@@ -2,6 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import ExpiredView from './views/ExpiredView.vue'
 import OrphanView from './views/OrphanView.vue'
+import UnusedView from './views/UnusedView.vue'
 import AcpProblemsView from './views/AcpProblemsView.vue'
 import AcpListView from './views/AcpListView.vue'
 import AcpSimulateView from './views/AcpSimulateView.vue'
@@ -46,6 +47,7 @@ export const NAV: { name: string; group: string; label: string }[] = [
   { name: 'judge-expired', group: 'judge', label: '만료 리소스' },
   // 라우트 이름·경로의 orphan 은 그대로 두고 화면 말만 '미연결' 이다(사용자 결정 2026-09-07).
   { name: 'judge-orphans', group: 'judge', label: '미연결 리소스' },
+  { name: 'judge-unused', group: 'judge', label: '오래 쓰지 않은 리소스' },
   { name: 'judge-acp-problems', group: 'acl', label: 'ACP 문제' },
   { name: 'judge-acp-list', group: 'acl', label: 'ACP 목록' },
   { name: 'judge-acp-sim', group: 'acl', label: 'ACP 테스트' },
@@ -84,6 +86,7 @@ const adminRoutes: RouteRecordRaw[] = [
 ]
 
 const opsRoutes: RouteRecordRaw[] = [
+  { path: '/judge/unused', name: 'judge-unused', component: UnusedView },
   { path: '/ops/aes', name: 'ops-aes', component: AdminAesView },
   { path: '/ops/ae/:ri', name: 'ops-ae', component: AeView, props: (r) => ({ admin: true, ri: ri(r) }) },
   { path: '/ops/r/:ri', name: 'ops-r', component: ResourceView, props: (r) => ({ admin: true, ri: ri(r) }) },

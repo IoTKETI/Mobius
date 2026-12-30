@@ -43,7 +43,7 @@ const leftover = computed(() => props.job.unresolved + props.job.failed)
  * 이것을 "정리가 완료되었습니다" 라고 말하면, 같은 DB 를 다시 탐지해 같은 결과가 나온 것을
  * 두고 "정리했다면서 왜 그대로인가" 로 읽힌다(실제로 그렇게 읽혔다).
  */
-const READONLY_KINDS = ['orphan-scan']
+const READONLY_KINDS = ['orphan-scan', 'unused-scan']
 const readOnly = computed(() => READONLY_KINDS.includes(props.job.kind))
 
 /** 리소스를 실제로 지우는 작업. 하위 정리 안내는 여기에만 붙는다. */
@@ -52,6 +52,10 @@ const deletes = computed(() => DELETE_KINDS.includes(props.job.kind))
 
 const verdict = computed(() => {
   if (props.job.state === 'running') return ''
+  // 이 찾기는 끝까지 읽지 못하면 결과를 남기지 않는다 — 작업이 적은 문장이 곧 답이다
+  if (props.job.kind === 'unused-scan' && props.job.ok === 0) {
+    return `${props.job.state === 'cancelled' ? '취소했습니다.' : '실패했습니다.'} ${props.job.summary}`
+  }
   if (props.job.state === 'cancelled') {
     return leftover.value > 0
       ? `취소했습니다. 결과를 모르는 것이 ${leftover.value.toLocaleString()}건 있습니다 — 다시 조회해서 확인하세요.`

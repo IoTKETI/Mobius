@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { statsHit, statsTotalAe, statsTotalCbs } from '../api'
+import { bytes } from '../format'
 import type { HitRow } from '../types'
 import BarChart from '../components/BarChart.vue'
 
@@ -29,15 +30,6 @@ const recent = computed(() => {
 })
 
 const table = computed(() => [...rows.value].sort((a, b) => (a.ct < b.ct ? 1 : -1)).slice(0, DAYS))
-
-/** 바이트를 KB·MB·GB 로(1024 단위). 1 KB 미만만 B 그대로. */
-function bytes(n: number | null): string {
-  if (n === null) return '—'
-  if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + ' GB'
-  if (n >= 1024 ** 2) return (n / 1024 ** 2).toFixed(1) + ' MB'
-  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB'
-  return n.toLocaleString() + ' B'
-}
 
 async function load() {
   loading.value = true

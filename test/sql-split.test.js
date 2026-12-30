@@ -38,9 +38,9 @@ const NAMES = [
     'select_cin_side', 'select_cin_upto', 'select_cin_upto_stats', 'select_cni_parent', 'select_cnt_counters_in', 'select_cnt_cr', 'select_cnt_disr', 'select_cnt_hide_in',
     'select_console_account', 'select_console_account_by_login', 'select_console_accounts', 'select_console_link',
     'select_console_link_request', 'select_console_link_requests', 'select_console_link_requests_by_aid',
-    'select_console_links_all', 'select_console_links_by_aid', 'select_console_log', 'select_creators_under', 'select_csr', 'select_csr_like',
+    'select_console_links_all', 'select_console_links_by_aid', 'select_console_log', 'select_container_ris', 'select_containers_last_cin', 'select_creators_under', 'select_csr', 'select_csr_like',
     'select_expired_page', 'select_expired_resources', 'select_hide_containers', 'select_in_ri_list', 'select_latest_resource', 'select_lookup',
-    'select_lookup_acpi_in', 'select_lookup_only_cin_page', 'select_member_types', 'select_oldest_after', 'select_oldest_resource',
+    'select_lookup_acpi_in', 'select_lookup_only_cin_page', 'select_member_types', 'select_non_cin_rows', 'select_oldest_after', 'select_oldest_resource',
     'select_orphan_page', 'select_over_limit', 'select_resource_from_url', 'select_resources_in', 'select_ri_lookup', 'select_spec_ri',
     'select_sub_endpoint_rollup', 'select_subs_by_endpoint', 'select_subs_by_pi', 'select_subs_under', 'select_sum_ae',
     'select_sum_cbs', 'select_target', 'set_hit', 'set_hit_n', 'size_filter_excludes_all', 'update_acp', 'update_ae', 'update_bat',
@@ -59,7 +59,7 @@ function areaFiles() {
 
 test('모아 내보낸 이름이 정리 뒤 목록과 같다', () => {
     const sa = require('../mobius/sql_action');
-    assert.strictEqual(NAMES.length, 181);
+    assert.strictEqual(NAMES.length, 184);
     assert.deepStrictEqual(Object.keys(sa).sort(), NAMES);
 });
 
