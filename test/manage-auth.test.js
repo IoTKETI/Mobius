@@ -285,7 +285,8 @@ test('X-Forwarded-Proto https 면 https://<Host> 를 같은 출처로 본다 —
         const mismatch = await h.request('POST', '/api/logout', {}, { Host: host, Origin: 'https://' + host });
         assert.strictEqual(mismatch.status, 403);
         // GET 은 Origin 을 보지 않는다
-        const get = await h.request('GET', '/api/signup/open', undefined, { Host: host, Origin: 'https://evil.example.com' });
+        const get = await h.request('GET', '/api/signup/open', undefined,
+            Object.assign({ Host: host, Origin: 'https://evil.example.com' }, HTTPS));
         assert.strictEqual(get.status, 200);
     } finally { await h.close(); }
 });

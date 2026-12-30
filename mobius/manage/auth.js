@@ -7,6 +7,8 @@
 // conf 의 adminLan 이 on 이면 같은 네트워크(사설 주소)에서 직접 온 HTTP 요청도 받는다.
 
 var crypto = require('crypto');
+var net = require('net');
+var os = require('os');
 var net_addr = require('./net_addr');
 
 var SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -67,6 +69,29 @@ exports.same_origin = function (req) {
     var host = header(req, 'host');
     if (host === undefined) { return false; }
     return origin === (exports.kind(req) === 'https' ? 'https' : 'http') + '://' + host;
+};
+
+// Host 헤더에서 포트를 뗀 이름(소문자). IPv6 는 대괄호를 뗀 주소다. 읽을 수 없으면 ''.
+function host_name(host) {
+    var m = /^(?:\[([^\]]+)\]|([^:\[\]]+))(?::\d+)?$/.exec(host);
+    if (!m) { return ''; }
+    if (m[1] !== undefined) { return net.isIPv6(m[1]) ? m[1].toLowerCase() : ''; }
+    return m[2].toLowerCase();
+}
+
+/**
+ * 직접 접속한('local' · 'lan') 요청의 Host 가 IP 주소 · localhost · 이 컴퓨터 이름인가.
+ * 바깥 웹 페이지가 자기 이름의 주소를 이 컴퓨터로 바꿔치기하면(DNS 리바인딩) 브라우저가 그 페이지의 요청을 콘솔로 보내는데,
+ * 소켓 주소와 Origin 은 정상으로 보이고 Host 만 바깥 이름이다. nginx 를 거친 요청의 Host 는 도메인이라 보지 않는다 —
+ * 페이지가 X-Forwarded-Proto 를 스스로 붙이면 same_origin 이 막는다(브라우저가 보내는 Origin 은 http 다).
+ */
+exports.host_ok = function (req, lan) {
+    var kind = exports.kind(req, lan);
+    if (kind !== 'local' && kind !== 'lan') { return true; }
+    var name = host_name(header(req, 'host') || '');
+    if (net.isIP(name) !== 0 || name === 'localhost') { return true; }
+    var me = os.hostname().toLowerCase();
+    return name !== '' && (name === me || name === me + '.local');
 };
 
 exports.parse_cookie = function (raw) {

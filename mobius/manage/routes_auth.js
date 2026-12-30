@@ -60,6 +60,9 @@ exports.install = function (app, ctx) {
         if ((method === 'POST' || method === 'PUT' || method === 'DELETE') && !auth.same_origin(req)) {
             return fail(res, 403, 'BAD_ORIGIN', '다른 출처에서 온 요청이다');
         }
+        if (!auth.host_ok(req, ctx.lan)) {
+            return fail(res, 403, 'BAD_HOST', '이 이름으로는 콘솔을 쓸 수 없다. IP 주소로 접속한다');
+        }
         if (PUBLIC[req.path]) { return next(); }
         var s = session_of(req);
         if (!s) { return fail(res, 401, 'NO_SESSION', '로그인이 필요하다'); }

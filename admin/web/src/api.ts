@@ -536,6 +536,7 @@ const CODE_TEXT: Record<string, string> = {
   MUST_CHANGE: '먼저 아이디와 비밀번호를 바꿔야 합니다.',
   ADMIN_ONLY: '관리자만 쓸 수 있습니다.',
   BAD_ORIGIN: '다른 출처에서 온 요청입니다. 이 콘솔 주소로 접속하세요.',
+  BAD_HOST: '이 이름으로는 콘솔을 쓸 수 없습니다. IP 주소로 접속하세요.',
   NO_SESSION: '로그인이 필요합니다.',
   NOT_FOUND: '없거나 볼 수 없는 리소스입니다.',
   NOT_VISIBLE: '보관 한도 밖이라 보이지 않는 cin 입니다.',
