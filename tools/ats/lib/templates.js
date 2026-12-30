@@ -13,6 +13,12 @@ var M = require('./match');
 
 var COMMON = ['rn', 'ty', 'ri', 'pi', 'ct', 'lt', 'et'];
 
+// semanticDescriptor 의 dsp(xs:base64Binary) — RDF/XML 한 문장. ATS 의 c_validDescriptor 는 받은 소스에 정의가 없다
+var RDF = Buffer.from('<?xml version="1.0"?>'
+    + '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="http://example.org/ats#">'
+    + '<rdf:Description rdf:about="http://example.org/ats#thing"><ex:name>ats</ex:name></rdf:Description>'
+    + '</rdf:RDF>').toString('base64');
+
 function must(list) {
     var o = {};
     list.forEach(function (k) { o[k] = M.ANY; });
@@ -52,6 +58,8 @@ var TYPES = {
         },
         must: must(COMMON.concat(['mt', 'cnm', 'mnm', 'mid']))
     },
+    // m_createLocationPolicyBase — los 1(Network based) 만 필수
+    lcp: { ty: 10, root: 'm2m:lcp', base: function () { return { los: 1 }; }, must: must(COMMON.concat(['los'])) },
     pch: { ty: 15, root: 'm2m:pch', base: function () { return {}; }, must: must(COMMON) },
     // ATS mw_contentRemoteCSEBase 의 M: 공통 + cb csi rr srv (cst 는 O)
     csr: { ty: 16, root: 'm2m:csr', base: null, must: must(COMMON.concat(['cb', 'csi', 'rr', 'srv'])) },
@@ -60,10 +68,12 @@ var TYPES = {
         // ATS: nu 가 기본값이면 요청자(AE) 의 주소. 구독 시험은 앞준비가 AE2 의 주소로 바꾼다(t.subscription_preamble)
         base: function (ctx) { return { nu: [ctx.tester.addr(ctx.tester.owner_ae(ctx.parent))] }; },
         must: must(COMMON.concat(['nu']))
-    }
+    },
+    // m_createSemanticDescriptorBase — dcrp 는 ATS 의 int4
+    smd: { ty: 24, root: 'm2m:smd', base: function () { return { dcrp: 4, dsp: RDF }; }, must: must(COMMON.concat(['dcrp', 'dsp'])) }
 };
 
 var BY_TY = {};
 Object.keys(TYPES).forEach(function (k) { TYPES[k].name = k; BY_TY[TYPES[k].ty] = TYPES[k]; });
 
-module.exports = { TYPES: TYPES, BY_TY: BY_TY };
+module.exports = { TYPES: TYPES, BY_TY: BY_TY, RDF: RDF };

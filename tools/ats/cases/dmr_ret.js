@@ -12,6 +12,8 @@
  * 구독(SUB)은 앞준비가 AE2(poa = 수신기)와 그 ACP 를 만들고 nu 를 AE2 로 한다(f_cse_preamble_subscriptionVerification).
  */
 var T = require('../lib/templates');
+var D = require('./_dmr');
+var make = D.make, sub_attrs = D.sub_attrs, adopt = D.adopt, cse_child = D.cse_child;
 
 // rc1 템플릿 — Base 의 '?' 와 choice := omit(자식 리소스가 없다). base 만이면(choice := *) 자식은 안 본다
 function expect_rc(t, r, type, base_only) {
@@ -22,35 +24,6 @@ function expect_rc(t, r, type, base_only) {
     var res = r.pc[root];
     var kids = Object.keys(res).filter(function (k) { return k === 'ch' || k.indexOf('m2m:') === 0; });
     t.expect(!kids.length, '자식 리소스가 없어야 한다(rc1): ' + kids.join(', '));
-}
-
-// f_cse_createResource — 그룹이면 mid 수와 cnm 이 같아야 한다(아니면 inconc)
-async function make(t, parent, type, opts) {
-    if (type !== 'grp') { return t.aux(parent, type, opts); }
-    var r = await t.create(parent, 'grp', opts);
-    if (r.rsc !== 2001) { t.inconc('앞준비: grp 생성이 ' + (r.rsc || r.status || r.error) + ' — ' + (r.text || '').slice(0, 160)); }
-    var mid = (opts && opts.attrs && opts.attrs.mid) || (parent ? [t.ri(parent)] : []);
-    var g = r.pc && r.pc['m2m:grp'];
-    if (g && g.cnm !== undefined && Number(g.cnm) !== mid.length) { t.inconc('앞준비: grp cnm ' + g.cnm + ' (mid ' + mid.length + '개)'); }
-    return r.rec;
-}
-
-// 구독이면 AE2 앞준비 후 nu 를 AE2 로
-async function sub_attrs(t, type, attrs) {
-    attrs = attrs || {};
-    if (type === 'sub') {
-        var ae2 = await t.subscription_preamble();
-        attrs.nu = [t.addr(ae2)];
-    }
-    return attrs;
-}
-
-// t.send 로 만든 리소스를 뒷정리 목록에 올린다(templates.js 에 base 가 없는 타입)
-function adopt(t, r, type, ty, rn, parent, origin) {
-    var res = r.pc && r.pc[T.TYPES[type] ? T.TYPES[type].root : ''];
-    var rec = { type: type, ty: ty, rn: (res && res.rn) || rn, ri: res && res.ri, parent: parent || null, origin: origin };
-    t.created.push(rec);
-    return rec;
 }
 
 var cases = [];
@@ -125,39 +98,7 @@ cases.push({
     }
 });
 
-/*
- * 013 · 014 — 리소스는 CSEBase 아래(수퍼유저가 만든다), acpi 는 ACP 의 resourceID. 조회는 AE 의 요청자로.
- * acop 63(013) · 61(014). ACP 자신은 acpi 대신 그 ACP 의 pvs 가 정한다(013 은 Base 그대로 63, 014 는 61).
- */
-async function cse_child(t, type, acop) {
-    var ae = type === 'ae' ? null : await t.register_ae();
-    var attrs = {};
-    if (type !== 'acp') {
-        var acp = await t.acp_aux({ acop: acop });
-        attrs.acpi = [acp.ri];
-    } else if (acop !== 63) {
-        attrs.pvs = { acr: [{ acor: ['all'], acop: acop }] };
-    }
-    if (type === 'ae') {
-        ae = await t.register_ae({ attrs: attrs });
-        return { ae: ae, rec: ae };
-    }
-    if (type === 'csr') { return { ae: ae, rec: await csr_aux(t, attrs) }; }
-    attrs = await sub_attrs(t, type, attrs);
-    return { ae: ae, rec: await make(t, null, type, { attrs: attrs }) };
-}
-
-// ATS f_cse_registerRemoteCse(m_createRemoteCSEBase) — From 은 원격 CSE 의 CSE-ID, cb 도 그 값. csi 는 템플릿이 omit 이지만
-// 규격은 생성에서 M 이라(TS-0004 표 7.4.4.1-3) From 과 같은 값을 넣는다 — cases/README.md 「ATS 와 다르게 보내는 것」
-async function csr_aux(t, attrs) {
-    var cse_id = '/' + t.uniq('atscse');
-    var rn = t.uniq('atscsr');
-    var body = Object.assign({ rn: rn, csi: cse_id, cb: cse_id, rr: false, srv: ['1', '2', '2a', '3'] }, attrs);
-    var r = await t.send({ op: 'create', to: t.addr(null), fr: cse_id, ty: 16, pc: { 'm2m:csr': body } });
-    if (r.rsc !== 2001) { t.inconc('앞준비: remoteCSE 등록이 ' + (r.rsc || r.status || r.error) + ' — ' + (r.text || '').slice(0, 160)); }
-    return adopt(t, r, 'csr', 16, rn, null, cse_id);
-}
-
+// 013 · 014 — 앞준비는 _dmr.js 의 cse_child(acop 63 · 61)
 var RET013 = { AE: 'ae', CNT: 'cnt', SUB: 'sub', ACP: 'acp', GRP: 'grp' };
 Object.keys(RET013).forEach(function (sfx) {
     var type = RET013[sfx];

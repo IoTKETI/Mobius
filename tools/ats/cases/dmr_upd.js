@@ -16,56 +16,18 @@
  */
 var M = require('../lib/match');
 var T = require('../lib/templates');
+var D = require('./_dmr');
+var same = D.same, res_of = D.res_of, ok = D.ok, check = D.check, reread = D.reread, expect_updated = D.expect_updated, f015 = D.f015;
 
 var TYPE = { CNT: 'cnt', SUB: 'sub', ACP: 'acp', GRP: 'grp', AE: 'ae', CSR: 'csr' };
 var ET = '20301231T012345';
 var CT = '21001231T012345';
-
-// ── 값 비교 · 보이기 ──
-
-function canon(v) {
-    if (Array.isArray(v)) { return v.map(canon); }
-    if (v !== null && typeof v === 'object') {
-        var o = {};
-        Object.keys(v).sort().forEach(function (k) { o[k] = canon(v[k]); });
-        return o;
-    }
-    return v;
-}
-function same(a, b) { return JSON.stringify(canon(a)) === JSON.stringify(canon(b)); }
-// 수퍼유저 origin 은 보이지 않는다
-function show(t, v) { return v === undefined ? '없음' : JSON.stringify(v).split(t.cfg.su).join('(superuser)'); }
-
-function res_of(r, type) { return r.pc ? r.pc[T.TYPES[type].root] : undefined; }
-function ok(rsc) { return [2000, 2001, 2002, 2004].indexOf(rsc) >= 0; }   // ATS mw_responsePrimitiveOK
-
-/*
- * want = { 속성: 기대 } — 기대는 값(같아야 한다) · M.ABSENT(없어야 한다) · 술어(label 이 문장에 쓰인다).
- * res 가 없으면(ATS: ischosen 아님) 보지 않는다.
- */
-function check(t, res, want, where) {
-    if (res === undefined || res === null) { return; }
-    Object.keys(want).forEach(function (k) {
-        var w = want[k], v = res[k];
-        var good = w === M.ABSENT ? v === undefined : (typeof w === 'function' ? w(v) : same(v, w));
-        if (!good) {
-            t.fail(where + ' ' + k + ' = ' + show(t, v) + ' (기대 ' + (w === M.ABSENT ? '없음' : typeof w === 'function' ? w.label : show(t, w)) + ')');
-        }
-    });
-}
 
 // ATS 의 "== 값이면 fail"(갱신되지 않아야 한다)
 function not_set(want) { return M.label(function (v) { return !same(v, want); }, JSON.stringify(want) + ' 이 아님'); }
 // ATS 003: 있으면 {""} 와 맞아야 한다
 var LBL_GONE = M.label(function (v) { return v === undefined || same(v, ['']); }, '없거나 [""]');
 var PRESENT = M.label(function (v) { return v !== undefined && v !== null; }, '있음');
-
-// ATS f_cse_retrieveResource — 그 리소스의 요청자로 다시 읽는다. 2xxx 가 아니면 inconc
-async function reread(t, rec) {
-    var g = await t.retrieve(rec);
-    if (!ok(g.rsc)) { t.inconc('다시 읽기: rsc ' + (g.rsc || g.status || g.error)); }
-    return res_of(g, rec.type);
-}
 
 // ── 앞준비 ──
 
@@ -100,14 +62,6 @@ async function register_csr(t, attrs) {
 
 var cases = [];
 function add(id, run) { cases.push({ id: 'TC_CSE_DMR_UPD_' + id, run: run }); }
-
-// 갱신 → 2004 → 응답과 다시 읽은 리소스의 속성 확인(get 이 false 면 다시 읽지 않는다 — 014)
-async function expect_updated(t, rec, upd, want_resp, want_get) {
-    var r = await t.update(rec, upd);
-    t.expect_rsc(r, 2004);
-    check(t, res_of(r, rec.type), want_resp, '응답의');
-    if (want_get !== false) { check(t, await reread(t, rec), want_get || want_resp, '다시 읽은'); }
-}
 
 // 001 · 002 · 003 — lbl
 ['CNT', 'SUB', 'ACP', 'GRP'].forEach(function (sfx) {
@@ -275,26 +229,7 @@ add('014_CNT_ACPI', async function (t) {
     await expect_updated(t, rec, u, u, false);
 });
 
-/*
- * 015 — 선택 속성. ACP(CSEBase 아래, acor all/63)를 만들어 대상의 acpi 로 걸고, AE 는 그 acpi 로 등록한다.
- * 대상은 CSEBase 아래에 수퍼유저가 만든다(AE 는 그 acpi 로 등록 · ACP 는 ACP 앞준비 없이).
- * second 면 두 번째 ACP(CSEBase 아래)를 만들어 갱신의 acpi(grp 의 macp 면 macp)에 쓴다.
- */
-async function f015(t, type, upd_of, second) {
-    var attrs = {};
-    var acp = null, acp2 = null;
-    if (type !== 'acp') { acp = await t.acp_aux(); attrs.acpi = [acp.ri]; }
-    if (type !== 'ae' && type !== 'acp') { await t.register_ae({ attrs: { acpi: [acp.ri] } }); }
-    if (second) { acp2 = await t.aux(null, 'acp', { fr: t.cfg.su }); }
-    var rec;
-    if (type === 'ae') { rec = await t.register_ae({ attrs: attrs }); }
-    else {
-        if (type === 'sub') { var ae2 = await t.subscription_preamble(); attrs.nu = [t.addr(ae2)]; }
-        rec = await t.aux(null, type, { attrs: attrs, fr: t.cfg.su });
-    }
-    var u = upd_of({ t: t, acp2: acp2 });
-    await expect_updated(t, rec, u, u);
-}
+// 015 — 선택 속성. 절차는 _dmr.js 의 f015(true 면 두 번째 ACP 를 만들어 갱신의 acpi · macp 에 쓴다)
 var U015 = {
     AE_LBL: ['ae', function () { return { lbl: ['MyLabel'] }; }],
     AE_APN: ['ae', function () { return { apn: 'MyAppName' }; }],

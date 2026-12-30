@@ -9,7 +9,14 @@
 
 `r3/` 에는 ATS 의 Release 3 시험 파일(`OneM2M_Testcases_CSE_Release_3.ttcn`, 625건)에서 옮긴 시험을 둔다. IN 프로파일에 없는 시험이라
 `node tools/ats/run.js --r3` 로 따로 돌린다. 그냥 돌리면 IN 프로파일 시험만 돈다. 이름은 `profile/release3.json` 에 있어야 하고,
-여러 파일이 같이 쓰는 함수는 `_sub.js`(구독) · `_remote_cse.js`(원격 CSE 등록)처럼 이름이 `_` 로 시작하는 파일에 둔다.
+여러 파일이 같이 쓰는 함수는 `_sub.js`(구독) · `_remote_cse.js`(원격 CSE 등록) · `_dmr.js`(생성 · 조회 · 갱신)처럼 이름이 `_` 로
+시작하는 파일에 둔다.
+
+옮긴 것은 구독(SUB) · 리소스 다루기(DMR) · 등록(REG) · ACP(SEC_ACP) · 시맨틱(SEM)이다. 나머지는 이 CSE 에 없는 것이라 옮기지 않았다 —
+schedule · timeSeries · announcement(ANNC · AEA) · 위치 정책 동작(LOC) · 종단 보안(SEC_ESP · ROL · ESC) · 동적 권한(DAU) · 3GPP 연동.
+
+속성만 조회(partial retrieve)는 TS-0009 V3.5.0 6.2.2.2 대로 보낸다. Content 의 속성 목록은 `?atrl=pi+ct`, 주소 끝의 `#pi` 는 떼어
+`?atrl=pi` 다. 그래서 ATS 가 둘로 나눈 시험(DMR_RET_004 와 005)이 HTTP 로는 같은 요청이다.
 
 ## 옮기는 순서
 

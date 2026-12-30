@@ -24,5 +24,13 @@ module.exports = [
     { match: /^TC_CSE_SUB_CRE_014_NET_[2345]$/, reason: 'nct 2(modified attributes)를 net 2~5 와 묶은 구독을 받는다 — 사용자 결정 2026-12-16. 이 시험은 4000 으로 거절하기를 기대하고 규격의 표(TS-0001 V3.22 표 9.6.8-4)도 nct 2 를 net 1 · 7 에만 둔다. 공개 nCube 가 nct 2 · net 3 으로 구독하고 알림에서 리소스 전체를 읽어, 거절하면 그 구독이 만들어지지 않는다. 이 조합의 알림에는 리소스 전체를 담는다' },
     { match: /^TC_CSE_SUB_CRE_008$/, reason: 'ATS 결함 의심 — 그룹의 /fopt 로 만든 구독에 2001 과 m2m:sub 본문을 기대하지만, 같은 ATS 의 그룹 시험 GMG_001_CRE 는 /fopt 생성에 2000 과 멤버별 집계 응답을 기대한다. 이 CSE 는 그쪽을 따른다. 멤버의 응답은 2001 이고 gpi · nfu 를 단 구독이 만들어진다(2026-12-25 확인)' },
     { match: /^TC_CSE_SUB_NTF_006$/, reason: '구독의 pn(pendingNotification)으로 알림을 쌓아 두지 않는다 — 사용자 결정 2026-12-30. 받는 쪽이 꺼진 동안의 알림을 저장했다가 다시 켜지면 보내는 기능이다. 이 CSE 의 알림은 한 번 보내고 끝나며 실패를 저장하지 않는다. 값은 저장하고 돌려준다. 배포 구독 3,024개 중 pn 을 쓰는 것은 0개다. 마지막 하나만 기대하는 SUB_NTF_005 는 통과한다' },
-    { match: /^TC_CSE_SUB_NTF_00[78]$/, reason: '원격 CSE 가 AE 의 주소로 보낸 알림(m2m:sgn)을 그 AE 의 poa 로 넘기지 않는다 — 2026-09-06 에 지웠고 되살리지 않는다(사용자 결정 2026-12-30). 원격 CSE 가 붙어 있을 때만 쓰이고 배포 csr 는 0개다' }
+    { match: /^TC_CSE_SUB_NTF_00[78]$/, reason: '원격 CSE 가 AE 의 주소로 보낸 알림(m2m:sgn)을 그 AE 의 poa 로 넘기지 않는다 — 2026-09-06 에 지웠고 되살리지 않는다(사용자 결정 2026-12-30). 원격 CSE 가 붙어 있을 때만 쓰이고 배포 csr 는 0개다' },
+    { match: /^TC_CSE_DMR_(CRE_02[23]|RET_026|UPD_01[78])_|^TC_CSE_DMR_UPD_004_ACP_PV_AT_LBL$/, reason: 'announcement 를 구현하지 않는다 — 사용자 결정 2026-12-19. 이 시험들은 at · aa 를 준 리소스를 다른 CSE 에 알리고(원본의 만들기 · 갱신이 그쪽으로 번진다) 그 주소를 at 에 적는 절차다. at · aa 는 저장하고 돌려준다' },
+    { match: /^TC_CSE_DMR_(RET_02[2345]|DEL_004|DEL_01[4567])_SUB$/, reason: 'schedule(ty 18)을 구현하지 않는다 — 사용자 결정 2026-12-19. 구독의 자식으로 schedule 을 쓴다. 같은 검사를 컨테이너 · 그룹 · ACP 로 하는 시험은 돌린다' },
+    { match: /^TC_CSE_REG_CRE_027$/, reason: 'IUT 가 다른 CSE 에 remoteCSE 로 등록하는 시험 — 이 CSE 는 IN 전용이다(ASN·MN 모드를 지웠다). 옮기지 않았다' },
+    { match: /^TC_CSE_SEM_(CRE_00[6-9]|CRE_01[0-6]|UPD_00[7-9]|UPD_01[0-3]|RET_002|RET_01[0-2]|DEL_00[1-3])$/, reason: 'ontologyRepository · ontology · semanticMashup* (ty 38~42)이 없다 — 표도 빌더도 없다. 옮기지 않았다' },
+    { match: /^TC_CSE_SEM_(CRE_00[2-5]|CRE_01[89]|UPD_00[4-6])$/, reason: 'semanticDescriptor 를 온톨로지로 검증하지 않는다 — vlde(validationEnable)는 저장하고 돌려주기만 한다(사용자 결정 2026-12-15). 옮기지 않았다' },
+    { match: /^TC_CSE_SEM_RET_00(1|[3-6]|8)$|^TC_CSE_SEM_RET_01[34]$/, reason: '시맨틱 질의 · 시맨틱 탐색(smf)을 하지 않는다 — 시맨틱 브로커 호출을 걷어냈다(2026-08-31). 옮기지 않았다' },
+    { match: /^TC_CSE_SEM_RET_007$/, reason: 'ATS 함수 미완성 — 대상 주소가 "NotInitialized" 로 남아 있다. 옮기지 않았다' },
+    { match: /^TC_CSE_SEM_RET_009$/, reason: '내용 기반 탐색(cfs · cfq)을 하지 않는다 — 규격이 지원하지 않는 CSE 에 정한 응답 5001(501-6)로 답한다(2026-12-15). 옮기지 않았다' }
 ];

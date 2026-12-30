@@ -16,19 +16,15 @@
  *   013  mbs=1 컨테이너에 8바이트 cin — 5207
  *   014  mbs=512 컨테이너에 cin("AnyValue") — 2001 · 컨테이너 cbs 가 8
  */
-var M = require('../lib/match');
 var T = require('../lib/templates');
+var D = require('./_dmr');
+var expect_present = D.expect_present;
 
 // 앞준비 생성 — 응답까지 돌려준다(t.aux 는 기록만 준다)
 async function made(t, parent, type, opts) {
     var r = await t.create(parent, type, opts);
     if (r.rsc !== 2001) { t.inconc('앞준비: ' + type + ' 생성이 ' + (r.rsc || r.status || r.error)); }
     return r;
-}
-
-// ATS f_cse_isResourcePresent — 2000 이 아니면 '만들어지지 않았다'
-async function expect_present(t, rec) {
-    t.expect(rec && await t.present(rec), '만든 리소스가 읽히지 않는다: ' + (rec ? t.addr(rec) : '(기록 없음)'));
 }
 
 // ATS f_cse_isResourceNotPresent — 4004 가 아니면 '만들어졌다'
@@ -237,11 +233,7 @@ cases.push({
     });
 });
 
-/*
- * ---- 012: 선택 속성 ----
- * 값: 'acpi' 는 앞준비 ACP 의 구조 주소(f_getResourceAddress(vc_acpIndex)), 'cr' 은 null 로 보낸다(m_request 의 {creator, omit}),
- * 'su' 는 요청자(f_getCreateRequestPrimitive). 기대 본문은 그 타입의 필수 속성 + 보낸 선택 속성(cin 은 기본 본문의 cnf 도).
- */
+// ---- 012: 선택 속성 ---- 값의 뜻은 _dmr.js 의 create_with
 var C012 = {
     CNT_ACPI: ['cnt', 'acpi'], CNT_LBL: ['cnt', 'lbl', ['MyLabel']], CNT_MNI: ['cnt', 'mni', 0], CNT_MBS: ['cnt', 'mbs', 0],
     CNT_MIA: ['cnt', 'mia', 0], CNT_CR: ['cnt', 'cr'],
@@ -253,26 +245,7 @@ Object.keys(C012).forEach(function (sfx) {
     var type = C012[sfx][0], attr = C012[sfx][1], value = C012[sfx][2];
     cases.push({
         id: 'TC_CSE_DMR_CRE_012_' + sfx,
-        run: async function (t) {
-            if (attr === 'acpi') { t.require_pics('PICS_ACP_SUPPORT'); }
-            var acp = attr === 'acpi' ? await t.acp_aux() : null;
-            var ae = await t.register_ae();
-            var attrs = {};
-            if (type === 'sub') { attrs.nu = [t.addr(await t.subscription_preamble())]; }
-            var parent = type === 'cin' ? await t.aux(ae, 'cnt') : ae;
-            if (attr === 'acpi') { attrs.acpi = [t.addr(acp)]; }
-            else if (attr === 'cr') { attrs.cr = null; }
-            else if (attr === 'su') { attrs.su = t.origin_for(parent); }
-            else { attrs[attr] = value; }
-            var r = await t.create(parent, type, { attrs: attrs });
-            t.expect_rsc(r, 2001);
-            var want = Object.assign({}, T.TYPES[type].must);
-            want[attr] = M.ANY;
-            if (type === 'cin') { want.cnf = M.ANY; }
-            var p = {}; p[T.TYPES[type].root] = want;
-            t.expect_body(r, p);
-            await expect_present(t, r.rec);
-        }
+        run: function (t) { return D.create_with(t, type, attr, value); }
     });
 });
 

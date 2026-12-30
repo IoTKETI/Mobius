@@ -224,6 +224,13 @@ test('Release 3 구독 시험 54건은 모두 옮겼거나 decisions.js 에 이�
     assert.deepStrictEqual(sub.filter((id) => !have.has(id) && !run.decision_of(id)), []);
 });
 
+test('Release 3 의 REG · SEC_ACP · SEM 은 모두, DMR 은 이 CSE 에 없는 리소스의 것만 빼고 옮겼거나 이유가 있다', () => {
+    const have = new Set(run.load_cases(undefined, true).map((c) => c.id));
+    const left = RELEASE3.map((e) => e.id).filter((id) => /^TC_CSE_(DMR|REG|SEC_ACP|SEM)_/.test(id) && !have.has(id) && !run.decision_of(id));
+    // schedule(SCH) · timeSeries(TS · TSI) · announce 된 리소스(AEA)는 표도 빌더도 없다
+    assert.deepStrictEqual(left.filter((id) => !/^TC_CSE_DMR_.*_(SCH|TS|TSI|AEA)(_|$)/.test(id)), []);
+});
+
 test('expect_notify 는 따로 연 수신기를 주면 그 수신기에서 기다린다', async () => {
     const { Tester, Fail } = require('../tools/ats/lib/tester');
     const other = { wait: async (pred) => [{ name: 'b' }].find(pred) || null };
