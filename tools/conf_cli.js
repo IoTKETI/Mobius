@@ -7,7 +7,7 @@
  *   schema      mobius/conf_schema (global.usedb 를 세운 뒤 require 한 것)
  *   store       tools/conf_store 의 ConfStore
  *   conf        읽은 conf.json 객체 ({} 면 파일 없음)
- *   readRecord  () → boot_record.read() 결과 (없으면 null)
+ *   readRecord  () → boot_record.read() 결과 (없으면 null). console 은 관리 프로세스의 기록
  *   alive       (pid) → boolean
  *   probePort   (port, cb(open))
  *   pm2List     (cb(list|null))  실패는 전부 null — "pm2 없음"
@@ -52,7 +52,7 @@ var USAGE = [
     '  npm run conf -- set <키> <값>    변경 (배열은 쉼표로)',
     '  npm run conf -- unset <키>       기본값으로 되돌린다',
     '  npm run conf -- edit             일괄 편집 — 첫 실행처럼 사용자 키를 차례로 묻는다 (Enter 는 그대로)',
-    '  npm run status                   마스터 pid · 포트 · 부팅 기록 · 재기동 대기 건수',
+    '  npm run status                   마스터 pid · 포트 · 부팅 기록 · 콘솔 주소 · 재기동 대기 건수',
     '  옵션  --db=<이름>                백엔드를 강제한다 (키 표가 백엔드를 따라간다)',
     '  옵션  --all                     고급 키까지 보이고 고친다 (기본은 사용자 키 8개 — 첫 실행이 묻는 것)',
     '',
@@ -98,8 +98,20 @@ exports.liveness = function (rec, alive) {
     return { running: true, master: rec.master };
 };
 
+// 살아 있는 관리 프로세스의 기록(boot_record 의 console). 없으면 null
+function console_of(rec, alive) {
+    return (rec && rec.console && alive(rec.console.pid)) ? rec.console : null;
+}
+
+// 도는 값 — 마스터 줄에, 관리 프로세스만 읽는 콘솔 키를 그 기록에서 더한다
+function running_conf(rec, live, alive) {
+    if (!live.running) { return null; }
+    var con = console_of(rec, alive);
+    return Object.assign({}, live.master.conf, con ? con.conf : null);
+}
+
 /**
- * 키 하나의 상태. running 이 거짓이면 대조하지 않는다. record 는 마스터 줄의 conf.
+ * 키 하나의 상태. running 이 거짓이면 대조하지 않는다. record 는 도는 값(running_conf).
  */
 exports.judge = function (schema, key, conf, running, record) {
     var s = schema.get(key);
@@ -111,7 +123,8 @@ exports.judge = function (schema, key, conf, running, record) {
     }
     if (!running) { return { state: 'unknown', fileValue: fileValue }; }
     if (!record || !has(record, key)) {
-        return { state: 'na', fileValue: fileValue, note: STATE_LABEL.na + ' (코어가 안 읽는다)' };
+        return { state: 'na', fileValue: fileValue, note: STATE_LABEL.na +
+            (schema.console_keys().indexOf(key) >= 0 ? ' (콘솔이 뜬 기록이 없다)' : ' (코어가 안 읽는다)') };
     }
     var applied = record[key];
     if (typeof s.derivedFrom === 'function') {
@@ -161,7 +174,7 @@ exports.renderList = function (deps) {
     var schema = deps.schema, conf = deps.conf;
     var rec = deps.readRecord();
     var live = exports.liveness(rec, deps.alive);
-    var record = live.running ? live.master.conf : null;
+    var record = running_conf(rec, live, deps.alive);
     var lines = [];
 
     grouped(schema).forEach(function (grp) {
@@ -249,7 +262,7 @@ exports.renderShow = function (key, deps) {
     }
     if (d && d.grade === 'gate') { lines.push('  ' + pad('등급', 12) + '관문 — ' + (d.gateOnly ? d.gateOnly.join(' · ') + ' 으로 바꿀 때 ' : '저장 전에 ') + '아래 경고를 보이고 키 이름을 타이핑해야 통과'); lines.push(d.gateWarn.split('\n').map(function (l) { return '    ' + l; }).join('\n')); }
     if (s.readOnly) { lines.push('  ' + pad('등급', 12) + '읽기 전용 — CLI 로 바꿀 수 없다'); }
-    var j = exports.judge(schema, key, deps.conf, live.running, live.running ? live.master.conf : null);
+    var j = exports.judge(schema, key, deps.conf, live.running, running_conf(rec, live, deps.alive));
     lines.push('  ' + pad('파일 값', 12) + (has(deps.conf, key) ? norm(deps.conf[key]) : '(없음 — 기본값 사용)'));
     if (has(j, 'applied')) { lines.push('  ' + pad('도는 값', 12) + norm(j.applied)); }
     lines.push('  ' + pad('상태', 12) + (j.note || STATE_LABEL[j.state]) + (!live.running ? ' — ' + live.reason : ''));
@@ -496,7 +509,11 @@ exports.renderStatus = function (deps, cb) {
         lines.push(pad('기동', 10) + ' ' + fmt_at(m.at) + ' · 워커 ' + m.workers);
         deps.pm2List(function (list) {
             lines.push(pad('감독', 10) + ' ' + pm2_line(m, list));
-            var pending = exports.pendingKeys(deps, m.conf);
+            var con = console_of(rec, deps.alive);
+            lines.push(pad('콘솔', 10) + ' ' + (!con ? '뜬 기록이 없다 — 기동 중이거나 뜨지 못했다. Mobius 로그의 [manage] · [admin] 줄을 본다'
+                : con.urls.length ? con.urls.join(' · ')
+                : con.listen + ' 에서 듣는다 — 이 주소로 바로 로그인할 수 없다. nginx 의 HTTPS 주소로 접속한다'));
+            var pending = exports.pendingKeys(deps, running_conf(rec, live, deps.alive));
             lines.push(pad('설정', 10) + ' ' + (pending.length ? '재기동 대기 ' + pending.length + '건  (' + pending.join(', ') + ')' : '재기동 대기 없음'));
             warns.forEach(function (w) { lines.push(pad('경고', 10) + ' ' + w); });
             cb(null, lines);

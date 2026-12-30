@@ -28,15 +28,24 @@
  * **비밀 키는 뺀다.** 받은 객체를 conf_schema 로 훑어 secret:true 를 거른다 —
  * 목록을 들지 않으므로 새 비밀 키가 생겨도 자동으로 빠진다.
  *
+ * **콘솔의 기록은 옆 파일(log/mobius-console.json)이다.** 콘솔 키는 관리 프로세스만 읽어 마스터 줄에 없다. 관리
+ * 프로세스가 듣기 시작할 때마다 자기가 쓰는 값과 접속할 주소를 덮어쓰고, read() 가 console 로 낸다. 이 파일에 줄로
+ * 더하지 않는 것은 관리 프로세스가 되살아날 때마다 줄이 늘어 위의 상한을 먹기 때문이다. 마스터 pid 와 시각이 지금
+ * 마스터의 것과 맞지 않으면 지난 판의 것이라 버린다.
+ *
  * supervised 는 process.env.pm_id 유무다 — pm2 일 때만 참이다. systemd·docker 로
  * 띄우면 감독자가 있어도 거짓이므로 CLI 는 "pm2 로 뜬 것이 아니다" 까지만 말한다.
  */
 var fs = require('fs');
 var os = require('os');
 var path = require('path');
+var conf_write = require('./conf_write');
 
 var ROOT = path.join(__dirname, '..');
 var DEFAULT_FILE = path.join(ROOT, 'log', 'mobius-boot.jsonl');
+
+// 부팅 기록과 같은 폴더의 콘솔 기록
+function console_file(file) { return path.join(path.dirname(file), 'mobius-console.json'); }
 
 // 워커 하나가 정상 기동에 쓰는 줄은 하나다. 워커당 3줄이면 되살아남 두 번까지는
 // 자연스럽고 그 이상은 재포크 루프다. 최소 16 은 코어가 아주 적은 장비에서
@@ -74,15 +83,52 @@ function parse_lines(text) {
     return out;
 }
 
+// 지금 마스터가 띄운 관리 프로세스의 기록. 없거나 깨졌거나 지난 판의 것이면 null.
+function read_console(file, master) {
+    var o;
+    try { o = JSON.parse(fs.readFileSync(console_file(file), 'utf8')); }
+    catch (e) { return null; }
+    if (!o || typeof o !== 'object' || !o.conf || !Array.isArray(o.urls)) { return null; }
+    if (!master || o.master !== master.pid || !(o.at >= master.at)) { return null; }
+    return o;
+}
+
 /**
- * 읽는다. 파일이 없으면 null. 깨진 줄은 broken 에 세고 버린다.
+ * 읽는다. 파일이 없으면 null. 깨진 줄은 broken 에 세고 버린다. console 은 관리 프로세스의 기록이나 null 이다.
  */
 exports.read = function (file) {
     file = file || DEFAULT_FILE;
     var text;
     try { text = fs.readFileSync(file, 'utf8'); }
     catch (e) { return null; }
-    return parse_lines(text);
+    var out = parse_lines(text);
+    out.console = read_console(file, out.master);
+    return out;
+};
+
+/**
+ * 관리 프로세스가 듣기 시작한 뒤 부른다. 던지지 않는다. 썼으면 true.
+ *
+ *   rec    { conf: { 콘솔 키: 쓰는 값 }, listen: '주소:포트', urls: [접속할 주소] }
+ *   opts   file(부팅 기록의 경로) · master(마스터 pid) · pid · schema · now
+ */
+exports.write_console = function (rec, opts) {
+    opts = opts || {};
+    try {
+        var file = console_file(opts.file || DEFAULT_FILE);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        conf_write.writeAtomic(file, {
+            master: opts.master || process.ppid, pid: opts.pid || process.pid,
+            at: (opts.now || new Date()).toISOString(),
+            listen: rec.listen, urls: rec.urls,
+            conf: strip_secrets(rec.conf, opts.schema || require('./conf_schema'))
+        });
+        return true;
+    }
+    catch (e) {
+        console.error('[boot_record] 콘솔 기록 실패: ' + ((e && e.message) || e) + ' — 콘솔은 계속 뜬다');
+        return false;
+    }
 };
 
 /**

@@ -99,6 +99,50 @@ test('L1 판정 — 콘솔 키는 대조 대상 아님. 기록이 없으면 모�
     assert.strictEqual(cli.liveness(null, () => true).running, false);
 });
 
+// 콘솔 키는 마스터가 아니라 관리 프로세스의 기록(boot_record.read 의 console)과 견준다
+const CONSOLE_REC = (conf, over) => Object.assign({ master: process.pid, pid: 4242, at: '2026-09-04T04:15:03.000Z', listen: '0.0.0.0:7580', urls: ['http://192.168.0.10:7580'], conf }, over || {});
+
+test('콘솔 키 — 관리 프로세스의 기록과 견주어 적용됨 · 재기동 대기를 낸다', function () {
+    const rec = ALIVE_REC({ csebaseport: '7579' });
+    rec.console = CONSOLE_REC({ adminPort: 7580, adminLan: 'off' });
+    const d = deps({ conf: { adminLan: 'on', adminPort: 7580 }, record: rec, alive: true });
+    const txt = cli.renderList(d).join('\n');
+    assert.match(txt, /adminLan\s+on\s+● 재기동 대기/);
+    assert.match(txt, /재기동 대기 1건 \(adminLan\)/);
+    assert.match(cli.renderShow('adminLan', d).join('\n'), /도는 값\s+off/);
+    const all = cli.renderList(deps({ conf: { adminLan: 'off', adminPort: 7580 }, record: rec, alive: true, all: true })).join('\n');
+    assert.match(all, /adminPort\s+7580\s+적용됨/);
+    assert.match(all, /재기동 대기 없음/);
+});
+
+test('콘솔 키 — 관리 프로세스가 죽었으면 그 기록과 견주지 않는다', function () {
+    const rec = ALIVE_REC({ csebaseport: '7579' });
+    rec.console = CONSOLE_REC({ adminLan: 'off' });
+    const d = deps({ conf: { adminLan: 'on' }, record: rec, alive: true });
+    d.alive = (pid) => pid === process.pid;
+    assert.match(cli.renderList(d).join('\n'), /adminLan\s+on\s+대조 대상 아님[^\n]*콘솔/);
+});
+
+test('status — 콘솔 주소와 콘솔 키의 재기동 대기를 낸다', function (t, done) {
+    const rec = ALIVE_REC({ csebaseport: '7579' });
+    rec.console = CONSOLE_REC({ adminLan: 'off' }, { urls: ['http://192.168.0.10:7580', 'http://10.0.0.3:7580'] });
+    cli.renderStatus(deps({ conf: { adminLan: 'on' }, record: rec, alive: true, portOpen: true }), function (err, lines) {
+        const txt = lines.join('\n');
+        assert.match(txt, /콘솔\s+http:\/\/192\.168\.0\.10:7580 · http:\/\/10\.0\.0\.3:7580/);
+        assert.match(txt, /재기동 대기 1건\s+\(adminLan\)/);
+        // 로그인할 수 있는 주소가 없는 구성(adminHost 에 공인 주소)은 듣는 자리를 말한다
+        rec.console = CONSOLE_REC({}, { urls: [], listen: '203.0.113.7:7580' });
+        cli.renderStatus(deps({ record: rec, alive: true, portOpen: true }), function (err2, l2) {
+            assert.match(l2.join('\n'), /콘솔\s+203\.0\.113\.7:7580 에서 듣는다/);
+            rec.console = null;
+            cli.renderStatus(deps({ record: rec, alive: true, portOpen: true }), function (err3, l3) {
+                assert.match(l3.join('\n'), /콘솔\s+뜬 기록이 없다/);
+                done();
+            });
+        });
+    });
+});
+
 test('L2 비교는 정규화한다 — 객체가 든 배열, 숫자/문자열', function () {
     const record = { retentionPolicies: [{ match: 'contains', value: '/x', mni: '10' }], csebaseport: '7579', allowedAeIds: ['a'] };
     assert.strictEqual(cli.judge(schema, 'retentionPolicies', { retentionPolicies: [{ match: 'contains', value: '/x', mni: '10' }] }, true, record).state, 'applied');

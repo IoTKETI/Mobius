@@ -135,3 +135,43 @@ test('mobius.js 가 conf_load 뒤, require(app) 앞에 기록을 쓴다', functi
     const a = src.indexOf("require('./app')");
     assert.ok(w > 0 && a > 0 && w < a, '기록 쓰기가 require(app) 앞에 없다');
 });
+
+// ── 콘솔(관리 프로세스)의 기록 — log/mobius-console.json ─────────────────────────────
+// 마스터 줄에는 콘솔 키가 없다(코어가 안 읽는다). 관리 프로세스가 듣기 시작할 때 자기가 읽은 값과 접속할 주소를 따로 남긴다.
+// 부팅 기록에 줄로 더하지 않는 것은 관리 프로세스가 되살아날 때마다 줄이 늘어 워커의 상한(capped)을 먹기 때문이다.
+const CONSOLE = { conf: { adminPort: 7580, adminLan: 'on', adminOrigin: 'SecretOrigin' }, listen: '0.0.0.0:7580', urls: ['http://192.168.0.10:7580'] };
+
+test('콘솔 기록 — read 가 같은 마스터의 것만 console 로 낸다. 비밀은 빠진다', function () {
+    const file = path.join(tmpDir(), 'log', 'mobius-boot.jsonl');
+    boot_record.write({}, Object.assign({}, MASTER, { file, now: new Date(1000) }));
+    assert.strictEqual(boot_record.read(file).console, null, '아직 콘솔이 안 떴다');
+
+    assert.strictEqual(boot_record.write_console(CONSOLE, { file, master: 100, pid: 200, now: new Date(2000) }), true);
+    const c = boot_record.read(file).console;
+    assert.strictEqual(c.pid, 200);
+    assert.deepStrictEqual(c.conf, { adminPort: 7580, adminLan: 'on' });
+    assert.deepStrictEqual(c.urls, ['http://192.168.0.10:7580']);
+    assert.strictEqual(c.listen, '0.0.0.0:7580');
+    assert.ok(!/SecretOrigin/.test(fs.readFileSync(path.join(path.dirname(file), 'mobius-console.json'), 'utf8')), 'adminOrigin 이 기록에 새어 나갔다');
+    assert.strictEqual(boot_record.read(file).lines, 1, '부팅 기록의 줄이 늘었다');
+
+    // 다른 마스터가 새로 떴다 — 지난 판의 콘솔 기록은 안 쓴다. pid 가 되돌아와 같아도 마찬가지다.
+    boot_record.write({}, Object.assign({}, MASTER, { file, pid: 300, now: new Date(3000) }));
+    assert.strictEqual(boot_record.read(file).console, null);
+    boot_record.write({}, Object.assign({}, MASTER, { file, pid: 100, now: new Date(3000) }));
+    assert.strictEqual(boot_record.read(file).console, null, '마스터보다 앞선 기록을 썼다');
+});
+
+test('콘솔 기록 — 깨졌으면 null 이고 부팅 기록은 읽힌다. 못 써도 던지지 않는다', function () {
+    const dir = tmpDir();
+    const file = path.join(dir, 'mobius-boot.jsonl');
+    boot_record.write({}, Object.assign({}, MASTER, { file }));
+    ['{broken', 'null', '[]', '{"master":100}'].forEach((s) => {
+        fs.writeFileSync(path.join(dir, 'mobius-console.json'), s);
+        assert.strictEqual(boot_record.read(file).console, null, s);
+        assert.strictEqual(boot_record.read(file).master.pid, 100);
+    });
+    const blocked = path.join(dir, 'f');
+    fs.writeFileSync(blocked, '');
+    assert.strictEqual(boot_record.write_console(CONSOLE, { file: path.join(blocked, 'x', 'b.jsonl'), master: 100 }), false);
+});

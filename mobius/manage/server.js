@@ -86,6 +86,9 @@ function start(conf_file) {
     var jobs = require('./jobs');
     var cse_client = require('./cse');
     var hit_sink = require('./hit_sink');
+    var boot_record = require('../boot_record');
+    var conf_schema = require('../conf_schema');
+    var console_notice = require('../console_notice');
 
     var SUPER_USER = global.usesuperuser;
 
@@ -205,7 +208,15 @@ function start(conf_file) {
                 console.log('[admin] 관리 콘솔 ' + HOST + ':' + PORT +
                             ' (backend=' + db.backendName() + ')');
                 var ifaces = os.networkInterfaces();
-                net_addr.console_urls(HOST, PORT, LAN, ifaces).forEach(function (u) { console.log('콘솔: ' + u); });
+                var urls = net_addr.console_urls(HOST, PORT, LAN, ifaces);
+                urls.forEach(function (u) { console.log('콘솔: ' + u); });
+                // 마스터가 띄웠을 때만 — npm run conf · status 가 읽을 기록을 남기고, 마스터가 기동 로그 끝에 주소를 한 번 더 찍게 한다
+                if (process.send) {
+                    boot_record.write_console({
+                        conf: exports.console_conf(conf, conf_schema), listen: HOST + ':' + PORT, urls: urls
+                    });
+                    process.send({ type: console_notice.MSG, urls: urls }, function () { /* 마스터가 사라졌으면 곧 같이 끝난다 */ });
+                }
                 if (net_addr.has_public(HOST, ifaces)) {
                     console.warn('[admin] 경고: 공인 주소에서도 듣는다 — 방화벽에서 ' + PORT +
                                  ' 를 막을 것. 공인 주소에서 온 HTTP 로그인은 거절한다');
@@ -214,6 +225,18 @@ function start(conf_file) {
         });
     }
 }
+
+/**
+ * 콘솔 키마다 지금 쓰는 값 — 키가 없거나 값이 틀렸으면 표의 기본값이다(npm run conf 가 파일과 견준다).
+ */
+exports.console_conf = function (conf, schema) {
+    var out = {};
+    schema.console_keys().forEach(function (k) {
+        var given = Object.prototype.hasOwnProperty.call(conf, k) && schema.checkValue(k, conf[k]).ok;
+        out[k] = given ? conf[k] : schema.get(k).dflt;
+    });
+    return out;
+};
 
 /**
  * 같은 네트워크에서 온 HTTP 로그인을 받는가. 정확히 'on' 일 때만이다 — conf.json 을 손으로 고쳐 true · "ON" 을

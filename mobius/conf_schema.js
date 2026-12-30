@@ -600,6 +600,11 @@ exports.groups = function () {
     return seen;
 };
 
+// 관리 프로세스만 읽는 키. 마스터의 부팅 기록에는 없고 관리 프로세스가 자기 기록에 남긴다(boot_record.write_console).
+exports.console_keys = function () {
+    return exports.all().filter(function (k) { return SCHEMA[k].group === '콘솔'; });
+};
+
 // 화면이 그대로 쓸 수 있는 형태. 비밀은 값을 담지 않는다.
 exports.describe = function () {
     var out = {};

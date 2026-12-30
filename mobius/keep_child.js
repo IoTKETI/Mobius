@@ -10,8 +10,8 @@
  * **한 번에 하나만 돈다.** 앞의 것이 끝난('exit') 뒤에만 새로 띄운다. 마스터가 사라지면 IPC 채널이 닫혀 자식이 스스로
  * 끝나고(각 자식의 disconnect 핸들러), 마스터가 process.exit 로 나갈 때는 여기의 'exit' 핸들러가 끝낸다.
  *
- * opts { script, tag, what, fork?, log?, minDelayMs?, maxDelayMs?, healthyMs? }
- *   tag 는 로그 앞머리('[jobs]'), what 은 로그의 말('주기 작업 프로세스').
+ * opts { script, tag, what, on_message?, fork?, log?, minDelayMs?, maxDelayMs?, healthyMs? }
+ *   tag 는 로그 앞머리('[jobs]'), what 은 로그의 말('주기 작업 프로세스'), on_message(msg) 는 자식이 보낸 IPC 를 받는다.
  * fork 는 주입할 수 있다 — test/jobs-process.test.js · test/manage-process.test.js.
  */
 var cp = require('child_process');
@@ -43,6 +43,7 @@ exports.start = function (opts) {
         // 실행 인자는 없다 — 자식이 같은 conf.json 을 읽는다.
         var child = fork(opts.script, [], { stdio: 'inherit', windowsHide: true });
         state.child = child;
+        if (opts.on_message) { child.on('message', opts.on_message); }
         log.log(tag + ' ' + what + '를 띄운다 (pid=' + child.pid + ')');
 
         // 'error'(fork 실패)와 'exit' 는 둘 다 올 수도, 하나만 올 수도 있다. 먼저 온 것 하나로 센다.

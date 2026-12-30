@@ -48,6 +48,7 @@ var backstop = require('./mobius/backstop');
 var EXIT = require('./mobius/exit_codes');
 var manage_child = require('./mobius/manage_child');
 var jobs_child = require('./mobius/jobs_child');
+var console_notice = require('./mobius/console_notice');
 var manage = null;   // 관리 프로세스 핸들(마스터에서만 채워진다) — manage.send(msg, cb)
 var port_guard = require('./mobius/port_guard');
 var sgn_man = require('./mobius/sgn_man');
@@ -432,6 +433,10 @@ if (use_clustering) {
             setTimeout(() => { cluster.fork(); }, RESPAWN_DELAY_MS);
         });
 
+        // 콘솔 주소를 기동 로그의 끝에 한 번 더 찍는다 — 관리 프로세스가 찍은 줄은 워커 로그에 밀려 지나간다
+        var notice = console_notice.create({ workers: cpuCount });
+        cluster.on('listening', function () { notice.worker_up(); });
+
         // 워커가 보낸 hit 몫을 모아 주기마다 관리 프로세스에 넘긴다. 관리 프로세스가 아직 없거나
         // 다시 뜨는 중이면 보내기가 실패해 몫이 마스터 메모리에 남고 다음 주기에 다시 간다.
         // 포크 전에 건다 — 워커의 첫 메시지를 놓치지 않는다.
@@ -503,7 +508,8 @@ if (use_clustering) {
                         // (mobius/manage/server.js 의 disconnect). 백엔드는 넘기지 않는다 — 같은 conf.json 의 db 로 고른다.
                         // 정책과 근거는 mobius/keep_child.js. `manage.send(msg, cb)` 로 IPC 를 보낸다.
                         manage = manage_child.start({
-                            script: require('path').join(__dirname, 'mobius', 'manage', 'server.js')
+                            script: require('path').join(__dirname, 'mobius', 'manage', 'server.js'),
+                            on_message: notice.on_message
                         });
 
                         // 주기 작업 둘(보존 정책 스윕 · 카운터 정합)은 **자식 프로세스 하나**가 한다 —
