@@ -454,7 +454,7 @@ function scriptEdit(d, answers) {
         setImmediate(() => { if (i < answers.length) { d.io.stdin.write(answers[i++] + '\n'); } else { d.io.stdin.end(); } });
     });
 }
-// 사용자 키가 묻히는 순서 = 표의 그룹 선언 순서(권한 superUser 는 비밀이라 제외, 저장소 db, 네트워크 csebaseport, CSE 신원 cseBase·cseId·spId).
+// 사용자 키가 묻히는 순서 = 표의 그룹 선언 순서(권한 superUser 는 비밀이라 제외, 저장소 db, 네트워크 csebaseport, 콘솔 adminLan, CSE 신원 cseBase·cseId·spId).
 // 구현 뒤 실제 순서를 renderList 로 확인해 답 배열을 맞춘다.
 test('E1/E2 edit — Enter 는 그대로, 바꾼 키만 한 번에 쓴다; 파일에 없던 키를 Enter 로 지나면 안 생긴다', function (t, done) {
     const d = deps({ conf: { cseBase: 'Mobius', db: 'mysql' }, isTTY: true, stdin: new PassThrough() });
@@ -463,7 +463,7 @@ test('E1/E2 edit — Enter 는 그대로, 바꾼 키만 한 번에 쓴다; 파�
     let updateCalls = 0;
     const origUpdate = d.store.update.bind(d.store);
     d.store.update = function (patch) { updateCalls++; return origUpdate(patch); };
-    scriptEdit(d, ['', '7580', '', '', '', 'csebaseport']);   // db 그대로, csebaseport 바꿈(관문 → 끝에 키 이름), cseBase·cseId·spId 그대로
+    scriptEdit(d, ['', '7580', '', '', '', '', 'csebaseport']);   // db 그대로, csebaseport 바꿈(관문 → 끝에 키 이름), adminLan·cseBase·cseId·spId 그대로
     cli.runEdit(d, function (err, r) {
         assert.ifError(err);
         assert.strictEqual(r.ok, true, r.lines.join(' '));
@@ -483,7 +483,7 @@ test('E1/E2 edit — Enter 는 그대로, 바꾼 키만 한 번에 쓴다; 파�
 });
 test('E3 유효하지 않은 답은 같은 항목을 다시 묻는다', function (t, done) {
     const d = deps({ conf: { db: 'mysql' }, isTTY: true, stdin: new PassThrough() });
-    scriptEdit(d, ['', '99999', '7581', '', '', '', 'csebaseport']);
+    scriptEdit(d, ['', '99999', '7581', '', '', '', '', 'csebaseport']);
     cli.runEdit(d, function (err, r) {
         assert.strictEqual(r.ok, true, r.lines.join(' '));
         assert.strictEqual(readConf(d.file).csebaseport, '7581');
@@ -493,7 +493,7 @@ test('E3 유효하지 않은 답은 같은 항목을 다시 묻는다', function
 });
 test('E4 관문 키는 바꿨을 때만 확인을 받고, 거부하면 그 키만 빠진다', function (t, done) {
     const d = deps({ conf: { db: 'mysql' }, isTTY: true, stdin: new PassThrough() });
-    scriptEdit(d, ['sqlite', '', 'Vita', '', '', 'nope']);   // db(편집) 바꿈, cseBase(관문) 바꿈 → 관문에서 'nope' 로 거부
+    scriptEdit(d, ['sqlite', '', '', 'Vita', '', '', 'nope']);   // db(편집) 바꿈, cseBase(관문) 바꿈 → 관문에서 'nope' 로 거부
     cli.runEdit(d, function (err, r) {
         assert.strictEqual(r.ok, true, r.lines.join(' '));
         const saved = readConf(d.file);
@@ -505,9 +505,9 @@ test('E4 관문 키는 바꿨을 때만 확인을 받고, 거부하면 그 키�
 });
 test('D6 관문 키 둘을 한 번에 바꾸면 승인한 것만 써진다', function (t, done) {
     const d = deps({ conf: { db: 'mysql' }, isTTY: true, stdin: new PassThrough() });
-    // db·csebaseport 그대로, cseBase·cseId(둘 다 관문) 바꿈, spId 그대로 →
+    // db·csebaseport·adminLan 그대로, cseBase·cseId(둘 다 관문) 바꿈, spId 그대로 →
     // 관문 확인은 cseBase 먼저(승인) 그다음 cseId(거부).
-    scriptEdit(d, ['', '', 'Vita', '/Vita1', '', 'cseBase', 'nope']);
+    scriptEdit(d, ['', '', '', 'Vita', '/Vita1', '', 'cseBase', 'nope']);
     cli.runEdit(d, function (err, r) {
         assert.strictEqual(r.ok, true, r.lines.join(' '));
         const saved = readConf(d.file);
@@ -532,7 +532,7 @@ test('E5 비-TTY 와 EOF 는 아무것도 쓰지 않는다', function (t, done) 
             // Ctrl-C/EOF 가 오면, 그때까지 모은 편집 등급 키(db)도 전부 버려야 한다.
             // 관문 경고를 보고 취소한 사용자의 뜻과 반대로 파일이 바뀌면 안 된다.
             const d3 = deps({ conf: { db: 'mysql' }, isTTY: true, stdin: new PassThrough() });
-            scriptEdit(d3, ['sqlite', '', 'Vita', '', '']);   // db(편집)·cseBase(관문) 바꾸고 관문 프롬프트에서 EOF
+            scriptEdit(d3, ['sqlite', '', '', 'Vita', '', '']);   // db(편집)·cseBase(관문) 바꾸고 관문 프롬프트에서 EOF
             const before3 = fs.readFileSync(d3.file, 'utf8');
             cli.runEdit(d3, function (err3, r3) {
                 assert.strictEqual(r3.ok, false, '관문에서 EOF 인데 ok 다');

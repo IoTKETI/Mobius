@@ -324,14 +324,14 @@ test('update 는 파일이 없으면 만든다 — 읽기는 기본값으로, �
     assert.deepStrictEqual(readConf(file), { acpObserveMode: 'observe' });
 });
 
-test('W3 create 는 마법사의 일곱 키만 받고, 파일이 있으면 동작하지 않는다', function () {
-    assert.deepStrictEqual(WIZARD_KEYS, ['db', 'dbpass', 'cseBase', 'cseId', 'spId', 'superUser', 'csebaseport']);
+test('W3 create 는 마법사의 여덟 키만 받고, 파일이 있으면 동작하지 않는다', function () {
+    assert.deepStrictEqual(WIZARD_KEYS, ['db', 'dbpass', 'cseBase', 'cseId', 'spId', 'superUser', 'csebaseport', 'adminLan']);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'confstore-'));
     const file = path.join(dir, 'conf.json');
     const s = store(file);
 
     let r = s.create({ db: 'mysql', dbpass: 'p', cseBase: 'Vita', acpObserveMode: 'off' });
-    assert.strictEqual(r.ok, false, '일곱 밖의 키를 받았다');
+    assert.strictEqual(r.ok, false, '여덟 밖의 키를 받았다');
     assert.ok(/acpObserveMode/.test(r.errors.join(' ')));
     assert.strictEqual(fs.existsSync(file), false);
 
@@ -339,8 +339,9 @@ test('W3 create 는 마법사의 일곱 키만 받고, 파일이 있으면 동�
     assert.strictEqual(r.ok, false, '유효값 검사를 안 지났다');
     assert.strictEqual(fs.existsSync(file), false);
 
-    r = s.create({ db: 'mysql', dbpass: 'p', cseBase: 'Vita', cseId: '/Vita1', spId: '//example.com', csebaseport: '7579' });
+    r = s.create({ db: 'mysql', dbpass: 'p', cseBase: 'Vita', cseId: '/Vita1', spId: '//example.com', csebaseport: '7579', adminLan: 'on' });
     assert.strictEqual(r.ok, true, r.errors.join(' '));
+    assert.strictEqual(readConf(file).adminLan, 'on');
     assert.strictEqual(readConf(file).dbpass, 'p', 'dbpass 를 못 썼다 — create 는 isWritable 을 지나지 않는다');
     assert.strictEqual(readConf(file).cseBase, 'Vita');
     assert.strictEqual(seal.verify(file, readConf(file)).ok, true, 'create 가 봉인하지 않았다');

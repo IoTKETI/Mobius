@@ -302,6 +302,7 @@ var SCHEMA = {
     },
     adminLan: {
         group: '콘솔',
+        tier: 'user',
         type: 'enum', valid: ['on', 'off'], dflt: 'off', apply: 'restart',
         grade: 'gate',
         gateWarn: '⚠ adminLan 을 켜면 같은 네트워크의 다른 컴퓨터에서 콘솔에 로그인할 수 있다.\n' +
@@ -502,7 +503,7 @@ exports.all = function () {
     return Object.keys(SCHEMA).sort();
 };
 
-// 사용자 키 — 첫 실행이 묻고 CLI 가 기본으로 보이는 일곱. 나머지는 고급(소스 기본값으로
+// 사용자 키 — 첫 실행이 묻고 CLI 가 기본으로 보이는 여덟. 나머지는 고급(소스 기본값으로
 // 두면 되는 것; 아는 사람이 conf.json 을 직접 고치거나 --all 로 만진다). **tier 를 안 적으면
 // 고급이다** — 새 키가 실수로 노출되는 방향이 아니라 숨는 방향이 안전하다(스펙 §13.1).
 exports.userKeys = function () {

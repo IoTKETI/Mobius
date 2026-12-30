@@ -566,8 +566,8 @@ test('C4 키 표가 백엔드를 따라간다 — 자식 프로세스에서 db:s
 
 // --- 2026-09-05 사용자 키 / 고급 키 (스펙 §13.1) ------------------------------
 
-test('T1 사용자 키는 일곱이고 마법사 화이트리스트와 같은 집합이다', function () {
-    assert.deepStrictEqual(schema.userKeys(), ['cseBase', 'cseId', 'csebaseport', 'db', 'dbpass', 'spId', 'superUser']);
+test('T1 사용자 키는 여덟이고 마법사 화이트리스트와 같은 집합이다', function () {
+    assert.deepStrictEqual(schema.userKeys(), ['adminLan', 'cseBase', 'cseId', 'csebaseport', 'db', 'dbpass', 'spId', 'superUser']);
     const { WIZARD_KEYS } = require('../tools/conf_store');
     assert.deepStrictEqual(WIZARD_KEYS.slice().sort(), schema.userKeys());
 });

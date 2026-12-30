@@ -293,9 +293,10 @@ function first_run(file, opts, callback) {
             return { schema: require('./conf_schema'), needsDbpass: !!db.confSchema().dbpass };
         },
         io: io
-    }, function (err, answers) {
+    }, function (err, answers, admin) {
         if (err) { return callback(err); }
         try {
+            require('./first_admin_file').save(file, admin);   // conf.json 앞이다 — 뒤에서 실패하면 관리자를 다시 물을 길이 없다
             require('./conf_write').createExclusive(file, answers);
         }
         catch (e) {

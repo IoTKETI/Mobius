@@ -10,7 +10,9 @@
  *   deps.onBackend  (name) → 호출자가 global.usedb 를 세우고 { schema, needsDbpass } 를 돌려준다.
  *                   표가 백엔드를 따라가므로 db 를 먼저 받아야 나머지를 검사할 수 있다
  *   deps.io         { stdin, stdout }
- *   cb(err, answers)   취소·EOF 면 err.code === 'CANCELLED'. answers 는 일곱 키 이하
+ *   cb(err, answers, admin)   취소·EOF 면 err.code === 'CANCELLED'. answers 는 conf.json 에 쓸 여덟 키 이하이고,
+ *                   admin 은 콘솔 관리자 { login, pw_hash } 다. **비밀번호 원문은 이 모듈 밖으로 나가지 않는다** —
+ *                   호출자가 admin 을 conf.admin.json 으로 적고(first_admin_file) 관리 프로세스가 계정으로 만든다
  *
  * **각 입력은 schema.checkValue() 를 그대로 지난다** — 손으로 만든 별도 검사를 두지 않는다.
  * 통과하지 못하면 validHint 를 보이고 같은 항목을 다시 묻는다. dbpass 는 그 백엔드가
@@ -29,6 +31,9 @@
  */
 var readline = require('readline');
 var stream = require('stream');
+var rules = require('./account_rules');
+
+var DEFAULT_ADMIN = 'admin';
 
 function pad(s, n) { s = String(s); while (s.length < n) { s += ' '; } return s; }
 
@@ -68,12 +73,15 @@ function Prompter(io) {
     this.rl.on('SIGINT', function () { self.rl.close(); });
 }
 
-Prompter.prototype.ask = function (label, dflt, secret, cb) {
+// hint 를 주면 안내 칸에 그대로 적는다
+Prompter.prototype.ask = function (label, dflt, secret, cb, hint) {
     if (this.closed) { return cb(cancelled()); }
     var self = this;
-    // 비밀 키도 기본값이 있으면 알려 준다(superUser 의 Sponde) — 값은 소스에 적힌 것이라 비밀이 아니다.
-    var hint = secret ? ('(화면에 안 보입니다' + (dflt ? ' · 비우면 ' + dflt : '') + ')')
+    if (hint === undefined) {
+        // 비밀 키도 기본값이 있으면 알려 준다(superUser 의 Sponde) — 값은 소스에 적힌 것이라 비밀이 아니다.
+        hint = secret ? ('(화면에 안 보입니다' + (dflt ? ' · 비우면 ' + dflt : '') + ')')
                       : (dflt === undefined ? '' : String(dflt));
+    }
     this.pending = cb;
     this.rl.question('  ' + pad(label, 14) + ' ' + pad(hint, 30) + ' > ', function (ans) {
         var done = self.pending;
@@ -91,20 +99,26 @@ Prompter.prototype.close = function () {
 };
 
 /**
- * 마법사 본체. 묻는 것은 일곱뿐이다 — 바꾸기 어려운 것(관문 넷)을 처음에 묻고,
- * 수퍼유저 Origin 은 SP-ID 다음에 묻는다(사용자가 정한 자리).
+ * 마법사 본체. conf.json 의 사용자 키 여덟과 콘솔 관리자를 묻는다 — 바꾸기 어려운 것(관문 넷)을 처음에 묻고,
+ * 수퍼유저 Origin 은 SP-ID 다음에(사용자가 정한 자리), 콘솔의 둘(관리자 · 같은 네트워크 허용)은 맨 끝에 묻는다.
  */
 exports.run = function (deps, cb) {
     var io = deps.io;
     var p = new Prompter(io);
     var answers = {};
+    var login = '', password = '';
     var finished = false;
 
+    // 터미널을 먼저 놓고 해시한다. 열어 둔 채 해시하면 그 사이의 Ctrl-C 가 버려지고 파일이 만들어진다.
     function finish(err) {
         if (finished) { return; }
         finished = true;
         p.close();
-        cb(err, err ? undefined : answers);
+        if (err) { return cb(err); }
+        rules.hash_password(password, function (err2, stored) {
+            if (err2) { return cb(err2); }
+            cb(null, answers, { login: login, pw_hash: stored });
+        });
     }
 
     io.stdout.write('\nMobius 첫 설정입니다.\n\n');
@@ -121,7 +135,7 @@ exports.run = function (deps, cb) {
         steps.push(['superUser', '수퍼유저 Origin', true]);
         steps.push(['csebaseport', 'HTTP 포트', false]);
         (function next(i) {
-            if (i >= steps.length) { return finish(null); }
+            if (i >= steps.length) { return step_console(finish); }
             ask_valid(ctx.schema, steps[i][0], steps[i][1], steps[i][2], function (err2) {
                 if (err2) { return finish(err2); }
                 next(i + 1);
@@ -149,6 +163,63 @@ exports.run = function (deps, cb) {
                 done(null);
             });
         })();
+    }
+
+    function step_console(done) {
+        io.stdout.write('\n  콘솔 관리자를 정합니다. 이미 관리자가 있는 DB 면 이 값은 쓰지 않습니다.\n');
+        ask_login(function (err) {
+            if (err) { return done(err); }
+            ask_password(function (err2) {
+                if (err2) { return done(err2); }
+                io.stdout.write('\n  같은 네트워크의 다른 컴퓨터에서 콘솔에 접속하게 할까요?\n' +
+                                '  이 접속은 암호화되지 않습니다. n 이면 이 컴퓨터에서만 접속합니다.\n');
+                ask_lan(done);
+            });
+        });
+    }
+
+    function ask_login(done) {
+        p.ask('아이디', DEFAULT_ADMIN, false, function (err, ans) {
+            if (err) { return done(err); }
+            var v = ans.trim() || DEFAULT_ADMIN;
+            if (rules.check_login(v)) {
+                io.stdout.write('    영소문자 · 숫자 · _ . - 로 3~32자여야 합니다\n');
+                return ask_login(done);
+            }
+            login = v;
+            done(null);
+        });
+    }
+
+    function ask_password(done) {
+        p.ask('비밀번호', undefined, true, function (err, first) {
+            if (err) { return done(err); }
+            if (rules.check_password(first)) {
+                io.stdout.write('    ' + rules.PASSWORD_MIN + '자 이상이어야 합니다\n');
+                return ask_password(done);
+            }
+            p.ask('비밀번호 확인', undefined, true, function (err2, second) {
+                if (err2) { return done(err2); }
+                if (first !== second) {
+                    io.stdout.write('    두 비밀번호가 다릅니다\n');
+                    return ask_password(done);
+                }
+                password = first;
+                done(null);
+            });
+        }, '(' + rules.PASSWORD_MIN + '자 이상 · 화면에 안 보입니다)');
+    }
+
+    // Enter 는 예다. y · n 으로 읽히지 않는 답(한글 입력 상태의 ㅛ · ㅜ 등)은 허용으로 보지 않고 다시 묻는다.
+    function ask_lan(done) {
+        p.ask('접속 허용', undefined, false, function (err, ans) {
+            if (err) { return done(err); }
+            var v = ans.trim().toLowerCase();
+            if (v === '' || v === 'y' || v === 'yes') { answers.adminLan = 'on'; return done(null); }
+            if (v === 'n' || v === 'no') { answers.adminLan = 'off'; return done(null); }
+            io.stdout.write('    y 나 n 으로 답합니다\n');
+            ask_lan(done);
+        }, '[Y/n]');
     }
 
     function ask_valid(schema, key, label, secret, done) {

@@ -42,6 +42,16 @@ function script(t, answers) {
         });
     });
 }
+// HTTP 포트 다음의 네 답 — 관리자 아이디(Enter 면 admin) · 비밀번호 · 확인 · 같은 네트워크 허용(Enter 면 예)
+const TAIL = ['', 'password1', 'password1', ''];
+const ask = (answers) => new Promise((resolve) => {
+    const t1 = io();
+    script(t1, answers);
+    setup_prompt.run({ backends: db.backends(), defaultBackend: db.defaultBackend(), onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } },
+        (err, answers2, admin) => resolve({ err, answers: answers2, admin, seen: t1.seen(), isRaw: t1.stdin.isRaw }));
+});
+const SQLITE = ['', '', '', '', '', ''];   // DB · CSE 이름 · CSE ID · SP-ID · 수퍼유저 · 포트를 모두 Enter 로
+
 // 표와 파사드는 require 시점의 global.usedb 로 굳는다(mergeBackendConf · pick 캐시).
 // 이 파일은 백엔드를 번갈아 고르므로 고를 때마다 둘의 캐시를 비운다 — conf_load 의
 // first_run 도 같은 require 를 지나므로 conf_load 시험 앞에서도 비운다(fresh).
@@ -56,19 +66,20 @@ function onBackend(name) {
     return { schema: require('../mobius/conf_schema'), needsDbpass: !!facade.confSchema().dbpass };
 }
 
-test('W2 답을 다 받으면 일곱 키 이하의 answers — sqlite 면 dbpass 를 묻지 않는다', function (t, done) {
+test('W2 답을 다 받으면 여덟 키 이하의 answers — sqlite 면 dbpass 를 묻지 않는다', function (t, done) {
     const backends = db.backends();
     const t1 = io();
-    // 순서: DB · (dbpass) · CSE 이름 · CSE ID · SP-ID · 수퍼유저 Origin · HTTP 포트
-    script(t1, ['', 'Vita', '', '//example.com', '', '']);
+    // 순서: DB · (dbpass) · CSE 이름 · CSE ID · SP-ID · 수퍼유저 Origin · HTTP 포트 · 관리자 셋 · 같은 네트워크 허용
+    script(t1, ['', 'Vita', '', '//example.com', '', ''].concat(TAIL));
     setup_prompt.run({ backends, defaultBackend: db.defaultBackend(), onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
         assert.ifError(err);
-        assert.deepStrictEqual(answers, { db: 'sqlite', cseBase: 'Vita', cseId: '/Mobius2', spId: '//example.com', superUser: 'Sponde', csebaseport: '7579' });
+        assert.deepStrictEqual(answers, { db: 'sqlite', cseBase: 'Vita', cseId: '/Mobius2', spId: '//example.com', superUser: 'Sponde', csebaseport: '7579', adminLan: 'on' });
         assert.deepStrictEqual(Object.keys(answers).sort(), require('../mobius/conf_schema').userKeys(), '마법사가 만든 키 집합이 사용자 키와 다르다');
         assert.ok(!('dbpass' in answers));
         // 묻는 순서 — SP-ID 다음이 수퍼유저, 그다음이 포트
         const seen = t1.seen();
         assert.ok(seen.indexOf('SP-ID') < seen.indexOf('수퍼유저 Origin') && seen.indexOf('수퍼유저 Origin') < seen.indexOf('HTTP 포트'), '수퍼유저 질문의 자리가 다르다');
+        assert.ok(seen.indexOf('HTTP 포트') < seen.indexOf('콘솔 관리자를 정합니다') && seen.indexOf('콘솔 관리자를 정합니다') < seen.indexOf('접속 허용'), '관리자와 허용 질문의 자리가 다르다');
         assert.ok(seen.indexOf('비우면 Sponde') >= 0, '수퍼유저 기본값 안내가 없다');
         assert.ok(backends.every((n) => t1.seen().indexOf('] ' + n) >= 0), '선택지가 backends() 에서 오지 않았다');
         assert.ok(t1.seen().indexOf('[1] ' + db.defaultBackend()) >= 0, '기본 백엔드가 1번이 아니다 — Enter 가 그것을 고른다');
@@ -80,7 +91,7 @@ test('W2 답을 다 받으면 일곱 키 이하의 answers — sqlite 면 dbpass
 test('W2 유효하지 않은 답은 validHint 를 보이고 같은 항목을 다시 묻는다', function (t, done) {
     const backends = db.backends();
     const t1 = io();
-    script(t1, ['', 'la', 'Mo/bius', 'Vita', '', '', '', '99999', '7580']);
+    script(t1, ['', 'la', 'Mo/bius', 'Vita', '', '', '', '99999', '7580'].concat(TAIL));
     setup_prompt.run({ backends, defaultBackend: db.defaultBackend(), onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
         assert.ifError(err);
         assert.strictEqual(answers.cseBase, 'Vita');
@@ -93,7 +104,7 @@ test('W2 유효하지 않은 답은 validHint 를 보이고 같은 항목을 다
 test('W2 mysql 이면 dbpass 를 묻고 화면에 안 보인다 — superUser 도 안 보인다', function (t, done) {
     const backends = db.backends();
     const t1 = io();
-    script(t1, ['mysql', 'hunter2', '', '', '', 'Vader', '']);
+    script(t1, ['mysql', 'hunter2', '', '', '', 'Vader', ''].concat(TAIL));
     setup_prompt.run({ backends, defaultBackend: db.defaultBackend(), onBackend, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, answers) {
         assert.ifError(err);
         assert.strictEqual(answers.dbpass, 'hunter2');
@@ -121,7 +132,7 @@ test('W2 conf_load 가 마법사를 돌려 파일을 만들고 그대로 읽는�
     const backends = db.backends();
     const file = path.join(tmpDir(), 'conf.json');
     const t1 = io();
-    script(t1, ['', 'Vita', '', '', 'Vader', '']);
+    script(t1, ['', 'Vita', '', '', 'Vader', ''].concat(TAIL));
     fresh();
     conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, applied) {
         assert.ifError(err);
@@ -149,7 +160,7 @@ test('S1 마법사가 봉인을 만들고, dbpass 를 손으로 고치면 다음
     const backends = db.backends();
     const file = path.join(tmpDir(), 'conf.json');
     const t1 = io();
-    script(t1, ['mysql', 'hunter2', '', '', '', 'Vader', '']);
+    script(t1, ['mysql', 'hunter2', '', '', '', 'Vader', ''].concat(TAIL));
     fresh();
     conf_load({ file, wizard: true, seal: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
         assert.ifError(err);
@@ -172,6 +183,95 @@ test('W2 취소하면 파일이 안 생긴다 — 부분 저장 금지', functio
     fresh();
     conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
         assert.ok(err && err.code === 'CANCELLED');
+        assert.strictEqual(fs.existsSync(file), false);
+        done();
+    });
+});
+
+// ── 콘솔 관리자와 같은 네트워크 허용 ────────────────────────────────────
+test('관리자 — Enter 면 admin, 해시만 나온다', async function () {
+    const r = await ask(SQLITE.concat(TAIL));
+    assert.ifError(r.err);
+    assert.deepStrictEqual(Object.keys(r.admin), ['login', 'pw_hash']);
+    assert.strictEqual(r.admin.login, 'admin');
+    const ok = await new Promise((res) => require('../mobius/account_rules').verify_password('password1', r.admin.pw_hash, (e, v) => res(v)));
+    assert.strictEqual(ok, true, '입력한 비밀번호의 해시가 아니다');
+    assert.ok(r.seen.indexOf('password1') < 0, '비밀번호가 화면에 찍혔다');
+    assert.ok(!/password1|pw_hash|login/.test(JSON.stringify(r.answers)), '관리자가 conf.json 의 답에 섞였다');
+    assert.strictEqual(r.isRaw, false);
+});
+
+test('관리자 — 규칙에 안 맞거나 확인이 다르면 다시 묻는다', async function () {
+    const r = await ask(SQLITE.concat(['Admin', 'owner', 'short', 'password1', 'password2', 'password1', 'password1', 'n']));
+    assert.ifError(r.err);
+    assert.strictEqual(r.admin.login, 'owner');
+    assert.strictEqual(r.answers.adminLan, 'off');
+    const count = (s) => r.seen.split(s).length - 1;
+    assert.strictEqual(count('영소문자 · 숫자 · _ . - 로 3~32자여야 합니다'), 1);
+    assert.strictEqual(count('    8자 이상이어야 합니다'), 1);
+    assert.strictEqual(count('두 비밀번호가 다릅니다'), 1);
+    ['short', 'password1', 'password2'].forEach((s) => assert.ok(r.seen.indexOf(s) < 0, s + ' 가 화면에 찍혔다'));
+});
+
+test('허용 — y · n 이 아니면 다시 묻는다. 허용으로 읽지 않는다', async function () {
+    const HEAD = SQLITE.concat(['', 'password1', 'password1']);
+    const r = await ask(HEAD.concat(['ㅛ', 'ㅜ', 'x', 'N']));
+    assert.ifError(r.err);
+    assert.strictEqual(r.answers.adminLan, 'off');
+    assert.strictEqual(r.seen.split('y 나 n 으로 답합니다').length - 1, 3);
+    for (const [a, want] of [['Y', 'on'], ['yes', 'on'], [' y ', 'on'], ['', 'on'], ['no', 'off'], ['n', 'off']]) {
+        const one = await ask(HEAD.concat([a]));
+        assert.ifError(one.err);
+        assert.strictEqual(one.answers.adminLan, want, JSON.stringify(a));
+    }
+});
+
+// 비밀번호 확인 앞에서 · 허용 질문에서 끝난다. '\x03' 은 Ctrl-C 다
+for (const [name, tail] of [['EOF', ['', 'password1']], ['Ctrl-C', ['', 'password1', '\x03']],
+    ['허용 질문의 EOF', ['', 'password1', 'password1']], ['허용 질문의 Ctrl-C', ['', 'password1', 'password1', '\x03']]]) {
+    test('관리자를 묻는 중에 취소하면 아무 파일도 안 생긴다 — ' + name, function (t, done) {
+        const dir = tmpDir();
+        const t1 = io();
+        script(t1, SQLITE.concat(tail));
+        fresh();
+        conf_load({ file: path.join(dir, 'conf.json'), wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
+            assert.ok(err && err.code === 'CANCELLED', String(err));
+            assert.deepStrictEqual(fs.readdirSync(dir), []);
+            assert.strictEqual(t1.stdin.isRaw, false);
+            done();
+        });
+    });
+}
+
+test('conf_load — conf.admin.json 이 생기고 conf.json 에는 adminLan 만 있다', function (t, done) {
+    const dir = tmpDir();
+    const file = path.join(dir, 'conf.json');
+    const t1 = io();
+    script(t1, SQLITE.concat(['owner', 'password1', 'password1', 'y']));
+    fresh();
+    conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
+        assert.ifError(err);
+        const conf_text = fs.readFileSync(file, 'utf8');
+        const admin_text = fs.readFileSync(path.join(dir, 'conf.admin.json'), 'utf8');
+        assert.strictEqual(JSON.parse(conf_text).adminLan, 'on');
+        assert.strictEqual(JSON.parse(admin_text).login, 'owner');
+        assert.deepStrictEqual(Object.keys(require('../mobius/first_admin_file').read(file)), ['admin'], '관리 프로세스가 못 읽는 모양이다');
+        [conf_text, admin_text, t1.seen()].forEach((s) => assert.ok(s.indexOf('password1') < 0, '비밀번호 원문이 남았다'));
+        const keys = Object.keys(JSON.parse(conf_text));
+        assert.ok(!keys.includes('login') && !keys.includes('pw_hash'), keys.join(', '));
+        done();
+    });
+});
+
+test('conf.admin.json 을 못 쓰면 conf.json 도 안 만든다 — 관리자를 다시 물을 수 있게', function (t, done) {
+    const dir = tmpDir();
+    const file = path.join(dir, 'conf.json');
+    fs.mkdirSync(path.join(dir, 'conf.admin.json'));   // 자리를 디렉터리가 차지하면 rename 이 실패한다
+    const t1 = io();
+    script(t1, SQLITE.concat(TAIL));
+    fresh();
+    conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err) {
+        assert.ok(err, '오류가 안 올라왔다');
         assert.strictEqual(fs.existsSync(file), false);
         done();
     });
@@ -242,7 +342,7 @@ test('실행 인자가 있어도 첫 기동 마법사는 DB 를 묻고 그 답�
     process.argv[2] = 'mysql';
     const file = path.join(tmpDir(), 'conf.json');
     const t1 = io();
-    script(t1, ['', '', '', '', '', '']);
+    script(t1, SQLITE.concat(TAIL));
     fresh();
     conf_load({ file, wizard: true, isPrimary: true, io: { stdin: t1.stdin, stdout: t1.stdout } }, function (err, applied) {
         process.argv = saved;

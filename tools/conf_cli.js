@@ -54,7 +54,7 @@ var USAGE = [
     '  npm run conf -- edit             일괄 편집 — 첫 실행처럼 사용자 키를 차례로 묻는다 (Enter 는 그대로)',
     '  npm run status                   마스터 pid · 포트 · 부팅 기록 · 재기동 대기 건수',
     '  옵션  --db=<이름>                백엔드를 강제한다 (키 표가 백엔드를 따라간다)',
-    '  옵션  --all                     고급 키까지 보이고 고친다 (기본은 사용자 키 7개 — 첫 실행이 묻는 것)',
+    '  옵션  --all                     고급 키까지 보이고 고친다 (기본은 사용자 키 8개 — 첫 실행이 묻는 것)',
     '',
     '  비밀 키(dbpass·superUser·adminOrigin)는 조회만 한다.',
     '  dbpass 를 다시 넣으려면 `npm run setup -- --dbpass`, superUser 는 `npm run setup -- --superuser`.'

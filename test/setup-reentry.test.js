@@ -93,6 +93,19 @@ function runSetup(T, args, input) {
         { input: input, encoding: 'utf8', timeout: 10000 });
 }
 
+test('npm run setup 도 conf.json 과 conf.admin.json 을 만든다', function (t) {
+    const T = sandbox(t);
+    // DB · CSE 이름 · CSE ID · SP-ID · 수퍼유저 · 포트 · 관리자 아이디 · 비밀번호 · 확인 · 허용
+    const r = runSetup(T, [], ['', '', '', '', '', '', 'owner', 'password1', 'password1', 'n', ''].join('\n'));
+    assert.strictEqual(r.status, 0, 'stdout=' + r.stdout + ' stderr=' + r.stderr);
+    assert.strictEqual(readConf(T).adminLan, 'off');
+    assert.ok(!('login' in readConf(T)) && !('pw_hash' in readConf(T)));
+    const saved = require('../mobius/first_admin_file').read(path.join(T, 'conf.json'));
+    assert.ok(saved.admin, JSON.stringify(saved));
+    assert.strictEqual(saved.admin.login, 'owner');
+    assert.ok((r.stdout + r.stderr).indexOf('password1') < 0, '비밀번호가 화면에 찍혔다');
+});
+
 test('reentry --superuser 에 빈 답(Enter) — 값 그대로, 봉인이 생기고 통과, exit 0', function (t) {
     const T = sandbox(t);
     writeConf(T, { db: 'mysql', dbpass: 'x', superUser: 'Custom' });
