@@ -247,7 +247,7 @@ exports.renderShow = function (key, deps) {
         lines.push('  ' + pad('변경', 12) + 'CLI 로 바꿀 수 없다' + (REENTRY_FLAG[key] ? ' — `npm run setup -- ' + REENTRY_FLAG[key] + '`' : ''));
         return lines;
     }
-    if (d && d.grade === 'gate') { lines.push('  ' + pad('등급', 12) + '관문 — 저장 전에 아래 경고를 보이고 키 이름을 타이핑해야 통과'); lines.push(d.gateWarn.split('\n').map(function (l) { return '    ' + l; }).join('\n')); }
+    if (d && d.grade === 'gate') { lines.push('  ' + pad('등급', 12) + '관문 — ' + (d.gateOnly ? d.gateOnly.join(' · ') + ' 으로 바꿀 때 ' : '저장 전에 ') + '아래 경고를 보이고 키 이름을 타이핑해야 통과'); lines.push(d.gateWarn.split('\n').map(function (l) { return '    ' + l; }).join('\n')); }
     if (s.readOnly) { lines.push('  ' + pad('등급', 12) + '읽기 전용 — CLI 로 바꿀 수 없다'); }
     var j = exports.judge(schema, key, deps.conf, live.running, live.running ? live.master.conf : null);
     lines.push('  ' + pad('파일 값', 12) + (has(deps.conf, key) ? norm(deps.conf[key]) : '(없음 — 기본값 사용)'));
@@ -289,9 +289,14 @@ exports.confirmGate = function (key, warn, io, cb) {
     });
 };
 
-function gate(key, deps, cb) {
+// 이 값으로 바꿀 때 관문을 지나는가. 표의 gateOnly 가 있으면 거기 적힌 값일 때만이다.
+function gated(d, value) {
+    return !!d && d.grade === 'gate' && (!d.gateOnly || d.gateOnly.indexOf(value) >= 0);
+}
+
+function gate(key, value, deps, cb) {
     var d = deps.schema.describe()[key];
-    if (!d || d.grade !== 'gate') { return cb(true); }
+    if (!gated(d, value)) { return cb(true); }
     exports.confirmGate(key, d.gateWarn, deps.io, cb);
 }
 
@@ -333,7 +338,7 @@ exports.runSet = function (key, raw, deps, cb) {
     if (raw === undefined) { return cb(null, fail(['값이 없다: set ' + key + ' <값>'])); }
     var a = applyAnswer(key, raw, deps);
     if (!a.ok) { return cb(null, fail([a.stage === 'coerce' ? (key + ': ' + a.reason) : a.reason])); }
-    gate(key, deps, function (pass) {
+    gate(key, a.value, deps, function (pass) {
         if (!pass) { return cb(null, fail(['취소했다 — 파일을 건드리지 않았다'])); }
         var patch = {};
         patch[key] = a.value;
@@ -356,7 +361,7 @@ exports.runUnset = function (key, deps, cb) {
     if (deps.schema.get(key) && !visible(deps, key)) { return cb(null, advanced_fail(key)); }
     var s = deps.schema.get(key);
     if (!s) { return cb(null, fail(['모르는 키다: ' + key])); }
-    gate(key, deps, function (pass) {
+    gate(key, s.dflt, deps, function (pass) {
         if (!pass) { return cb(null, fail(['취소했다 — 파일을 건드리지 않았다'])); }
         var r = deps.store.removeKey(key);
         if (!r.ok) { return cb(null, fail(r.errors)); }
@@ -433,7 +438,7 @@ exports.runEdit = function (deps, cb) {
         if (eof) { io.stdout.write('\n'); return cb(null, fail(['취소했다 — 파일을 건드리지 않았다'])); }
         if (!order.length) { return cb(null, { ok: true, lines: [NOTHING_CHANGED] }); }
         var desc = schema.describe();
-        var gates = order.filter(function (k) { return desc[k] && desc[k].grade === 'gate'; });
+        var gates = order.filter(function (k) { return gated(desc[k], patch[k]); });
         (function nextGate(i) {
             if (i >= gates.length) { return write(); }
             var k = gates[i];

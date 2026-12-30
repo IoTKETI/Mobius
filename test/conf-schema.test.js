@@ -469,6 +469,16 @@ test('관문 등급이면 문구가 있다 — grade:gate 인데 gateWarn 이 �
     assert.deepStrictEqual(odd, [], '모르는 grade: ' + odd.join(', '));
 });
 
+test('gateOnly 는 관문 키에만, 그 키가 받는 값으로만 적는다', function () {
+    schema.all().filter((k) => schema.get(k).gateOnly !== undefined).forEach((k) => {
+        const s = schema.get(k);
+        assert.strictEqual(s.grade, 'gate', k);
+        assert.ok(Array.isArray(s.gateOnly) && s.gateOnly.length > 0, k + ' 의 gateOnly 가 비었다 — 아무 값도 묻지 않는 관문이 된다');
+        s.gateOnly.forEach((v) => assert.strictEqual(schema.checkValue(k, v).ok, true, k + ' = ' + v));
+    });
+    assert.strictEqual(schema.describe().cseBase.gateOnly, null, '적지 않은 키는 모든 값에서 묻는다');
+});
+
 test('describe() 가 grade 와 gateWarn 을 준다 — 화이트리스트 복사라 안 더하면 CLI 에 안 온다', function () {
     const d = schema.describe();
     assert.strictEqual(d.cseBase.grade, 'gate');
@@ -599,5 +609,7 @@ test('adminLan 은 on · off 만 받고 기본은 off, 관문 키다', function 
     assert.strictEqual(d.dflt, 'off', '키가 없는 서버가 저절로 열리면 안 된다');
     assert.strictEqual(d.grade, 'gate');
     assert.ok(d.gateWarn, '켤 때 보일 경고가 없다');
+    // 위험한 것은 켜는 쪽뿐이다 — 끄는 것은 묻지 않는다
+    assert.deepStrictEqual(schema.describe().adminLan.gateOnly, ['on']);
     assert.strictEqual(d.group, '콘솔');
 });

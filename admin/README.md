@@ -60,7 +60,8 @@ node tools/console-account.js reset <아이디>
 콘솔: http://192.168.0.10:7580
 ```
 
-허용 여부는 나중에 아래 명령으로 바꾸고, Mobius 를 다시 띄우면 반영된다. 끄려면 `off` 로 적는다.
+허용 여부는 나중에 아래 명령으로 바꾸고, Mobius 를 다시 띄우면 반영된다. 켤 때는 경고를 보이고 키 이름을 한 번 더 받는다.
+끄려면 `off` 로 적는다.
 
 ```
 npm run conf -- set adminLan on

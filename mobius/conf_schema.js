@@ -304,7 +304,7 @@ var SCHEMA = {
         group: '콘솔',
         tier: 'user',
         type: 'enum', valid: ['on', 'off'], dflt: 'off', apply: 'restart',
-        grade: 'gate',
+        grade: 'gate', gateOnly: ['on'],
         gateWarn: '⚠ adminLan 을 켜면 같은 네트워크의 다른 컴퓨터에서 콘솔에 로그인할 수 있다.\n' +
                   '  · 이 접속은 암호화되지 않는다 — 같은 네트워크에서 통신을 엿볼 수 있는 사람은 비밀번호를 볼 수 있다\n' +
                   '  · adminHost 가 없거나 루프백이면 콘솔이 0.0.0.0 에서 듣는다',
@@ -628,6 +628,8 @@ exports.describe = function () {
             // CLI 에 키별 문구가 없다.
             grade: s.grade === 'gate' ? 'gate' : 'edit',
             gateWarn: s.gateWarn || null,
+            // 이 값으로 바꿀 때만 묻는다. null 이면 어떤 값이든 묻는다.
+            gateOnly: s.gateOnly || null,
             // 이 값이 서버 쪽 다른 값을 끌고 갈 때 그 관계를 숫자로 넘긴다.
             // 던지면 설정 화면 전체가 안 뜨므로 삼킨다 — 항목 하나의 부가
             // 정보가 없다고 나머지 16개를 못 그리게 할 이유가 없다.

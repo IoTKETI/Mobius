@@ -225,6 +225,45 @@ test('L6 관문 — EOF 는 거부. 키 이름을 정확히 치면 통과', func
     });
 });
 
+test('L6 관문 — adminLan 은 on 으로 바꿀 때만 묻는다. 끄는 것은 터미널이 없어도 된다', function (t, done) {
+    const off = deps({ conf: { adminLan: 'on' }, isTTY: false });
+    cli.runSet('adminLan', 'off', off, function (err, r) {
+        assert.strictEqual(r.ok, true, r.lines.join(' '));
+        assert.strictEqual(readConf(off.file).adminLan, 'off');
+        assert.strictEqual(off.output(), '', '끄는데 경고가 나왔다');
+
+        // unset 은 기본값(off)으로 가는 것이라 같다
+        const un = deps({ conf: { adminLan: 'on' }, isTTY: false });
+        cli.runUnset('adminLan', un, function (err2, r2) {
+            assert.strictEqual(r2.ok, true, r2.lines.join(' '));
+            assert.ok(!('adminLan' in readConf(un.file)));
+            assert.strictEqual(un.output(), '');
+
+            const on = deps({ conf: { adminLan: 'off' }, isTTY: false });
+            cli.runSet('adminLan', 'on', on, function (err3, r3) {
+                assert.strictEqual(r3.ok, false, '확인 없이 켜졌다');
+                assert.strictEqual(readConf(on.file).adminLan, 'off');
+                assert.ok(on.output().indexOf(schema.get('adminLan').gateWarn) >= 0, '켜는데 경고가 없다');
+                done();
+            });
+        });
+    });
+});
+
+test('L6 관문 — 다른 관문 키는 unset 도 묻는다', function (t, done) {
+    const d = deps({ conf: { cseBase: 'Vita' }, isTTY: false });
+    cli.runUnset('cseBase', d, function (err, r) {
+        assert.strictEqual(r.ok, false);
+        assert.strictEqual(readConf(d.file).cseBase, 'Vita');
+        done();
+    });
+});
+
+test('단건 — adminLan 의 등급 줄이 on 으로 바꿀 때만 묻는다고 말한다', function () {
+    assert.match(cli.renderShow('adminLan', deps({ conf: {}, record: null })).join('\n'), /관문 — on 으로 바꿀 때 /);
+    assert.match(cli.renderShow('cseBase', deps({ conf: {}, record: null })).join('\n'), /관문 — 저장 전에 /);
+});
+
 test('L6 CLI 에 키별 관문 문구가 없다 — 전부 표에서 온다', function () {
     const src = fs.readFileSync(path.join(ROOT, 'tools', 'conf_cli.js'), 'utf8');
     schema.all().filter((k) => schema.get(k).grade === 'gate').forEach((k) => {
@@ -503,6 +542,17 @@ test('E4 관문 키는 바꿨을 때만 확인을 받고, 거부하면 그 키�
         done();
     });
 });
+test('E4 edit 에서 adminLan 을 끄면 확인 없이 써진다', function (t, done) {
+    const d = deps({ conf: { cseBase: 'Mobius', db: 'mysql', adminLan: 'on' }, isTTY: true, stdin: new PassThrough() });
+    scriptEdit(d, ['', '', 'off', '', '', '']);   // db · csebaseport 그대로, adminLan 만 끈다
+    cli.runEdit(d, function (err, r) {
+        assert.strictEqual(r.ok, true, r.lines.join(' '));
+        assert.strictEqual(readConf(d.file).adminLan, 'off');
+        assert.doesNotMatch(d.output(), /그대로 입력/);
+        done();
+    });
+});
+
 test('D6 관문 키 둘을 한 번에 바꾸면 승인한 것만 써진다', function (t, done) {
     const d = deps({ conf: { db: 'mysql' }, isTTY: true, stdin: new PassThrough() });
     // db·csebaseport·adminLan 그대로, cseBase·cseId(둘 다 관문) 바꿈, spId 그대로 →
