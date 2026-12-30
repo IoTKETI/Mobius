@@ -114,7 +114,7 @@ exports.filter_found = function (connection, request, root_ri, foundObj, callbac
         if (own[keys[j]]) { continue; }
         var anc = ancestors_under(keys[j], root_ri);
         for (var k = 0; k < anc.length; k++) {
-            if (!foundObj.hasOwnProperty(anc[k])) { need[anc[k]] = 1; }
+            if (!Object.prototype.hasOwnProperty.call(foundObj, anc[k])) { need[anc[k]] = 1; }
         }
     }
 

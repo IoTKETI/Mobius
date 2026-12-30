@@ -49,7 +49,7 @@ exports.validate_privileges = function (obj, attr) {
     if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
         return deny('400-56', attr);
     }
-    if (!obj.hasOwnProperty('acr')) {
+    if (!Object.prototype.hasOwnProperty.call(obj, 'acr')) {
         // pv:{} 가 여기서 막힌다. 평가 중 만나면 그 자리에서 판정을 끝내고
         // 뒤 ACP 를 통째로 가리는데, acpi 배열만 봐서는 이유를 알 수 없다.
         return deny('400-23', attr + '.acr');
@@ -74,7 +74,7 @@ exports.validate_privileges = function (obj, attr) {
         }
 
         // acop 이 없으면 평가 중 TypeError 가 나서 403 이 아니라 HTTP 500 이 된다.
-        if (!rule.hasOwnProperty('acop')) {
+        if (!Object.prototype.hasOwnProperty.call(rule, 'acop')) {
             return deny('400-57', at + '.acop');
         }
         // Number() 는 null·''·false·[] 를 0 으로, true 를 1 로 읽는다. 그래서 acop:null 이
@@ -92,7 +92,7 @@ exports.validate_privileges = function (obj, attr) {
                 message: '아무 권한도 주지 않는 규칙이다' });
         }
 
-        if (rule.hasOwnProperty('acor')) {
+        if (Object.prototype.hasOwnProperty.call(rule, 'acor')) {
             if (!Array.isArray(rule.acor)) {
                 return deny('400-13', at + '.acor');
             }
@@ -116,7 +116,7 @@ exports.validate_privileges = function (obj, attr) {
             }
         }
 
-        if (rule.hasOwnProperty('acco')) {
+        if (Object.prototype.hasOwnProperty.call(rule, 'acco')) {
             if (!Array.isArray(rule.acco)) {
                 return deny('400-14', at + '.acco');
             }
@@ -126,7 +126,7 @@ exports.validate_privileges = function (obj, attr) {
                 if (one === null || typeof one !== 'object' || Array.isArray(one)) {
                     return deny('400-56', ck);
                 }
-                if (one.hasOwnProperty('actw')) {
+                if (Object.prototype.hasOwnProperty.call(one, 'actw')) {
                     if (!Array.isArray(one.actw)) {
                         return deny('400-59', ck + '.actw');
                     }
@@ -142,8 +142,8 @@ exports.validate_privileges = function (obj, attr) {
                         }
                     }
                 }
-                if (one.hasOwnProperty('acip') && one.acip !== null && typeof one.acip === 'object') {
-                    if (one.acip.hasOwnProperty('ipv4') && one.acip.hasOwnProperty('ipv6')) {
+                if (Object.prototype.hasOwnProperty.call(one, 'acip') && one.acip !== null && typeof one.acip === 'object') {
+                    if (Object.prototype.hasOwnProperty.call(one.acip, 'ipv4') && Object.prototype.hasOwnProperty.call(one.acip, 'ipv6')) {
                         // acip_allows 가 ipv4 에서 끝내므로 ipv6 는 죽은 값이다.
                         return deny('400-60', ck + '.acip');
                     }
@@ -171,7 +171,7 @@ exports.build_acp = function(request, resource_Obj, body_Obj, callback) {
     var checked = ['pv', 'pvs'];
     for (var c = 0; c < checked.length; c++) {
         var attr = checked[c];
-        if (!body_Obj[rootnm].hasOwnProperty(attr)) { continue; }
+        if (!Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) { continue; }
         var v = exports.validate_privileges(body_Obj[rootnm][attr], attr);
         for (var w = 0; w < v.warnings.length; w++) {
             console.log('[acp] warn ' + v.warnings[w].rule + ' at ' + v.warnings[w].path +

@@ -165,7 +165,7 @@ function acip_allows(acip, request) {
     if (acip == null) {
         return true;                    // acip 자체가 없으면 IP 제한이 없다
     }
-    if (acip.hasOwnProperty('ipv4')) {
+    if (Object.prototype.hasOwnProperty.call(acip, 'ipv4')) {
         var list4 = acip['ipv4'] || [];
         var keys4 = Object.keys(list4);
         if (keys4.length === 0) {
@@ -177,7 +177,7 @@ function acip_allows(acip, request) {
         }
         return false;
     }
-    if (acip.hasOwnProperty('ipv6')) {
+    if (Object.prototype.hasOwnProperty.call(acip, 'ipv6')) {
         var list6 = acip['ipv6'] || [];
         var keys6 = Object.keys(list6);
         if (keys6.length === 0) {
@@ -231,7 +231,7 @@ function acor_allows(rule, from, access_value) {
  * 발신자(acor)만 본다. acor 키가 없으면 발신자 제한이 없다는 뜻이라 통과다.
  */
 function acor_matches(rule, from) {
-    if (!rule.hasOwnProperty('acor')) {
+    if (!Object.prototype.hasOwnProperty.call(rule, 'acor')) {
         return true;
     }
 
@@ -295,7 +295,7 @@ function evaluate_acr(rule, request, from, access_value) {
 function evaluate_acr_traced(rule, request, from, access_value) {
     var acco_ok = true;
 
-    if (rule.hasOwnProperty('acco')) {
+    if (Object.prototype.hasOwnProperty.call(rule, 'acco')) {
         var acco = rule.acco;
         var keys = Object.keys(acco || {});
         if (keys.length === 0) {
@@ -377,7 +377,7 @@ function evaluate_acp_rows(rows, request, cr, access_value, field, cr_fallback) 
             continue;
         }
 
-        if (!ruleObj.hasOwnProperty('acr')) {
+        if (!Object.prototype.hasOwnProperty.call(ruleObj, 'acr')) {
             trace.evaluated.push({ ri: rows[i].ri, skipped: true, reason: 'no_acr', rules: [] });
             // pv 는 여기서 생성자와 비교하고 끝낸다. pvs 에는 이 분기가
             // 없어서 그냥 다음 acp 로 넘어갔다 — 동작을 바꾸지 않는다.

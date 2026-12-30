@@ -63,7 +63,7 @@ exports.build_cin = function(request, resource_Obj, body_Obj, callback) {
     // 이 비교가 문자열 갈래 안에 있어서 숫자·불리언·객체 con 은 mbs 를 넘어도 만들어졌다
     // (test/cin-mbs.test.js). 합계가 넘는 것은 여기서 막지 않는다 — 넣고 나면 한도 밖이 된 오래된 cin 은 읽을 때
     // 숨고(mobius/cin_window.js) 주기 작업의 purge_sweep 이 지운다.
-    if(request.hasOwnProperty('parent_mbs')) {
+    if(Object.prototype.hasOwnProperty.call(request, 'parent_mbs')) {
         if(parseInt(request.parent_mbs) < parseInt(resource_Obj[rootnm].cs)) {
             callback('406-3');
             return;

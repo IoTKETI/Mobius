@@ -192,7 +192,7 @@ function enc_numbers(enc) {
 
 function typeCheckAction(index1, body_Obj) {
     for (var index2 in body_Obj) {
-        if(body_Obj.hasOwnProperty(index2)) {
+        if(Object.prototype.hasOwnProperty.call(body_Obj, index2)) {
             var raw = body_Obj[index2];
             if (is_no_value(index1, index2, raw)) {
                 //delete body_Obj[index2];
@@ -332,7 +332,7 @@ function typeCheckAction(index1, body_Obj) {
 
                 if (index2 == 'srt') {
                     for (index3 in body_Obj[index2]) {
-                        if (body_Obj[index2].hasOwnProperty(index3)) {
+                        if (Object.prototype.hasOwnProperty.call(body_Obj[index2], index3)) {
                             body_Obj[index2][index3] = parseInt(body_Obj[index2][index3]);
                         }
                     }
@@ -364,7 +364,7 @@ function typeCheckAction(index1, body_Obj) {
                 }
                 else {
                     for (var index3 in body_Obj[index2]) {
-                        if (body_Obj[index2].hasOwnProperty(index3)) {
+                        if (Object.prototype.hasOwnProperty.call(body_Obj[index2], index3)) {
                             if(index3 == 'num') {
                                 body_Obj[index2][index3] = parseInt(body_Obj[index2][index3]);
                             }
@@ -374,7 +374,7 @@ function typeCheckAction(index1, body_Obj) {
             }
             else if (index2 == 'cas' || index2 == 'uds') {
                 for (var index3 in body_Obj[index2]) {
-                    if (body_Obj[index2].hasOwnProperty(index3)) {
+                    if (Object.prototype.hasOwnProperty.call(body_Obj[index2], index3)) {
                         if(index3 == 'sus') {
                             body_Obj[index2][index3] = parseInt(body_Obj[index2][index3]);
                         }
@@ -429,7 +429,7 @@ function typeCheckAction(index1, body_Obj) {
             // 그것은 값이 아니다 — parseInt('') 는 NaN(JSON 에서 null), '' 는 false 가
             // 된다. 숫자·불리언 속성에는 '' 라는 값이 없으므로 뺀다.
             if (typeof raw === 'string' && NO_VALUE_MARKS.indexOf(raw) !== -1 &&
-                body_Obj.hasOwnProperty(index2) &&
+                Object.prototype.hasOwnProperty.call(body_Obj, index2) &&
                 (typeof body_Obj[index2] === 'number' || typeof body_Obj[index2] === 'boolean')) {
                 delete body_Obj[index2];
             }
@@ -454,7 +454,7 @@ function typeCheckAction(index1, body_Obj) {
 
 exports.typeCheckforJson = function(body_Obj) {
     for (var index1 in body_Obj) {
-        if(body_Obj.hasOwnProperty(index1)) {
+        if(Object.prototype.hasOwnProperty.call(body_Obj, index1)) {
             typeCheckAction(index1, body_Obj[index1]);
         }
     }
@@ -462,9 +462,9 @@ exports.typeCheckforJson = function(body_Obj) {
 
 function typeCheckforJson2(body_Obj) {
     for (var index1 in body_Obj) {
-        if(body_Obj.hasOwnProperty(index1)) {
+        if(Object.prototype.hasOwnProperty.call(body_Obj, index1)) {
             for (var index2 in body_Obj[index1]) {
-                if (body_Obj[index1].hasOwnProperty(index2)) {
+                if (Object.prototype.hasOwnProperty.call(body_Obj[index1], index2)) {
                     typeCheckAction(index1, body_Obj[index1][index2]);
                 }
             }

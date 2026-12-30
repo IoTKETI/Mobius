@@ -57,6 +57,8 @@ const INVARIANTS = [
       re: /remoteaddress|use_ra/, scope: 'runtime' },
     { name: '숨은 cin 정리(cin_window.purge)를 요청 경로에서 부름 — 주기 스윕만 지운다 (2026-12-24, test/cin-hide)',
       re: /cin_window['"]?\)?\.purge\(/, scope: 'runtime', allow: ['mobius/sql/counters.js'] },
+    { name: '객체의 hasOwnProperty 를 바로 부름 — 보낸 값에 그 이름이 있으면 워커가 죽는다. Object.prototype.hasOwnProperty.call 로 (2026-12-30, test/shadowed-names)',
+      re: /\.hasOwnProperty\(/, scope: 'runtime' },
 
     // ── 값이 오면 안 되는 곳 (보안·계약) ─────────────────────────────────
     { name: '생성자(cr)를 요청 본문에서 받음 — test/creator-assignment · body-insert-table',

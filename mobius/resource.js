@@ -124,7 +124,7 @@ exports.remove_no_value = function (request, resource_Obj) {
     var rootnm = request.rootnm;
 
     for (var index in resource_Obj[rootnm]) {
-        if (resource_Obj[rootnm].hasOwnProperty(index)) {
+        if (Object.prototype.hasOwnProperty.call(resource_Obj[rootnm], index)) {
             if (request.hash) {
                 if (request.hash.split('#')[1] == index) {
 
@@ -164,7 +164,7 @@ exports.remove_no_value = function (request, resource_Obj) {
 
 global.make_cse_relative = function (resource_Obj) {
     for (var index in resource_Obj) {
-        if (resource_Obj.hasOwnProperty(index)) {
+        if (Object.prototype.hasOwnProperty.call(resource_Obj, index)) {
             resource_Obj[index] = resource_Obj[index].replace('/', '');
         }
     }
@@ -172,7 +172,7 @@ global.make_cse_relative = function (resource_Obj) {
 
 global.make_internal_ri = function (resource_Obj) {
     for (var index in resource_Obj) {
-        if (resource_Obj.hasOwnProperty(index)) {
+        if (Object.prototype.hasOwnProperty.call(resource_Obj, index)) {
             // 문자열이 아니면 건드리지 않는다. 예전에는 .split 이 TypeError 를
             // 던졌는데, 호출부가 전부 DB 콜백 안이거나 security.check 안이라
             // 잡을 곳이 없어 **워커가 죽었다.** 그룹의 macp 에 숫자를 하나
@@ -353,7 +353,7 @@ function build_resource(request, callback) {
         // mgo 는 추상 타입이라 표가 없는 것이 맞다 — 구체 타입(fwr/bat/dvi/dvc/rbo)
         // 에는 표가 있다. 즉 이것은 '표를 채워야 할 누락' 이 아니라
         // '도달하면 안 되는 조합' 이므로 거절이 옳다.
-        if (!create_np_attr_list.hasOwnProperty(rootnm)) {
+        if (!Object.prototype.hasOwnProperty.call(create_np_attr_list, rootnm)) {
             console.log('[build_resource] 속성표가 없는 리소스 이름이다: ' + rootnm + ' (ty=' + request.ty + ')');
             callback('405-15');
             return;
@@ -363,7 +363,7 @@ function build_resource(request, callback) {
 
         // check Not_Present and check Option and check Mandatory
         for (var attr in body_Obj[rootnm]) {
-            if (body_Obj[rootnm].hasOwnProperty(attr)) {
+            if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) {
                 if (create_np_attr_list[rootnm].includes(attr)) {
                     callback('400-22');
                     return;
@@ -387,7 +387,7 @@ function build_resource(request, callback) {
                                 return;
                             }
                             if(attr === 'pvs') {
-                                if(body_Obj[rootnm][attr].hasOwnProperty('acr')) {
+                                if(Object.prototype.hasOwnProperty.call(body_Obj[rootnm][attr], 'acr')) {
                                     if(body_Obj[rootnm][attr].acr.length == 0) {
                                         callback('400-23');
                                         return;
@@ -555,7 +555,7 @@ exports.create = function (request, callback) {
     // acpi 를 실제로 보낸 요청에만 붙는다. 안 보내면 질의가 한 번도 안 나간다
     // (배포 34,313 비-CIN 행 중 acpi 가 채워진 것은 2건이다).
     var body = request.pc && request.pc[rootnm] ? request.pc[rootnm] : {};
-    if (!body.hasOwnProperty('acpi')) {
+    if (!Object.prototype.hasOwnProperty.call(body, 'acpi')) {
         build_and_create();
         return;
     }
@@ -854,12 +854,12 @@ global.makeObject = function (obj) {
         // cin 의 con — 저장할 때 적은 타입(con_type)으로 되돌린다. 표시가 없는 옛 행은 지금까지처럼
         // 읽는다(JSON 모양이면 객체). con_type 은 저장소의 표시라 응답에 내지 않는다 —
         // 행을 select * 로 읽으므로 여기서 지우지 않으면 그대로 샌다(mobius/con_value.js).
-        if (obj.hasOwnProperty('con')) {
+        if (Object.prototype.hasOwnProperty.call(obj, 'con')) {
             obj.con = con_value.decode(obj.con, obj.con_type);
         }
         delete obj.con_type;
         for(var attr in obj) {
-            if (obj.hasOwnProperty(attr)) {
+            if (Object.prototype.hasOwnProperty.call(obj, attr)) {
                 if((getType(obj[attr]) == 'object' || getType(obj[attr]) == 'array')) {
                 }
                 else {
@@ -1085,7 +1085,7 @@ exports.retrieve = function (request, callback) {
                                 var unstructured = (request.query.fu == 1 && request.query.drt == 2);
                                 if (Object.keys(foundObj).length >= 1) {
                                     for (var index in foundObj) {
-                                        if (foundObj.hasOwnProperty(index)) {
+                                        if (Object.prototype.hasOwnProperty.call(foundObj, index)) {
                                             ri_list.push(unstructured ? foundObj[index].sri : foundObj[index].ri);
                                         }
                                     }
@@ -1133,7 +1133,7 @@ exports.retrieve = function (request, callback) {
 
 global.update_body = function (rootnm, body_Obj, resource_Obj) {
     for (var attr in body_Obj[rootnm]) {
-        if (body_Obj[rootnm].hasOwnProperty(attr)) {
+        if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) {
             if (typeof body_Obj[rootnm][attr] === 'boolean') {
                 resource_Obj[rootnm][attr] = body_Obj[rootnm][attr].toString();
             }
@@ -1416,7 +1416,7 @@ function update_resource(request, callback) {
         // 실측: PUT /Mobius/<아무 리소스> 에 {"m2m:cb":{"lbl":["x"]}} 하나로
         // 워커가 죽었다. 본문을 {"m2m:cb":{"acpi":[...]}} 로 하면
         // updates_beyond_acpi 가 ACP 검사까지 건너뛰므로 인증만 되면 누구나 할 수 있었다.
-        if (!update_np_attr_list.hasOwnProperty(rootnm)) {
+        if (!Object.prototype.hasOwnProperty.call(update_np_attr_list, rootnm)) {
             console.log('[update_resource] 속성표가 없는 리소스 이름이다: ' + rootnm + ' (ty=' + request.ty + ')');
             callback('405-15');
             return;
@@ -1428,7 +1428,7 @@ function update_resource(request, callback) {
 
         // check Not Present and check Option and check Mandatory
         for (var attr in body_Obj[rootnm]) {
-            if (body_Obj[rootnm].hasOwnProperty(attr)) {
+            if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) {
                 if (update_np_attr_list[rootnm].includes(attr)) {
                     callback('400-22');
                     return;
@@ -1476,7 +1476,7 @@ function update_resource(request, callback) {
                     else {
                         if (update_m_attr_list[rootnm].includes(attr)) {
                             if(attr === 'pvs') {
-                                if(body_Obj[rootnm][attr].hasOwnProperty('acr')) {
+                                if(Object.prototype.hasOwnProperty.call(body_Obj[rootnm][attr], 'acr')) {
                                     if(body_Obj[rootnm][attr].acr.length === 0) {
                                         callback('400-23');
                                         return;
@@ -1498,7 +1498,7 @@ function update_resource(request, callback) {
         // 바꿀 수 없다(TS-0004 7.4.56.2.3, 5215). resource_Obj 는 아직 저장된 값이다(update_body 는 뒤에 돈다).
         // 본문의 sst:null 은 위에서 기본값 1 로 바뀌었으므로 OFFLINE 으로 바꾸는 것으로 센다.
         if (rootnm === 'mms' && String(resource_Obj[rootnm].sst) === '2' &&
-            (body_Obj[rootnm].hasOwnProperty('osd') || body_Obj[rootnm].hasOwnProperty('asd')) &&
+            (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'osd') || Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'asd')) &&
             String(body_Obj[rootnm].sst) !== '1') {
             callback('403-8');
             return;
@@ -1510,10 +1510,10 @@ function update_resource(request, callback) {
         // 구독한 리소스(부모)의 타입은 chty 를 보낸 갱신에서만 읽는다. 부모 행이 없으면(옛 데이터) 막지 않는다.
         if (rootnm === 'sub') {
             var sub_body = body_Obj[rootnm];
-            var enc_after = sub_body.hasOwnProperty('enc') ? sub_body.enc : resource_Obj[rootnm].enc;
-            var nct_after = sub_body.hasOwnProperty('nct') ? sub_body.nct : resource_Obj[rootnm].nct;
+            var enc_after = Object.prototype.hasOwnProperty.call(sub_body, 'enc') ? sub_body.enc : resource_Obj[rootnm].enc;
+            var nct_after = Object.prototype.hasOwnProperty.call(sub_body, 'nct') ? sub_body.nct : resource_Obj[rootnm].nct;
             if (nct_cleared) { nct_after = sub_body.nct = sub_enc.default_nct(enc_after); }
-            var combined = sub_body.hasOwnProperty('enc') || sub_body.hasOwnProperty('nct');
+            var combined = Object.prototype.hasOwnProperty.call(sub_body, 'enc') || Object.prototype.hasOwnProperty.call(sub_body, 'nct');
             var nct_code = combined ? sub_enc.check_nct(nct_after, enc_after) : null;
             if (nct_code) {
                 callback(nct_code);
@@ -1540,7 +1540,7 @@ function update_resource(request, callback) {
         // 구독의 nu — 생성(sub.build_sub)과 같은 확인이다. 없는 리소스를 가리키면 받지 않는다(500-2, 2026-12-30). 그 앞은 확인하지
         // 않아 200 을 답하고 알림만 안 갔다.
         function check_nu() {
-            if (rootnm !== 'sub' || !body_Obj[rootnm].hasOwnProperty('nu')) {
+            if (rootnm !== 'sub' || !Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'nu')) {
                 check_et();
                 return;
             }
@@ -1556,7 +1556,7 @@ function update_resource(request, callback) {
         function check_et() {
         // et — 지난 값·틀린 형식만 거절한다. 앞당기든 늦추든 받은 값이고 자식은 보지 않는다(사용자 결정
         // 2026-12-17, mobius/et_rules.js 머리말). 본문의 et:null 은 위에서 기본값(2099)으로 바뀌었다.
-        if (body_Obj[rootnm].hasOwnProperty('et')) {
+        if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'et')) {
             var et_got = et_rules.for_update(body_Obj[rootnm].et, et_rules.now());
             if (et_got.code) {
                 callback(et_got.code);
@@ -1570,7 +1570,7 @@ function update_resource(request, callback) {
         // macp 도 같은 길로 권한 검사에 들어간다(app.js 의 그룹 팬아웃이
         // security.check 에 macp 를 그대로 넘긴다). 검증을 안 하면 원소에
         // 숫자 하나로 워커가 죽는다.
-        if (body_Obj[rootnm].hasOwnProperty('macp')) {
+        if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'macp')) {
             validate_acpi(request, body_Obj[rootnm].macp, { maxJson: 2000 },
                 function (mcode, mnorm) {
                     if (mcode) { return callback(mcode); }
@@ -1582,7 +1582,7 @@ function update_resource(request, callback) {
         after_macp();
 
         function after_macp() {
-        if (!body_Obj[rootnm].hasOwnProperty('acpi')) {
+        if (!Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'acpi')) {
             run_acp_check([]);
             return;
         }
@@ -1616,9 +1616,9 @@ function update_resource(request, callback) {
                 // (TS-0001 10.2.7.4, Release 3 맞추기 6단계 2026-12-18 — mobius/grp.js 의 validate_members).
                 // mt · csy 는 갱신할 수 없으니 저장된 값이다. ABANDON_GROUP 이면 400-34(4110)로 거절하고 그룹은 그대로 둔다.
                 // 갱신 뒤 멤버 수가 mnm 을 넘으면 400-33(6010 MAX_NUMBER_OF_MEMBER_EXCEEDED, TS-0004 7.4.13.2.3, ATS GMG_UPD_007 · 008).
-                if (rootnm === 'grp' && (body_Obj[rootnm].hasOwnProperty('mid') || body_Obj[rootnm].hasOwnProperty('mnm'))) {
+                if (rootnm === 'grp' && (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'mid') || Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'mnm'))) {
                     var group = resource_Obj[rootnm];
-                    if (body_Obj[rootnm].hasOwnProperty('mid')) {
+                    if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'mid')) {
                         group.cnm = group.mid.length.toString();
                     }
                     if (parseInt(group.mnm, 10) < parseInt(group.cnm, 10)) {
@@ -1626,7 +1626,7 @@ function update_resource(request, callback) {
                         return;
                     }
                 }
-                if (rootnm === 'grp' && body_Obj[rootnm].hasOwnProperty('mid')) {
+                if (rootnm === 'grp' && Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'mid')) {
                     if (String(group.mt) !== '0') {
                         grp.validate_members(request.db_connection, request.fr, group, function (gcode) {
                             if (gcode !== '200') {
@@ -1930,7 +1930,7 @@ function after_row_deleted(request, callback) {
             makeObject(request.targetObject[parent_rootnm]);
 
             if (resource_Obj[rootnm].ty == '23') {
-                if(resource_Obj[rootnm].hasOwnProperty('su')) {
+                if(Object.prototype.hasOwnProperty.call(resource_Obj[rootnm], 'su')) {
                     if(resource_Obj[rootnm].su != '') {
                         var notiObj = JSON.parse(JSON.stringify(resource_Obj[rootnm]));
                         _this.remove_no_value(request, notiObj);

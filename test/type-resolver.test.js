@@ -146,7 +146,7 @@ test('속성표가 없는 타입은 리소스 생성/수정에 도달하지 못�
 
     // 표에 없는 것은 resource.js 의 방어 분기가 409-4 로 받는다.
     // 그 분기가 살아 있는지부터 본다 — 없으면 이 테스트는 무의미하다.
-    assert.ok(/create_np_attr_list\.hasOwnProperty\(rootnm\)/.test(src) ||
+    assert.ok(/hasOwnProperty\.call\(create_np_attr_list, rootnm\)/.test(src) ||
               /has_attr_table/.test(src),
         'resource.js 의 속성표 부재 방어가 사라졌다 — 요청 하나로 워커가 죽는 상태로 돌아갔다');
 

@@ -32,14 +32,14 @@ var ALIAS_OF = {
 };
 
 function canonical(ty) {
-    return ALIAS_OF.hasOwnProperty(ty) ? ALIAS_OF[ty] : ty;
+    return Object.prototype.hasOwnProperty.call(ALIAS_OF, ty) ? ALIAS_OF[ty] : ty;
 }
 
 // CSEBase srt 로 알릴 타입 — 만들 수 있는 타입(ty_list)에서 내부 별칭을 뺀 복사본.
 // 별칭은 m2m:resourceType 열거에 없는 번호라 밖으로 내보내면 표준에 없는 타입을 광고하게 된다
 // (Release 3 맞추기 1단계, 2026-12-15). 별칭의 표준 번호(28)는 목록에 남는다.
 exports.advertised = function (ty_list) {
-    return ty_list.filter(function (ty) { return !ALIAS_OF.hasOwnProperty(String(ty)); });
+    return ty_list.filter(function (ty) { return !Object.prototype.hasOwnProperty.call(ALIAS_OF, String(ty)); });
 };
 
 // 'm2m:cnt' -> 'cnt', 'hd:dooLk' -> 'hd_dooLk', 접두 없는 'cnt' -> 'cnt'
@@ -78,7 +78,7 @@ exports.resolve = function (root_key, header_ty) {
 
     var ty = null;
     for (var key in responder.typeRsrc) {
-        if (responder.typeRsrc.hasOwnProperty(key)) {
+        if (Object.prototype.hasOwnProperty.call(responder.typeRsrc, key)) {
             if (responder.typeRsrc[key] === rootnm) {
                 ty = String(key);
                 break;

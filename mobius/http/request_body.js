@@ -39,7 +39,7 @@ function make_short_nametype(body_Obj) {
     delete body_Obj[Object.keys(body_Obj)[0]];
 
     for (var attr in body_Obj[rootnm]) {
-        if (body_Obj[rootnm].hasOwnProperty(attr)) {
+        if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) {
             // cin 의 con 은 받은 타입을 지킨다 — 0 과 "0" 은 다르다(mobius/con_value.js). 타입을 적을
             // 자리(cin.con_type, migrations/020)가 있을 때만이다. 없으면 지금까지처럼 문자열로 바꾼다 —
             // 저장한 뒤 다시 읽으면 어차피 문자열이라, 생성 응답과 조회가 갈리지 않게.
@@ -190,7 +190,7 @@ function parse_body_format(request, callback) {
         if (code === '200') {
             var body_Obj = request.pc;
             for (var prop in body_Obj) {
-                if (body_Obj.hasOwnProperty(prop)) {
+                if (Object.prototype.hasOwnProperty.call(body_Obj, prop)) {
                     // 숫자 속성 — 0 이상의 정수만 받고, 빈 문자열은 null 로 바꿔 null 과 같은 길을
                     // 가게 한다. 받아 두면 SQLite 는 무엇이든 저장하고 MySQL 은 500 이었다.
                     var bad_number = numeric_attrs.check(prop, body_Obj[prop]);
@@ -199,7 +199,7 @@ function parse_body_format(request, callback) {
                         return;
                     }
                     for (var attr in body_Obj[prop]) {
-                        if (body_Obj[prop].hasOwnProperty(attr)) {
+                        if (Object.prototype.hasOwnProperty.call(body_Obj[prop], attr)) {
                             if (attr == 'aa' || attr == 'at' || attr == 'poa' || attr == 'acpi' || attr == 'srt' ||
                                 attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv' ||
                                 STRING_LIST_ATTRS.indexOf(attr) !== -1) {
@@ -276,14 +276,14 @@ function parse_body_format(request, callback) {
                                 }
                             }
                             else if (attr == 'pv' || attr == 'pvs') {
-                                if (body_Obj[prop][attr].hasOwnProperty('acr')) {
+                                if (Object.prototype.hasOwnProperty.call(body_Obj[prop][attr], 'acr')) {
                                     if (!Array.isArray(body_Obj[prop][attr].acr)) {
                                         callback('400-12');
                                         return;
                                     }
                                     var acr = body_Obj[prop][attr].acr;
                                     for (var acr_idx in acr) {
-                                        if (acr.hasOwnProperty(acr_idx)) {
+                                        if (Object.prototype.hasOwnProperty.call(acr, acr_idx)) {
                                             // acr 의 원소·acco 의 원소가 null 이면 아래 역참조가 워커를
                                             // 죽인다. 사유는 acp.validate_privileges 가 같은 경우에
                                             // 내는 것(400-56)과 맞춘다.
@@ -303,7 +303,7 @@ function parse_body_format(request, callback) {
                                                     return;
                                                 }
                                                 for (var acco_idx in acr[acr_idx].acco) {
-                                                    if (acr[acr_idx].acco.hasOwnProperty(acco_idx)) {
+                                                    if (Object.prototype.hasOwnProperty.call(acr[acr_idx].acco, acco_idx)) {
                                                         var acco = acr[acr_idx].acco[acco_idx];
                                                         if (acco == null) {
                                                             callback('400-56');

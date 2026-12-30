@@ -402,7 +402,7 @@ function lookup_retrieve(request, callback) {
 
         var resultObj = request.targetObject[Object.keys(request.targetObject)[0]];
 
-        if(!resultObj.hasOwnProperty('acpi')) {
+        if(!Object.prototype.hasOwnProperty.call(resultObj, 'acpi')) {
             resultObj.acpi = [];
         }
 
@@ -425,9 +425,9 @@ function lookup_retrieve(request, callback) {
  */
 function updates_beyond_acpi(bodyObj) {
     for (var rootnm in bodyObj) {
-        if (!bodyObj.hasOwnProperty(rootnm)) { continue; }
+        if (!Object.prototype.hasOwnProperty.call(bodyObj, rootnm)) { continue; }
         for (var attr in bodyObj[rootnm]) {
-            if (bodyObj[rootnm].hasOwnProperty(attr) && attr !== 'acpi') {
+            if (Object.prototype.hasOwnProperty.call(bodyObj[rootnm], attr) && attr !== 'acpi') {
                 return true;
             }
         }

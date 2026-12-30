@@ -285,14 +285,14 @@ exports.validate_members = function (connection, origin, group, callback) {
 global.remove_duplicated_mid = function(mid) {
     var temp_mid = {};
     for(var id in mid) {
-        if (mid.hasOwnProperty(id)) {
+        if (Object.prototype.hasOwnProperty.call(mid, id)) {
             temp_mid[mid[id]] = mid[id];
         }
     }
 
     mid = [];
     for(id in temp_mid) {
-        if (temp_mid.hasOwnProperty(id)) {
+        if (Object.prototype.hasOwnProperty.call(temp_mid, id)) {
             mid.push(temp_mid[id]);
         }
     }
@@ -312,7 +312,7 @@ exports.build_grp = function(request, resource_Obj, body_Obj, callback) {
     // security.check 에 macp 를 그대로 넘긴다. 그래서 acpi 와 같은 검증이
     // 필요하다. 안 하면 원소에 숫자를 하나 넣는 것만으로 make_internal_ri 가
     // 던져 **워커가 죽었다**(그 fanOutPoint 를 치는 순간).
-    if (!body_Obj[rootnm].hasOwnProperty('macp')) {
+    if (!Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'macp')) {
         return build_rest();
     }
     validate_acpi(request, body_Obj[rootnm].macp, { maxJson: MACP_MAX_JSON },

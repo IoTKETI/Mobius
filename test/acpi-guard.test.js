@@ -112,7 +112,7 @@ test('acpi 를 안 보낸 요청에는 질의가 나가지 않는다', function 
     const f = fn('validate_acpi');
     assert.ok(/acpi\.length === 0[\s\S]{0,80}callback\(null, \[\]\)/.test(f),
         '빈 배열이면 질의 없이 끝나야 한다');
-    assert.ok(/hasOwnProperty\('acpi'\)[\s\S]{0,120}build_and_create\(\)/.test(createWiring()),
+    assert.ok(/hasOwnProperty\.call\(body, 'acpi'\)[\s\S]{0,120}build_and_create\(\)/.test(createWiring()),
         'body 에 acpi 가 없으면 검증을 건너뛰어야 한다');
 });
 
@@ -122,7 +122,7 @@ test('CREATE 가 정규화한 값을 저장한다', function () {
 });
 
 test('UPDATE 가 check_acp_update_acpi 앞에서 검증한다', function () {
-    const u = SRC.match(/if \(!body_Obj\[rootnm\]\.hasOwnProperty\('acpi'\)\)[\s\S]*?function run_acp_check/);
+    const u = SRC.match(/if \(!Object\.prototype\.hasOwnProperty\.call\(body_Obj\[rootnm\], 'acpi'\)\)[\s\S]*?function run_acp_check/);
     assert.ok(u, 'UPDATE 배선을 찾지 못했다');
     assert.ok(/validate_acpi\(request, body_Obj\[rootnm\]\.acpi/.test(u[0]));
     assert.ok(/body_Obj\[rootnm\]\.acpi = normalized/.test(u[0]));
@@ -131,7 +131,7 @@ test('UPDATE 가 check_acp_update_acpi 앞에서 검증한다', function () {
 test('권한은 **지금 걸려 있는** acpi 로 본다', function () {
     // 새로 걸 ACP 의 pvs 로 보면 "내가 만든 ACP 를 붙이겠다" 가 언제나
     // 통과한다. resource_Obj 는 아직 DB 에서 읽은 그대로여야 한다.
-    const u = SRC.match(/if \(!body_Obj\[rootnm\]\.hasOwnProperty\('acpi'\)\)[\s\S]*?function run_acp_check/);
+    const u = SRC.match(/if \(!Object\.prototype\.hasOwnProperty\.call\(body_Obj\[rootnm\], 'acpi'\)\)[\s\S]*?function run_acp_check/);
     assert.ok(/var existingAcpi = resource_Obj\[rootnm\]\.acpi/.test(u[0]),
         '기존 acpi 를 먼저 붙잡아야 한다');
     assert.ok(/run_acp_check\(existingAcpi, normalized\)/.test(u[0]),

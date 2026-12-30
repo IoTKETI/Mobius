@@ -61,7 +61,7 @@ function check_request_query_rt(request, callback) {
 
 function check_xm2m_headers(request, callback) {
     // Check X-M2M-RI Header
-    if (request.headers.hasOwnProperty('x-m2m-ri')) {
+    if (Object.prototype.hasOwnProperty.call(request.headers, 'x-m2m-ri')) {
         if (request.headers['x-m2m-ri'] === '') {
             callback('400-1');
             return;
@@ -75,7 +75,7 @@ function check_xm2m_headers(request, callback) {
     // X-M2M-RVI — 없으면 Receiver CSE 가 1 로 채운다(TS-0004 7.3.2.1). 값은 검사하지 않는다(사용자 결정
     // 2026-12-15, 4001 을 내지 않는다). 응답의 rvi 는 요청과 상관없이 CSE 의 판이다(responder.apply_headers).
     // 채운 값은 원격 CSE 포워딩·팬아웃 멤버 요청에 그대로 실린다.
-    if (!request.headers.hasOwnProperty('x-m2m-rvi')) {
+    if (!Object.prototype.hasOwnProperty.call(request.headers, 'x-m2m-rvi')) {
         request.headers['x-m2m-rvi'] = '1';
     }
 
@@ -97,10 +97,10 @@ function check_xm2m_headers(request, callback) {
     // 않는다 — 대상 행에 이미 ty 가 있다(mobius/resource.js retrieve/delete).
     request.ty = null;
 
-    if (request.headers.hasOwnProperty('content-type')) {
+    if (Object.prototype.hasOwnProperty.call(request.headers, 'content-type')) {
         var content_type = request.headers['content-type'].split(';');
         for (var i in content_type) {
-            if (content_type.hasOwnProperty(i)) {
+            if (Object.prototype.hasOwnProperty.call(content_type, i)) {
                 var ty_arr = content_type[i].replace(/ /g, '').split('=');
                 if (ty_arr[0].replace(/ /g, '') == 'ty') {
                     // 'ty' 에 값이 없으면(Content-Type: application/json;ty)
@@ -155,7 +155,7 @@ function check_xm2m_headers(request, callback) {
     // 요청 객체에 실어 응답 경로까지 옮길 이유가 없다.
 
     // Check X-M2M-Origin Header
-    if (request.headers.hasOwnProperty('x-m2m-origin')) {
+    if (Object.prototype.hasOwnProperty.call(request.headers, 'x-m2m-origin')) {
         if (request.headers['x-m2m-origin'] === '') {
             // 아직 본문을 안 읽었다 — 헤더가 선언한 것으로만 판단한다.
             if (request.ty == '2' || request.ty == '16') {
@@ -178,7 +178,7 @@ function check_xm2m_headers(request, callback) {
         return;
     }
 
-    if (!request.query.hasOwnProperty('fu')) {
+    if (!Object.prototype.hasOwnProperty.call(request.query, 'fu')) {
         request.query.fu = 2;
     }
 
@@ -191,11 +191,11 @@ function check_xm2m_headers(request, callback) {
 
     // rcn 을 주지 않으면 생성·조회·갱신은 1(attributes), 삭제는 0(nothing)이다(TS-0004 7.3.3.12,
     // Release 3 맞추기 3단계 2026-12-16). 삭제 응답에 지운 리소스를 받으려면 rcn=1 을 준다.
-    if (!request.query.hasOwnProperty('rcn')) {
+    if (!Object.prototype.hasOwnProperty.call(request.query, 'rcn')) {
         request.query.rcn = (request.method === 'DELETE') ? 0 : 1;
     }
 
-    if (!request.query.hasOwnProperty('rt')) {
+    if (!Object.prototype.hasOwnProperty.call(request.query, 'rt')) {
         request.query.rt = 3;
     }
 
@@ -203,7 +203,7 @@ function check_xm2m_headers(request, callback) {
     if (allowed_ae_ids.length > 0) {
         allow = 0;
         for (var idx in allowed_ae_ids) {
-            if (allowed_ae_ids.hasOwnProperty(idx)) {
+            if (Object.prototype.hasOwnProperty.call(allowed_ae_ids, idx)) {
                 if (usecseid == request.headers['x-m2m-origin']) {
                     allow = 1;
                     break;
@@ -278,7 +278,7 @@ function check_allowed_app_ids(request, callback) {
         if (allowed_app_ids.length > 0) {
             allow = 0;
             for (var idx in allowed_app_ids) {
-                if (allowed_app_ids.hasOwnProperty(idx)) {
+                if (Object.prototype.hasOwnProperty.call(allowed_app_ids, idx)) {
                     if (allowed_app_ids[idx] == request.pc.ae.api) {
                         allow = 1;
                         break;
@@ -347,7 +347,7 @@ function check_type_delete_resource(request, callback) {
 // check_notification 이었다 — ty 가 없으면 본문이 m2m:sgn 인지 보고 AE 알림 중계로
 // 보냈는데, 그 갈래는 도달할 수 없었고 지웠다(2026-09-06). 남은 판정은 둘뿐이다.
 function check_post_content_type(request, callback) {
-    if (!request.headers.hasOwnProperty('content-type')) {
+    if (!Object.prototype.hasOwnProperty.call(request.headers, 'content-type')) {
         callback('400-20');
         return;
     }

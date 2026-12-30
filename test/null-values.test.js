@@ -87,7 +87,7 @@ test('400-26 은 BAD_REQUEST 이고 필수 속성이라고 말한다', function 
 test('cin 은 con 을 그대로 옮긴다 — xml 시절의 con["$"] 분기가 없다', function () {
     const src = fs.readFileSync(M('cin.js'), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, ' ').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
-    assert.ok(src.indexOf("hasOwnProperty('$')") < 0, "con.hasOwnProperty('$') 가 돌아왔다 — con 이 null 이면 여기서 죽었다");
+    assert.ok(!/hasOwnProperty[^\n]*'\$'/.test(src), "con.hasOwnProperty('$') 가 돌아왔다 — con 이 null 이면 여기서 죽었다");
     assert.match(src, /resource_Obj\[rootnm\]\.con = body_Obj\[rootnm\]\.con;/);
 });
 

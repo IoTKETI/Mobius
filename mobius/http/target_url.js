@@ -95,7 +95,7 @@ function check_resource_from_url(connection, ri, sri, sub_col, callback) {
         else if (results.length === 0) {
             callback(null, 404);
         }
-        else if (!responder.typeRsrc.hasOwnProperty(String(results[0].ty))) {
+        else if (!Object.prototype.hasOwnProperty.call(responder.typeRsrc, String(results[0].ty))) {
             // lookup 에 있는데 그 타입을 이 CSE 가 다루지 않는 경우다.
             // 지원을 걷어낸 타입의 옛 행이 남아 있으면 여기로 온다
             // (예: req/ty=17 — 논블로킹을 접으면서 제거했다).
