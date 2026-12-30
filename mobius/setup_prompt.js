@@ -59,7 +59,8 @@ function Prompter(io) {
     var self = this;
     this.stdout = io.stdout;
     this.out = make_output(io.stdout);
-    this.rl = readline.createInterface({ input: io.stdin, output: this.out, terminal: true });
+    // historySize 0 — 이력을 두면 비밀도 이력에 들어가, 글자가 보이는 다음 질문에서 위쪽 화살표로 화면에 나온다
+    this.rl = readline.createInterface({ input: io.stdin, output: this.out, terminal: true, historySize: 0 });
     this.closed = false;
     this.pending = null;
     // EOF(Ctrl-D)·입력 끝. 답을 기다리는 중이었으면 취소다.
@@ -166,7 +167,7 @@ exports.run = function (deps, cb) {
     }
 
     function step_console(done) {
-        io.stdout.write('\n  콘솔 관리자를 정합니다. 이미 관리자가 있는 DB 면 이 값은 쓰지 않습니다.\n');
+        io.stdout.write('\n  콘솔 관리자를 정합니다. 이미 비밀번호를 정한 관리자가 있는 DB 면 이 값은 쓰지 않습니다.\n');
         ask_login(function (err) {
             if (err) { return done(err); }
             ask_password(function (err2) {

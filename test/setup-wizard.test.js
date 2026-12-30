@@ -213,6 +213,16 @@ test('관리자 — 규칙에 안 맞거나 확인이 다르면 다시 묻는다
     ['short', 'password1', 'password2'].forEach((s) => assert.ok(r.seen.indexOf(s) < 0, s + ' 가 화면에 찍혔다'));
 });
 
+test('비밀 — 뒤의 질문에서 위쪽 화살표를 눌러도 앞에 친 비밀이 화면에 나오지 않는다', async function () {
+    // 수퍼유저 Origin 다음은 HTTP 포트, 비밀번호 확인 다음은 접속 허용 — 둘 다 글자가 보이는 질문이다.
+    const UP = '\x1b[A';
+    const r = await ask(['', '', '', '', 'Ssecretorigin', UP + UP, '', 'password1', 'password1', UP + UP, 'y', 'y']);
+    assert.ok(!/password1/.test(r.seen), '비밀번호가 화면에 나왔다');
+    assert.ok(!/Ssecretorigin/.test(r.seen), '수퍼유저 Origin 이 화면에 나왔다');
+    assert.ifError(r.err);
+    assert.strictEqual(r.answers.superUser, 'Ssecretorigin');
+});
+
 test('허용 — y · n 이 아니면 다시 묻는다. 허용으로 읽지 않는다', async function () {
     const HEAD = SQLITE.concat(['', 'password1', 'password1']);
     const r = await ask(HEAD.concat(['ㅛ', 'ㅜ', 'x', 'N']));

@@ -86,6 +86,48 @@ test('파일이 깨졌으면 admin/admin 과 까닭', () => with_app(async (t) =
     assert.strictEqual(Number((await t.row('admin')).must_change), 1);
 }));
 
+test('비밀번호를 정하지 않은 관리자만 있으면 첫 설정의 관리자를 만든다 — 있던 계정은 그대로 둔다', () => with_app(async (t) => {
+    await t.ensure();                       // 앞선 설치가 만든 admin/admin
+    await t.save('owner', 'password1');
+    const r = await t.ensure();
+    assert.strictEqual(r.created, 'first');
+    assert.strictEqual((await t.sign_in('owner', 'password1')).status, 200);
+    assert.ok(!fs.existsSync(t.file));
+    const old = await t.row('admin');
+    assert.strictEqual(Number(old.must_change), 1);
+    assert.strictEqual(old.status, 'active');
+    assert.ok(r.notes.some((n) => /비밀번호를 바꾸지 않은 관리자/.test(n)), JSON.stringify(r.notes));
+}));
+
+test('비밀번호를 정하지 않은 admin 과 첫 설정의 아이디가 같으면 그 계정의 비밀번호가 된다', () => with_app(async (t) => {
+    await t.ensure();
+    await t.save('admin', 'password1');
+    assert.strictEqual((await t.ensure()).created, 'first');
+    const li = await t.sign_in('admin', 'password1');
+    assert.deepStrictEqual([li.status, li.body.mustChange], [200, false]);
+    assert.strictEqual((await t.sign_in('admin', 'admin')).status, 401);
+}));
+
+// 권한이 없는 파일(EACCES)은 Windows 와 root 에서 만들 수 없어 읽기 오류가 나는 다른 것(폴더)으로 본다
+test('파일을 읽지 못하면 기본 관리자를 만들지 않고 파일도 지우지 않는다', () => with_app(async (t) => {
+    fs.mkdirSync(t.file);
+    await assert.rejects(t.ensure(), (e) => {
+        assert.match(e.message, /conf\.admin\.json/);
+        assert.match(e.message, /EISDIR|EACCES|EPERM/);
+        return true;
+    });
+    assert.ok(!(await t.row('admin')), 'admin/admin 을 만들었다');
+    assert.ok(fs.existsSync(t.file));
+}));
+
+test('비밀번호를 정한 관리자가 있으면 파일을 읽지 못해도 뜬다', () => with_app(async (t) => {
+    await t.h.seed('boss', 'password9', 'admin');
+    fs.mkdirSync(t.file);
+    const r = await t.ensure();
+    assert.strictEqual(r.created, null);
+    assert.ok(r.notes.some((n) => /지우지 못했다/.test(n)), JSON.stringify(r.notes));
+}));
+
 test('DB 쓰기가 실패하면 파일을 남긴다', () => with_app(async (t) => {
     await t.save('owner', 'password1');
     const real = t.h.db_sql.insert_console_account;

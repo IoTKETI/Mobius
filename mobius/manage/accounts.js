@@ -38,6 +38,25 @@ exports.has_admin = function (conn, callback) {
     });
 };
 
+// 비밀번호를 정한 활성 관리자가 있는가 — 기본 비밀번호나 임시 비밀번호(must_change)인 관리자는 세지 않는다.
+exports.has_settled_admin = function (conn, callback) {
+    db_sql.count_console_admins(conn, { settled: true }, function (err, n) {
+        if (err) { return callback(err); }
+        callback(null, n > 0);
+    });
+};
+
+// 비밀번호를 아직 바꾸지 않은 활성 관리자의 수.
+exports.count_unsettled_admins = function (conn, callback) {
+    db_sql.count_console_admins(conn, {}, function (err, all) {
+        if (err) { return callback(err); }
+        db_sql.count_console_admins(conn, { settled: true }, function (err2, settled) {
+            if (err2) { return callback(err2); }
+            callback(null, all - settled);
+        });
+    });
+};
+
 // 관리자를 세운다 — admin: { login, pw_hash, must_change }. 그 아이디가 이미 있으면 관리자 · 활성으로 바꾸고 해시를 넣는다.
 exports.put_admin = function (conn, admin, callback) {
     db_sql.select_console_account_by_login(conn, admin.login, function (err, row) {
@@ -130,8 +149,5 @@ exports.guard_last_admin = function (conn, aid, change, callback) {
 
 // 가입은 비밀번호를 바꾼 활성 관리자가 하나라도 있어야 열린다 — 기본 비밀번호 상태로는 닫혀 있다.
 exports.signup_open = function (conn, callback) {
-    db_sql.count_console_admins(conn, { settled: true }, function (err, n) {
-        if (err) { return callback(err); }
-        callback(null, n > 0);
-    });
+    exports.has_settled_admin(conn, callback);
 };

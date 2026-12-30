@@ -20,7 +20,8 @@ exports.save = function (conf_file, admin) {
 };
 
 /**
- * { admin: { login, pw_hash } } · { missing: true } · { reason } 중 하나.
+ * { admin: { login, pw_hash } } · { missing: true } · { reason } · { unreadable } 중 하나.
+ * reason 은 읽었지만 쓸 수 없는 내용이고, unreadable 은 파일을 열지 못한 오류 코드다 — 내용은 멀쩡할 수 있다(남의 0600 파일).
  * 해시 모양까지 본다 — 틀린 해시로 관리자를 만들면 아무도 로그인할 수 없는 관리자가 생기고, 활성 관리자가
  * 있으므로 기본 관리자도 다시 만들어지지 않는다. reason 에 파일 내용은 싣지 않는다(JSON.parse 의 오류 문구는 원문 조각을 담는다).
  */
@@ -29,7 +30,7 @@ exports.read = function (conf_file) {
     try { text = fs.readFileSync(exports.path_of(conf_file), 'utf8'); }
     catch (e) {
         if (e && e.code === 'ENOENT') { return { missing: true }; }
-        return { reason: '읽지 못했다(' + ((e && e.code) || '알 수 없는 오류') + ')' };
+        return { unreadable: (e && e.code) || '알 수 없는 오류' };
     }
     var obj;
     try { obj = JSON.parse(text); }

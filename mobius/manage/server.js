@@ -208,7 +208,7 @@ function start(conf_file) {
                 net_addr.console_urls(HOST, PORT, LAN, ifaces).forEach(function (u) { console.log('콘솔: ' + u); });
                 if (net_addr.has_public(HOST, ifaces)) {
                     console.warn('[admin] 경고: 공인 주소에서도 듣는다 — 방화벽에서 ' + PORT +
-                                 ' 를 막을 것. 공인 주소로 온 HTTP 로그인은 거절한다');
+                                 ' 를 막을 것. 공인 주소에서 온 HTTP 로그인은 거절한다');
                 }
             });
         });
