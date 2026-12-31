@@ -19,6 +19,7 @@ var db_sql = require('./sql_action');
 var local_ip = require('./local_ip');
 var acp_observe = require('./acp_observe');
 var schedule_entry = require('./schedule_entry');
+var ip_range = require('./ip_range');
 
 var moment = require('moment');
 
@@ -155,7 +156,7 @@ function client_ipv4_of(request) {
 }
 
 /**
- * acip(허용 IP) 조건을 통과하는가.
+ * acip(허용 IP) 조건을 통과하는가. 원소는 주소나 대역(10.0.0.0/8)이다 — 견주는 규칙은 mobius/ip_range.js.
  *
  * 목록이 비어 있으면 "제한 없음"이라 통과다. 예전에는 ipv4 분기가 ipv6_idx 를
  * 보고 있어서 이 기본 통과가 죽어 있었다 — var 호이스팅으로 첫 평가에서
@@ -171,9 +172,12 @@ function acip_allows(acip, request) {
         if (keys4.length === 0) {
             return true;                // 빈 목록 = 제한 없음
         }
+        if (!request.remote_address) {
+            return false;               // 상대가 이미 끊은 접속은 소켓 주소가 없다
+        }
         var mine = client_ipv4_of(request);
         for (var i = 0; i < keys4.length; i++) {
-            if (list4[keys4[i]] == mine) { return true; }
+            if (ip_range.matches(list4[keys4[i]], mine, 4)) { return true; }
         }
         return false;
     }
@@ -184,7 +188,7 @@ function acip_allows(acip, request) {
             return true;
         }
         for (var j = 0; j < keys6.length; j++) {
-            if (list6[keys6[j]] == request.remote_address) { return true; }
+            if (ip_range.matches(list6[keys6[j]], request.remote_address, 6)) { return true; }
         }
         return false;
     }

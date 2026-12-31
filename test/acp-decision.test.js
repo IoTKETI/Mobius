@@ -194,6 +194,24 @@ test('ipv4 가 일치하면 허용, 아니면 거부', function () {
     assert.strictEqual(security._acip_allows({ ipv4: ['10.0.0.9'] }, r), false);
 });
 
+test('ipv4 · ipv6 의 대역(CIDR)은 그 안의 주소를 허용한다', function () {
+    const v4 = req({ addr: '::ffff:10.0.0.5' }), v6 = req({ addr: '2001:db8::5' });
+    assert.strictEqual(security._acip_allows({ ipv4: ['192.168.0.0/16', '10.0.0.0/8'] }, v4), true);
+    assert.strictEqual(security._acip_allows({ ipv4: ['10.1.0.0/16'] }, v4), false);
+    assert.strictEqual(security._acip_allows({ ipv4: ['0.0.0.0/0'] }, v6), false, 'IPv6 접속은 ipv4 대역에 들지 않는다');
+    assert.strictEqual(security._acip_allows({ ipv6: ['2001:db8::/32'] }, v6), true);
+    assert.strictEqual(security._acip_allows({ ipv6: ['2001:db9::/32'] }, v6), false);
+    assert.strictEqual(security._acip_allows({ ipv6: ['::/0'] }, v4), false, 'IPv4 접속은 넓은 ipv6 대역에 들지 않는다');
+});
+
+// 상대가 이미 끊은 접속은 소켓 주소가 없다. 판정은 DB 콜백 안이라 던지면 워커가 죽는다.
+test('접속 주소를 모르면 IP 조건을 통과하지 못한다 — 던지지 않는다', function () {
+    const r = req(); r.remote_address = undefined;
+    assert.strictEqual(security._acip_allows({ ipv4: ['0.0.0.0/0'] }, r), false);
+    assert.strictEqual(security._acip_allows({ ipv6: ['::/0'] }, r), false);
+    assert.strictEqual(security._acip_allows({ ipv4: [] }, r), true, '빈 목록은 제한 없음이다');
+});
+
 test('remoteaddress 헤더는 보지 않는다 — 바인딩이 넘긴 소켓 주소(remote_address)만 본다', function () {
     // 이 헤더는 CoAP 프록시가 넣던 것이다. 프록시가 없어진 뒤로는 클라이언트가 직접 적을 수 있어
     // 2026-12-23 에 뺐다(test/acp-field-policy 가 pv·pvs 끝단을 본다).

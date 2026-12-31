@@ -18,6 +18,7 @@ var url = require('url');
 var util = require('util');
 var responder = require('./responder');
 var schedule_entry = require('./schedule_entry');
+var ip_range = require('./ip_range');
 
 
 // acop 은 6비트다: 1 CREATE / 2 RETRIEVE / 4 UPDATE / 8 DELETE / 16 NOTIFY / 32 DISCOVERY
@@ -179,7 +180,10 @@ exports.validate_privileges = function (obj, attr) {
                         }
                         // 주소는 문자열로 견준다 — 객체를 받아 두면 그 비교가 던져 이 ACP 가 붙은 리소스의 조회가 500 이다
                         for (var p = 0; p < ips.length; p++) {
-                            if (typeof ips[p] !== 'string') {
+                            // 대역(10.0.0.0/8)은 읽을 수 있어야 받는다. '/' 가 없는 글자는 주소인지 보지 않는다 — 주소가 아니면
+                            // 어느 접속과도 맞지 않는다(막히는 쪽이다).
+                            if (typeof ips[p] !== 'string' ||
+                                (ips[p].indexOf('/') !== -1 && !ip_range.parse(ips[p], family === 'ipv4' ? 4 : 6))) {
                                 return deny('400-90', ck + '.acip.' + family + '[' + p + ']');
                             }
                         }

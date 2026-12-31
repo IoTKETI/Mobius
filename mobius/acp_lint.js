@@ -36,7 +36,7 @@ var BY_CODE = {
     '400-60': { rule: 'acip_both_families', severity: 'error',
         message: 'acip 에 ipv4 와 ipv6 가 함께 있다 — ipv6 는 무시된다' },
     '400-90': { rule: 'acip_shape', severity: 'error',
-        message: 'acip 이 객체가 아니거나, ipv4 · ipv6 가 아닌 이름이 있거나, 주소가 문자열 목록이 아니다 — ' +
+        message: 'acip 이 객체가 아니거나, ipv4 · ipv6 가 아닌 이름이 있거나, 주소 · 대역의 목록이 아니다 — ' +
             '적은 주소와 다르게 읽혀 모든 주소에 열리거나 모두 막힌다' },
     '400-91': { rule: 'acr_unknown_name', severity: 'error',
         message: '규칙이나 acco 에 규격에 없는 이름이 있다 — 그 조건은 없는 것으로 읽혀 더 넓게 열린다' }
