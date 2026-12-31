@@ -332,9 +332,9 @@ var REASON = {
     // 주소로 읽을 수 없는 nu · poa(mobius/poa.js 의 readable) — 'http://[abc' 나 포트 99999. 받아 두면 알림 · 원격 CSE 전달이
     // 그 값을 읽다가 워커가 죽었다(2026-12-30).
     '400-89': { code: RSC.BAD_REQUEST, msg: "(nu, poa) entries should be readable as an address (host, port up to 65535)" },
-    // ACP acip 의 ipv4 · ipv6 원소가 문자열이 아니다(acp.validate_privileges, 2026-12-31). {"toString":1} 을 받아 두면
-    // 평가의 비교가 던져, 그 ACP 가 붙은 리소스를 남이 부를 때마다 500 이었다.
-    '400-90': { code: RSC.BAD_REQUEST, msg: "acip entries (ipv4, ipv6) must be strings" },
+    // ACP acip 의 모양(acp.validate_privileges, 2026-12-31) — 객체가 아니면 평가가 IP 제한 없음으로 읽어 잠그려던 ACP 가
+    // 열리고, ipv4 · ipv6 원소에 {"toString":1} 을 받아 두면 비교가 던져 그 ACP 가 붙은 리소스의 조회가 500 이었다.
+    '400-90': { code: RSC.BAD_REQUEST, msg: "acip must be an object with ipv4 or ipv6, a list of address strings" },
     // 상류(원격 CSE 나 AE)가 json 이 아닌 것을 돌려준 경우.
     //
     // 이 CSE 는 json 만 만든다고 선언했다. 상류의 응답을 그대로 흘려보내면

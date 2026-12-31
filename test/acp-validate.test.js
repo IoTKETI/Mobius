@@ -55,7 +55,12 @@ const DENY = [
                                                                      '400-59', 'pv.acr[0].acco[0].actw'],
     ['acip 에 두 계열이 동시에',  ok([rule({ acco: [{ acip: { ipv4: ['1.2.3.4'], ipv6: ['::1'] } }] })]),
                                                                      '400-60', 'pv.acr[0].acco[0].acip']
-];
+].concat(
+    // 객체가 아닌 acip 을 받아 두면 평가가 ipv4 도 ipv6 도 못 찾아 "IP 제한 없음" 으로 읽는다 — 잠그려던 ACP 가 열린다.
+    ['10.0.0.1', '', ['10.0.0.1'], [], [{ ipv4: ['10.0.0.1'] }], 167772161, 0, true, false, null].map((v) =>
+        ['acip 이 객체가 아니다: ' + JSON.stringify(v), ok([rule({ acco: [{ acip: v }] })]),
+            '400-90', 'pv.acr[0].acco[0].acip'])
+);
 
 DENY.forEach(function ([label, value, code, at]) {
     test('거부: ' + label, function () {
@@ -96,6 +101,12 @@ test('acor 이 없는 규칙도 통과한다 — 발신자 제한이 없다는 �
 
 test('acco 가 없거나 비어도 통과한다', function () {
     assert.strictEqual(acp.validate_privileges(ok([rule({ acco: [] })]), 'pv').code, null);
+});
+
+test('acip 이 없거나 비었으면 통과한다 — IP 제한이 없다는 뜻이다', function () {
+    [{}, { acip: {} }, { acip: { ipv4: [] } }, { acip: { ipv4: ['10.0.0.1'] } }, { acip: { ipv6: ['::1'] } }].forEach((one) => {
+        assert.strictEqual(acp.validate_privileges(ok([rule({ acco: [one] })]), 'pv').code, null, JSON.stringify(one));
+    });
 });
 
 test("actw 6자리(3.x 가 받던 값)는 통과한다", function () {

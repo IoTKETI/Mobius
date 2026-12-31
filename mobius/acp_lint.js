@@ -34,7 +34,9 @@ var BY_CODE = {
     '400-59': { rule: 'actw_bad_arity', severity: 'error',
         message: 'actw 가 scheduleEntry(초 분 시 일 월 요일 연)가 아니다 — 평가할 때마다 로그를 찍고 언제나 거부한다' },
     '400-60': { rule: 'acip_both_families', severity: 'error',
-        message: 'acip 에 ipv4 와 ipv6 가 함께 있다 — ipv6 는 무시된다' }
+        message: 'acip 에 ipv4 와 ipv6 가 함께 있다 — ipv6 는 무시된다' },
+    '400-90': { rule: 'acip_shape', severity: 'error',
+        message: 'acip 이 객체가 아니거나 주소가 문자열이 아니다 — 객체가 아니면 IP 제한 없이 모든 주소를 받는다' }
 };
 
 var WARN_MESSAGE = {

@@ -142,7 +142,12 @@ exports.validate_privileges = function (obj, attr) {
                         }
                     }
                 }
-                if (Object.prototype.hasOwnProperty.call(one, 'acip') && one.acip !== null && typeof one.acip === 'object') {
+                if (Object.prototype.hasOwnProperty.call(one, 'acip')) {
+                    // 객체가 아니면 평가(security.acip_allows)가 ipv4 도 ipv6 도 찾지 못해 "IP 제한 없음" 으로 읽는다 —
+                    // acip:"10.0.0.1" 로 잠그려던 ACP 가 모든 주소에 열린다. 제한이 없으면 acip 을 빼거나 {} 로 보낸다.
+                    if (one.acip === null || typeof one.acip !== 'object' || Array.isArray(one.acip)) {
+                        return deny('400-90', ck + '.acip');
+                    }
                     if (Object.prototype.hasOwnProperty.call(one.acip, 'ipv4') && Object.prototype.hasOwnProperty.call(one.acip, 'ipv6')) {
                         // acip_allows 가 ipv4 에서 끝내므로 ipv6 는 죽은 값이다.
                         return deny('400-60', ck + '.acip');
