@@ -169,12 +169,19 @@ exports.validate_privileges = function (obj, attr) {
                         // acip_allows 가 ipv4 에서 끝내므로 ipv6 는 죽은 값이다.
                         return deny('400-60', ck + '.acip');
                     }
-                    // 주소는 문자열로 견준다 — 객체를 받아 두면 그 비교가 던져 이 ACP 가 붙은 리소스의 조회가 500 이다
-                    var family = Object.prototype.hasOwnProperty.call(one.acip, 'ipv4') ? 'ipv4' : 'ipv6';
-                    var ips = Array.isArray(one.acip[family]) ? one.acip[family] : [];
-                    for (var p = 0; p < ips.length; p++) {
-                        if (typeof ips[p] !== 'string') {
-                            return deny('400-90', ck + '.acip.' + family + '[' + p + ']');
+                    var family = Object.keys(one.acip)[0];
+                    if (family !== undefined) {
+                        // null · '' · false · 0 은 평가가 빈 목록(제한 없음)으로 읽어 모든 주소에 열린다. 입구
+                        // (request_body 의 400-15 · 400-16)는 참인 값만 봐서 이것들이 201 로 저장됐다.
+                        var ips = one.acip[family];
+                        if (!Array.isArray(ips)) {
+                            return deny('400-90', ck + '.acip.' + family);
+                        }
+                        // 주소는 문자열로 견준다 — 객체를 받아 두면 그 비교가 던져 이 ACP 가 붙은 리소스의 조회가 500 이다
+                        for (var p = 0; p < ips.length; p++) {
+                            if (typeof ips[p] !== 'string') {
+                                return deny('400-90', ck + '.acip.' + family + '[' + p + ']');
+                            }
                         }
                     }
                 }

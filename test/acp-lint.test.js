@@ -70,8 +70,8 @@ test('actw 가 scheduleEntry 가 아니면(5자리) actw_bad_arity 다', functio
     assert.deepStrictEqual(rules(v), ['actw_bad_arity']);
 });
 
-test('acip 이 객체가 아니거나, 이름이 틀리거나, 주소가 문자열이 아니면 acip_shape 다', function () {
-    ['10.0.0.1', ['10.0.0.1'], { ip: ['10.0.0.1'] }, { ipv4: [{}] }].forEach((acip) => {
+test('acip 이 객체가 아니거나, 이름이 틀리거나, 주소가 목록 · 문자열이 아니면 acip_shape 다', function () {
+    ['10.0.0.1', ['10.0.0.1'], { ip: ['10.0.0.1'] }, { ipv4: '10.0.0.1' }, { ipv4: null }, { ipv6: 1 }, { ipv4: [{}] }].forEach((acip) => {
         const v = JSON.stringify({ acr: [{ acor: ['C'], acop: 63, acco: [{ acip: acip }] }] });
         assert.deepStrictEqual(rules(v), ['acip_shape'], JSON.stringify(acip));
     });

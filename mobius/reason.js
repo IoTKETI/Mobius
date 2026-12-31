@@ -332,9 +332,9 @@ var REASON = {
     // 주소로 읽을 수 없는 nu · poa(mobius/poa.js 의 readable) — 'http://[abc' 나 포트 99999. 받아 두면 알림 · 원격 CSE 전달이
     // 그 값을 읽다가 워커가 죽었다(2026-12-30).
     '400-89': { code: RSC.BAD_REQUEST, msg: "(nu, poa) entries should be readable as an address (host, port up to 65535)" },
-    // ACP acip 의 모양(acp.validate_privileges, 2026-12-31) — 객체가 아니거나 ipv4 · ipv6 가 아닌 이름이 있으면 평가가 그 값을
-    // 못 읽어 잠그려던 ACP 가 열리고, ipv4 · ipv6 원소에 {"toString":1} 을 받아 두면 비교가 던져 그 ACP 가 붙은 리소스의
-    // 조회가 500 이었다.
+    // ACP acip 의 모양(acp.validate_privileges, 2026-12-31) — 객체가 아니거나, ipv4 · ipv6 가 아닌 이름이 있거나, 그 값이
+    // null · '' · false 면(다른 값은 400-15 · 400-16 이 먼저 본다) 평가가 못 읽어 잠그려던 ACP 가 열린다. 원소에 {"toString":1} 을
+    // 받아 두면 비교가 던져 그 ACP 가 붙은 리소스의 조회가 500 이었다.
     '400-90': { code: RSC.BAD_REQUEST, msg: "acip must be an object with only ipv4 or ipv6, a list of address strings" },
     // ACP 규칙이나 acco 원소에 규격(TS-0004 표 6.3.5.27-1)에 없는 이름이 있다(acp.validate_privileges, 2026-12-31). 평가가
     // 그 조건을 없는 것으로 읽어 잠그려던 ACP 가 열렸다.

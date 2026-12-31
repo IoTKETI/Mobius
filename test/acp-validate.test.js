@@ -65,6 +65,11 @@ const DENY = [
         '{"ipv6":["::1"],"note":"x"}', '{"0":"10.0.0.1"}', '{"__proto__":{"ipv4":["10.0.0.1"]}}'].map((json) =>
         ['acip 에 ipv4 · ipv6 가 아닌 이름이 있다: ' + json, ok([rule({ acco: [{ acip: JSON.parse(json) }] })]),
             '400-90', 'pv.acr[0].acco[0].acip']),
+    // ipv4 · ipv6 의 값은 목록이어야 한다. null · '' · false · 0 은 평가가 빈 목록(제한 없음)으로 읽어 모든 주소에 열렸다.
+    ['ipv4', 'ipv6'].flatMap((family) =>
+        ['10.0.0.1', '::1', '', null, 1, 0, true, false, {}, { a: '10.0.0.1' }].map((v) =>
+            ['acip.' + family + ' 가 목록이 아니다: ' + JSON.stringify(v), ok([rule({ acco: [{ acip: { [family]: v } }] })]),
+                '400-90', 'pv.acr[0].acco[0].acip.' + family])),
     // 규칙과 acco 원소의 이름이 틀리면 평가가 그 조건을 없는 것으로 읽는다 — acro 면 누구에게나, atcw 면 언제나 열린다.
     ['{"acro":["Ca"],"acop":63}', '{"acor":["Ca"],"acop":63,"acoo":[{"acip":{"ipv4":["10.0.0.1"]}}]}',
         '{"acor":["Ca"],"acop":63,"note":"x"}', '{"acor":["Ca"],"ACOP":63}', '{"acor":["Ca"],"acop":63,"__proto__":{}}'].map((json) =>
@@ -116,7 +121,7 @@ test('acco 가 없거나 비어도 통과한다', function () {
 });
 
 test('acip 이 없거나 비었으면 통과한다 — IP 제한이 없다는 뜻이다', function () {
-    [{}, { acip: {} }, { acip: { ipv4: [] } }, { acip: { ipv4: ['10.0.0.1'] } }, { acip: { ipv6: ['::1'] } }].forEach((one) => {
+    [{}, { acip: {} }, { acip: { ipv4: [] } }, { acip: { ipv6: [] } }, { acip: { ipv4: ['10.0.0.1'] } }, { acip: { ipv6: ['::1'] } }].forEach((one) => {
         assert.strictEqual(acp.validate_privileges(ok([rule({ acco: [one] })]), 'pv').code, null, JSON.stringify(one));
     });
 });

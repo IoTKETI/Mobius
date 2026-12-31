@@ -144,6 +144,7 @@ test('acip 의 ipv4 · ipv6 원소가 문자열이 아니면 400-90 이다', fun
         });
         assert.strictEqual(acp.validate_privileges(rule({ acip: { [k]: ['10.0.0.7'] } }), 'pv').code, null);
         assert.strictEqual(acp.validate_privileges(rule({ acip: { [k]: [] } }), 'pv').code, null);
-        assert.strictEqual(acp.validate_privileges(rule({ acip: { [k]: null } }), 'pv').code, null);
+        // 목록 자체가 null 이면 평가가 제한 없음으로 읽으므로 받지 않는다(test/acp-validate)
+        assert.strictEqual(acp.validate_privileges(rule({ acip: { [k]: null } }), 'pv').code, '400-90');
     });
 });
