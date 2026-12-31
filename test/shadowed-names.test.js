@@ -65,7 +65,8 @@ Object.keys(PV).forEach((where) => {
             request_body.parse_body_format(request, (c) => { codes.push(c); });
             return { format: codes, privileges: acp.validate_privileges(pv, 'pv').code };
         }
-        assert.deepStrictEqual(run(UNKNOWN), { format: ['200'], privileges: null });
+        // acip 은 ipv4 · ipv6 만 받는다(400-90) — 다른 이름이 있으면 평가가 IP 제한 없음으로 읽을 수 있다
+        assert.deepStrictEqual(run(UNKNOWN), { format: ['200'], privileges: where === 'acip' ? '400-90' : null });
         NAMES.forEach((n) => { assert.deepStrictEqual(run(n), run(UNKNOWN), n); });
     });
 

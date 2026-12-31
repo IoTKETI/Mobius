@@ -36,7 +36,8 @@ var BY_CODE = {
     '400-60': { rule: 'acip_both_families', severity: 'error',
         message: 'acip 에 ipv4 와 ipv6 가 함께 있다 — ipv6 는 무시된다' },
     '400-90': { rule: 'acip_shape', severity: 'error',
-        message: 'acip 이 객체가 아니거나 주소가 문자열이 아니다 — 객체가 아니면 IP 제한 없이 모든 주소를 받는다' }
+        message: 'acip 이 객체가 아니거나, ipv4 · ipv6 가 아닌 이름이 있거나, 주소가 문자열이 아니다 — ' +
+            'ipv4 도 ipv6 도 없으면 IP 제한 없이 모든 주소를 받는다' }
 };
 
 var WARN_MESSAGE = {
