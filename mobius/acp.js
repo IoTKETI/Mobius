@@ -23,6 +23,17 @@ var schedule_entry = require('./schedule_entry');
 // acop 은 6비트다: 1 CREATE / 2 RETRIEVE / 4 UPDATE / 8 DELETE / 16 NOTIFY / 32 DISCOVERY
 var ACOP_MAX = 63;
 
+// 규칙(accessControlRule) · acco 원소 · acip 에 올 수 있는 이름(TS-0004 표 6.3.5.27-1). 평가(security.evaluate_acr)는 모르는
+// 이름을 보지 않으므로 받아 두면 그 조건이 없는 것이 된다 — acor 를 acro 로 쓰면 누구에게나 열린다.
+// acod · acaf · aclr 은 규격에 있어 받지만 저장만 하고 평가하지 않는다.
+var RULE_NAMES = ['acor', 'acop', 'acco', 'acod', 'acaf'];
+var CONTEXT_NAMES = ['actw', 'acip', 'aclr'];
+var ACIP_NAMES = ['ipv4', 'ipv6'];
+
+function only_names(obj, names) {
+    return Object.keys(obj).every(function (name) { return names.indexOf(name) !== -1; });
+}
+
 /**
  * pv / pvs 를 검증한다. DB 를 보지 않고, 절대 던지지 않는다.
  *
@@ -71,6 +82,9 @@ exports.validate_privileges = function (obj, attr) {
 
         if (rule === null || typeof rule !== 'object' || Array.isArray(rule)) {
             return deny('400-56', at);
+        }
+        if (!only_names(rule, RULE_NAMES)) {
+            return deny('400-91', at);
         }
 
         // acop 이 없으면 평가 중 TypeError 가 나서 403 이 아니라 HTTP 500 이 된다.
@@ -126,6 +140,9 @@ exports.validate_privileges = function (obj, attr) {
                 if (one === null || typeof one !== 'object' || Array.isArray(one)) {
                     return deny('400-56', ck);
                 }
+                if (!only_names(one, CONTEXT_NAMES)) {
+                    return deny('400-91', ck);
+                }
                 if (Object.prototype.hasOwnProperty.call(one, 'actw')) {
                     if (!Array.isArray(one.actw)) {
                         return deny('400-59', ck + '.actw');
@@ -145,8 +162,7 @@ exports.validate_privileges = function (obj, attr) {
                 if (Object.prototype.hasOwnProperty.call(one, 'acip')) {
                     // 객체가 아니거나 이름이 틀리면({"ip": […]}) 평가(security.acip_allows)가 ipv4 도 ipv6 도 찾지 못해
                     // "IP 제한 없음" 으로 읽는다 — 잠그려던 ACP 가 모든 주소에 열린다. 제한이 없으면 acip 을 빼거나 {} 로 보낸다.
-                    if (one.acip === null || typeof one.acip !== 'object' || Array.isArray(one.acip) ||
-                        Object.keys(one.acip).some(function (name) { return name !== 'ipv4' && name !== 'ipv6'; })) {
+                    if (one.acip === null || typeof one.acip !== 'object' || Array.isArray(one.acip) || !only_names(one.acip, ACIP_NAMES)) {
                         return deny('400-90', ck + '.acip');
                     }
                     if (Object.prototype.hasOwnProperty.call(one.acip, 'ipv4') && Object.prototype.hasOwnProperty.call(one.acip, 'ipv6')) {

@@ -77,6 +77,12 @@ test('acip 이 객체가 아니거나, 이름이 틀리거나, 주소가 문자�
     });
 });
 
+test('규칙이나 acco 에 규격에 없는 이름이 있으면 acr_unknown_name 이다', function () {
+    [{ acro: ['C'], acop: 63 }, { acor: ['C'], acop: 63, acco: [{ atcw: ['* * * * * * *'] }] }].forEach((r) => {
+        assert.deepStrictEqual(rules(JSON.stringify({ acr: [r] })), ['acr_unknown_name'], JSON.stringify(r));
+    });
+});
+
 test('정상 pv 는 문제가 없다', function () {
     assert.deepStrictEqual(rules(JSON.stringify({ acr: [{ acor: ['C'], acop: 63 }] })), []);
 });

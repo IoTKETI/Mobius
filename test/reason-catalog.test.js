@@ -16,7 +16,7 @@ const reason = require('../mobius/reason');
 const rsc = require('../mobius/rsc');
 const ROOT = path.join(__dirname, '..');
 
-test('사유 122개가 있다', function () {
+test('사유 123개가 있다', function () {
     // 501-1 과 400-4 를 걷어내고, 301-5 / 404-8 을 더했다.
     // 400-4("not parse your body")는 check_resource_supported 가 파싱 실패를
     // 전부 이 하나로 뭉개던 코드였다. 파싱이 한 곳으로 모이면서
@@ -70,7 +70,8 @@ test('사유 122개가 있다', function () {
     // nu·poa 의 주소로 읽을 수 없는 값(400-89, 2026-12-30)을 더해 121.
     // ACP acip 의 모양(400-90, 2026-12-31)을 더해 122 — 원소가 문자열이 아니면 그 ACP 가 붙은 리소스의 조회가 500 이고,
     // acip 이 객체가 아니거나 이름이 틀리면 IP 제한이 없는 것으로 읽혔다.
-    assert.strictEqual(Object.keys(reason.REASON).length, 122);
+    // ACP 규칙과 acco 원소의 규격에 없는 이름(400-91, 2026-12-31)을 더해 123.
+    assert.strictEqual(Object.keys(reason.REASON).length, 123);
 });
 
 test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', function () {
@@ -86,7 +87,7 @@ test('모든 사유의 code 가 RSC 카탈로그의 실제 항목이다', functi
 
 test('toLegacyTable 이 app.js 가 쓰던 형태를 만든다', function () {
     const t = reason.toLegacyTable();
-    assert.strictEqual(Object.keys(t).length, 122);
+    assert.strictEqual(Object.keys(t).length, 123);
 
     Object.keys(t).forEach(function (k) {
         const row = t[k];

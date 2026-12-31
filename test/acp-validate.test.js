@@ -64,7 +64,14 @@ const DENY = [
     ['{"ip":["10.0.0.1"]}', '{"IPv4":["10.0.0.1"]}', '{"ipv4 ":["10.0.0.1"]}', '{"ipv4":["10.0.0.1"],"ip":["10.0.0.2"]}',
         '{"ipv6":["::1"],"note":"x"}', '{"0":"10.0.0.1"}', '{"__proto__":{"ipv4":["10.0.0.1"]}}'].map((json) =>
         ['acip 에 ipv4 · ipv6 가 아닌 이름이 있다: ' + json, ok([rule({ acco: [{ acip: JSON.parse(json) }] })]),
-            '400-90', 'pv.acr[0].acco[0].acip'])
+            '400-90', 'pv.acr[0].acco[0].acip']),
+    // 규칙과 acco 원소의 이름이 틀리면 평가가 그 조건을 없는 것으로 읽는다 — acro 면 누구에게나, atcw 면 언제나 열린다.
+    ['{"acro":["Ca"],"acop":63}', '{"acor":["Ca"],"acop":63,"acoo":[{"acip":{"ipv4":["10.0.0.1"]}}]}',
+        '{"acor":["Ca"],"acop":63,"note":"x"}', '{"acor":["Ca"],"ACOP":63}', '{"acor":["Ca"],"acop":63,"__proto__":{}}'].map((json) =>
+        ['규칙에 규격에 없는 이름이 있다: ' + json, ok([JSON.parse(json)]), '400-91', 'pv.acr[0]']),
+    ['{"acIp":{"ipv4":["10.0.0.1"]}}', '{"atcw":["* * * * * * *"]}', '{"actw":["* * * * * * *"],"ipv4":["10.0.0.1"]}',
+        '{"acor":["Ca"]}'].map((json) =>
+        ['acco 에 규격에 없는 이름이 있다: ' + json, ok([rule({ acco: [{}, JSON.parse(json)] })]), '400-91', 'pv.acr[0].acco[1]'])
 );
 
 DENY.forEach(function ([label, value, code, at]) {
@@ -112,6 +119,15 @@ test('acip 이 없거나 비었으면 통과한다 — IP 제한이 없다는 �
     [{}, { acip: {} }, { acip: { ipv4: [] } }, { acip: { ipv4: ['10.0.0.1'] } }, { acip: { ipv6: ['::1'] } }].forEach((one) => {
         assert.strictEqual(acp.validate_privileges(ok([rule({ acco: [one] })]), 'pv').code, null, JSON.stringify(one));
     });
+});
+
+// TS-0004 표 6.3.5.27-1. acod · acaf · aclr 은 저장하고 돌려주지만 평가하지 않는다.
+test('규격에 있는 이름은 모두 통과한다 — 규칙 acor acop acco acod acaf, acco 의 actw acip aclr', function () {
+    const r = acp.validate_privileges(ok([{
+        acor: ['Cteam'], acop: 63, acaf: false, acod: [{ chty: [4] }],
+        acco: [{}, { actw: ['* * * * * * *'], acip: { ipv4: ['10.0.0.1'] }, aclr: { accc: ['KR'] } }]
+    }]), 'pv');
+    assert.deepStrictEqual([r.code, r.warnings], [null, []]);
 });
 
 test("actw 6자리(3.x 가 받던 값)는 통과한다", function () {
