@@ -37,14 +37,24 @@ function linesMatching(re) {
 
 // 절대값으로 cni/cbs 를 쓰는 곳 — 주기 작업 단독 경로만
 const MASTER_ONLY = ['delete_oldest', 'update_cnt_cni', 'reconcile_cnt_counters'];
+// 휴지통에서 되돌린 컨테이너를 비우는 것 — 그 트랜잭션이 방금 그 경로로 옮긴 행이라, 커밋할 때까지 아무도 그 행에 더할 수 없다
+const HELD_ROW = ['zero_cnt_counters'];
 
 test('cni/cbs 절대값 덮어쓰기는 주기 작업 전용 함수 안에만 있다', () => {
     const abs = linesMatching(/\.update\(\s*\{\s*cni\s*:/).map((n) => ({ line: n, fn: owner(n) }));
     // 둘이다 — delete_oldest 의 드리프트 보정(트리거 없을 때)과 정합의 update_cnt_cni. 정리 뒤의 절대값 대입은
     // 2026-12-18 에 없어졌다(mobius/cin_window.js 의 purge 가 지운 만큼 상대로 내린다 — 워커도 부르므로).
     assert.ok(abs.length >= 2, '절대값 갱신을 ' + abs.length + '곳만 찾았다 — 정규식이 낡았다');
-    const outside = abs.filter((a) => MASTER_ONLY.indexOf(a.fn) < 0);
+    const outside = abs.filter((a) => MASTER_ONLY.concat(HELD_ROW).indexOf(a.fn) < 0);
     assert.deepStrictEqual(outside, [], '워커가 부를 수 있는 함수에서 카운터를 덮어쓴다 — 동시 증분이 사라진다');
+});
+
+test('그 행을 쥔 트랜잭션 밖에서는 0 으로 쓰지 않는다 — 부르는 곳은 되돌리기 하나다', () => {
+    const calls = sources.grep(/\bzero_cnt_counters\(/, { scope: 'core', allow: ['mobius/trash.js'] });
+    assert.deepStrictEqual(calls, []);
+    const at = sources.code('mobius/trash.js');
+    assert.strictEqual(at.split('zero_cnt_counters(').length, 2);
+    assert.match(at, /db_sql\.zero_cnt_counters\(t, ri,/, '트랜잭션의 커넥션으로 부르지 않는다');
 });
 
 // exports 정의 하나의 몸통(다음 exports 정의 전까지)

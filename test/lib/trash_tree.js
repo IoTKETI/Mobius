@@ -74,31 +74,41 @@ exports.tree = function (env) {
             at: [], aa: [], sri: ty + '-' + String(++seq).padStart(8, '0'), spi: 'x', cr: 'Cowner', or: '' }, extra || {});
     }
     T.base = base;
+    // 실제 생성처럼 spi 는 부모의 sri 다 — 응답의 pi 로 나간다
+    async function child(pi, rn, ty, extra) {
+        const up = await T.one('select sri from lookup where ri = ?', [pi]);
+        return base(pi, rn, ty, Object.assign({ spi: up ? up.sri : 'x' }, extra));
+    }
     T.cse = async () => {
         if (await T.has('/Mobius')) { return; }
         await p((cb) => sql.insert_lookup(env.conn, Object.assign(base('', 'Mobius', 5, { sri: 'Mobius' }), { pi: '' }), cb));
     };
     T.ae = async (pi, rn, aei, extra) => {
-        await p((cb) => sql.insert_ae(env.conn, base(pi, rn, 2, Object.assign({ aei: aei, sri: aei, api: 'N1', apn: '', csz: [], nl: '', poa: [], rr: 'true', srv: [] }, extra || {})), cb));
+        const o = await child(pi, rn, 2, Object.assign({ aei: aei, sri: aei, api: 'N1', apn: '', csz: [], nl: '', poa: [], rr: 'true', srv: [] }, extra || {}));
+        await p((cb) => sql.insert_ae(env.conn, o, cb));
         return pi + '/' + rn;
     };
     T.cnt = async (pi, rn, extra) => {
-        await p((cb) => sql.insert_cnt(env.conn, base(pi, rn, 3, Object.assign({ cbs: 0, cni: 0, disr: 'false', li: '', mbs: BIG, mia: 0, mni: BIG }, extra || {})), cb));
+        const o = await child(pi, rn, 3, Object.assign({ cbs: 0, cni: 0, disr: 'false', li: '', mbs: BIG, mia: 0, mni: BIG }, extra || {}));
+        await p((cb) => sql.insert_cnt(env.conn, o, cb));
         return pi + '/' + rn;
     };
     // 요청 경로와 같은 쓰기 — 부모 카운터까지 한 트랜잭션
     T.cin = async (pi, rn, con, extra) => {
         const text = con === undefined ? '0123456789' : con;
-        await p((cb) => db.transaction(env.conn, (t, done) => sql.create_cin(t, base(pi, rn, 4, Object.assign({ cnf: '', cs: Buffer.byteLength(text), con: text }, extra || {})), pi, done), cb));
+        const o = await child(pi, rn, 4, Object.assign({ cnf: '', cs: Buffer.byteLength(text), con: text }, extra || {}));
+        await p((cb) => db.transaction(env.conn, (t, done) => sql.create_cin(t, o, pi, done), cb));
         return pi + '/' + rn;
     };
     T.sub = async (pi, rn, extra) => {
-        await p((cb) => sql.insert_sub(env.conn, base(pi, rn, 23, Object.assign({ enc: { net: [1, 2, 3, 4] }, exc: '', nu: ['http://127.0.0.1:1/n'], gpi: '', nfu: '', bn: {}, rl: '',
-            psn: '', pn: '', nsp: '', ln: '', nct: '1', nec: '', su: '' }, extra || {})), cb));
+        const o = await child(pi, rn, 23, Object.assign({ enc: { net: [1, 2, 3, 4] }, exc: '', nu: ['http://127.0.0.1:1/n'], gpi: '', nfu: '', bn: {}, rl: '',
+            psn: '', pn: '', nsp: '', ln: '', nct: '1', nec: '', su: '' }, extra || {}));
+        await p((cb) => sql.insert_sub(env.conn, o, cb));
         return pi + '/' + rn;
     };
     T.smd = async (pi, rn, extra) => {
-        await p((cb) => sql.insert_smd(env.conn, base(pi, rn, 24, Object.assign({ dcrp: 'text/plain:0', soe: '', dsp: 'x' }, extra || {})), cb));
+        const o = await child(pi, rn, 24, Object.assign({ dcrp: 'text/plain:0', soe: '', dsp: 'x' }, extra || {}));
+        await p((cb) => sql.insert_smd(env.conn, o, cb));
         return pi + '/' + rn;
     };
     // AE CAE1(/Mobius/ae1) · c1 · c1/deep · c1/s1 · cin 3건(10바이트) · cinA 아래 semanticDescriptor 와 그 구독 · 이름에 빗금이 든 형제 AE

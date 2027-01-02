@@ -23,6 +23,12 @@
 // 끝으로 항목을 지운다. 중간에 멈추거나 실패해도 다시 돌면 남은 것부터 이어서 한다. 그 경로에 컨테이너를 다시 만들었으면 옛 cin 은
 // 그 컨테이너의 경계 아래에 있다 — 기록(trash_cnt)만 지우고 보존 스윕에 맡긴다. 스윕과 정합은 기록이 있는 동안 그 컨테이너를
 // 건너뛴다(sql/common.js 의 free_of_trash).
+//
+// ── 되돌리기 ───────────────────────────────────────────────────────────────
+// 관리 콘솔만 부른다(restore → finish_restore) — oneM2M 에 없는 동작이라 7579 에는 없다. 그 사이 같은 이름으로 다시 만든 것이 있으면
+// 그것을 두고 비어 있는 경로만 되돌린다(mobius/trash_plan.js). 옛 cin 은 그 경로의 기록(trash_cnt)을 이 항목이 갖고 있을 때만 다시
+// 보인다 — 같은 컨테이너를 두 번 지웠으면 데이터는 나중 항목의 것이다. 되돌리지 못한 것이 남으면 그 항목은 비우는 중(purging)이 되고
+// 다음 배치가 지운다. 알림은 보내지 않는다.
 
 var moment = require('moment');
 var db = require('./db');
@@ -32,6 +38,7 @@ var cin_window = require('./cin_window');
 var cin_purge = require('./cin_purge');
 var log_safe = require('./log_safe');
 var trash_path = require('./trash_path');
+var trash_plan = require('./trash_plan');
 
 var STAMP = 'YYYYMMDDTHHmmss';
 
@@ -220,6 +227,179 @@ exports.drop_hidden = function (conn, ri, cb) {
             });
         });
     }
+};
+
+// ── 되돌리기 ────────────────────────────────────────────────────────────────
+
+/**
+ * 항목 하나를 되돌린다 — 트랜잭션 하나다.
+ *   cb(null, {refuse, holder})  되돌리지 않았다, 아무것도 쓰지 않았다
+ *       NOT_FOUND 그런 항목이 없다 · PURGING 비우기가 시작됐다 · NO_PARENT 부모가 없다 · TYPE_CHANGED 그 이름에 다른 타입이 있다 ·
+ *       AEID_TAKEN 같은 AE-ID 를 다른 이름의 AE 가 쓰고 있다(holder 가 그 경로)
+ *   cb(null, {restored, merged, dropped, containers, respi})  되돌렸다 — 행의 수 셋과, finish_restore 가 쓸 것 둘
+ *       containers 다시 셀 컨테이너의 경로 · respi [{ri, sri}] 옛 cin 을 합친 컨테이너
+ *   cb(true, detail)            실패 — 휴지통이 그대로다
+ */
+exports.restore = function (conn, tid, cb) {
+    var refused = null;
+
+    db.transaction(conn, function (t, finish) {
+        function ok(next) {
+            return function (err, res) { if (err) { return finish(err, res); } next(res); };
+        }
+        function refuse(why) { refused = why; finish(null, null); }      // 여기까지는 읽고 잠그기만 했다 — 커밋해도 바뀌는 것이 없다
+
+        db_sql.lock_trash(t, tid, ok(function (found) {
+            var entry = found && found[0];
+            if (!entry) { return refuse({ refuse: 'NOT_FOUND' }); }
+            if (entry.state !== 'kept') { return refuse({ refuse: 'PURGING' }); }
+            db_sql.select_rows_in(t, [entry.pi], true, ok(function (above) {
+                db_sql.select_trash_rows(t, tid, null, ok(function (rows) {
+                    if (!above.length || !rows.length) { return refuse({ refuse: 'NO_PARENT' }); }
+                    db_sql.select_trash_cnts(t, tid, rows.length, ok(function (kept) { look(entry, rows, kept, above[0]); }));
+                }));
+            }));
+        }));
+
+        // 원래 경로에 지금 무엇이 있는가 — 위에서 아래로 잠그며 읽는다. 부모를 잠갔으므로 그 아래에 새 리소스가 생기지 않는다
+        function look(entry, rows, kept, above) {
+            var mine = Object.create(null);
+            kept.forEach(function (k) { mine[k.ri] = true; });
+            var live = new Map([[above.ri, above]]);
+            var levels = trash_plan.levels(entry, rows);
+            (function next(i) {
+                if (i >= levels.length) { return cins(); }
+                db_sql.select_rows_in(t, levels[i], true, ok(function (now) {
+                    now.forEach(function (r) { live.set(r.ri, r); });
+                    next(i + 1);
+                }));
+            })(0);
+
+            // cin 아래의 것은 그 cin 이 이 항목의 것일 때만 되돌린다 — 아니면 안 보이는 cin 아래에 매달린다
+            function cins() {
+                db_sql.select_rows_in(t, trash_plan.cin_parents(entry, rows), false, ok(function (now) {
+                    now.forEach(function (r) { if (mine[r.pi]) { live.set(r.ri, r); } });
+                    decide(entry, rows, mine, trash_plan.plan(entry, rows, live));
+                }));
+            }
+        }
+
+        function decide(entry, rows, mine, p) {
+            if (p.refuse) { return refuse({ refuse: p.refuse }); }
+            db_sql.select_sri_holders(t, p.restore.map(function (r) { return r.sri; }), ok(function (holders) {
+                if (holders.length) { return refuse({ refuse: 'AEID_TAKEN', holder: holders[0].ri }); }
+                db.deferForeignKeys(t, ok(function (fk) { write(entry, rows, mine, p, fk); }));
+            }));
+        }
+
+        function write(entry, rows, mine, p, fk) {
+            var head = trash_path.root(tid);
+            var is_mine = function (ri) { return mine[ri]; };
+            var back = p.restore.filter(is_container).map(function (r) { return r.to; });
+            var merged = p.merge.map(function (m) { return m.ri; });
+            var kept = Object.keys(mine);
+            var used = back.concat(merged).filter(is_mine);      // 데이터가 돌아온 컨테이너
+
+            steps([
+                function (next) {
+                    db_sql.rename_rows(t, p.restore, {
+                        head: entry.path, cut: chars(head) + 1,
+                        sri_head: '', sri_cut: chars(trash_path.sri_to(tid, '')) + 1,
+                        follows: fk.follows,
+                        to: function (ri) { return trash_path.from(tid, entry.path, ri); }
+                    }, next);
+                },
+                function (next) {
+                    if (!p.restore.some(function (r) { return r.to === entry.path; })) { return next(null); }
+                    db_sql.set_lookup_pi(t, entry.path, entry.pi, next);
+                },
+                function (next) { respi(p.restore, next); },
+                // cnt → cnt_hide → trash_cnt 순서다(머리말)
+                function (next) { each(back.filter(function (ri) { return !mine[ri]; }), empty, next); },
+                function (next) { each(merged.filter(is_mine), function (ri, done) { db_sql.delete_cnt_hide(t, ri, done); }, next); },
+                function (next) { each(used, function (ri, done) { db_sql.delete_trash_cnt(t, tid, ri, done); }, next); },
+                function (next) {
+                    if (p.drop.length || used.length < kept.length) { return db_sql.set_trash_state(t, tid, 'purging', next); }
+                    db_sql.delete_trash(t, tid, next);
+                }
+            ], function (err, detail) {
+                if (err) { return finish(err, detail); }
+                finish(null, {
+                    restored: p.restore.length, merged: p.merge.length, dropped: p.drop.length,
+                    containers: back.concat(merged), respi: p.merge.filter(function (m) { return mine[m.ri]; })
+                });
+            });
+        }
+
+        // 부모가 새로 만든 리소스인 것은 부모의 sri 칸도 새 것으로
+        function respi(list, next) {
+            var by = Object.create(null);
+            list.forEach(function (r) { if (r.spi !== null) { (by[r.spi] = by[r.spi] || []).push(r.to); } });
+            each(Object.keys(by), function (spi, done) { db_sql.set_lookup_spi(t, by[spi], spi, done); }, next);
+        }
+
+        // 되돌린 컨테이너의 데이터가 이 항목의 것이 아니다 — 비우고, 그 경로에 있는 것은 다시 만든 컨테이너처럼 숨긴다. 생성 시각 자리에
+        // 지금을 준다: 컨테이너의 원래 시각을 주면 그 뒤에 생긴 나중 항목의 cin 이 모두 그 앞으로 옮겨진다
+        function empty(ri, next) {
+            db_sql.zero_cnt_counters(t, ri, function (err, res) {
+                if (err) { return next(err, res); }
+                db_sql.delete_cnt_hide(t, ri, function (herr, hres) {
+                    if (herr) { return next(herr, hres); }
+                    exports.hide_old_cins(t, { ri: ri, ct: moment().utc().format(STAMP) }, next);
+                });
+            });
+        }
+    }, function (err, res) { cb(err, err ? res : (refused || res)); }, { fresh: true });
+};
+
+// list 를 차례로 — step(하나, next), next(err, detail) 가 오류면 멈춘다
+function each(list, step, cb) {
+    (function next(i) {
+        if (i >= list.length) { return cb(null); }
+        step(list[i], function (err, detail) { return err ? cb(err, detail) : next(i + 1); });
+    })(0);
+}
+function steps(list, cb) { each(list, function (fn, next) { fn(next); }, cb); }
+
+var RESPI_ROWS = 200;       // 한 트랜잭션이 고치는 cin
+
+/**
+ * 되돌린 뒤의 마무리 — restore 의 답 r 을 받는다. 트랜잭션 밖이고 cin 을 다 읽으므로 큰 컨테이너면 오래 걸린다. 그동안에도 되돌린 것은
+ * 벌써 보인다.
+ *   ① 저장된 개수(cni · cbs)를 실제 cin 과 맞춘다 — 차이만 더한다(트리거가 그 사이 센 몫을 덮지 않게)
+ *   ② 합친 옛 cin 의 부모 칸(spi)을 새 컨테이너의 sri 로 바꾼다. 한 쪽(RESPI_ROWS)마다 컨테이너 행을 먼저 잠근다 — 스윕과 cin 삭제도
+ *      그 행부터 잠그므로 같은 cin 들을 서로 다른 순서로 잠그지 않는다. 그 사이 컨테이너가 없어졌으면 그만둔다
+ */
+exports.finish_restore = function (conn, r, cb) {
+    each(r.containers || [], function (ri, next) {
+        db_sql.measure_cnt_counters(conn, ri, 0, function (err, rows) {
+            if (err) { return next(err, rows); }
+            var m = db_sql.counter_drift(rows);
+            if (!m) { return next(null); }              // 그 사이 지워졌다
+            db_sql.adjust_cnt_counters(conn, ri, m.d_cni, m.d_cbs, next);
+        });
+    }, function (err, detail) {
+        if (err) { return cb(err, detail); }
+        each(r.respi || [], function (box, next) {
+            (function page(after) {
+                db.transaction(conn, function (t, finish) {
+                    db_sql.lock_lookup_row(t, box.ri, function (lerr, held) {
+                        if (lerr || !held.length) { return finish(lerr, lerr ? held : []); }
+                        db_sql.select_cin_side(t, box.ri, 'asc', after, RESPI_ROWS, function (serr, rows) {
+                            if (serr) { return finish(serr, rows); }
+                            db_sql.set_lookup_spi(t, rows.map(function (c) { return c.ri; }), box.sri, function (uerr, ures) {
+                                finish(uerr, uerr ? ures : rows);
+                            });
+                        });
+                    });
+                }, function (terr, rows) {
+                    if (terr || rows.length < RESPI_ROWS) { return next(terr, rows); }
+                    var last = rows[rows.length - 1];
+                    page({ ct: last.ct, ri: last.ri });
+                });
+            })(null);
+        }, cb);
+    });
 };
 
 // ── 비우기 ──────────────────────────────────────────────────────────────────

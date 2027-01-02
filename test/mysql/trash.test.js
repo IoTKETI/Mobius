@@ -82,7 +82,7 @@ test('자손 찾기는 cin 을 읽지 않는 인덱스를 탄다 — (pi, not_ci
 test('경로를 바꾸는 문장은 lookup 을 ri 로 찾는다', async () => {
     const off = tap();
     try { await move('/Mobius/big'); } finally { off(); }
-    const hit = seen.filter((s) => /^update `lookup` set `ri`/.test(s.sql)).pop();
+    const hit = seen.filter((s) => /^update lookup force index \(ri_UNIQUE\) set `ri`/.test(s.sql)).pop();
     const plan = (await all('explain ' + hit.sql, hit.bindings))[0];
     assert.notStrictEqual(plan.type, 'ALL', JSON.stringify(plan));
     assert.deepStrictEqual(await T.ris("ri like '/Mobius/big/%' and ty <> 4"), []);

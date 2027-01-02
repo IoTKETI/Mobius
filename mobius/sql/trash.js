@@ -30,6 +30,12 @@ function each_chunk(list, step, callback) {
     })(0);
 }
 
+// `ri in (…)` 로 잠그거나 고치는 문장은 이것으로 만든다 — ri 의 인덱스를 강제한다. 표가 작으면 MySQL 은 표를 다 훑는 쪽을 고르고, 그러면
+// 상관없는 행까지 잠그거나 남이 잠근 행을 기다려 교착한다(2027-01-02, test/mysql/trash-http). 행 하나(`ri = ?`)는 언제나 인덱스로 찾는다.
+function by_ri(table) {
+    return facade.k(facade.raw(table + facade.indexHint(table === 'lookup' ? 'ri_UNIQUE' : 'PRIMARY')));
+}
+
 /**
  * 대상 자신과 그 아래 cin 이 아닌 행 전부 — [{ri, pi, ty, sri}]. cin 은 세지 않고 읽지 않는다(수천만 행일 수 있다).
  *
@@ -66,7 +72,7 @@ exports.select_subtree = function (connection, root_ri, callback) {
     function take(ris, next) {
         var fresh = [];
         each_chunk(ris.filter(function (ri) { return !seen[ri]; }), function (part, step) {
-            facade.run(facade.lockRow(facade.k('lookup').select('ri', 'pi', 'ty', 'sri').whereIn('ri', part)), connection, function (err, rows) {
+            facade.run(facade.lockRow(by_ri('lookup').select('ri', 'pi', 'ty', 'sri').whereIn('ri', part)), connection, function (err, rows) {
                 if (err) { return step(err, rows); }
                 fresh = fresh.concat(add(rows));
                 step(null);
@@ -153,7 +159,7 @@ exports.rename_rows = function (connection, rows, m, callback) {
             if (t) { (by_table[t] = by_table[t] || []).push(r.ri); }
         });
 
-        facade.run(facade.k('lookup')
+        facade.run(by_ri('lookup')
             .update({ ri: path_of('ri'), pi: path_of('pi'), sri: sri_of('sri') })
             .whereIn('ri', ris), connection, function (err, res) {
             if (err) { return next(err, res); }
@@ -169,7 +175,7 @@ exports.rename_rows = function (connection, rows, m, callback) {
                 if (t === 'sub') { set.pi = path_of('pi'); }
                 if (!Object.keys(set).length) { return each(i + 1); }
                 var keys = m.follows ? by_table[t].map(m.to) : by_table[t];
-                facade.run(facade.k(t).update(set).whereIn('ri', keys), connection, function (terr, tres) {
+                facade.run(by_ri(t).update(set).whereIn('ri', keys), connection, function (terr, tres) {
                     if (terr) { return next(terr, tres); }
                     each(i + 1);
                 });
@@ -269,18 +275,61 @@ exports.delete_trash_cnt = function (connection, tid, ri, callback) {
     facade.run(facade.k('trash_cnt').where({ ri: ri, tid: tid }).del(), connection, affected(callback));
 };
 
-// 한 항목의 휴지통 행 n 개 — `~7` 과 `~7/…`. 앞부분만 같은 번호(`~70`)는 아니다.
+// 한 항목의 휴지통 행 [{ri, pi, ty, sri}] — `~7` 과 `~7/…`. 앞부분만 같은 번호(`~70`)는 아니다. n 이 없으면 모두.
 exports.select_trash_rows = function (connection, tid, n, callback) {
     var head = trash_path.root(tid);
-    facade.run(facade.k('lookup').select('ri').where({ ri: head })
-        .orWhere(function () { this.where('ri', '>', head + '/').andWhere('ri', '<', head + '0'); })      // '0' 은 '/' 의 다음 글자
-        .limit(n), connection, callback);
+    var qb = facade.k('lookup').select('ri', 'pi', 'ty', 'sri').where({ ri: head })
+        .orWhere(function () { this.where('ri', '>', head + '/').andWhere('ri', '<', head + '0'); });      // '0' 은 '/' 의 다음 글자
+    facade.run(n ? qb.limit(n) : qb, connection, callback);
 };
 
 // 그 경로의 컨테이너(cnt) 행을 잠그고 읽는다. **없으면 없는 자리가 잠긴다**(MySQL 의 갭 잠금) — 트랜잭션이 끝날 때까지 같은 이름의
 // 컨테이너가 생기지 못하고 기다린다. REPEATABLE READ 에서만 그렇다 — fresh 트랜잭션에서 부르지 않는다.
 exports.lock_cnt_row = function (connection, ri, callback) {
     facade.run(facade.lockRow(facade.k('cnt').select('ri').where({ ri: ri })), connection, callback);
+};
+
+// ── 되돌리기(trash.restore) ─────────────────────────────────────────────────
+
+// 항목 한 줄을 잠그고 읽는다 — 비우기가 시작되지 못하게(set_trash_state 가 기다린다).
+exports.lock_trash = function (connection, tid, callback) {
+    facade.run(facade.lockRow(facade.k('trash').select('tid', 'path', 'pi', 'ty', 'state').where({ tid: tid })), connection, callback);
+};
+
+// 경로들의 lookup 행 [{ri, pi, ty, sri}]. lock 이면 잠근다. 없는 경로는 결과에 없다.
+exports.select_rows_in = function (connection, ris, lock, callback) {
+    var out = [];
+    each_chunk(ris, function (part, next) {
+        var qb = by_ri('lookup').select('ri', 'pi', 'ty', 'sri').whereIn('ri', part);
+        facade.run(lock ? facade.lockRow(qb) : qb, connection, function (err, rows) {
+            if (err) { return next(err, rows); }
+            out = out.concat(rows || []);
+            next(null);
+        });
+    }, function (err, detail) { callback(err, err ? detail : out); });
+};
+
+// 이 sri 들을 지금 쓰고 있는 리소스 [{ri, sri}]
+exports.select_sri_holders = function (connection, sris, callback) {
+    var out = [];
+    each_chunk(sris, function (part, next) {
+        facade.run(facade.k('lookup').select('ri', 'sri').whereIn('sri', part), connection, function (err, rows) {
+            if (err) { return next(err, rows); }
+            out = out.concat(rows || []);
+            next(null);
+        });
+    }, function (err, detail) { callback(err, err ? detail : out); });
+};
+
+// 부모의 sri 칸 — 응답의 pi 로 나간다.
+exports.set_lookup_spi = function (connection, ris, spi, callback) {
+    each_chunk(ris, function (part, next) {
+        facade.run(by_ri('lookup').update({ spi: spi }).whereIn('ri', part), connection, next);
+    }, callback);
+};
+
+exports.zero_cnt_counters = function (connection, ri, callback) {
+    facade.run(facade.k('cnt').update({ cni: 0, cbs: 0 }).where({ ri: ri }), connection, callback);
 };
 
 function affected(callback) {
@@ -294,7 +343,7 @@ exports.set_cin_ct_from = function (connection, pi, from, to, callback) {
         .where({ pi: pi, ty: '4' }).andWhere('ct', '>=', from), connection, function (err, rows) {
         if (err) { return callback(err, rows); }
         each_chunk((rows || []).map(function (r) { return r.ri; }), function (part, next) {
-            facade.run(facade.k('lookup').update({ ct: to }).whereIn('ri', part), connection, next);
+            facade.run(by_ri('lookup').update({ ct: to }).whereIn('ri', part), connection, next);
         }, callback);
     });
 };

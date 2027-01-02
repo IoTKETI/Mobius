@@ -40,6 +40,43 @@ test.before(async () => {
 });
 test.after(async () => { console.log = log; if (cse) { await cse.stop(); } if (f) { await f.close(); } });
 
+// 새로 설치한 서버의 표는 몇 줄뿐이다. 그때 MySQL 은 `ri in (…)` 를 인덱스로 찾지 않고 표를 다 훑는 쪽을 고르고, 잠그는 문장이면 훑은
+// 행까지 잠그거나 남이 잠근 행을 기다린다 — 상관없는 요청과 교착한다.
+test('잠그는 문장은 표가 작아도 전체를 훑지 않는다', async () => {
+    const A = '/Mobius/tiny', c = A + '/c', adapter = M('db/mysql.js'), real = adapter.execute, bad = [], seen = new Set();
+    adapter.execute = function (conn, s, b, cb, opts) {
+        if (!/^(update|delete) | for update$/.test(s)) { return real.apply(adapter, arguments); }
+        real.call(adapter, conn, 'explain ' + s, b, (e, plan) => {
+            const shape = s.replace(/\(\?(, \?)*\)/g, '(…)').slice(0, 110);
+            seen.add(shape);
+            (plan || []).forEach((r) => { if (r.type === 'ALL' || r.type === 'index') { bad.push(r.table + ' ' + r.type + ' ' + shape); } });
+            real.call(adapter, conn, s, b, cb, opts);
+        });
+    };
+    try {
+        await T.ae('/Mobius', 'tiny', 'CTINY'); await T.cnt(A, 'c');
+        for (let i = 0; i < 25; i++) { await T.cnt(c, 'k' + i); await T.sub(c, 's' + i); }
+        const later = new Date(Date.now() + 5000).toISOString().replace(/[-:]/g, '').slice(0, 15);
+        for (let i = 0; i < 60; i++) { await T.cin(c, 'i' + i, '0123456789', { ct: later }); }
+        await T.smd(c + '/i1', 'd');
+        const gone = async (ri) => { assert.strictEqual((await cse.del(ri)).status, 200); return Number((await T.one('select max(tid) n from trash')).n); };
+        const back = async (tid) => { const r = await p((cb) => trash.restore(env.conn, tid, cb)); assert.ok(r.restored, JSON.stringify(r)); await p((cb) => trash.finish_restore(env.conn, r, cb)); };
+        const first = await gone(c);
+        assert.deepStrictEqual(await made(A, 3, { 'm2m:cnt': { rn: 'c' } }), [201, 2001]);
+        await back(first);
+        await back(await gone(A));
+        await gone(A);
+        while ((await p((cb) => trash.purge_tick(env.conn, { now: '20990101T000000' }, cb))).more) { /* 끝까지 */ }
+        const days = global.trash_days; global.trash_days = 0;       // 바로 지우는 길
+        try {
+            await T.ae('/Mobius', 'tiny', 'CTINY'); await T.cnt(A, 'c'); await T.cnt(A, 'c2');
+            assert.strictEqual((await cse.del(A)).status, 200);
+        } finally { global.trash_days = days; }
+    } finally { adapter.execute = real; }
+    assert.ok(seen.size > 15, '문장이 ' + seen.size + '종류뿐이다');
+    assert.deepStrictEqual([...new Set(bad)], []);
+});
+
 test('다시 만든 컨테이너는 비어 보이고, 옛 cin 의 이름을 다시 쓸 수 있다', async () => {
     const A = '/Mobius/ae1', C1 = A + '/c1';
     await move(C1);
@@ -71,7 +108,7 @@ test('같은 초의 옛 cin 은 1초 앞으로 옮기고, 컨테이너의 cin �
     const plan_of = async (re) => { const hit = tap.seen.filter((s) => re.test(s.sql)).pop(); return (await all('explain ' + hit.sql, hit.bindings))[0]; };
     const pick = await plan_of(/^select `ri` from lookup .* and `ct` >= \?/);
     assert.strictEqual(pick.key, 'idx_lookup_pi_ty_ct', JSON.stringify(pick));
-    const write = await plan_of(/^update `lookup` set `ct`/);
+    const write = await plan_of(/^update lookup force index \(ri_UNIQUE\) set `ct`/);
     assert.ok(write.type !== 'ALL' && write.key === 'ri_UNIQUE', JSON.stringify(write));
 });
 
@@ -175,6 +212,13 @@ test('한 AE 를 지우고 다시 만들고 그 아래를 만드는 일이 겹�
 // ── 비우는 배치 ─────────────────────────────────────────────────────────────
 const LATER = '20990101T000000';
 const empty_all = async (conn) => { while ((await p((cb) => trash.purge_tick(conn || env.conn, { now: LATER }, cb))).more) { /* 끝까지 */ } };
+// 누가 잠금을 기다릴 때까지(5초까지) — 정해 둔 시간만 기다리면 바쁜 컴퓨터에서는 그 요청이 아직 거기 닿지 않았다
+const waiting = async () => {
+    for (let i = 0; i < 500; i++) {
+        if (Number((await T.one("select count(*) n from performance_schema.data_locks where object_schema = database() and lock_status = 'WAITING'")).n)) { return; }
+        await new Promise((r) => setTimeout(r, 10));
+    }
+};
 const borrow = () => new Promise((res, rej) => f.db.getConnection((code, cn) => (code === '200' ? res(cn) : rej(new Error(code)))));
 
 test('배치의 조각이 열려 있는 동안 온 같은 이름의 컨테이너 생성은 기다렸다가, 남은 것만 경계 아래에 둔다', async () => {
@@ -189,7 +233,7 @@ test('배치의 조각이 열려 있는 동안 온 같은 이름의 컨테이너
         if (++k !== 5) { return real(conn, ri, cb); }
         create = made(A, 3, { 'm2m:cnt': { rn: 'c' } });
         create.then(() => { done_early = done_early || !open; });
-        setTimeout(() => { open = true; real(conn, ri, cb); }, 300);
+        waiting().then(() => { open = true; real(conn, ri, cb); });
     };
     let open = false;
     try { r = await p((cb) => trash.purge_tick(other, { now: LATER }, cb)); } finally { sql.delete_cin_one = real; f.db.release(other); }
@@ -210,9 +254,9 @@ test('비우는 문장은 표를 전수로 읽지 않는다', async () => {
     const tap = lane.recordingTap();
     try { await empty_all(); } finally { tap.restore(); }
     const plan_of = async (re) => { const hit = tap.seen.filter((s) => re.test(s.sql)).pop(); assert.ok(hit, '' + re); return (await all('explain ' + hit.sql, hit.bindings))[0]; };
-    const rows = await plan_of(/^select `ri` from `lookup` where `ri` = \? or/);
+    const rows = await plan_of(/^select `ri`, `pi`, `ty`, `sri` from `lookup` where `ri` = \? or/);
     assert.ok(rows.key === 'ri_UNIQUE' && rows.type === 'range', JSON.stringify(rows));
-    for (const re of [/^delete from `lookup` where `ri` in/, /^select `ri` from `cnt` where `ri` = \? for update/, /^update `trash_cnt`/]) { assert.notStrictEqual((await plan_of(re)).type, 'ALL', '' + re); }
+    for (const re of [/^delete from `lookup` where `ri` = \?/, /^select `ri` from `cnt` where `ri` = \? for update/, /^update `trash_cnt`/]) { assert.notStrictEqual((await plan_of(re)).type, 'ALL', '' + re); }
 });
 
 test('지우기 · 다시 만들기 · cin 생성 · 비우기 · 스윕이 겹쳐도 교착이 없고, 다 비운 뒤 개수가 맞다', async () => {
@@ -253,5 +297,105 @@ test('지우기 · 다시 만들기 · cin 생성 · 비우기 · 스윕이 겹�
     } finally {
         adapter.execute = real; jobs.forEach((c) => f.db.release(c));
         [console.error, console.time, console.timeEnd] = quiet;
+    }
+});
+
+// ── 되돌리기 ───────────────────────────────────────────────────────────────
+const back = async (tid, conn) => {
+    const r = await p((cb) => trash.restore(conn || env.conn, tid, cb));
+    if (!r.refuse) { await p((cb) => trash.finish_restore(conn || env.conn, r, cb)); }
+    return r;
+};
+const removed = async (ri) => { assert.strictEqual((await cse.del(ri)).status, 200); return Number((await T.one('select max(tid) n from trash')).n); };
+
+test('되돌리면 지우기 전 그대로이고, 다시 만든 컨테이너에는 합친다. 남은 것은 다음 배치가 지운다', async () => {
+    const A = '/Mobius/rs', c = A + '/c';
+    await empty_all();
+    await T.ae('/Mobius', 'rs', 'CRS'); await T.cnt(A, 'c'); await T.cnt(c, 'deep'); await T.sub(c, 's');
+    for (const n of ['i1', 'i2', 'i3']) { await T.cin(c, n); }
+    await T.smd(c + '/i1', 'd');
+    const look = async () => { const out = []; for (const u of [A, '/CRS', c, c + '/deep', c + '/s', c + '/la', c + '/ol', c + '/i1/d', A + '?fu=1']) { const r = await cse.get(u); out.push([u, r.status, r.body]); } return out; };
+    const was = await look();
+    assert.ok(was.every((x) => x[1] === 200), JSON.stringify(was.map((x) => x.slice(0, 2))));
+    const tap = lane.recordingTap();
+    let r = null;
+    const tid = await removed(A);
+    try { r = await back(tid); } finally { tap.restore(); }
+    assert.deepStrictEqual([r.restored, r.merged, r.dropped], [5, 0, 0]);
+    assert.deepStrictEqual(await look(), was);
+    for (const t of ['ae', 'cnt', 'sub', 'smd', 'cin']) { assert.deepStrictEqual(await all('select ri from ' + t + ' where ri not in (select ri from lookup)'), [], t); }
+    for (const t of ['trash', 'trash_cnt']) { assert.deepStrictEqual(await all('select * from ' + t), [], t); }
+    await counted(c);
+    const plan_of = async (re) => { const hit = tap.seen.filter((s) => re.test(s.sql)).pop(); assert.ok(hit, '' + re); return (await all('explain ' + hit.sql, hit.bindings))[0]; };
+    for (const re of [/^select `ri`, `pi`, `ty`, `sri` from `lookup` where `ri` = \? or/, /^select `ri`, `pi`, `ty`, `sri` from lookup force index \(ri_UNIQUE\) where `ri` in .* for update/,
+        /^select `ri`, `sri` from `lookup` where `sri` in/, /^update lookup force index \(ri_UNIQUE\) set `spi`/]) {
+        const plan = await plan_of(re);
+        assert.ok(plan.type !== 'ALL' && plan.type !== 'index', re + ' ' + JSON.stringify(plan));
+    }
+
+    // 같은 이름의 컨테이너가 다시 만들어졌다 — 새 것을 두고 옛 cin 을 합친다
+    const again = await removed(c);
+    assert.deepStrictEqual(await made(A, 3, { 'm2m:cnt': { rn: 'c', mni: 100 } }), [201, 2001]);
+    assert.deepStrictEqual(await made(c, 4, { 'm2m:cin': { rn: 'n1', con: '12345' } }), [201, 2001]);
+    r = await back(again);
+    assert.deepStrictEqual([r.restored, r.merged, r.dropped], [3, 1, 1]);
+    assert.deepStrictEqual(await shown(c), { cni: 4, cbs: 35 });
+    const box = (await cse.get(c)).body['m2m:cnt'];
+    assert.strictEqual(box.mni, 100);
+    for (const u of ['/i1', '/n1', '/deep', '/s']) { assert.strictEqual(Object.values((await cse.get(c + u)).body)[0].pi, box.ri, u); }
+    await counted(c);
+    assert.deepStrictEqual(await all('select state from trash'), [{ state: 'purging' }]);
+    await p((cb) => trash.purge_tick(env.conn, { now: '20200101T000000' }, cb));
+    for (const t of ['trash', 'trash_cnt', 'cnt_hide']) { assert.deepStrictEqual(await all('select * from ' + t), [], t); }
+    assert.deepStrictEqual(await shown(c), { cni: 4, cbs: 35 });
+});
+
+test('지우기 · 되돌리기 · 다시 만들기 · cin 생성 · 비우기가 겹쳐도 교착이 없고, 부모 없는 리소스가 없고, 개수가 맞다', async () => {
+    const A = '/Mobius/rb', C = A + '/c', adapter = M('db/mysql.js'), sql = env.sql;
+    await empty_all();
+    await T.ae('/Mobius', 'rb', 'CRB');
+    const errors = [], real = adapter.execute;
+    adapter.execute = function (conn, s, b, cb, opts) {
+        return real.call(adapter, conn, s, b, (e, r) => { if (e && e.code !== 'ER_DUP_ENTRY') { errors.push(e.code + ' ' + s.slice(0, 160)); } cb(e, r); }, opts);
+    };
+    const jobs = [await borrow(), await borrow()];
+    let n = 0, pick = 0, going = true;
+    const seen = { restored: 0, merged: 0, purged: 0, made: 0 };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const ok = (r, want) => { assert.ok(want.includes(r.status), r.status + ' ' + JSON.stringify(r.body) + ' ' + errors.join('\n')); return r.status; };
+    const cin = async () => { for (let i = 0; i < 60; i++) { seen.made += ok(await cse.post(C, 4, { 'm2m:cin': { rn: 'i' + String(1e6 + n++), con: '0123456789' } }), [201, 404]) === 201; } };
+    const box = async () => { for (let i = 0; i < 30; i++) { ok(await cse.post(A, 3, { 'm2m:cnt': { rn: 'c' } }), [201, 404, 409]); ok(await cse.post(C, 3, { 'm2m:cnt': { rn: 'k' + (i % 3) } }), [201, 404, 409]); await wait(8); } };
+    const del = async () => { for (let i = 0; i < 10; i++) { await wait(25); ok(await cse.del(i % 4 === 3 ? A : C), [200, 404]); } };
+    const ae = async () => { for (let i = 0; i < 20; i++) { await wait(15); ok(await cse.post('/Mobius', 2, { 'm2m:ae': { rn: 'rb', api: 'N1', rr: true } }, 'CRB'), [201, 403, 409]); } };
+    const restore = async () => {
+        while (going) {
+            const kept = await all("select tid from trash where state = 'kept' order by tid desc limit 3");
+            const e = kept[pick++ % (kept.length || 1)];       // 맨 뒤의 것은 비우기와 다툰다
+            const r = e ? await back(e.tid, jobs[0]) : {};
+            seen.restored += r.restored || 0; seen.merged += r.merged || 0;
+            await wait(35);
+        }
+    };
+    const empty = async () => { while (going) { seen.purged += (await p((cb) => trash.purge_tick(jobs[1], { now: LATER, budgetMs: 20 }, cb))).cins; await wait(25); } };
+    try {
+        const bg = Promise.all([restore(), empty()]);
+        bg.catch(() => {});
+        // 겹치는 순서는 그때그때 다르다 — 네 일이 모두 일어날 때까지 열 번까지 돈다
+        try { for (let turn = 0; turn < 10 && Object.values(seen).some((v) => !v); turn++) { await Promise.all([cin(), cin(), box(), del(), ae()]); } } finally { going = false; }
+        await bg;
+        assert.deepStrictEqual(errors, []);
+        assert.ok(Object.values(seen).every((v) => v > 0), '겹치지 않았다 ' + JSON.stringify(seen));
+
+        await made('/Mobius', 2, { 'm2m:ae': { rn: 'rb', api: 'N1', rr: true } });
+        await made(A, 3, { 'm2m:cnt': { rn: 'c' } });
+        await empty_all(jobs[1]);
+        await p((cb) => sql.purge_sweep(jobs[1], {}, cb));
+        await p((cb) => sql.reconcile_cnt_counters(jobs[1], { limit: 1000 }, cb));
+        for (const t of ['trash', 'trash_cnt', 'cnt_hide']) { assert.deepStrictEqual(await all('select * from ' + t), [], t); }
+        assert.deepStrictEqual(await all("select l.ri from lookup l left join lookup q on q.ri = l.pi where q.ri is null and l.pi <> ''"), []);
+        await counted(C);
+        assert.strictEqual((await cse.get(C + '?fu=1&ty=4')).body['m2m:uril'].length, (await shown(C)).cni);
+    } finally {
+        adapter.execute = real; jobs.forEach((c) => f.db.release(c));
     }
 });
