@@ -16,7 +16,7 @@ var PAGE = 50;
 // 거절하는 까닭 — trash.restore 의 refuse. 화면이 이 문구를 그대로 보인다
 var REFUSE = {
     NOT_FOUND: { status: 404, message: '휴지통에 없는 항목입니다. 이미 되돌렸거나 비웠습니다.' },
-    PURGING: { status: 409, message: '이미 비우기를 시작한 항목입니다.' },
+    PURGING: { status: 409, message: '이미 되돌렸거나 비우기를 시작한 항목입니다.' },
     NO_PARENT: { status: 409, message: '부모 리소스가 없어 되돌릴 수 없습니다.' },
     TYPE_CHANGED: { status: 409, message: '같은 이름에 다른 타입의 리소스가 있어 되돌릴 수 없습니다.' },
     AEID_TAKEN: { status: 409, message: '같은 AE-ID 를 다른 AE 가 쓰고 있어 되돌릴 수 없습니다.' }
@@ -92,13 +92,14 @@ exports.install = function (app, ctx) {
         });
     });
 
-    // 되돌린 뒤의 마무리 — cin 을 다 읽어 오래 걸릴 수 있으므로 응답 뒤에 새 커넥션으로 한다. 개수는 실패해도 하루 한 번의 정합이 맞춘다
+    // 되돌린 컨테이너의 개수를 다시 센다 — cin 을 다 읽어 오래 걸릴 수 있으므로 응답 뒤에 새 커넥션으로 한다. 실패해도 하루 한 번의 정합이
+    // 맞춘다. 새 컨테이너에 합친 것은 주기 작업이 마무리한다(trash.purge_tick)
     function finish(r) {
         db.getConnection(function (code, conn) {
             if (code !== '200') { return console.error('[trash] 커넥션을 못 빌려 되돌린 컨테이너의 개수를 다시 세지 못했다'); }
             trash.finish_restore(conn, r, function (err, detail) {
                 db.release(conn);
-                if (err) { console.error('[trash] 되돌린 뒤의 마무리 실패: ' + ((detail && detail.message) || detail)); }
+                if (err) { console.error('[trash] 되돌린 컨테이너의 개수를 다시 세지 못했다: ' + ((detail && detail.message) || detail)); }
             });
         });
     }

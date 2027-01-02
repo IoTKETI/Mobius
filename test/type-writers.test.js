@@ -47,8 +47,10 @@ const saved = {};
 
 test.before(() => {
     WRITES.forEach((n) => { saved[n] = db_sql[n]; db_sql[n] = recorder(n); });
-    saved.select_cin_side = db_sql.select_cin_side;   // 새 컨테이너의 경로에 옛 cin 이 없다(mobius/trash.js 의 hide_old_cins)
-    db_sql.select_cin_side = function () { calls.push({ name: 'select_cin_side', args: [arguments[0], arguments[1]] }); arguments[arguments.length - 1](null, []); };
+    ['select_cin_side', 'select_trash_cnt'].forEach((n) => {      // 새 컨테이너의 경로에 옛 cin 도 그 기록도 없다(mobius/trash.js 의 hide_old_cins)
+        saved[n] = db_sql[n];
+        db_sql[n] = function () { calls.push({ name: n, args: [arguments[0], arguments[1]] }); arguments[arguments.length - 1](null, []); };
+    });
     // 생성은 부모 행을 먼저 잠근다(cin 은 빼고 — cin 삽입이 부모 st 를 올리며 잠근다)
     saved.lock_lookup_row = db_sql.lock_lookup_row;
     db_sql.lock_lookup_row = function (conn, ri, cb) { calls.push({ name: 'lock', args: [conn, ri] }); cb(null, gone ? [] : [{ ri: ri }]); };
@@ -67,7 +69,7 @@ test.before(() => {
 });
 
 test.after(() => {
-    WRITES.concat(['select_cin_side', 'lock_lookup_row']).forEach((n) => { db_sql[n] = saved[n]; });
+    WRITES.concat(['select_cin_side', 'select_trash_cnt', 'lock_lookup_row']).forEach((n) => { db_sql[n] = saved[n]; });
     db.transaction = saved.transaction;
     db.supportedResourceTypes = saved.supported;
     cin_window.freeze = saved.freeze; cin_window.present = saved.present;
@@ -119,10 +121,11 @@ test('생성 — 한 문장 타입은 그 insert 하나를 트랜잭션의 커�
 test('생성 — cnt 는 insert_cnt 뒤 부모 st 를 같은 트랜잭션에서 올린다', () => {
     const r = create('3', 'cnt');
     assert.strictEqual(r.code, '200');
-    assert.deepStrictEqual(r.names, ['transaction', 'lock', 'insert_cnt', 'select_cin_side', 'update_parent_st']);
+    assert.deepStrictEqual(r.names, ['transaction', 'lock', 'insert_cnt', 'select_cin_side', 'select_trash_cnt', 'update_parent_st']);
     assert.deepStrictEqual(r.calls[3].args, ['TX', '/Mobius/ae/x']);
-    assert.strictEqual(r.calls[4].args[0], 'TX');
-    assert.strictEqual(r.calls[4].args[1], r.request.targetObject.cnt);
+    assert.deepStrictEqual(r.calls[4].args, ['TX', '/Mobius/ae/x']);
+    assert.strictEqual(r.calls[5].args[0], 'TX');
+    assert.strictEqual(r.calls[5].args[1], r.request.targetObject.cnt);
 });
 
 test('생성 — 잠그고 보니 부모가 없으면(그 사이 지워졌다) 쓰지 않고 404-1', () => {

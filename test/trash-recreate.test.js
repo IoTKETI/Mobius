@@ -160,10 +160,10 @@ for (const mode of ['trigger', 'app']) {
             assert.deepStrictEqual(await num('select cni, cbs from trash_cnt where ri = ?', [c]), { cni: 1, cbs: 10 });
         });
 
-        test('옛 cin 이 없으면 hide_old_cins 가 보내는 문장은 1개다', async () => {
+        test('옛 cin 이 없으면 hide_old_cins 는 읽기 2개만 보낸다', async () => {
             await T.cnt(A, 'empty');
             const list = await ran(() => p((cb) => trash.hide_old_cins(env.conn, { ri: A + '/empty', ct: '20270101T000000' }, cb)));
-            assert.strictEqual(list.length, 1, list.join('\n'));
+            assert.ok(list.length === 2 && list.every((s) => /^select /i.test(s)), list.join('\n'));
             assert.strictEqual(await hide(A + '/empty'), undefined);
         });
 

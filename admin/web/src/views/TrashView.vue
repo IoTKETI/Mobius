@@ -74,8 +74,14 @@ function note(e: TrashEntry): string {
   if (!e.parent) return '부모 리소스가 없어 되돌릴 수 없습니다.'
   if (!e.exists) return ''
   return e.ty === 3
-    ? '같은 이름이 다시 만들어져 있습니다. 되돌리면 옛 데이터를 새 컨테이너에 합칩니다.'
-    : '같은 이름이 다시 만들어져 있습니다. 되돌리면 새 것은 그대로 두고 비어 있는 하위 리소스만 되돌립니다.'
+    ? '같은 이름이 다시 만들어져 있습니다. 되돌리면 옛 데이터를 새 컨테이너에 합치고, 새 컨테이너의 한도(mni·mbs)를 넘는 오래된 데이터는 지워집니다.'
+    : '같은 이름이 다시 만들어져 있습니다. 되돌리면 새 것은 그대로 두고 비어 있는 하위 리소스만 되돌립니다. 하위에 다시 만든 컨테이너가 있으면 옛 데이터를 합치고, 그 한도(mni·mbs)를 넘는 오래된 데이터는 지워집니다.'
+}
+
+/** 같은 이름이나 그 위아래를 나중에 또 지운 항목이 있는가 — 목록은 최신부터라 나중 것은 모두 읽혀 있다 */
+function deletedAgain(e: TrashEntry): boolean {
+  const over = (a: string, b: string) => a === b || b.startsWith(a + '/')
+  return rows.value.some((r) => r.tid > e.tid && (over(r.path, e.path) || over(e.path, r.path)))
 }
 </script>
 
@@ -97,26 +103,28 @@ function note(e: TrashEntry): string {
             <tr><th>이름</th><th>타입</th><th>지운 때</th><th>지운 Origin</th><th class="n">데이터</th><th>비울 때</th><th /></tr>
           </thead>
           <tbody>
-            <tr v-for="e in rows" :key="e.tid">
-              <td class="path">
-                <span class="mono">{{ e.path }}</span>
-                <span v-if="e.rows > 1" class="pg-muted below">하위 {{ (e.rows - 1).toLocaleString() }}개</span>
-                <p v-if="note(e)" class="note">{{ note(e) }}</p>
-              </td>
-              <td class="t">{{ tyName(e.ty) }}</td>
-              <td class="t">{{ fmtTime(e.dt) }}</td>
-              <td class="who"><span v-if="e.fr === 'console'" class="t">관리자 권한</span><span v-else class="mono">{{ e.fr }}</span></td>
-              <td class="n">{{ e.cins.toLocaleString() }}건<br /><span class="pg-muted">{{ bytes(e.bytes) }}</span></td>
-              <td class="t"><span v-if="e.state === 'purging'" class="pg-pill warn">비우는 중</span><template v-else>{{ fmtTime(e.due) }}</template></td>
-              <td>
-                <div class="acts">
-                  <button class="primary" :disabled="busy !== 0 || e.state !== 'kept' || !e.parent" @click="restore(e)">
-                    {{ busy === e.tid && !purging ? '되돌리는 중…' : '되돌리기' }}
-                  </button>
-                  <button class="danger" :disabled="busy !== 0 || e.state !== 'kept'" @click="purging = e">바로 비우기</button>
-                </div>
-              </td>
-            </tr>
+            <template v-for="e in rows" :key="e.tid">
+              <tr :class="{ noted: note(e) }">
+                <td class="path">
+                  <span class="mono">{{ e.path }}</span>
+                  <span v-if="e.rows > 1" class="pg-muted below">하위 {{ (e.rows - 1).toLocaleString() }}개</span>
+                </td>
+                <td class="t">{{ tyName(e.ty) }}</td>
+                <td class="d">{{ fmtTime(e.dt) }}</td>
+                <td class="who"><span v-if="e.fr === 'console'" class="t">관리자 권한</span><span v-else class="mono">{{ e.fr }}</span></td>
+                <td class="n">{{ e.cins.toLocaleString() }}건<br /><span class="pg-muted">{{ bytes(e.bytes) }}</span></td>
+                <td class="d"><span v-if="e.state !== 'kept'" class="pg-pill warn">{{ e.state === 'purging' ? '비우는 중' : '정리 중' }}</span><template v-else>{{ fmtTime(e.due) }}</template></td>
+                <td>
+                  <div class="acts">
+                    <button class="primary" :disabled="busy !== 0 || e.state !== 'kept' || !e.parent" @click="restore(e)">
+                      {{ busy === e.tid && !purging ? '되돌리는 중…' : '되돌리기' }}
+                    </button>
+                    <button class="danger" :disabled="busy !== 0 || e.state !== 'kept'" @click="purging = e">바로 비우기</button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="note(e)" class="note"><td colspan="7">{{ note(e) }}</td></tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -136,6 +144,9 @@ function note(e: TrashEntry): string {
       <p class="dlg">
         데이터 {{ purging.cins.toLocaleString() }}건과 리소스 {{ purging.rows.toLocaleString() }}개를 지웁니다. 되돌릴 수 없습니다.
       </p>
+      <p v-if="deletedAgain(purging)" class="dlg">
+        이 이름이나 그 위아래를 나중에 또 지운 항목이 있습니다. 같은 컨테이너가 들어 있으면 이 항목을 지울 때까지의 데이터는 그 항목에서도 지워집니다.
+      </p>
     </ConfirmDialog>
   </section>
 </template>
@@ -146,8 +157,10 @@ th { white-space: nowrap; }
 .path { min-width: 210px; overflow-wrap: anywhere; }
 .who { min-width: 7rem; overflow-wrap: anywhere; }
 .below { margin-left: 0.6rem; white-space: nowrap; }
-.note { margin: 0.25rem 0 0; font-size: 0.88rem; color: var(--warn); max-width: 60ch; }
-.t { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.noted td { border-bottom: 0; }
+.note td { padding-top: 0; font-size: 0.88rem; color: var(--warn); word-break: keep-all; }
+.t { white-space: nowrap; }
+.d { min-width: 7.2rem; font-variant-numeric: tabular-nums; }
 .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .acts { display: flex; gap: 0.5rem; justify-content: flex-end; white-space: nowrap; }
 .dlg { margin: 0.4rem 0; }

@@ -154,6 +154,19 @@ test('거절 코드와 상태가 표와 같고, 거절도 기록한다', async (
     await refused(whole, 409, 'PURGING', a);
 });
 
+test('새 컨테이너에 합친 항목은 배치가 정리할 때까지 restored 로 보이고, 다시 되돌리거나 비울 수 없다', async () => {
+    const a = await plant(), tid = await remove(a + '/c');
+    await T.cnt(a, 'c');
+    const r = await post(tid, 'restore');
+    assert.deepStrictEqual([r.status, r.body.merged], [200, 1]);
+    assert.strictEqual((await entry(tid)).state, 'restored');
+    for (const what of ['restore', 'purge']) {
+        const no = await post(tid, what);
+        assert.deepStrictEqual([no.status, no.body.error], [409, 'PURGING']);
+        assert.match(no.body.message, /되돌렸거나/);
+    }
+});
+
 test('번호가 아닌 것은 404 다', async () => {
     for (const bad of ['0', '-1', 'x', '1.5', '1e3']) {
         for (const what of ['restore', 'purge']) {

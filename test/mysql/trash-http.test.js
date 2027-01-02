@@ -345,12 +345,54 @@ test('되돌리면 지우기 전 그대로이고, 다시 만든 컨테이너에�
     assert.deepStrictEqual(await shown(c), { cni: 4, cbs: 35 });
     const box = (await cse.get(c)).body['m2m:cnt'];
     assert.strictEqual(box.mni, 100);
+    await counted(c);
+    assert.deepStrictEqual(await all('select state from trash'), [{ state: 'restored' }]);
+    const seen = await recorded(() => p((cb) => trash.purge_tick(env.conn, { now: '20200101T000000' }, cb)));
+    await indexed(seen, [/^select `lookup`.`ri`, `lookup`.`sri` from `trash_cnt` inner join `lookup`/, /^update lookup force index \(ri_UNIQUE\) set `spi`/]);
     for (const u of ['/i1', '/n1', '/deep', '/s']) { assert.strictEqual(Object.values((await cse.get(c + u)).body)[0].pi, box.ri, u); }
     await counted(c);
-    assert.deepStrictEqual(await all('select state from trash'), [{ state: 'purging' }]);
-    await p((cb) => trash.purge_tick(env.conn, { now: '20200101T000000' }, cb));
     for (const t of ['trash', 'trash_cnt', 'cnt_hide']) { assert.deepStrictEqual(await all('select * from ' + t), [], t); }
     assert.deepStrictEqual(await shown(c), { cni: 4, cbs: 35 });
+});
+
+async function recorded(fn) { const tap = lane.recordingTap(); try { await fn(); } finally { tap.restore(); } return tap.seen; }
+async function indexed(seen, shapes) {
+    for (const re of shapes) {
+        const hit = seen.filter((s) => re.test(s.sql)).pop();
+        assert.ok(hit, '' + re);
+        (await all('explain ' + hit.sql, hit.bindings)).forEach((plan) => assert.ok(plan.type !== 'ALL' && plan.type !== 'index', re + ' ' + JSON.stringify(plan)));
+    }
+}
+
+test('같은 컨테이너를 지우고 다시 만들기를 되풀이해도 비울 때가 지난 데이터는 남지 않는다', async () => {
+    const A = '/Mobius/rep', c = A + '/c', now = '20200101T000000';
+    await empty_all();
+    await T.ae('/Mobius', 'rep', 'CREP'); await T.cnt(A, 'c');
+    // 다른 컨테이너 — 표가 몇 줄뿐이면 어느 문장이든 표를 훑는다
+    for (let i = 0; i < 30; i++) { await T.cnt(A, 'o' + i); await T.cin(A + '/o' + i, 'x'); await removed(A + '/o' + i); await T.cnt(A, 'o' + i); }
+    const tids = [];
+    let seen = [];
+    for (let i = 1; i <= 4; i++) {
+        for (const x of ['x', 'y', 'z']) { await T.cin(c, x + i); }
+        tids.push(await removed(c));
+        await T.raw('update trash set dt = ? where tid = ?', [T.stamp(), tids[i - 1]]);
+        assert.deepStrictEqual(await made(A, 3, { 'm2m:cnt': { rn: 'c' } }), [201, 2001]);
+        if (i < 3) { continue; }
+        await T.raw("update trash set due = '20000101T000000' where tid = ?", [tids[i - 3]]);
+        let out = null;
+        seen = await recorded(async () => { out = await p((cb) => trash.purge_tick(env.conn, { now: now }, cb)); });
+        assert.deepStrictEqual([out.entries, out.cins], [1, 3]);
+        assert.deepStrictEqual(await shown(c), { cni: 0, cbs: 0 });
+        assert.strictEqual(Number((await T.one('select count(*) n from cin where pi = ?', [c])).n), 6);
+        await counted(c);
+    }
+    await indexed(seen, [/^select `cnt_hide`.`ri`.* from `trash_cnt` inner join `cnt_hide`/, /^select `ri`, `cs` from `lookup` where `pi` = /]);
+    const r = await back(tids[3]);
+    assert.strictEqual(r.merged, 1);
+    assert.deepStrictEqual(await shown(c), { cni: 6, cbs: 60 });
+    await empty_all();
+    for (const t of ['trash', 'trash_cnt']) { assert.deepStrictEqual(await all('select * from ' + t), [], t); }
+    await counted(c);
 });
 
 test('지우기 · 되돌리기 · 다시 만들기 · cin 생성 · 비우기가 겹쳐도 교착이 없고, 부모 없는 리소스가 없고, 개수가 맞다', async () => {

@@ -52,6 +52,14 @@ test('예산이 다하면 그 조각을 끝으로 멈춘다 — 0 이어도 한 
     assert.deepStrictEqual(await run(c, { chunk: 5, budgetMs: 0 }), { deleted: 2, bytes: 20, done: true, stopped: false });
 });
 
+test('upto 를 주면 그 자리까지만 지운다 — ri 가 비었으면 그 시각은 들지 않는다', async () => {
+    const c = await box(5);
+    const at = await T.raw('select ct, ri from lookup where pi = ? order by ct', [c]);
+    assert.deepStrictEqual(await run(c, { chunk: 2, upto: { ct: at[1].ct, ri: '' } }), { deleted: 1, bytes: 10, done: true, stopped: false });
+    assert.deepStrictEqual(await run(c, { chunk: 2, upto: { ct: at[2].ct, ri: at[2].ri } }), { deleted: 2, bytes: 20, done: true, stopped: false });
+    assert.deepStrictEqual(await left(c), [at[3].ri, at[4].ri]);
+});
+
 test('before 나 after 가 실패하면 그 조각을 되돌리고 실패를 올린다', async () => {
     const c = await box(3);
     for (const o of [{ before: (t, next) => next(true, { code: 'X' }) }, { after: (t, k, b, next) => next(true, { code: 'X' }) }]) {

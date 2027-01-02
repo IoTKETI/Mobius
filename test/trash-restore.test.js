@@ -37,6 +37,7 @@ async function restore(tid) {
     return r;
 }
 const tick = () => p((cb) => trash.purge_tick(env.conn, { now: LATER }, cb));
+const early = () => p((cb) => trash.purge_tick(env.conn, { now: '20200101T000000' }, cb));      // 비울 때가 된 항목이 없다
 const shown = async (ri) => { const r = await cse.get(ri); assert.strictEqual(r.status, 200, ri + ' ' + JSON.stringify(r.body)); const b = r.body['m2m:cnt']; return [b.cni, b.cbs]; };
 const status = async (u) => (await cse.get(u)).status;
 const made = async (pi, ty, body, origin) => { const r = await cse.post(pi, ty, body, origin); assert.strictEqual(r.status, 201, JSON.stringify(r.body)); return r; };
@@ -154,6 +155,7 @@ for (const mode of ['trigger', 'app']) {
             const tid = await del(C1);
             const was = (await made(A, 3, { 'm2m:cnt': { rn: 'c1' } })).body['m2m:cnt'].ri;
             await restore(tid);
+            await early();
             for (const [u, k] of [['/cinA', 'm2m:cin'], ['/cinC', 'm2m:cin'], ['/deep', 'm2m:cnt'], ['/s1', 'm2m:sub']]) {
                 assert.strictEqual((await cse.get(C1 + u)).body[k].pi, was, u);
             }
@@ -237,8 +239,8 @@ for (const mode of ['trigger', 'app']) {
             await made(A, 23, { 'm2m:sub': { rn: 'c1', nu: ['http://127.0.0.1:1/n'] } });
             const r = await restore(tid);
             assert.deepStrictEqual([r.restored, r.merged, r.dropped], [0, 0, 5]);
-            assert.strictEqual((await T.one('select state from trash where tid = ?', [tid])).state, 'purging');
-            await p((cb) => trash.purge_tick(env.conn, { now: '20200101T000000' }, cb));      // 비울 때를 기다리지 않는다
+            assert.strictEqual((await T.one('select state from trash where tid = ?', [tid])).state, 'restored');
+            await early();      // 비울 때를 기다리지 않는다
             assert.deepStrictEqual(await counts(), NONE);
             assert.strictEqual(await n_of('select count(*) n from cin where pi = ?', [C1]), 0);
             assert.strictEqual(await status(C1), 200);       // 새 구독은 그대로다
@@ -255,6 +257,176 @@ for (const mode of ['trigger', 'app']) {
             assert.deepStrictEqual(await dump(), was);
             await restore(tid);
             assert.deepStrictEqual(await shown(C1), [4, 31]);
+        });
+
+        // 합친 cin 의 부모 칸(pi)과 개수는 배치가 고친다 — 관리 프로세스가 다시 떠도 끊기지 않는다
+        test('합친 것은 배치가 마무리한다 — pi 와 개수를 맞추고 항목을 지운다', async () => {
+            const tid = await del(C1);
+            const was = (await made(A, 3, { 'm2m:cnt': { rn: 'c1' } })).body['m2m:cnt'].ri;
+            await made(C1, 4, { 'm2m:cin': { rn: 'n1', con: 'x' } });
+            const r = await start(tid);
+            assert.strictEqual(r.merged, 1);
+            assert.strictEqual((await T.one('select state from trash where tid = ?', [tid])).state, 'restored');
+            assert.deepStrictEqual(await shown(C1), [4, 31]);                          // 되돌린 것은 벌써 보인다
+            await refused(tid, { refuse: 'PURGING' });
+            await p((cb) => sql.adjust_cnt_counters(env.conn, C1, 2, 0, cb));          // 옮기는 사이에 어긋난 몫
+            assert.deepStrictEqual(await early(), { entries: 1, cins: 0, rows: 1, more: false });
+            for (const u of ['/cinA', '/cinC', '/n1']) { assert.strictEqual((await cse.get(C1 + u)).body['m2m:cin'].pi, was, u); }
+            assert.deepStrictEqual(await shown(C1), [4, 31]);
+            await counted(C1);
+            assert.deepStrictEqual(await counts(), NONE);
+        });
+
+        test('마무리가 도중에 실패하면 다음 배치가 다시 한다', async () => {
+            const tid = await del(C1);
+            const was = (await made(A, 3, { 'm2m:cnt': { rn: 'c1' } })).body['m2m:cnt'].ri;
+            await restore(tid);
+            const real = sql.set_lookup_spi;
+            sql.set_lookup_spi = function (c, ris, spi, cb) { cb(true, { message: '끊겼다' }); };
+            try { await assert.rejects(early(), /끊겼다/); } finally { sql.set_lookup_spi = real; }
+            assert.strictEqual((await T.one('select state from trash where tid = ?', [tid])).state, 'restored');
+            await early();
+            assert.strictEqual((await cse.get(C1 + '/cinB')).body['m2m:cin'].pi, was);
+            assert.deepStrictEqual(await shown(C1), [3, 30]);
+            assert.deepStrictEqual(await counts(), NONE);
+        });
+
+        test('합친 컨테이너는 마무리가 끝난 뒤에 스윕한다', async () => {
+            const tid = await del(C1);
+            await made(A, 3, { 'm2m:cnt': { rn: 'c1', mni: 1 } });
+            await restore(tid);
+            await p((cb) => sql.purge_sweep(env.conn, {}, cb));
+            assert.strictEqual(await n_of('select count(*) n from cin where pi = ?', [C1]), 3);
+            await early();
+            await p((cb) => sql.purge_sweep(env.conn, {}, cb));
+            assert.deepStrictEqual(await T.ris("pi = ? and ty = '4'", [C1]), [C1 + '/cinC']);
+            await counted(C1);
+        });
+
+        test('데이터의 주인은 경로를 모두 잠근 뒤에 읽는다', async () => {
+            const tid = await del(A);
+            const seen = [], real = [sql.select_rows_in, sql.select_trash_cnts];
+            sql.select_rows_in = function (c, ris, lock, cb) { if (lock) { seen.push('잠금'); } real[0](c, ris, lock, cb); };
+            sql.select_trash_cnts = function () { seen.push('주인'); real[1].apply(null, arguments); };
+            try { await start(tid); } finally { sql.select_rows_in = real[0]; sql.select_trash_cnts = real[1]; }
+            assert.ok(seen.length > 3 && seen.lastIndexOf('잠금') < seen.indexOf('주인'), seen.join());
+        });
+
+        // ── 지우고 다시 만들기를 되풀이할 때 ── 그 경로의 cin 은 언제나 마지막 항목의 것이다. 먼저 지운 데이터도 그 항목의 비울 때가
+        // 되면 지운다. 그때의 데이터인지는 지운 때(trash.dt)보다 앞에 생겼는지로 안다
+        const expire = (tid) => T.raw("update trash set due = '20000101T000000' where tid = ?", [tid]);
+        // 지운 때를 심은 cin 의 시각에 맞춘다(T.stamp 는 부를 때마다 1초씩 뒤다)
+        async function del_then(ri) { const tid = await del(ri); await T.raw('update trash set dt = ? where tid = ?', [T.stamp(), tid]); return tid; }
+        const again = (rn, more) => made(A, 3, { 'm2m:cnt': Object.assign({ rn: rn }, more) });
+
+        test('지우고 다시 만들기를 되풀이해도 비울 때가 지난 데이터는 남지 않는다', async () => {
+            const tids = [];
+            for (let i = 1; i <= 4; i++) {
+                tids.push(await del_then(C1));
+                await again('c1');
+                for (const x of ['x', 'y', 'z']) { await T.cin(C1, x + i); }
+                if (i >= 3) {
+                    await expire(tids[i - 3]);
+                    const out = await early();
+                    assert.deepStrictEqual([out.entries, out.cins], [1, i === 3 ? 4 : 3], '' + i);      // 첫 항목에는 deep 의 cin 도 있다
+                }
+                assert.strictEqual(await n_of('select count(*) n from cin where pi = ?', [C1]), Math.min(3 + 3 * i, 9), '' + i);      // 비울 때가 안 된 둘과 지금 것
+                assert.deepStrictEqual(await shown(C1), [3, 30]);
+                await counted(C1);
+            }
+            assert.deepStrictEqual(await num('select hn, hb from cnt_hide where ri = ?', [C1]), { hn: 6, hb: 60 });
+            assert.deepStrictEqual(await num('select tid, cni, cbs from trash_cnt where ri = ?', [C1]), { tid: tids[3], cni: 6, cbs: 60 });
+            await restore(tids[3]);      // 남은 것은 그대로 되돌릴 수 있다
+            assert.deepStrictEqual(await shown(C1), [9, 90]);
+            await early();
+            await counted(C1);
+        });
+
+        test('다시 만든 컨테이너에 cin 이 없었어도 앞 항목의 데이터를 지운다', async () => {
+            const one = await del_then(C1);
+            await again('c1');
+            await del_then(C1);
+            await again('c1');
+            await T.cin(C1, 'y1');
+            await expire(one);
+            assert.strictEqual((await early()).cins, 4);      // c1 의 셋과 deep 의 하나
+            assert.deepStrictEqual(await shown(C1), [1, 10]);
+            assert.deepStrictEqual(await num('select hn, hb from cnt_hide where ri = ?', [C1]), { hn: 0, hb: 0 });
+            await counted(C1);
+            await tick();                                     // 나중 항목까지 비우면 스윕이 빈 경계를 걷는다
+            await p((cb) => sql.purge_sweep(env.conn, {}, cb));
+            assert.strictEqual(await n_of('select count(*) n from cnt_hide where ri = ?', [C1]), 0);
+            assert.deepStrictEqual(await shown(C1), [1, 10]);
+        });
+
+        test('자리를 넘긴 데이터를 지울 때 보이는 cin 은 지우지 않는다', async () => {
+            const one = await del(C1);
+            await again('c1');
+            await T.cin(C1, 'x1');
+            const two = await del_then(C1);
+            await again('c1');
+            await T.cin(C1, 'y1');
+            await T.raw("update trash set dt = '20990101T000000' where tid = ?", [one]);      // 시계가 뒤로 갔다
+            await expire(one);
+            await early();
+            assert.deepStrictEqual(await shown(C1), [1, 10]);
+            assert.strictEqual(await status(C1 + '/y1'), 200);
+            assert.strictEqual((await T.one('select tid from trash')).tid, two);
+            await counted(C1);
+        });
+
+        test('자리를 넘긴 데이터를 지우려는 사이 되돌려 합쳤으면 지우지 않는다', async () => {
+            const one = await del_then(C1);
+            await again('c1');
+            await T.cin(C1, 'x1');
+            const two = await del_then(C1);
+            await again('c1');
+            await expire(one);
+            const real = sql.select_trash_passed;
+            let found = 0;
+            sql.select_trash_passed = function (c, t, ris, cb) { real(c, t, ris, (e, rows) => { found = rows.length; start(two).then(() => cb(e, rows), cb); }); };
+            try { await early(); } finally { sql.select_trash_passed = real; }
+            assert.strictEqual(found, 1);
+            await early();
+            assert.deepStrictEqual(await shown(C1), [4, 40]);
+            await counted(C1);
+        });
+
+        test('되돌려 합친 데이터는 그 뒤 다시 지운 항목의 것이다 — 앞 항목의 정리가 지우지 않는다', async () => {
+            const one = await del(C1);
+            await again('c1');
+            await restore(one);                       // one 은 restored — 배치가 아직 안 돌았다
+            const two = await del(C1);
+            await T.raw("update trash set dt = '20990101T000000' where tid = ?", [one]);
+            await again('c1');
+            await early();
+            assert.deepStrictEqual(await num('select tid, cni, cbs from trash_cnt where ri = ?', [C1]), { tid: two, cni: 3, cbs: 30 });
+            await restore(two);
+            assert.deepStrictEqual(await shown(C1), [3, 30]);
+        });
+
+        test('지금 컨테이너가 없으면 자리를 넘긴 데이터를 건드리지 않는다 — 나중 항목이 비울 때 지운다', async () => {
+            const one = await del_then(C1);
+            await again('c1');
+            await T.cin(C1, 'x1');
+            const two = await del_then(C1);
+            await expire(one);
+            assert.strictEqual((await early()).cins, 1);      // deep 의 cin 하나 — c1 은 나중 항목의 것이다
+            assert.strictEqual(await n_of('select count(*) n from cin where pi = ?', [C1]), 4);
+            await expire(two);
+            assert.strictEqual((await early()).cins, 4);
+            assert.deepStrictEqual(await counts(), NONE);
+        });
+
+        test('빈 컨테이너를 지우고 다시 만들면 스윕이 바로 돌본다', async () => {
+            await T.cnt(A, 'e');
+            const E = A + '/e';
+            await del(E);
+            await again('e', { mni: 2 });
+            assert.strictEqual(await n_of('select count(*) n from trash_cnt where ri = ?', [E]), 0);
+            for (const x of ['a', 'b', 'c', 'd']) { await made(E, 4, { 'm2m:cin': { rn: x, con: 'x' } }); }
+            await p((cb) => sql.purge_sweep(env.conn, {}, cb));
+            assert.strictEqual(await n_of('select count(*) n from cin where pi = ?', [E]), 2);
         });
 
         test('되돌린 것을 다시 지우고 다시 되돌릴 수 있다', async () => {

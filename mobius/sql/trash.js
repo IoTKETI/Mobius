@@ -249,9 +249,9 @@ exports.reduce_trash_cnt = function (connection, ri, n, bytes, callback) {
 
 // ── 비우기(trash.purge_tick) ─────────────────────────────────────────────────
 
-// 비울 항목의 번호 n 개 — 비울 때(due)가 지난 것과, 비우다 만 것(state = purging).
+// 배치가 할 항목 n 개 [{tid, path, dt, state}] — 비울 때(due)가 지난 것, 비우다 만 것(purging), 되돌렸고 정리가 남은 것(restored).
 exports.select_due_trash = function (connection, now, n, callback) {
-    facade.run(facade.k('trash').select('tid').where({ state: 'purging' })
+    facade.run(facade.k('trash').select('tid', 'path', 'dt', 'state').whereIn('state', ['purging', 'restored'])
         .orWhere(function () { this.where({ state: 'kept' }).andWhere('due', '<=', now); })
         .orderBy('tid', 'asc').limit(n), connection, callback);
 };
@@ -268,6 +268,19 @@ exports.delete_trash = function (connection, tid, callback) {
 // 한 항목이 갖고 있는 옛 cin 의 경로 n 개
 exports.select_trash_cnts = function (connection, tid, n, callback) {
     facade.run(facade.k('trash_cnt').select('ri', 'cni', 'cbs').where({ tid: tid }).orderBy('ri', 'asc').limit(n), connection, callback);
+};
+
+// 항목이 갖고 있는 경로 가운데 지금 컨테이너가 있는 것 n 개 [{ri, sri}] — 되돌리며 새 컨테이너에 합친 것이다(trash.js 의 finish_merge).
+exports.select_trash_merged = function (connection, tid, n, callback) {
+    facade.run(facade.k('trash_cnt').join('lookup', 'lookup.ri', 'trash_cnt.ri').select('lookup.ri', 'lookup.sri')
+        .where({ 'trash_cnt.tid': tid, 'lookup.ty': 3 }).limit(n), connection, callback);
+};
+
+// ris 가운데 데이터가 다른 항목의 것이 되었고 지금 컨테이너가 있는 경로와 그 숨김 경계 [{ri, ct, cri}]. 경계(cnt_hide)는 컨테이너가
+// 있을 때만 있다.
+exports.select_trash_passed = function (connection, tid, ris, callback) {
+    facade.run(facade.k('trash_cnt').join('cnt_hide', 'cnt_hide.ri', 'trash_cnt.ri').select('cnt_hide.ri', 'cnt_hide.ct', 'cnt_hide.cri')
+        .whereIn('trash_cnt.ri', ris).whereNot('trash_cnt.tid', tid), connection, callback);
 };
 
 // tid 를 같이 본다 — 같은 경로를 또 지우면 나중 항목이 그 기록을 갖는다(replace_trash_cnt).

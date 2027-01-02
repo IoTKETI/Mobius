@@ -131,7 +131,7 @@ test('cnt 생성: lookup · cnt · 옛 cin 이 있는지 · 부모 st 를 트랜
     const r = await observe(() => create('cnt', 3, base(par.ri, 'child', 3, { mni: '10', mbs: '100', mia: '0', cni: 0, cbs: 0, li: '', or: '', disr: 'false' }), { cnt: par }));
     assert.strictEqual(r.code, '200');
     assert.strictEqual(r.outer, 1);
-    assert.deepStrictEqual(r.seen, ['select ri', 'insert into lookup', 'insert into cnt', 'select ri', 'update lookup']);   // 앞의 select 는 부모 잠금, 뒤는 그 경로에 남은 옛 cin 찾기(trash.hide_old_cins)
+    assert.deepStrictEqual(r.seen, ['select ri', 'insert into lookup', 'insert into cnt', 'select ri', 'select ri', 'update lookup']);   // 앞의 select 는 부모 잠금, 뒤의 둘은 그 경로에 남은 옛 cin 과 그 기록 찾기(trash.hide_old_cins)
     assert.strictEqual(await st_of(par.ri), 1);
 });
 

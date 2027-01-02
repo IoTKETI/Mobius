@@ -594,7 +594,8 @@ export interface TrashEntry {
   fr: string
   dt: string
   due: string
-  state: 'kept' | 'purging'
+  /** 보관 중 · 비우는 중 · 되돌렸고 주기 작업이 남은 것을 정리하는 중 */
+  state: 'kept' | 'purging' | 'restored'
   rows: number
   cins: number
   bytes: number

@@ -6,6 +6,7 @@
 // **지워도 되는가와 개수를 고치는 일은 부르는 쪽이 정한다** — 이 파일은 카운터(cnt.cni · cbs)도 숨김 경계(cnt_hide)도 휴지통
 // 표(trash_cnt)도 모른다. 부르는 쪽이 조각마다 before · after 로 한다. 같은 트랜잭션 안이라 지운 것과 고친 개수가 어긋나지 않는다.
 //   휴지통 비우기(mobius/trash.js)  before — 그 경로에 컨테이너가 다시 생겼으면 멈춘다 · after — trash_cnt 를 내린다
+//   자리를 넘긴 데이터(같은 파일)   before — 지울 것이 지금 컨테이너의 경계 아래인지 다시 본다 · after — cnt · cnt_hide · trash_cnt 를 내린다
 
 var db = require('./db');
 var db_sql = require('./sql_action');
@@ -46,6 +47,7 @@ function remove(t, rows, cb) {
 /**
  * pi 의 cin 을 오래된 것부터 지운다.
  *   opts.chunk                     한 조각의 건수(기본 CHUNK)
+ *   opts.upto                      {ct, ri} — (ct, ri) 가 이것 이하인 cin 만. ri 가 '' 이면 ct 보다 앞의 것만이다
  *   opts.budgetMs                  이 시간을 쓰면 그 조각을 끝으로 멈춘다(없으면 끝까지). 0 이어도 한 조각은 지운다
  *   opts.onProgress()              조각이 끝날 때마다
  *   opts.before(t, next)           조각의 첫 일. next(true, detail) 실패 · next(null, true) 계속 · next(null, false) 지우지 않고 멈춘다
@@ -82,7 +84,11 @@ exports.run = function (conn, pi, opts, cb) {
     })();
 
     function take(t, finish) {
-        db_sql.select_cin_side(t, pi, 'asc', null, chunk, function (err, rows) {
+        function oldest(next) {
+            if (o.upto) { return db_sql.select_cin_upto(t, pi, o.upto, chunk, next); }
+            db_sql.select_cin_side(t, pi, 'asc', null, chunk, next);
+        }
+        oldest(function (err, rows) {
             if (err) { return finish(true, rows); }
             rows = rows || [];
             remove(t, rows, function (rerr, r) {
