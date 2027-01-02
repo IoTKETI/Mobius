@@ -143,8 +143,8 @@ function note(e: TrashEntry): string {
 <style scoped>
 .lead { max-width: 72ch; word-break: keep-all; }
 th { white-space: nowrap; }
-.path { min-width: 240px; overflow-wrap: anywhere; }
-.who { min-width: 8.5rem; overflow-wrap: anywhere; }
+.path { min-width: 210px; overflow-wrap: anywhere; }
+.who { min-width: 7rem; overflow-wrap: anywhere; }
 .below { margin-left: 0.6rem; white-space: nowrap; }
 .note { margin: 0.25rem 0 0; font-size: 0.88rem; color: var(--warn); max-width: 60ch; }
 .t { white-space: nowrap; font-variant-numeric: tabular-nums; }
