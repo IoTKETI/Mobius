@@ -18,6 +18,44 @@ A single page per language covering the whole path from first install to daily u
 - **Running** — the first-start wizard, the settings commands, sealed secrets, the admin console, and what each exit code means
 - **Usage** — worked `curl` examples from registering an AE through storing data, discovery, subscriptions and access control
 
+## What's New in 4.4.0
+
+### Stability
+- Several malformed requests ended the worker that handled them, and the other requests in that worker were lost with it. Some needed no authentication. They are now refused with `400` or `404`, or the odd part is ignored:
+  - an address without a path, such as `GET *`
+  - a query parameter or an attribute named like a built-in object property, such as `hasOwnProperty` or `toString`
+  - an object where an attribute takes a string
+  - an `nu`, `poa` or `mid` entry that is not a string, and an `nu` or `poa` entry that cannot be read as an address
+
+### Access control
+- `acip` takes address ranges as well as single addresses: `10.0.0.0/8` for `ipv4`, `2001:db8::/32` for `ipv6`.
+- A malformed rule is refused with `400`: an `acip` that is not an object, has a name other than `ipv4` and `ipv6`, holds something other than a list or a range that cannot be read, and any name in a rule or in `acco` that TS-0004 does not define, such as `acro` for `acor`. Earlier versions stored such a rule and left out the condition they could not read, so it could let through the requests it was meant to stop.
+
+### Subscriptions
+- Creating a subscription counts as creating a child resource. The subscriptions with `net` 3 that are already on the same resource receive a notification that carries the new `m2m:sub`.
+- The `nu` of a subscription update is checked like the one of a create: a resource identifier that points to nothing is refused with `500` (`5204`). Both accept every form of identifier that notifications can be delivered to.
+- `net` and `nct` have to fit each other as in TS-0001: `net` 6 and 7 stand alone, `nct` 4 goes only with `net` 6, and `net` 7 takes only `nct` 2. Other combinations are refused with `400`.
+- `rl` is stored and returned as the object that was sent.
+
+### Admin console
+- The setup questions ask for the login and password of the console administrator, so the console can be used right after the first start.
+- The console can be opened from another computer on the same network. The setup questions ask for it, and the new key `adminLan` changes it later. Mobius prints the address at the end of its start-up log, and `npm run status` prints it again.
+- A new screen finds the AEs and containers that have not been used for 6 months, 1, 2 or 3 years. It only lists them.
+- The list of expired resources leaves out contentInstances, which are deleted with their container, and counts the rest completely. On a large MySQL table the list used to end in a timeout.
+- When the console is opened without a proxy, the address has to be an IP address, `localhost` or the name of the computer. Other host names are refused with `403`, which keeps web pages elsewhere from reaching the console through the browser of a computer on the network.
+- `npm run conf` also shows whether the console keys have been applied.
+
+### Upgrading from 4.3
+1. There is no migration and no new dependency.
+2. Check what you run against the changes above:
+   - A receiver whose subscription has `net` 3 should expect `m2m:sub`. To receive only contentInstances, add `"chty": [4]` to `enc`.
+   - Policies that are already stored are not checked again. Look for misspelled names in `acr`, `acco` and `acip`, and correct them. An address range in `acip` matched nothing before and now admits the addresses in it.
+   - A console opened under a host name of your own without nginx has to be opened by IP address or computer name.
+3. Get the code, build the console screens again with `cd admin/web && npm install && npm run build`, and start Mobius.
+4. To open the console to the same network, run `npm run conf -- set adminLan on` and restart. Existing accounts stay as they are.
+
+To go back to 4.3, start the old code. The database is the same.
+
 ## What's New in 4.3.0
 
 ### Containers
@@ -500,9 +538,11 @@ also shows how to do the MySQL step with MySQL Workbench.
 
 ## Configuration
 Everything Mobius reads sits in one file, `conf.json`. It is not part of the repository, so the
-first start creates it: run `node mobius.js` in an interactive terminal and it asks seven
-questions — database, database password, CSE name, CSE-ID, SP-ID, super-user origin and HTTP
-port — writes the file and then boots.
+first start creates it: run `node mobius.js` in an interactive terminal. It asks for the
+database, database password, CSE name, CSE-ID, SP-ID, super-user origin and HTTP port, then for
+the login and password of the console administrator and whether other computers on the same
+network may open the console. It writes the file and then boots. The password of the console
+administrator is kept only as a hash, and not in `conf.json`.
 
 ```bash
 node mobius.js         # first run: asks, writes conf.json, starts
@@ -569,11 +609,15 @@ Once it is up, `npm run status` reports the master process, the port it is liste
 setting that is waiting for a restart.
 
 ### Admin console
-`node mobius.js` also starts the management process, which serves the admin console on `127.0.0.1:7580`. The console is a web portal with accounts: a user who signs up sees and edits the resources under the AEs linked to the account, and an administrator also gets the operator screens (expired and unconnected resources, access control policies, subscriptions, AE and user management). Requests that devices send to the oneM2M API on the HTTP port are judged and answered as before.
+`node mobius.js` also starts the management process, which serves the admin console on `127.0.0.1:7580`. The console is a web portal with accounts: a user who signs up sees and edits the resources under the AEs linked to the account, and an administrator also gets the operator screens (expired, unconnected and long-unused resources, access control policies, subscriptions, AE and user management). Requests that devices send to the oneM2M API on the HTTP port are judged and answered as before.
 
-The screens are built once with `cd admin/web && npm install && npm run build`. On the first start with no administrator, an account `admin` with the password `admin` is created. It can sign in only from the server itself (a browser on the server, or `ssh -L 7580:127.0.0.1:7580`), and it has to change its name and password before anything else works. To reach the console from outside, put nginx with HTTPS in front of it. The server block, the accounts and the roles are described in [admin/README.md](https://github.com/IoTKETI/Mobius/blob/lite/admin/README.md) on the `lite` branch.
+The screens are built once with `cd admin/web && npm install && npm run build`. Sign in as the administrator chosen in the setup questions. An installation that did not go through them and has no administrator gets an account `admin` with the password `admin` on its first start. It can sign in only from the server itself (a browser on the server, or `ssh -L 7580:127.0.0.1:7580`), and it has to change its name and password before anything else works.
 
-The keys of the console are `adminPort`, `adminHost`, `adminCseHost`, `adminCsePort`, `adminCsePublicUrl` (the address devices use to reach Mobius, shown in the device guide of the console) and `adminOrigin`. The keys `adminPassword` and `adminAutoStart` are no longer read, and `npm run conf` reports them as unknown. If every administrator forgets the password, reset one on the server with `node tools/console-account.js reset <login>`.
+To open the console from another computer on the same network, answer yes in the setup questions, or run `npm run conf -- set adminLan on` and restart. Mobius prints the address to open at the end of its start-up log, and `npm run status` prints it again. This connection is not encrypted, so turn it on only in a network you trust. Open the console by IP address, `localhost` or the name of the computer; other host names are refused with `403`.
+
+To reach the console from outside that network, put nginx with HTTPS in front of it. The server block, the accounts and the roles are described in [admin/README.md](https://github.com/IoTKETI/Mobius/blob/lite/admin/README.md) on the `lite` branch.
+
+The keys of the console are `adminPort`, `adminHost`, `adminLan`, `adminCseHost`, `adminCsePort`, `adminCsePublicUrl` (the address devices use to reach Mobius, shown in the device guide of the console) and `adminOrigin`. The keys `adminPassword` and `adminAutoStart` are no longer read, and `npm run conf` reports them as unknown. If every administrator forgets the password, reset one on the server with `node tools/console-account.js reset <login>`.
 
 ## Library Dependencies
 `npm install` brings in everything listed in `package.json`, and nothing has to be installed by
