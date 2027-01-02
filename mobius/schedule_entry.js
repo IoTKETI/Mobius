@@ -33,7 +33,9 @@ function parse_field(text, d) {
 
 /** @returns the [lo, hi, step] lists of the 7 fields, or null when the format is wrong */
 exports.parse = function (entry) {
-    var parts = String(entry).trim().split(/\s+/);
+    // Only a string is a window: String() throws on {"toString":1}
+    if (typeof entry !== 'string') { return null; }
+    var parts = entry.trim().split(/\s+/);
     if (parts.length === 6) { parts.push('*'); }
     if (parts.length !== 7) { return null; }
     var fields = [];

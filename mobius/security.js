@@ -19,6 +19,7 @@ var db_sql = require('./sql_action');
 var local_ip = require('./local_ip');
 var acp_observe = require('./acp_observe');
 var schedule_entry = require('./schedule_entry');
+var ip_range = require('./ip_range');
 
 var moment = require('moment');
 
@@ -59,7 +60,7 @@ function parse_acp_rule(raw, attr, ri) {
 function actw_matches(window, now) {
     if (!schedule_entry.parse(window)) {
         // A window that cannot be evaluated does not allow.
-        console.error('[security] actw 형식이 m2m:scheduleEntry 가 아니다: ' + window);
+        console.error('[security] actw 형식이 m2m:scheduleEntry 가 아니다: ' + JSON.stringify(window));
         return false;
     }
     return schedule_entry.matches(window, now);
@@ -130,31 +131,34 @@ function client_ipv4_of(request) {
     return request.remote_address.replace('::ffff:', '');
 }
 
-/** Whether the acip (allowed IP) condition passes. An empty list means unrestricted. */
+/** Whether the acip (allowed IP) condition passes. An entry is an address or a range (10.0.0.0/8); the comparison rules are in mobius/ip_range.js. An empty list means unrestricted. */
 function acip_allows(acip, request) {
     if (acip == null) {
         return true;                    // no acip at all: no IP restriction
     }
-    if (acip.hasOwnProperty('ipv4')) {
+    if (Object.prototype.hasOwnProperty.call(acip, 'ipv4')) {
         var list4 = acip['ipv4'] || [];
         var keys4 = Object.keys(list4);
         if (keys4.length === 0) {
             return true;                // empty list = unrestricted
         }
+        if (!request.remote_address) {
+            return false;               // a connection the peer has already closed has no socket address
+        }
         var mine = client_ipv4_of(request);
         for (var i = 0; i < keys4.length; i++) {
-            if (list4[keys4[i]] == mine) { return true; }
+            if (ip_range.matches(list4[keys4[i]], mine, 4)) { return true; }
         }
         return false;
     }
-    if (acip.hasOwnProperty('ipv6')) {
+    if (Object.prototype.hasOwnProperty.call(acip, 'ipv6')) {
         var list6 = acip['ipv6'] || [];
         var keys6 = Object.keys(list6);
         if (keys6.length === 0) {
             return true;
         }
         for (var j = 0; j < keys6.length; j++) {
-            if (list6[keys6[j]] == request.remote_address) { return true; }
+            if (ip_range.matches(list6[keys6[j]], request.remote_address, 6)) { return true; }
         }
         return false;
     }
@@ -188,7 +192,7 @@ function acor_allows(rule, from, access_value) {
 
 /** Originator (acor) only. A missing acor key means no originator restriction. */
 function acor_matches(rule, from) {
-    if (!rule.hasOwnProperty('acor')) {
+    if (!Object.prototype.hasOwnProperty.call(rule, 'acor')) {
         return true;
     }
 
@@ -217,7 +221,7 @@ function evaluate_acr(rule, request, from, access_value) {
 function evaluate_acr_traced(rule, request, from, access_value) {
     var acco_ok = true;
 
-    if (rule.hasOwnProperty('acco')) {
+    if (Object.prototype.hasOwnProperty.call(rule, 'acco')) {
         var acco = rule.acco;
         var keys = Object.keys(acco || {});
         if (keys.length === 0) {
@@ -294,7 +298,7 @@ function evaluate_acp_rows(rows, request, cr, access_value, field, cr_fallback) 
             continue;
         }
 
-        if (!ruleObj.hasOwnProperty('acr')) {
+        if (!Object.prototype.hasOwnProperty.call(ruleObj, 'acr')) {
             trace.evaluated.push({ ri: rows[i].ri, skipped: true, reason: 'no_acr', rules: [] });
             // pv ends here with a creator comparison; pvs moves on to the next ACP.
             if (cr_fallback) {

@@ -15,7 +15,7 @@ var OPS = {
 function access_value_of(op) {
     if (op === undefined || op === null) { return OPS.RETRIEVE; }
     var key = String(op).toUpperCase();
-    if (OPS.hasOwnProperty(key)) { return OPS[key]; }
+    if (Object.prototype.hasOwnProperty.call(OPS, key)) { return OPS[key]; }
     // access_value passed directly
     if (/^\d+$/.test(String(op))) { return String(op); }
     return null;
@@ -196,7 +196,7 @@ exports.simulate = function (connection, params, callback) {
                         warn(warnings, 'parse_error', r.ri, field + ' 를 읽을 수 없어 이 ACP 를 건너뛴다');
                         return;
                     }
-                    if (!obj.hasOwnProperty('acr')) {
+                    if (!Object.prototype.hasOwnProperty.call(obj, 'acr')) {
                         warn(warnings, 'pv_no_acr', r.ri,
                             field + ' 에 acr 이 없어 여기서 평가가 끝난다 — 뒤 ACP 는 보지 않는다');
                     }

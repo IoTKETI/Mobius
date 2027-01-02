@@ -18,10 +18,22 @@ var url = require('url');
 var util = require('util');
 var responder = require('./responder');
 var schedule_entry = require('./schedule_entry');
+var ip_range = require('./ip_range');
 
 
 // acop is a 6-bit mask: 1 CREATE / 2 RETRIEVE / 4 UPDATE / 8 DELETE / 16 NOTIFY / 32 DISCOVERY
 var ACOP_MAX = 63;
+
+// Names allowed in a rule (accessControlRule), an acco entry and acip (TS-0004 table 6.3.5.27-1). The evaluation (security.evaluate_acr)
+// does not look at unknown names, so storing one means that the condition does not exist: writing acro for acor opens the rule to everyone.
+// acod, acaf and aclr are in the standard and are accepted, but they are only stored, not evaluated.
+var RULE_NAMES = ['acor', 'acop', 'acco', 'acod', 'acaf'];
+var CONTEXT_NAMES = ['actw', 'acip', 'aclr'];
+var ACIP_NAMES = ['ipv4', 'ipv6'];
+
+function only_names(obj, names) {
+    return Object.keys(obj).every(function (name) { return names.indexOf(name) !== -1; });
+}
 
 /**
  * Validates a pv or pvs value. Does not touch the database and never throws. Only values being written are checked; stored ACPs are not validated on read or evaluation (acp_lint scans those separately).
@@ -42,7 +54,7 @@ exports.validate_privileges = function (obj, attr) {
     if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
         return deny('400-56', attr);
     }
-    if (!obj.hasOwnProperty('acr')) {
+    if (!Object.prototype.hasOwnProperty.call(obj, 'acr')) {
         // pv:{} is rejected here; during evaluation it would end the decision at this point and hide the ACPs after it.
         return deny('400-23', attr + '.acr');
     }
@@ -63,9 +75,12 @@ exports.validate_privileges = function (obj, attr) {
         if (rule === null || typeof rule !== 'object' || Array.isArray(rule)) {
             return deny('400-56', at);
         }
+        if (!only_names(rule, RULE_NAMES)) {
+            return deny('400-91', at);
+        }
 
         // A rule without acop would throw during evaluation (HTTP 500 instead of 403).
-        if (!rule.hasOwnProperty('acop')) {
+        if (!Object.prototype.hasOwnProperty.call(rule, 'acop')) {
             return deny('400-57', at + '.acop');
         }
         // Number() reads null, '', false and [] as 0 and true as 1, so acop must be a number or a string of digits.
@@ -81,7 +96,7 @@ exports.validate_privileges = function (obj, attr) {
                 message: '아무 권한도 주지 않는 규칙이다' });
         }
 
-        if (rule.hasOwnProperty('acor')) {
+        if (Object.prototype.hasOwnProperty.call(rule, 'acor')) {
             if (!Array.isArray(rule.acor)) {
                 return deny('400-13', at + '.acor');
             }
@@ -103,7 +118,7 @@ exports.validate_privileges = function (obj, attr) {
             }
         }
 
-        if (rule.hasOwnProperty('acco')) {
+        if (Object.prototype.hasOwnProperty.call(rule, 'acco')) {
             if (!Array.isArray(rule.acco)) {
                 return deny('400-14', at + '.acco');
             }
@@ -113,7 +128,10 @@ exports.validate_privileges = function (obj, attr) {
                 if (one === null || typeof one !== 'object' || Array.isArray(one)) {
                     return deny('400-56', ck);
                 }
-                if (one.hasOwnProperty('actw')) {
+                if (!only_names(one, CONTEXT_NAMES)) {
+                    return deny('400-91', ck);
+                }
+                if (Object.prototype.hasOwnProperty.call(one, 'actw')) {
                     if (!Array.isArray(one.actw)) {
                         return deny('400-59', ck + '.actw');
                     }
@@ -122,17 +140,40 @@ exports.validate_privileges = function (obj, attr) {
                             // Anything that is not an m2m:scheduleEntry would be refused, with a log line, at every evaluation.
                             return deny('400-59', ck + '.actw[' + w + ']');
                         }
-                        var fields = String(one.actw[w]).trim().split(/\s+/);
+                        var fields = one.actw[w].trim().split(/\s+/);
                         if (/^\d+$/.test(fields[0]) || /^\d+$/.test(fields[1])) {
                             warnings.push({ rule: 'actw_second_pinned', path: ck + '.actw[' + w + ']',
                                 message: '초 또는 분이 한 값이다 — 그 순간에만 열린다' });
                         }
                     }
                 }
-                if (one.hasOwnProperty('acip') && one.acip !== null && typeof one.acip === 'object') {
-                    if (one.acip.hasOwnProperty('ipv4') && one.acip.hasOwnProperty('ipv6')) {
+                if (Object.prototype.hasOwnProperty.call(one, 'acip')) {
+                    // When acip is not an object or a name in it is wrong ({"ip": […]}), the evaluation (security.acip_allows) finds neither ipv4 nor ipv6 and
+                    // reads it as no IP limit, so an ACP meant to lock opens to every address. For no limit, leave acip out or send {}.
+                    if (one.acip === null || typeof one.acip !== 'object' || Array.isArray(one.acip) || !only_names(one.acip, ACIP_NAMES)) {
+                        return deny('400-90', ck + '.acip');
+                    }
+                    if (Object.prototype.hasOwnProperty.call(one.acip, 'ipv4') && Object.prototype.hasOwnProperty.call(one.acip, 'ipv6')) {
                         // acip_allows stops at ipv4, so ipv6 would be dead configuration.
                         return deny('400-60', ck + '.acip');
+                    }
+                    var family = Object.keys(one.acip)[0];
+                    if (family !== undefined) {
+                        // The evaluation reads null, '', false and 0 as an empty list (no limit), which opens the ACP to every address. The entry check
+                        // (400-15 and 400-16 in request_body) looks only at truthy values.
+                        var ips = one.acip[family];
+                        if (!Array.isArray(ips)) {
+                            return deny('400-90', ck + '.acip.' + family);
+                        }
+                        // Addresses are compared as strings: a stored object would throw in that comparison, and retrieving a resource with this ACP would be 500.
+                        for (var p = 0; p < ips.length; p++) {
+                            // A range (10.0.0.0/8) must be readable. Text without '/' is not checked for being an address: if it is not one,
+                            // it matches no connection (it errs on the blocking side).
+                            if (typeof ips[p] !== 'string' ||
+                                (ips[p].indexOf('/') !== -1 && !ip_range.parse(ips[p], family === 'ipv4' ? 4 : 6))) {
+                                return deny('400-90', ck + '.acip.' + family + '[' + p + ']');
+                            }
+                        }
                     }
                 }
             }
@@ -155,7 +196,7 @@ exports.build_acp = function(request, resource_Obj, body_Obj, callback) {
     var checked = ['pv', 'pvs'];
     for (var c = 0; c < checked.length; c++) {
         var attr = checked[c];
-        if (!body_Obj[rootnm].hasOwnProperty(attr)) { continue; }
+        if (!Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) { continue; }
         var v = exports.validate_privileges(body_Obj[rootnm][attr], attr);
         for (var w = 0; w < v.warnings.length; w++) {
             console.log('[acp] warn ' + v.warnings[w].rule + ' at ' + v.warnings[w].path +

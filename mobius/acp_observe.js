@@ -113,7 +113,7 @@ function push_recent(entry) {
 exports.record = function (kind, info) {
     try {
         var i = info || {};
-        if (stats.counts.hasOwnProperty(kind)) { stats.counts[kind] += 1; }
+        if (Object.prototype.hasOwnProperty.call(stats.counts, kind)) { stats.counts[kind] += 1; }
         push_recent({ at: new Date().toISOString(), kind: kind, info: i });
         if (kind === 'acpi_attach' && may_log()) {
             console.log('[acp] attach ri=' + (i.ri || '-') + ' ty=' + (i.ty || '-') +
