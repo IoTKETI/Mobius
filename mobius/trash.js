@@ -17,12 +17,19 @@
 // 그 경로의 옛 cin 은 새 컨테이너에서 보이면 안 된다 — 숨김 경계(cnt_hide)를 가장 새 옛 cin 에 세워 모두 그 아래에 둔다(hide_old_cins).
 // 지우는 것은 언제나처럼 보관 기간이 지난 뒤의 배치다. 새로 만드는 리소스의 경로를 안 보이는 cin 이 갖고 있으면 그 cin 한 건만
 // 먼저 지운다(drop_hidden) — 안 보이는 이름 때문에 409 가 나면 클라이언트는 까닭을 알 수 없다. 그 한 건은 되돌릴 수 없다.
+//
+// ── 비우기 ─────────────────────────────────────────────────────────────────
+// 비울 때(trash.due)가 지난 항목을 주기 작업이 지운다(purge_tick). 옛 cin 을 조각으로(mobius/cin_purge.js), 그다음 `~tid` 의 행을,
+// 끝으로 항목을 지운다. 중간에 멈추거나 실패해도 다시 돌면 남은 것부터 이어서 한다. 그 경로에 컨테이너를 다시 만들었으면 옛 cin 은
+// 그 컨테이너의 경계 아래에 있다 — 기록(trash_cnt)만 지우고 보존 스윕에 맡긴다. 스윕과 정합은 기록이 있는 동안 그 컨테이너를
+// 건너뛴다(sql/common.js 의 free_of_trash).
 
 var moment = require('moment');
 var db = require('./db');
 var db_sql = require('./sql_action');
 var db_errors = require('./db/errors');
 var cin_window = require('./cin_window');
+var cin_purge = require('./cin_purge');
 var log_safe = require('./log_safe');
 var trash_path = require('./trash_path');
 
@@ -211,6 +218,120 @@ exports.drop_hidden = function (conn, ri, cb) {
                     })(0);
                 });
             });
+        });
+    }
+};
+
+// ── 비우기 ──────────────────────────────────────────────────────────────────
+
+var PURGE_ENTRIES = 100;    // 한 번에 읽는 항목
+var PURGE_PATHS = 100;      // 한 번에 읽는 옛 cin 의 경로
+var PURGE_ROWS = 200;       // 한 문장에 지우는 휴지통 행
+
+/**
+ * 비울 때가 지난 항목을 지운다. 주기 작업 프로세스 하나에서만 돈다(mobius/periodic_jobs.js).
+ *   opts.now          이 시각까지 due 인 것(안 주면 지금)
+ *   opts.budgetMs     이 시간을 쓰면 하던 조각을 끝으로 멈춘다(없으면 끝까지). 0 이어도 한 조각은 나아간다
+ *   opts.onProgress() 조각마다
+ *   cb(null, { entries, cins, rows, more })  다 지운 항목 · cin · 휴지통 행의 수, more 는 더 남았다
+ *   cb(true, detail)  지우지 못한 항목이 있다(첫 오류). 다른 항목은 지웠고, 남은 것은 다시 부르면 이어서 지운다
+ */
+exports.purge_tick = function (conn, opts, cb) {
+    var o = opts || {};
+    var budget = (typeof o.budgetMs === 'number') ? o.budgetMs : Infinity;
+    var tick = o.onProgress || function () {};
+    var t0 = Date.now();
+    var out = { entries: 0, cins: 0, rows: 0, more: false };
+    var failure = null;
+
+    function spent() { return Date.now() - t0 >= budget; }
+    function end() { return failure ? cb(true, failure.detail) : cb(null, out); }
+
+    db_sql.select_due_trash(conn, o.now || moment().utc().format(STAMP), PURGE_ENTRIES, function (err, list) {
+        if (err) { return cb(true, list); }
+        (function next(i) {
+            if (i >= list.length) { out.more = list.length >= PURGE_ENTRIES; return end(); }
+            purge_entry(list[i].tid, function (perr, left) {
+                if (perr) {
+                    console.error('[trash] 항목 ' + list[i].tid + ' 을 지우지 못했다 — 다음에 이어서 한다 : ' + ((left && (left.message || left.code)) || left));
+                    failure = failure || { detail: left };
+                    return next(i + 1);
+                }
+                if (left || (spent() && i + 1 < list.length)) { out.more = true; return end(); }
+                next(i + 1);
+            });
+        })(0);
+    });
+
+    // done(null, left) — left 가 참이면 시간이 다해 남겼다
+    function purge_entry(tid, done) {
+        // 비우기 시작했다고 먼저 적는다 — 그 뒤로는 되돌릴 수 없고, 멈췄다 이어서 할 때 비울 때를 다시 보지 않는다
+        db_sql.set_trash_state(conn, tid, 'purging', function (err, n) {
+            if (err) { return done(err, n); }
+            if (!n) { return done(null, false); }       // 그 사이 되돌려 없어졌다
+            paths();
+        });
+
+        function paths() {
+            db_sql.select_trash_cnts(conn, tid, PURGE_PATHS, function (err, list) {
+                if (err) { return done(err, list); }
+                if (!list.length) { return rows(); }
+                (function next(i) {
+                    if (i >= list.length) { return paths(); }
+                    purge_path(tid, list[i].ri, function (perr, left) {
+                        if (perr || left) { return done(perr, left); }
+                        next(i + 1);
+                    });
+                })(0);
+            });
+        }
+
+        function rows() {
+            db_sql.select_trash_rows(conn, tid, PURGE_ROWS, function (err, list) {
+                if (err) { return done(err, list); }
+                if (!list.length) {
+                    return db_sql.delete_trash(conn, tid, function (derr, res) {
+                        if (derr) { return done(derr, res); }
+                        out.entries++;
+                        done(null, false);
+                    });
+                }
+                db_sql.delete_rows(conn, list.map(function (r) { return r.ri; }), function (derr, n) {
+                    if (derr) { return done(derr, n); }
+                    if (!n) { return done(true, { message: '휴지통 행 ' + list.length + '개가 지워지지 않는다' }); }   // 끝없이 돌지 않게
+                    out.rows += n;
+                    tick();
+                    if (spent()) { return done(null, true); }
+                    rows();
+                });
+            });
+        }
+    }
+
+    // 옛 cin 의 경로 하나 — cin 을 모두 지우고 기록을 지운다
+    function purge_path(tid, ri, done) {
+        cin_purge.run(conn, ri, {
+            budgetMs: budget - (Date.now() - t0),
+            onProgress: tick,
+            before: function (t, next) {
+                // 컨테이너가 다시 있으면 그 cin 은 이제 그 컨테이너의 것이다(경계 아래에 있다). 없으면 이 잠금이 조각이 끝날 때까지
+                // 생기지 못하게 막는다
+                db_sql.lock_cnt_row(t, ri, function (err, box) {
+                    if (err) { return next(err, box); }
+                    if (box && box.length) { return next(null, false); }
+                    // 다시 만들고 또 지웠으면 나중 항목의 것이다
+                    db_sql.select_trash_cnt(t, ri, function (serr, own) {
+                        if (serr) { return next(serr, own); }
+                        next(null, !!(own && own.length) && Number(own[0].tid) === Number(tid));
+                    });
+                });
+            },
+            after: function (t, n, bytes, next) { db_sql.reduce_trash_cnt(t, ri, n, bytes, next); }
+        }, function (err, res) {
+            if (err) { return done(err, res); }
+            out.cins += res.deleted;
+            if (!res.done && !res.stopped) { return done(null, true); }
+            db_sql.delete_trash_cnt(conn, tid, ri, function (derr, n) { done(derr, derr ? n : spent()); });
         });
     }
 };

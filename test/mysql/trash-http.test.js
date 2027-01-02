@@ -171,3 +171,87 @@ test('한 AE 를 지우고 다시 만들고 그 아래를 만드는 일이 겹�
     assert.strictEqual((await shown(C)).cni, real_n);
     assert.strictEqual((await cse.get('/Mobius?fu=1&ty=4')).body['m2m:uril'].filter((u) => u.indexOf('Mobius/hot/c/') === 0).length, real_n);
 });
+
+// ── 비우는 배치 ─────────────────────────────────────────────────────────────
+const LATER = '20990101T000000';
+const empty_all = async (conn) => { while ((await p((cb) => trash.purge_tick(conn || env.conn, { now: LATER }, cb))).more) { /* 끝까지 */ } };
+const borrow = () => new Promise((res, rej) => f.db.getConnection((code, cn) => (code === '200' ? res(cn) : rej(new Error(code)))));
+
+test('배치의 조각이 열려 있는 동안 온 같은 이름의 컨테이너 생성은 기다렸다가, 남은 것만 경계 아래에 둔다', async () => {
+    const A = '/Mobius/pg', c = A + '/c', sql = env.sql;
+    await empty_all();
+    await T.ae('/Mobius', 'pg', 'CPG'); await T.cnt(A, 'c');
+    for (let i = 0; i < 25; i++) { await T.cin(c, 'i' + String(i).padStart(2, '0')); }
+    await move(c);
+    const other = await borrow(), real = sql.delete_cin_one;
+    let k = 0, create = null, done_early = false, r = null;
+    sql.delete_cin_one = function (conn, ri, cb) {
+        if (++k !== 5) { return real(conn, ri, cb); }
+        create = made(A, 3, { 'm2m:cnt': { rn: 'c' } });
+        create.then(() => { done_early = done_early || !open; });
+        setTimeout(() => { open = true; real(conn, ri, cb); }, 300);
+    };
+    let open = false;
+    try { r = await p((cb) => trash.purge_tick(other, { now: LATER }, cb)); } finally { sql.delete_cin_one = real; f.db.release(other); }
+    assert.deepStrictEqual(await create, [201, 2001]);
+    assert.strictEqual(done_early, false, '조각이 끝나기 전에 만들어졌다');
+    assert.deepStrictEqual([r.entries, r.cins, r.more], [1, 10, false]);
+    assert.deepStrictEqual(await shown(c), { cni: 0, cbs: 0 });
+    assert.deepStrictEqual(await T.one('select hn, hb from cnt_hide where ri = ?', [c]), { hn: 15, hb: 150 });
+    await counted(c);
+    assert.deepStrictEqual(await all('select * from trash'), []);
+    assert.deepStrictEqual(await all('select * from trash_cnt'), []);
+});
+
+test('비우는 문장은 표를 전수로 읽지 않는다', async () => {
+    const A = '/Mobius/pg';
+    await T.sub(A + '/c', 's');
+    await move(A + '/c');
+    const tap = lane.recordingTap();
+    try { await empty_all(); } finally { tap.restore(); }
+    const plan_of = async (re) => { const hit = tap.seen.filter((s) => re.test(s.sql)).pop(); assert.ok(hit, '' + re); return (await all('explain ' + hit.sql, hit.bindings))[0]; };
+    const rows = await plan_of(/^select `ri` from `lookup` where `ri` = \? or/);
+    assert.ok(rows.key === 'ri_UNIQUE' && rows.type === 'range', JSON.stringify(rows));
+    for (const re of [/^delete from `lookup` where `ri` in/, /^select `ri` from `cnt` where `ri` = \? for update/, /^update `trash_cnt`/]) { assert.notStrictEqual((await plan_of(re)).type, 'ALL', '' + re); }
+});
+
+test('지우기 · 다시 만들기 · cin 생성 · 비우기 · 스윕이 겹쳐도 교착이 없고, 다 비운 뒤 개수가 맞다', async () => {
+    const A = '/Mobius/mix', C = A + '/c', adapter = M('db/mysql.js'), sql = env.sql;
+    await T.ae('/Mobius', 'mix', 'CMIX');
+    const errors = [], real = adapter.execute;
+    adapter.execute = function (conn, s, b, cb, opts) {
+        return real.call(adapter, conn, s, b, (e, r) => { if (e && e.code !== 'ER_DUP_ENTRY') { errors.push(e.code + ' ' + s.slice(0, 160)); } cb(e, r); }, opts);
+    };
+    const jobs = [await borrow(), await borrow()];
+    const quiet = [console.error, console.time, console.timeEnd]; console.error = console.time = console.timeEnd = () => {};
+    let n = 0, purged = 0, hidden = 0, made_n = 0, going = true;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const ok = (r, want) => assert.ok(want.includes(r.status), r.status + ' ' + JSON.stringify(r.body) + ' ' + errors.join('\n'));
+    const cin = async () => { for (let i = 0; i < 60; i++) { const r = await cse.post(C, 4, { 'm2m:cin': { rn: 'i' + String(1e6 + n++), con: '0123456789' } }); ok(r, [201, 404]); made_n += r.status === 201; } };
+    const box = async () => { for (let i = 0; i < 60; i++) { ok(await cse.post(A, 3, { 'm2m:cnt': { rn: 'c', mni: 2 } }), [201, 409]); } };
+    const del = async () => { for (let i = 0; i < 6; i++) { await wait(60); ok(await cse.del(C), [200, 404]); } };
+    const empty = async () => { while (going) { purged += (await p((cb) => trash.purge_tick(jobs[0], { now: LATER, budgetMs: 20 }, cb))).cins; await wait(2); } };
+    const sweep = async () => { while (going) { hidden += (await p((cb) => sql.purge_sweep(jobs[1], { budgetMs: 20 }, cb))).deleted; await wait(5); } };
+    try {
+        const bg = Promise.all([empty(), sweep()]);
+        bg.catch(() => {});
+        // 겹치는 순서는 그때그때 다르다 — 비우기와 스윕이 모두 지울 때까지 세 번까지 돈다
+        try { for (let turn = 0; turn < 3 && !(purged && hidden && made_n); turn++) { await Promise.all([cin(), cin(), cin(), box(), del()]); } } finally { going = false; }
+        await bg;
+        assert.deepStrictEqual(errors, []);
+        assert.ok(purged > 0 && hidden > 0 && made_n > 0, '겹치지 않았다 ' + [purged, hidden, made_n]);
+
+        // 모두 비우고 한 번 쓸면 — 기록도 경계도 없고, 남은 cin 은 살아 있는 컨테이너의 것이고, 개수가 맞다
+        await made(A, 3, { 'm2m:cnt': { rn: 'c', mni: 2 } });
+        await empty_all(jobs[0]);
+        await p((cb) => sql.purge_sweep(jobs[1], {}, cb));
+        await p((cb) => sql.reconcile_cnt_counters(jobs[1], { limit: 1000 }, cb));
+        for (const t of ['trash', 'trash_cnt', 'cnt_hide']) { assert.deepStrictEqual(await all('select * from ' + t), [], t); }
+        assert.deepStrictEqual(await all("select ri from lookup where ri like '~%'"), []);
+        await counted(C);
+        assert.ok((await shown(C)).cni <= 2);
+    } finally {
+        adapter.execute = real; jobs.forEach((c) => f.db.release(c));
+        [console.error, console.time, console.timeEnd] = quiet;
+    }
+});

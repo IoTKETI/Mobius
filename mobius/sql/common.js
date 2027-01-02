@@ -42,6 +42,13 @@ function not_trashed(col) {
     return 'substr(' + col + ", 1, 1) <> '~'";
 }
 
+// 휴지통과 상관없는 컨테이너 — 휴지통 안의 것이 아니고, 그 경로의 옛 cin 이 휴지통 항목의 것(trash_cnt)도 아니다. 스윕과 정합이
+// 건다: 보관 중인 cin 을 지우면 되돌릴 수 없고, 옮기는 사이에 끼어든 cin 은 trash_cnt 에 안 세어져 있어 정합이 세면 다시 만든
+// 컨테이너의 보이는 개수가 하나 많아진다. 비울 때가 되면 배치가 그 기록을 지우고, 그때부터 다시 본다(mobius/trash.js).
+function free_of_trash(col) {
+    return not_trashed(col) + ' and not exists (select 1 from trash_cnt where trash_cnt.ri = ' + col + ')';
+}
+
 // (ct, ri) 순서의 열쇠 조건 — after 보다 뒤(asc) 또는 앞(desc). (pi, ty, ct) 인덱스가 PK ri 까지 담고 있어 범위로 읽는다.
 // 튜플 비교 (ct, ri) > (?, ?) 대신 풀어 쓴다 — 두 백엔드에서 같은 모양으로 인덱스를 탄다.
 function keyset(qb, direction, after) {
@@ -70,4 +77,5 @@ exports.AE_R3 = AE_R3;
 exports.AE_R3_JSON = AE_R3_JSON;
 exports.keyset = keyset;
 exports.not_trashed = not_trashed;
+exports.free_of_trash = free_of_trash;
 exports.g = g;

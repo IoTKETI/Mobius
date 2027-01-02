@@ -9,6 +9,7 @@ var facade = require('../db');
 
 var common = require('./common');
 var keyset = common.keyset;
+var free_of_trash = common.free_of_trash;
 
 // 컨테이너의 현재 cni/cbs/st 를 돌려준다. **읽기만 한다.**
 //
@@ -268,6 +269,7 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
     var batch = facade.k('cnt')
         .select('ri', 'cni', 'cbs')
         .where('ri', '>', cursor)
+        .whereRaw(free_of_trash('cnt.ri'))
         .orderBy('ri', 'asc')
         .limit(limit);
 
@@ -759,6 +761,7 @@ exports.select_over_limit = function (connection, limit, callback) {
                 'cnt.cni as cni', 'cnt.cbs as cbs',
                 'cnt.mni as mni', 'cnt.mbs as mbs')
         .whereRaw(over_limit_expr() + ' = 1')
+        .whereRaw(free_of_trash('cnt.ri'))
         .limit(n), connection, callback);
 };
 
@@ -967,7 +970,8 @@ exports.select_hide_containers = function (connection, callback) {
         .join('lookup', 'lookup.ri', 'cnt_hide.ri')
         .select('cnt_hide.ri as ri', 'lookup.ty as ty',
                 'cnt.cni as cni', 'cnt.cbs as cbs',
-                'cnt.mni as mni', 'cnt.mbs as mbs'), connection, callback);
+                'cnt.mni as mni', 'cnt.mbs as mbs')
+        .whereRaw(free_of_trash('cnt.ri')), connection, callback);
 };
 
 // cin 한 건을 지운다 — lookup 을 지우면 cin 본문은 FK(ON DELETE CASCADE)가 지운다.

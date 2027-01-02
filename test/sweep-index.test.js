@@ -110,7 +110,7 @@ test('MySQL: 질의의 식 · 마이그레이션의 식 · mobiusdb.sql 의 식�
     adapter.connect = function (cb) { cb('1'); };
     db.connect(function () {});
     await p((cb) => sql.select_over_limit({}, 100, cb));
-    const inQuery = norm(/where([\s\S]*?)=\s*1\s+limit/i.exec(q)[1]);
+    const inQuery = norm(/where([\s\S]*?)=\s*1\s+(?:and|limit)/i.exec(q)[1]);
 
     assert.strictEqual(inMig, inSchema);
     assert.strictEqual(inQuery, inSchema);

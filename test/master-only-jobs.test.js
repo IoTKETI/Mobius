@@ -1,5 +1,5 @@
 'use strict';
-// 주기 작업 둘(보존 정책 스윕 · 카운터 정합)은 **자식 프로세스 하나**에서만 돈다 (요청 흐름 남은 일 §7.4).
+// 주기 작업 셋(보존 정책 스윕 · 카운터 정합 · 휴지통 비우기)은 **자식 프로세스 하나**에서만 돈다 (요청 흐름 남은 일 §7.4).
 //
 // 마스터가 그 프로세스를 띄우고(mobius/jobs_child.js), 그 프로세스의 진입점(mobius/jobs_process.js)만
 // mobius/periodic_jobs.js 를 읽는다(2026-12-20 — 그전에는 마스터가 직접 돌렸다). 워커에서 돌기 시작하면 워커 수만큼
@@ -75,5 +75,14 @@ test('db_sql.purge_sweep / reconcile_cnt_counters 는 각자의 tick 함수 안�
     assert.deepStrictEqual([...new Set(find(JOBS, /\.reconcile_cnt_counters\s*\(/).map(owner))], ['reconcile_counters']);
     // 다른 모듈도 부르지 않는다 — 정의와 내부 호출이 있는 sql_action(영역별 파일 포함)만 뺀다
     const elsewhere = sources.grep(/\.(purge_sweep|reconcile_cnt_counters)\s*\(/, { scope: 'core', allow: ['mobius/periodic_jobs.js'].concat(require('./lib/sql_source').files()) });
+    assert.deepStrictEqual(elsewhere.map((h) => h.file + ':' + h.line), []);
+});
+
+test('휴지통 비우기(trash.purge_tick)는 주기 작업 모듈의 자기 tick 안에서만 부른다 — 두 곳에서 돌면 같은 cin 을 서로 기다린다', () => {
+    const at = find(JOBS, /\.purge_tick\s*\(/);
+    assert.strictEqual(at.length, 1);
+    const fn = find(JOBS, /^function trash_purge_tick\(/)[0];
+    assert.ok(fn > 0 && at[0] > fn && find(JOBS, /^function /, fn, at[0]).length === 0, '자기 tick 밖이다');
+    const elsewhere = sources.grep(/\.purge_tick\s*\(/, { scope: 'core', allow: ['mobius/periodic_jobs.js'] });
     assert.deepStrictEqual(elsewhere.map((h) => h.file + ':' + h.line), []);
 });

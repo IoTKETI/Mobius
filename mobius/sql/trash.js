@@ -6,6 +6,7 @@ var _this = require('../sql_action');
 
 var responder = require('../responder');
 var child_types = require('../child_types');
+var trash_path = require('../trash_path');
 var facade = require('../db');
 
 // 한 문장에 넣는 경로의 수
@@ -225,6 +226,52 @@ exports.reduce_trash_cnt = function (connection, ri, n, bytes, callback) {
         cbs: facade.raw('case when ' + cbs + ' > ? then ' + cbs + ' - ? else 0 end', [bytes, bytes])
     }).where({ ri: ri }), connection, callback);
 };
+
+// ── 비우기(trash.purge_tick) ─────────────────────────────────────────────────
+
+// 비울 항목의 번호 n 개 — 비울 때(due)가 지난 것과, 비우다 만 것(state = purging).
+exports.select_due_trash = function (connection, now, n, callback) {
+    facade.run(facade.k('trash').select('tid').where({ state: 'purging' })
+        .orWhere(function () { this.where({ state: 'kept' }).andWhere('due', '<=', now); })
+        .orderBy('tid', 'asc').limit(n), connection, callback);
+};
+
+// 콜백의 둘째 값은 바꾼 항목 수다 — 0 이면 그 항목이 없다.
+exports.set_trash_state = function (connection, tid, state, callback) {
+    facade.run(facade.k('trash').update({ state: state }).where({ tid: tid }), connection, affected(callback));
+};
+
+exports.delete_trash = function (connection, tid, callback) {
+    facade.run(facade.k('trash').where({ tid: tid }).del(), connection, affected(callback));
+};
+
+// 한 항목이 갖고 있는 옛 cin 의 경로 n 개
+exports.select_trash_cnts = function (connection, tid, n, callback) {
+    facade.run(facade.k('trash_cnt').select('ri', 'cni', 'cbs').where({ tid: tid }).orderBy('ri', 'asc').limit(n), connection, callback);
+};
+
+// tid 를 같이 본다 — 같은 경로를 또 지우면 나중 항목이 그 기록을 갖는다(replace_trash_cnt).
+exports.delete_trash_cnt = function (connection, tid, ri, callback) {
+    facade.run(facade.k('trash_cnt').where({ ri: ri, tid: tid }).del(), connection, affected(callback));
+};
+
+// 한 항목의 휴지통 행 n 개 — `~7` 과 `~7/…`. 앞부분만 같은 번호(`~70`)는 아니다.
+exports.select_trash_rows = function (connection, tid, n, callback) {
+    var head = trash_path.root(tid);
+    facade.run(facade.k('lookup').select('ri').where({ ri: head })
+        .orWhere(function () { this.where('ri', '>', head + '/').andWhere('ri', '<', head + '0'); })      // '0' 은 '/' 의 다음 글자
+        .limit(n), connection, callback);
+};
+
+// 그 경로의 컨테이너(cnt) 행을 잠그고 읽는다. **없으면 없는 자리가 잠긴다**(MySQL 의 갭 잠금) — 트랜잭션이 끝날 때까지 같은 이름의
+// 컨테이너가 생기지 못하고 기다린다. REPEATABLE READ 에서만 그렇다 — fresh 트랜잭션에서 부르지 않는다.
+exports.lock_cnt_row = function (connection, ri, callback) {
+    facade.run(facade.lockRow(facade.k('cnt').select('ri').where({ ri: ri })), connection, callback);
+};
+
+function affected(callback) {
+    return function (err, res) { callback(err, err ? res : ((res && res.affectedRows) || 0)); };
+}
 
 // 컨테이너 pi 의 cin 가운데 생성 시각이 from 과 같거나 뒤인 것을 to 로 — trash.hide_old_cins 의 같은 초 갈래(보통 몇 건).
 // 골라서 ri 로 바꾼다 — 한 문장으로 쓰면 MySQL 이 바꾸는 칸(ct)이 든 인덱스를 피해 PRIMARY 로 그 컨테이너의 cin 을 모두 훑고 잠근다.

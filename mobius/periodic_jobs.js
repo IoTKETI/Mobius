@@ -1,6 +1,6 @@
 'use strict';
 /*
- * 주기 작업 둘 — 보존 정책 스윕(purge_sweep)과 카운터 정합(reconcile_counters).
+ * 주기 작업 셋 — 보존 정책 스윕(purge_sweep) · 카운터 정합(reconcile_counters) · 휴지통 비우기(trash_purge).
  *
  * **프로세스 하나에서만 돈다** — 마스터가 띄우는 자식 프로세스(mobius/jobs_process.js, 마스터 쪽은
  * mobius/jobs_child.js)다. app.js 의 마스터 블록에 있던 것을 2026-12-20 에 떼어 왔다. 워커도 마스터도 이 모듈을
@@ -13,6 +13,7 @@ var db = require('./db');
 var db_sql = require('./sql_action');
 var once = require('./once');
 var latch = require('./latch');
+var trash = require('./trash');
 
 // 저장된 cnt.cni/cbs 를 실제 cin 집계와 맞춘다 (기동 시 + 일 1회).
 //
@@ -327,8 +328,62 @@ function reconcile_counters(is_continuation) {
     }, 'reconcile_counters getConnection'));
 }
 
+// 휴지통 비우기 — 보관 기간이 지난 항목을 지운다(mobius/trash.js 의 purge_tick). 한 번에 TRASH_BUDGET_MS 만 일하고 커넥션을 놓는다.
+// 남았으면 곧바로 이어서, 없으면 한참 뒤에 다시 본다. setInterval 이 아니라 끝날 때마다 다음 것을 건다 — 겹칠 수 없어 running 깃발이
+// 없고, 콜백이 안 오면 래치 감시가 프로세스를 끝낸다.
+var TRASH_BUDGET_MS = 20 * 1000;
+var TRASH_NEXT_MS = 1000;
+var TRASH_IDLE_MS = 60 * 1000;
+
+function trash_purge_tick() {
+    latch.enter('trash_purge');
+
+    db.getConnection(once(function (code, connection) {
+        var settled = false;
+        function settle_trash(wait) {
+            if (settled) { return; }
+            settled = true;
+            setTimeout(trash_purge_tick, wait);
+            latch.leave('trash_purge');
+            if (code === '200') { release_quietly(connection, 'trash_purge'); }
+        }
+
+        if (code !== '200') {
+            console.error('[trash_purge] 커넥션을 못 빌렸다 — 다음 주기에 다시 한다');
+            return settle_trash(TRASH_IDLE_MS);
+        }
+
+        try {
+            trash.purge_tick(connection, {
+                budgetMs: TRASH_BUDGET_MS,
+                onProgress: function () { latch.progress('trash_purge'); }
+            }, once(function (err, report) {
+                var wait = TRASH_IDLE_MS;
+                try {
+                    if (err) {
+                        console.error('[trash_purge] 실패: ' + ((report && (report.message || report.code)) || report));
+                        return;
+                    }
+                    if (report.more) { wait = TRASH_NEXT_MS; }
+                    // 할 일이 없으면 조용하다
+                    if (report.entries || report.cins || report.rows) {
+                        console.log('[trash_purge] 항목 ' + report.entries + '개 비움, cin ' + report.cins + '건 · 리소스 ' +
+                                    report.rows + '개 삭제' + (report.more ? ' — 이어서 한다' : ''));
+                    }
+                }
+                finally { settle_trash(wait); }
+            }, 'trash_purge'));
+        }
+        catch (e) {
+            // 호출이 **동기로** 던졌다 — 콜백은 오지 않는다.
+            settle_trash(TRASH_IDLE_MS);
+            throw e;   // 삼키지 않는다
+        }
+    }, 'trash_purge getConnection'));
+}
+
 /**
- * 두 작업을 건다. **등록을 즉시 호출보다 먼저 한다** — reconcile_counters() 는 한 번 도는 호출이고, 그것이 던지면
+ * 세 작업을 건다. **등록을 즉시 호출보다 먼저 한다** — reconcile_counters() 는 한 번 도는 호출이고, 그것이 던지면
  * 뒤따르는 setInterval 이 등록되지 않는다.
  *
  * 스윕 주기가 곧 "한도를 얼마나 넘겨도 되는가" 의 손잡이다(conf 의 purgeSweepMs).
@@ -336,6 +391,7 @@ function reconcile_counters(is_continuation) {
 exports.start = function () {
     setInterval(purge_sweep_tick, global.purge_sweep_ms);
     setInterval(reconcile_counters, (24) * (60) * (60) * (1000));
+    setTimeout(trash_purge_tick, TRASH_NEXT_MS);
 
     reconcile_counters();
 };
