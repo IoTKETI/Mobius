@@ -32,7 +32,7 @@
           <path d="M26.48 26.48 12.62 12.62" stroke="#fd790d"/>
         </g>
       </svg>
-      Mobius <span>4.3.0</span>
+      Mobius <span>4.4.0</span>
     </a>
     <nav class="topnav">
       <a href="./" aria-current="page">한국어</a>
@@ -57,7 +57,7 @@
       서비스에서 사용하는 방법까지 순서대로 안내합니다.
     </p>
     <div class="hero__meta">
-      <span>버전 <b>4.3.0</b></span>
+      <span>버전 <b>4.4.0</b></span>
       <span>데이터베이스 <b>MySQL · SQLite</b></span>
       <span>런타임 <b>Node.js</b></span>
       <span>라이선스 <b>BSD 3-Clause</b></span>
@@ -652,8 +652,8 @@
 <pre><span class="k">node</span> mobius.js</pre>
   </div>
   <p>
-    일곱 가지 항목을 차례로 물어본 다음, 입력한 값을 <code>conf.json</code>에 저장하고 곧바로
-    서버를 실행합니다.
+    아래 항목을 차례로 물어본 다음, 입력한 값을 <code>conf.json</code>에 저장하고 곧바로 서버를
+    실행합니다. 콘솔 관리자의 비밀번호는 해시로만 저장하며 <code>conf.json</code>에는 넣지 않습니다.
   </p>
 
   <div class="table-scroll">
@@ -667,6 +667,8 @@
         <tr><td>SP-ID</td><td>//keti.re.kr</td><td>서비스 제공자를 가리키는 식별자입니다</td></tr>
         <tr><td>수퍼유저 Origin</td><td>Sponde</td><td>이 값으로 보낸 요청은 접근 검사를 모두 통과합니다</td></tr>
         <tr><td>HTTP 포트</td><td>7579</td><td>서버가 열어 둘 포트입니다</td></tr>
+        <tr><td>콘솔 관리자</td><td>admin</td><td><a href="#run-admin">관리 콘솔</a>에 로그인할 아이디와 비밀번호입니다. 비밀번호는 기본값이 없고 8자 이상이어야 하며, 확인을 위해 두 번 묻습니다</td></tr>
+        <tr><td>콘솔 접속 허용</td><td>허용</td><td>같은 네트워크의 다른 컴퓨터에서 콘솔을 열 수 있게 합니다. 이 접속은 암호화되지 않습니다. <code>n</code>을 입력하면 이 컴퓨터에서만 열립니다</td></tr>
       </tbody>
     </table>
   </div>
@@ -774,6 +776,16 @@
 
   <div class="note">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <b>4.3에서 4.4로 올릴 때</b>
+    <p>4.4는 잘못된 요청에 워커가 종료되던 결함을 고치고, 첫 설정에서 콘솔 관리자를 정하게 한 판입니다. 저장소는
+    바뀌지 않으므로 코드를 받아 콘솔 화면을 다시 빌드하고 재시작하면 됩니다. 구독이나 접근 정책을 쓰고 있다면
+    올리기 전에 GitHub README의
+    <a href="https://github.com/IoTKETI/Mobius#upgrading-from-43">Upgrading from 4.3</a>에서 달라지는 동작을
+    확인하시기 바랍니다.</p>
+  </div>
+
+  <div class="note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
     <b>서비스로 등록할 때</b>
     <p>pm2나 systemd처럼 터미널이 없는 환경에서 처음 실행하면 마법사를 띄울 수 없기 때문에,
     설정 파일을 만들지 않고 그대로 종료합니다. <strong>터미널에서 한 번 실행해</strong>
@@ -859,7 +871,7 @@ Content-Type: application/json
       <tbody>
         <tr><td>내 AE (사용자)</td><td>AE 목록 · 리소스 · cin · 기기 연동 안내</td><td>연결된 AE 아래의 리소스를 단계별로 펼쳐 보고, 컨테이너·구독·접근 정책·cin을 만들거나 고치거나 지웁니다. 기기 연동 안내는 그 AE로 데이터를 보낼 주소와 <code>X-M2M-Origin</code> 헤더 예시를 보여 줍니다</td></tr>
         <tr><td>현황</td><td>통계 · 작업</td><td>날짜별 요청 수와 AE 수, 저장된 contentInstance 용량을 보여 주고, 일괄 작업의 진행 상황과 결과를 보여 줍니다</td></tr>
-        <tr><td>리소스 관리</td><td>만료 리소스 · 미연결 리소스</td><td>만료 시각이 지난 리소스와 부모가 사라진 리소스를 찾아 정리합니다. 미연결 리소스는 백그라운드 작업이 나누어 훑으며, 중단된 곳부터 이어서 찾을 수 있습니다</td></tr>
+        <tr><td>리소스 관리</td><td>만료 리소스 · 미연결 리소스 · 오래 쓰지 않은 리소스</td><td>만료 시각이 지난 리소스와 부모가 사라진 리소스를 찾아 정리합니다. 정한 기간 동안 쓰이지 않은 AE와 컨테이너도 찾아서 보여 줍니다. 미연결 리소스는 백그라운드 작업이 나누어 훑으며, 중단된 곳부터 이어서 찾을 수 있습니다</td></tr>
         <tr><td>접근권한</td><td>ACP 문제 · ACP 목록 · ACP 테스트</td><td>접근 정책을 검토하고, AE 아래에 정책을 만들거나 리소스에 붙이고 뗍니다. 저장하기 전에 누가 어떤 동작을 할 수 있게 되는지 미리 확인할 수 있고, 붙이면 막히게 될 요청자가 있으면 먼저 알려 줍니다</td></tr>
         <tr><td>구독</td><td>엔드포인트</td><td>구독을 알림 주소별로 묶어 도달 여부와 함께 보여 줍니다. 알림이 닿지 않는 구독은 한꺼번에 지울 수 있습니다</td></tr>
         <tr><td>운영</td><td>AE 관리 · 연결 요청 · 사용자 · 콘솔 기록</td><td>전체 AE를 찾아 소유자를 지정하고 정리하며, 사용자가 보낸 연결 요청을 승인하거나 거절합니다. 사용자의 역할과 상태를 바꾸고, 관리자와 사용자가 한 쓰기를 기록으로 확인합니다</td></tr>
@@ -878,15 +890,23 @@ Content-Type: application/json
 <span class="k">cd</span> admin/web &amp;&amp; <span class="k">npm</span> install &amp;&amp; <span class="k">npm</span> run build</pre>
   </div>
   <p>
-    콘솔은 <code>http://127.0.0.1:7580</code>에서 열립니다. 처음 실행할 때 관리자가 한 명도 없으면
-    아이디와 비밀번호가 모두 <code>admin</code>인 관리자 계정이 만들어지고, 이 계정은 아이디와 비밀번호를
-    바꾸기 전에는 다른 화면을 쓸 수 없으며 가입도 열리지 않습니다. 기본 비밀번호는 서버에서 직접
+    콘솔은 <code>http://127.0.0.1:7580</code>에서 열리며, 첫 설정에서 정한 콘솔 관리자로 로그인합니다.
+    첫 설정을 거치지 않아 관리자가 한 명도 없으면 아이디와 비밀번호가 모두 <code>admin</code>인 관리자
+    계정이 만들어지고, 이 계정은 아이디와 비밀번호를 바꾸기 전에는 다른 화면을 쓸 수 없으며 가입도 열리지
+    않습니다. 기본 비밀번호는 서버에서 직접
     접속한 요청에서만 로그인되므로, 서버의 브라우저나 <code>ssh -L 7580:127.0.0.1:7580</code>으로 연
     터널을 통해 들어가 바꿉니다. 주소와 포트는 <code>adminHost</code>와 <code>adminPort</code>로 바꿀 수
     있습니다.
   </p>
   <p>
-    바깥에서 접속하려면 nginx가 HTTPS를 받아 관리 프로세스로 넘기게 합니다. Mobius의 oneM2M 포트는
+    첫 설정에서 콘솔 접속을 허용했거나 <code>npm run conf -- set adminLan on</code>으로 켜고 재시작했다면,
+    같은 네트워크의 다른 컴퓨터에서도 콘솔을 열 수 있습니다. 접속할 주소는 기동 로그의 끝에 나오고,
+    <code>npm run status</code>로 다시 볼 수 있습니다. 이 접속은 암호화되지 않으므로 믿을 수 있는 네트워크에서만
+    켜시기 바랍니다. 주소창에는 IP 주소나 그 컴퓨터의 이름을 적습니다. 따로 붙인 이름으로 열면 403으로
+    거절됩니다.
+  </p>
+  <p>
+    네트워크 바깥에서 접속하려면 nginx가 HTTPS를 받아 관리 프로세스로 넘기게 합니다. Mobius의 oneM2M 포트는
     HTTP 그대로 둡니다. 서버 블록 예시와 계정, 역할, 연결 요청에 대한 설명은 저장소의
     <code>admin/README.md</code>에 있습니다. 사용자 화면의 기기 연동 안내에 쓸 주소는
     <code>adminCsePublicUrl</code>에 넣고, 모든 관리자가 비밀번호를 잊었다면 서버에서
@@ -1125,6 +1145,10 @@ Content-Type: application/json
     처리하므로, 새 값이 들어와도 알림이 오지 않습니다.
   </p>
   <p>
+    구독도 리소스라서, 같은 컨테이너에 구독을 하나 더 만들면 <code>3</code>의 알림이 옵니다. 새 데이터의
+    알림만 받으려면 <code>"enc": {"net": [3], "chty": [4]}</code>처럼 받을 리소스 타입을 함께 적습니다.
+  </p>
+  <p>
     알림에는 리소스 전체가 담깁니다. 갱신 알림에서 바뀐 속성만 받고 싶다면 <code>"nct": 2</code>를
     넣으면 됩니다. <code>nu</code>는 배열이라 여러 곳에 동시에 보낼 수 있으며, 주소의 형태에 따라 전송
     방식이 달라집니다.
@@ -1183,6 +1207,11 @@ Content-Type: application/json
     예제의 <code>34</code>는 조회와 탐색을 더한 값(2+32)이고
     <code>63</code>은 모든 동작을 허용한다는 뜻입니다. <code>pv</code>는 이 정책이 붙은 리소스를
     다룰 권한을, <code>pvs</code>는 정책 자체를 수정할 권한을 정합니다.
+  </p>
+  <p>
+    요청을 보낸 IP 주소로 제한할 수도 있습니다. 규칙에
+    <code>"acco": [{"acip": {"ipv4": ["192.168.0.0/16"]}}]</code>을 더하면 그 대역에서 온 요청에만 그 규칙이
+    적용됩니다. 주소 하나만 적어도 됩니다. 규격에 없는 이름이 들어 있는 규칙은 400으로 거절합니다.
   </p>
   <p>이렇게 만든 정책을 앞서 만들어 둔 컨테이너에 붙입니다.</p>
   <div class="code">
