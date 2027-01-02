@@ -184,15 +184,15 @@ function stubFor(calls, name, err) {
     });
 });
 
-test('create_cin 은 바꿔 끼운 update_parent_counters · insert_cin 을 부른다 — 트리거 스위치 두 갈래', () => {
+test('create_cin 은 바꿔 끼운 lock_lookup_row · update_parent_counters · insert_cin 을 부른다 — 트리거 스위치 두 갈래', () => {
     const sa = require('../mobius/sql_action');
     const saved = global.cin_insert_trigger;
     try {
-        [[false, ['update_parent_counters', 'insert_cin']], [true, ['insert_cin']]].forEach(([sw, want]) => {
+        [[false, ['lock_lookup_row', 'update_parent_counters', 'insert_cin']], [true, ['insert_cin']]].forEach(([sw, want]) => {
             global.cin_insert_trigger = sw;
             const calls = [];
             let got = null;
-            withStubs(sa, { update_parent_counters: stubFor(calls, 'update_parent_counters', null),
+            withStubs(sa, { lock_lookup_row: stubFor(calls, 'lock_lookup_row', null), update_parent_counters: stubFor(calls, 'update_parent_counters', null),
                             insert_cin: stubFor(calls, 'insert_cin', null) }, () => {
                 sa.create_cin({}, { ri: '/M/c/i', cs: '3' }, '/M/c', function (err, res) { got = [err, res]; });
             });

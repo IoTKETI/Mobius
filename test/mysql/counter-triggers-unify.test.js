@@ -155,7 +155,7 @@ test('026 트리거만 있는 서버에서도 컨테이너를 지우는 동안 c
     for (const c of conns) { await raw('set session innodb_lock_wait_timeout = 5', [], c); }
     const del = conns[WORKERS];
     const errs = [];
-    let ok = 0, n = 0;
+    let ok = 0, n = 0, gone = 0;
     try {
         // 카운터와 st 가 맞는가 — 지우지 않은 컨테이너 하나에 먼저 둘
         await p((cb) => sql.insert_cnt(f.conn, base('/Mobius/k26', 3, CNT), cb));
@@ -172,6 +172,7 @@ test('026 트리거만 있는 서버에서도 컨테이너를 지우는 동안 c
                 while (!stop) {
                     const ri = cri + '/w' + w + '_' + (n++);
                     const r = await new Promise((res) => f.db.transaction(c, (tc, done) => sql.create_cin(tc, cin(ri, 1), cri, done), (e, out) => res(e ? out : null)));
+                    if (r && r.parent_gone) { gone++; continue; }   // 컨테이너가 지워진 뒤 — 404 로 나간다
                     if (r) { errs.push('생성 ' + (r.code || r.errno || JSON.stringify(r))); } else { ok++; }
                 }
             });
@@ -190,5 +191,7 @@ test('026 트리거만 있는 서버에서도 컨테이너를 지우는 동안 c
     }
     const dl = errs.filter((e) => /DEADLOCK|1213|LOCK_CONFLICT/.test(e)).length;
     assert.deepStrictEqual(errs, [], '교착 ' + dl + '건 · 실패 ' + errs.length + '건');
+    assert.ok(gone > 0, '지운 뒤의 생성이 한 번도 없다');
+    assert.strictEqual(Number((await raw("select count(*) n from lookup where ri like '/Mobius/d26%'"))[0].n), (await raw("select count(*) n from cin where ri like '/Mobius/d26%'"))[0].n);
     assert.ok(ok > ROUNDS * WORKERS, '생성이 거의 돌지 않았다 — 겹침을 시험하지 못했다: ' + ok);
 });
