@@ -217,6 +217,20 @@ exports.select_trash_cnt = function (connection, ri, callback) {
     facade.run(facade.k('trash_cnt').select('ri', 'tid', 'cni', 'cbs').where({ ri: ri }), connection, callback);
 };
 
+// ris 가운데 휴지통이 옛 cin 을 갖고 있고 지금 컨테이너가 없는 경로 — callback(null, {경로: true}). 그 아래 cin 은 부모가 없지만
+// 미연결이 아니라 지운 것이다. 옮기기는 trash_cnt 와 경로 바꾸기를 한 트랜잭션으로 쓰므로, 부모가 없는 것을 본 뒤에 물으면 빠뜨리지 않는다.
+exports.select_trash_owned = function (connection, ris, callback) {
+    var out = Object.create(null);
+    each_chunk(ris, function (part, next) {
+        facade.run(facade.k('trash_cnt').select('ri').whereIn('ri', part)
+            .whereRaw('not exists (select 1 from lookup where lookup.ri = trash_cnt.ri)'), connection, function (err, rows) {
+            if (err) { return next(err, rows); }
+            (rows || []).forEach(function (r) { out[r.ri] = true; });
+            next(null);
+        });
+    }, function (err, detail) { callback(err, err ? detail : out); });
+};
+
 // 옛 cin 을 지운 만큼 내린다 — 상대값이고 0 밑으로 가지 않는다. 그 경로의 기록이 없으면 0행이다.
 exports.reduce_trash_cnt = function (connection, ri, n, bytes, callback) {
     var cni = facade.numericExpr('cni');

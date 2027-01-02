@@ -97,7 +97,7 @@ test('select_sum_cbs 는 집계 컬럼 이름을 보존한 SQL 을 그대로 실
     sql_action.select_sum_cbs(null, function (err) {
         assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
         assert.strictEqual(calls.length, 1, '정확히 1회 실행되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select sum(cbs) from cnt');
+        assert.strictEqual(calls[0].sql, "select sum(cbs) from cnt where substr(ri, 1, 1) <> '~'");
         assert.deepStrictEqual(calls[0].bindings, [], '바인딩할 값이 없어야 한다');
         done();
     });
@@ -108,7 +108,7 @@ test('select_sum_cbs 가 SQLite 모드에서 sqlite 어댑터로 라우팅된다
     sql_action.select_sum_cbs(null, function (err) {
         assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
         assert.strictEqual(calls.length, 1, 'sqlite 어댑터가 정확히 1회 호출되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select sum(cbs) from cnt');
+        assert.strictEqual(calls[0].sql, "select sum(cbs) from cnt where substr(ri, 1, 1) <> '~'");
         assert.deepStrictEqual(calls[0].bindings, [], '바인딩할 값이 없어야 한다');
         done();
     });
@@ -119,7 +119,7 @@ test('select_sum_ae 는 집계 컬럼 이름을 보존한 SQL 을 그대로 실�
     sql_action.select_sum_ae(null, function (err) {
         assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
         assert.strictEqual(calls.length, 1, '정확히 1회 실행되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select count(*) from ae');
+        assert.strictEqual(calls[0].sql, "select count(*) from ae where substr(ri, 1, 1) <> '~'");
         assert.deepStrictEqual(calls[0].bindings, [], '바인딩할 값이 없어야 한다');
         done();
     });
@@ -130,7 +130,7 @@ test('select_sum_ae 가 SQLite 모드에서 sqlite 어댑터로 라우팅된다'
     sql_action.select_sum_ae(null, function (err) {
         assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
         assert.strictEqual(calls.length, 1, 'sqlite 어댑터가 정확히 1회 호출되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select count(*) from ae');
+        assert.strictEqual(calls[0].sql, "select count(*) from ae where substr(ri, 1, 1) <> '~'");
         assert.deepStrictEqual(calls[0].bindings, [], '바인딩할 값이 없어야 한다');
         done();
     });

@@ -157,6 +157,7 @@ exports.install = function (app, ctx, opts) {
                     // 숨는 경계를 한 번 구한다 — 넘지 않았으면 질의 없이 null
                     require('../cin_window').window(conn, pi, function (err3, w) {
                         if (err3) { return internal(res, done, err3); }
+                        if (w && w.gone) { done(); return fail(res, 404, 'NOT_FOUND', '컨테이너가 아니다'); }      // 그 사이 지워졌다
                         db_sql.select_cin_page(conn, pi, {
                             before: cur.value, upto: w ? [w.ct, w.ri] : null, limit: req.query.limit
                         }, function (err4, page) {

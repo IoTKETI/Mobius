@@ -6,6 +6,7 @@
 var _this = require('../sql_action');
 
 var facade = require('../db');
+var not_trashed = require('./common').not_trashed;
 
 // update_console_account 가 바꿀 수 있는 컬럼 — 아이디 · 생성 시각은 바꾸지 않는다(아이디 변경은 login 만)
 var UPDATABLE = ['login', 'pw_hash', 'role', 'status', 'must_change', 'ae_quota', 'last_login'];
@@ -132,9 +133,9 @@ exports.select_ae_rows_by_aei = function (connection, aeis, callback) {
 };
 
 // 모든 AE 행 — 관리자 AE 목록용. 관리 프로세스가 메모리에서 거르고 정렬한다(배포 572개).
-// lookup 의 ty = 2 는 idx_lookup_ty 로 읽는다.
+// lookup 의 ty = 2 는 idx_lookup_ty 로 읽는다. 휴지통에 든 것은 뺀다.
 exports.select_all_ae_rows = function (connection, callback) {
-    facade.run(facade.k('lookup').select('ri', 'rn', 'sri', 'lbl', 'ct', 'lt', 'et').where({ ty: 2 }),
+    facade.run(facade.k('lookup').select('ri', 'rn', 'sri', 'lbl', 'ct', 'lt', 'et').where({ ty: 2 }).whereRaw(not_trashed('ri')),
         connection, wrap(callback, function (rows) { return rows || []; }));
 };
 

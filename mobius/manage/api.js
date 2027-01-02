@@ -843,8 +843,13 @@ exports.install = function (app, ctx) {
                     // guard 는 next(reason, category) 로 답한다. category 는 jobs.js 의
                     // SKIP_CATEGORIES — 안 주면 unresolved(다시 봐야 함)로 센다.
                     guard(conn, row, function (reason, category) {
+                        if (reason) { done(); return cb('skipped', reason, category); }
+                        if (String(row.ty) === '4') { return orphan_cin(conn, row, done, cb, send); }
+                        send();
+                    });
+
+                    function send() {
                         done();
-                        if (reason) { return cb('skipped', reason, category); }
                         var addr = require('./cse').address(ri, row.sri);
                         if (addr === null) { return cb('failed', routes_admin.BAD_PATH_MESSAGE); }
                         cse.remove(addr, function (r) {
@@ -852,10 +857,27 @@ exports.install = function (app, ctx) {
                             if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
                             cb('failed', describe(r));
                         });
-                    });
+                    }
                 });
             });
         };
+    }
+
+    // 부모 컨테이너가 없는 cin 이면 여기서 끝내고, 있으면 send() 로 넘긴다. Mobius 는 그런 cin 을 없는 것(404)으로 보므로 DB 에서
+    // 지운다. 휴지통이 갖고 있는 것이면 지우지 않는다 — 되돌릴 데이터다(mobius/trash.js).
+    function orphan_cin(conn, row, done, cb, send) {
+        db_sql.select_lookup(conn, row.pi, function (e, prows) {
+            if (e) { done(); return cb('failed', 'DB 조회 실패: ' + String((prows && prows.message) || e)); }
+            if (prows && prows.length > 0) { return send(); }
+            db_sql.delete_orphan_cin(conn, row, function (derr, what) {
+                done();
+                if (derr) { return cb('failed', 'DB 삭제 실패: ' + String((what && what.message) || derr)); }
+                if (what === 'deleted') { return cb('ok'); }
+                if (what === 'trash') { return cb('skipped', '휴지통에 있는 데이터다 — 보관 기간이 지나면 지워진다', 'excluded'); }
+                if (what === 'parent') { return cb('skipped', '부모가 다시 생김 — 미연결이 아님', 'excluded'); }
+                cb('skipped', '이미 없음', 'settled');
+            });
+        });
     }
 
     function describe(r) {

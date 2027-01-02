@@ -5,6 +5,7 @@
 var _this = require('../sql_action');
 
 var facade = require('../db');
+var not_trashed = require('./common').not_trashed;
 
 // 부모(pi)가 lookup에 없는 고아 행 정리 (비동기 subtree 삭제 중 크래시 잔여물).
 // ri 키셋으로 5000행씩 훑으며 각 배치의 부모 존재를 PK IN 조회로 확인하는
@@ -19,6 +20,50 @@ var facade = require('../db');
 //
 // 겸사겸사 수동 이스케이프(esc)를 걷어냈다. `\` 와 `'` 만 다루는 불완전한
 // 것이었고, ri/pi 는 클라이언트가 정한 rn 을 담으므로 2차 주입 통로였다.
+
+// 휴지통(mobius/trash.js) — 옮긴 행은 경로가 `~번호…` 라 훑을 때 뺀다(not_trashed). cin 은 옮기지 않아 부모 없이 남아 있는데,
+// 그것은 고아가 아니라 지운 것이다. 지우면 되돌릴 수 없다.
+//
+// rows 의 부모 가운데 있는 것 — 휴지통이 그 자식을 갖고 있는 것도 있는 것으로 친다. callback(err, {경로: true})
+function parents_of(connection, rows, callback) {
+    var wanted = Object.create(null);
+    rows.forEach(function (r) { wanted[r.pi] = true; });
+    var list = Object.keys(wanted);
+
+    facade.run(facade.k('lookup').select('ri').whereIn('ri', list), connection, function (err, prows) {
+        if (err) { return callback(err, prows); }
+        var exists = Object.create(null);
+        (prows || []).forEach(function (r) { exists[r.ri] = true; });
+        var missing = list.filter(function (pi) { return !exists[pi]; });
+        if (!missing.length) { return callback(null, exists); }
+        _this.select_trash_owned(connection, missing, function (terr, owned) {
+            if (terr) { return callback(terr, owned); }
+            Object.keys(owned).forEach(function (pi) { exists[pi] = true; });
+            callback(null, exists);
+        });
+    });
+}
+
+/**
+ * 부모 컨테이너가 없는 cin 한 건을 지운다 — 관리 콘솔의 삭제 작업이 쓴다. 7579 는 부모 없는 cin 을 없는 것(404)으로 보므로 거기로는
+ * 지울 수 없다. row = {ri, pi}. 세는 칸이 없다 — 부모가 없으면 카운터도 경계도 없다.
+ * callback(null, 'deleted' · 'none'(벌써 없다) · 'parent'(컨테이너가 있다) · 'trash'(휴지통의 것이다))
+ *
+ * 컨테이너의 자리를 잠그고(lock_cnt_row) 본다 — 보고 나서 지우는 사이에 같은 이름의 컨테이너가 생기면 그 컨테이너의 개수가 어긋난다.
+ */
+exports.delete_orphan_cin = function (connection, row, callback) {
+    facade.transaction(connection, function (t, finish) {
+        _this.lock_cnt_row(t, row.pi, function (err, box) {
+            if (err) { return finish(err, box); }
+            if (box && box.length) { return finish(null, 'parent'); }
+            _this.select_trash_cnt(t, row.pi, function (terr, kept) {
+                if (terr) { return finish(terr, kept); }
+                if (kept && kept.length) { return finish(null, 'trash'); }
+                _this.delete_cin_one(t, row.ri, function (derr, n) { finish(derr, derr ? n : (n ? 'deleted' : 'none')); });
+            });
+        });
+    }, callback);
+};
 
 /**
  * 고아 행이 몇 개인지 센다. 아무것도 바꾸지 않는다.
@@ -45,6 +90,7 @@ exports.count_orphan_lookup = function (connection, limit, callback) {
             .select('ri', 'pi')
             .where('ri', '>', last_ri)
             .whereNot('pi', '')          // CSEBase 는 pi 가 빈 문자열이라 제외
+            .whereRaw(not_trashed('ri'))
             .orderBy('ri', 'asc')
             .limit(BATCH);
 
@@ -54,23 +100,16 @@ exports.count_orphan_lookup = function (connection, limit, callback) {
             if (!rows.length) { return callback(null, { count: total, capped: false }); }
 
             var next_ri = rows[rows.length - 1].ri;
-            var pi_set = {};
-            for (var i = 0; i < rows.length; i++) { pi_set[rows[i].pi] = 1; }
-
-            facade.run(facade.k('lookup').select('ri').whereIn('ri', Object.keys(pi_set)), connection,
-                function (err2, prows) {
-                    if (err2) { return callback(err2, prows); }
-                    var exists = {};
-                    prows = prows || [];
-                    for (var j = 0; j < prows.length; j++) { exists[prows[j].ri] = 1; }
-                    for (var k = 0; k < rows.length; k++) {
-                        if (!exists[rows[k].pi]) { total++; }
-                    }
-                    if (limit > 0 && total >= limit) {
-                        return callback(null, { count: total, capped: true });
-                    }
-                    setImmediate(scan, next_ri);
-                });
+            parents_of(connection, rows, function (err2, exists) {
+                if (err2) { return callback(err2, exists); }
+                for (var k = 0; k < rows.length; k++) {
+                    if (!exists[rows[k].pi]) { total++; }
+                }
+                if (limit > 0 && total >= limit) {
+                    return callback(null, { count: total, capped: true });
+                }
+                setImmediate(scan, next_ri);
+            });
         });
     }
 
@@ -112,6 +151,7 @@ exports.select_orphan_page = function (connection, opts, callback) {
             .select('ri', 'pi', 'ty', 'rn', 'ct', 'lt', 'et')
             .where('ri', '>', last_ri)
             .whereNot('pi', '')          // CSEBase 는 pi 가 빈 문자열이라 제외
+            .whereRaw(not_trashed('ri'))
             .orderBy('ri', 'asc')
             .limit(BATCH);
 
@@ -126,46 +166,39 @@ exports.select_orphan_page = function (connection, opts, callback) {
             }
 
             var next_ri = rows[rows.length - 1].ri;
-            var pi_set = {};
-            for (var i = 0; i < rows.length; i++) { pi_set[rows[i].pi] = 1; }
+            parents_of(connection, rows, function (err2, exists) {
+                if (err2) { return callback(err2, exists); }
 
-            facade.run(facade.k('lookup').select('ri').whereIn('ri', Object.keys(pi_set)), connection,
-                function (err2, prows) {
-                    if (err2) { return callback(err2, prows); }
-                    var exists = {};
-                    prows = prows || [];
-                    for (var j = 0; j < prows.length; j++) { exists[prows[j].ri] = 1; }
-
-                    for (var k = 0; k < rows.length; k++) {
-                        scanned++;
-                        last_seen = rows[k].ri;
-                        if (exists[rows[k].pi]) { continue; }
-                        found.push(rows[k]);
-                        if (found.length > limit) {
-                            // limit+1 번째를 찾았다 = 다음 쪽이 있다. 이 행은
-                            // 돌려주지 않고 버린다.
-                            found.pop();
-                            // **커서는 버린 행이 아니라 마지막으로 돌려주는 행이다.**
-                            // last_seen 은 방금 버린 행의 ri 라, 그걸 커서로 주면
-                            // 다음 쪽이 ri > 버린행 에서 시작해 그 행을 영영 건너뛴다.
-                            // 실측: 고아 7건을 limit=2 로 이어보면 5건만 나오고
-                            // 페이지 경계의 2건이 사라졌다.
-                            return callback(null, {
-                                rows: found, more: true,
-                                nextRi: found[found.length - 1].ri,
-                                scanned: scanned, scanCapped: false
-                            });
-                        }
-                    }
-
-                    if (scanned >= scan_cap) {
+                for (var k = 0; k < rows.length; k++) {
+                    scanned++;
+                    last_seen = rows[k].ri;
+                    if (exists[rows[k].pi]) { continue; }
+                    found.push(rows[k]);
+                    if (found.length > limit) {
+                        // limit+1 번째를 찾았다 = 다음 쪽이 있다. 이 행은
+                        // 돌려주지 않고 버린다.
+                        found.pop();
+                        // **커서는 버린 행이 아니라 마지막으로 돌려주는 행이다.**
+                        // last_seen 은 방금 버린 행의 ri 라, 그걸 커서로 주면
+                        // 다음 쪽이 ri > 버린행 에서 시작해 그 행을 영영 건너뛴다.
+                        // 실측: 고아 7건을 limit=2 로 이어보면 5건만 나오고
+                        // 페이지 경계의 2건이 사라졌다.
                         return callback(null, {
-                            rows: found, more: found.length >= limit, nextRi: last_seen,
-                            scanned: scanned, scanCapped: true
+                            rows: found, more: true,
+                            nextRi: found[found.length - 1].ri,
+                            scanned: scanned, scanCapped: false
                         });
                     }
-                    setImmediate(scan, next_ri);
-                });
+                }
+
+                if (scanned >= scan_cap) {
+                    return callback(null, {
+                        rows: found, more: found.length >= limit, nextRi: last_seen,
+                        scanned: scanned, scanCapped: true
+                    });
+                }
+                setImmediate(scan, next_ri);
+            });
         });
     }
 
@@ -185,6 +218,7 @@ exports.delete_orphan_lookup = function (connection, callback) {
             .select('ri', 'pi')
             .where('ri', '>', last_ri)
             .whereNot('pi', '')
+            .whereRaw(not_trashed('ri'))
             .orderBy('ri', 'asc')
             .limit(BATCH);
 
@@ -200,41 +234,33 @@ exports.delete_orphan_lookup = function (connection, callback) {
                 return;
             }
             var next_ri = rows[rows.length - 1].ri;
-            var pi_set = {};
-            for (var i = 0; i < rows.length; i++) { pi_set[rows[i].pi] = 1; }
-            var pi_list = Object.keys(pi_set);
-
-            facade.run(facade.k('lookup').select('ri').whereIn('ri', pi_list), connection,
-                function (err2, prows) {
-                    if (err2) {
-                        console.error('[delete_orphan_lookup] parent check error:', prows);
-                        callback(prows);
-                        return;
-                    }
-                    prows = prows || [];
-                    var exists = {};
-                    for (var j = 0; j < prows.length; j++) { exists[prows[j].ri] = 1; }
-                    var orphans = rows.filter(function (r) { return !exists[r.pi]; })
-                        .map(function (r) { return r.ri; });
-                    if (!orphans.length) {
-                        setImmediate(run_pass, pass_deleted, next_ri, pass_done);
-                        return;
-                    }
-                    facade.run(facade.k('lookup').whereIn('ri', orphans).del(), connection,
-                        function (err3, dres) {
-                            if (err3) {
-                                console.error('[delete_orphan_lookup] delete error:', dres);
-                                callback(dres);
-                                return;
-                            }
-                            // 파사드가 두 백엔드 모두 affectedRows 로 맞춰 준다
-                            // (예전에는 SQLite 의 changes 를 따로 봐야 했다).
-                            var n = (dres && dres.affectedRows) || 0;
-                            grand_total += n;
-                            console.log('[delete_orphan_lookup] deleted ' + n + ' orphan row(s)');
-                            setImmediate(run_pass, pass_deleted + n, next_ri, pass_done);
-                        });
-                });
+            parents_of(connection, rows, function (err2, exists) {
+                if (err2) {
+                    console.error('[delete_orphan_lookup] parent check error:', exists);
+                    callback(exists);
+                    return;
+                }
+                var orphans = rows.filter(function (r) { return !exists[r.pi]; })
+                    .map(function (r) { return r.ri; });
+                if (!orphans.length) {
+                    setImmediate(run_pass, pass_deleted, next_ri, pass_done);
+                    return;
+                }
+                facade.run(facade.k('lookup').whereIn('ri', orphans).del(), connection,
+                    function (err3, dres) {
+                        if (err3) {
+                            console.error('[delete_orphan_lookup] delete error:', dres);
+                            callback(dres);
+                            return;
+                        }
+                        // 파사드가 두 백엔드 모두 affectedRows 로 맞춰 준다
+                        // (예전에는 SQLite 의 changes 를 따로 봐야 했다).
+                        var n = (dres && dres.affectedRows) || 0;
+                        grand_total += n;
+                        console.log('[delete_orphan_lookup] deleted ' + n + ' orphan row(s)');
+                        setImmediate(run_pass, pass_deleted + n, next_ri, pass_done);
+                    });
+            });
         });
     }
 
