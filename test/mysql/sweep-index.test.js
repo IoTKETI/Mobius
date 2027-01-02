@@ -52,6 +52,8 @@ test('넘은 컨테이너만 읽는다 — cnt 는 idx_cnt_over_limit(ref), look
     assert.strictEqual(c.type, 'ref', JSON.stringify(plan));
     assert.strictEqual(c.key, 'idx_cnt_over_limit', JSON.stringify(plan));
     assert.strictEqual(l.type, 'eq_ref', JSON.stringify(plan));
+    // 휴지통이 쥔 경로를 빼는 조건 — 작은 표이고 컨테이너마다 고유 열쇠로 본다
+    assert.ok(plan.every((r) => r.table !== 'trash_cnt' || r.type !== 'ALL' || Number(r.rows) <= 1), JSON.stringify(plan));
 
     await raw('flush status');
     await find();

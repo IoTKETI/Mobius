@@ -280,37 +280,38 @@ test('periodic_jobs.js: 24시간 틱은 한 바퀴가 도는 중이면 끼어들
         '(정산기 1곳 + 커넥션 취득 실패 1곳)');
 });
 
-test('periodic_jobs.js: 두 주기 작업의 정산이 대칭이다', function () {
+test('periodic_jobs.js: 세 주기 작업의 정산이 대칭이다', function () {
     // purge 는 예전에 "정산 세 문장을 콜백 첫머리에 둔다" 는 **문장 순서**로만
     // 지켜져 있었다. 그 앞에 줄 하나만 붙으면 창이 다시 열린다.
     // reconcile 만 구조로 닫고 purge 는 관행으로 닫은 비대칭이었다.
     assert.match(APP, /function\s+settle_purge\s*\(\s*\)/, 'purge 에 정산기가 없다');
     assert.match(APP, /function\s+settle_reconcile\s*\(\s*\)/, 'reconcile 에 정산기가 없다');
+    assert.match(APP, /function\s+settle_trash\s*\(\s*wait\s*\)/, '휴지통 비우기에 정산기가 없다');
 
     // 콜백 본문 어디서 던져도 정산이 돌아야 한다.
-    const finallies = (APP.match(/finally\s*\{\s*settle_(purge|reconcile)\(\);\s*\}/g) || []).length;
-    assert.strictEqual(finallies, 2,
-        'finally 로 정산하는 자리가 ' + finallies + '곳이다 — 둘이어야 한다');
+    const finallies = (APP.match(/finally\s*\{\s*settle_(?:purge|reconcile|trash)\(\w*\);\s*\}/g) || []).length;
+    assert.strictEqual(finallies, 3,
+        'finally 로 정산하는 자리가 ' + finallies + '곳이다 — 셋이어야 한다');
 
     // db_sql 호출 **자체**가 동기로 던지면 콜백은 오지 않는다. 그 갈래도
     // 정산해야 하고, 예외는 삼키지 않고 되던져야 한다 — backstop 이 찍어야
     // 원인을 고칠 수 있다.
-    const rethrows = (APP.match(/settle_(purge|reconcile)\(\);\s*throw\s+e;/g) || []).length;
-    assert.strictEqual(rethrows, 2,
-        '동기 throw 갈래에서 정산하고 되던지는 자리가 ' + rethrows + '곳이다 — 둘이어야 한다');
+    const rethrows = (APP.match(/settle_(?:purge|reconcile|trash)\(\w*\);\s*throw\s+e;/g) || []).length;
+    assert.strictEqual(rethrows, 3,
+        '동기 throw 갈래에서 정산하고 되던지는 자리가 ' + rethrows + '곳이다 — 셋이어야 한다');
 
-    // 반납을 하는 콜백은 once 로 감싼다(저장소 규약). 주기 작업 두
-    // 자리에서만 안 지켜져 있었다. **둘 다** 세야 한다 — 하나만 보면 다른
-    // 하나에서 걷어내도 통과한다.
+    // 반납을 하는 콜백은 once 로 감싼다(저장소 규약). 주기 작업에서만 안
+    // 지켜져 있었다. **모두** 세야 한다 — 하나만 보면 다른 하나에서 걷어내도
+    // 통과한다.
     const wrapped = (APP.match(/once\(function\s*\(err,\s*report\)/g) || []).length;
-    assert.strictEqual(wrapped, 2,
-        '주기 작업 콜백 중 ' + wrapped + '곳만 once 로 감싸여 있다 — 둘이어야 한다');
+    assert.strictEqual(wrapped, 3,
+        '주기 작업 콜백 중 ' + wrapped + '곳만 once 로 감싸여 있다 — 셋이어야 한다');
 
     // 커넥션 취득 콜백도 마찬가지다. mysql2 는 타임아웃 뒤에 콜백을 두 번
     // 부를 수 있고, reconcile 은 is_continuation 이 래치 검사를 우회하도록
     // 설계돼 있어 콜백이 두 번 불리면 래치가 잠기는 게 아니라 **무력화된다**.
     const acquired = (APP.match(/db\.getConnection\(once\(/g) || []).length;
-    assert.strictEqual(acquired, 2,
+    assert.strictEqual(acquired, 3,
         '주기 작업의 커넥션 취득 콜백 중 ' + acquired + '곳만 once 로 감싸여 있다');
 });
 

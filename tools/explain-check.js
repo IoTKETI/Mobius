@@ -36,8 +36,19 @@ const realExec = adapter.execute;
 // inject 를 걸면 다음에 맞는 문장 하나는 DB 에 보내지 않고 그 행으로 답한다 — 운영에 없는 모양(침입자 뿌리가 있는
 // 생성자 점검)의 문장을 얻을 때만 쓴다. 읽기 결과만 바꾼다.
 let inject = null;
+// answer 를 걸면 그 함수가 행을 돌려주는 문장은 DB 에 보내지 않는다(undefined 면 보낸다) — 잠그는 문장이 여럿 섞인 함수의 모양을 얻을 때 쓴다.
+let answer = null;
+// 휴지통 표(032)는 재기동이 만든다(autoApply). 이 도구는 재기동 **전에** 도므로 아직 없을 수 있다 — 그동안 그 표를 읽는 문장은 보내지 않고
+// 빈 답을 주며, EXPLAIN 은 그 조건을 뺀 문장으로 한다(나머지 표의 계획은 그대로 본다).
+let has032 = true;
+const TRASH_COND = / and not exists \(select 1 from trash_cnt where trash_cnt\.ri = [^)]+\)/g;
 adapter.execute = function (conn, sql, bindings, cb, opts) {
     seen.push({ sql, bindings });
+    if (!has032 && /\btrash(_cnt)?\b/.test(sql)) {
+        if (!/^\s*explain/i.test(sql)) { return setImmediate(() => cb(null, [])); }
+        sql = sql.replace(TRASH_COND, '');
+    }
+    if (answer) { const rows = answer(sql, bindings); if (rows !== undefined) { return setImmediate(() => cb(null, rows)); } }
     if (inject && inject.re.test(sql)) { const rows = inject.rows; inject = null; return setImmediate(() => cb(null, rows)); }
     return realExec.call(adapter, conn, sql, bindings, cb, opts);
 };
@@ -76,11 +87,13 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
     const which = (await raw('select database() as d'))[0].d;
     console.log('DB ' + which + ' (' + DB_NAME + ')');
     const sql = require(path.join(ROOT, 'mobius', 'sql_action'));
+    has032 = Number((await raw("select count(*) as n from information_schema.tables where table_schema = database() and table_name in ('trash', 'trash_cnt')"))[0].n) === 2;
+    if (!has032) { console.log('    휴지통 표(032)가 아직 없다 — 재기동이 만든다(autoApply). 그 표를 읽는 조건은 빼고 본다'); }
 
-    // 실제 표본 — 자식이 가장 많은 AE 하나, 그 아래 CIN 이 있는 컨테이너 하나, 구독 하나
-    const ae = (await raw("select l.ri from lookup l where l.ty = 2 order by (select count(*) from lookup c where c.pi = l.ri) desc limit 1"))[0];
+    // 실제 표본 — 자식이 가장 많은 AE 하나, 그 아래 CIN 이 있는 컨테이너 하나, 구독 하나. 휴지통에 든 것(`~번호…`)은 고르지 않는다
+    const ae = (await raw("select l.ri from lookup l where l.ty = 2 and substr(l.ri, 1, 1) <> '~' order by (select count(*) from lookup c where c.pi = l.ri) desc limit 1"))[0];
     const cnt = (await raw('select pi from lookup where ty = 4 and pi like ? limit 1', [ae.ri + '/%']))[0];
-    const sub = (await raw('select pi from sub limit 1'))[0];
+    const sub = (await raw("select pi from sub where substr(ri, 1, 1) <> '~' limit 1"))[0];
     console.log('표본 AE ' + ae.ri + ' · 컨테이너 ' + (cnt ? cnt.pi : '-') + ' · 구독 부모 ' + (sub ? sub.pi : '-'));
 
     seen.length = 0;
@@ -105,7 +118,7 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
         // (ty, pi, ri) 이고, cin 이 한두 건인 컨테이너에서는 옵티마이저가 그것(ref ty·pi + filesort)을 골라도 비용이
         // 같다 — 개발 DB 의 cin 1건짜리 표본에서 그렇게 나왔고, 같은 DB 의 166 · 860건 컨테이너는 (pi, ty, ct) 를 탔다.
         // 비용이 갈리는 것은 큰 컨테이너다.
-        const bigc = (await raw('select ri, cni from cnt order by cni desc limit 1'))[0];
+        const bigc = (await raw("select ri, cni from cnt where substr(ri, 1, 1) <> '~' order by cni desc limit 1"))[0];
         const epi = bigc ? bigc.ri : cnt.pi;
         console.log('    경계 표본 컨테이너 ' + epi + ' (저장 cni ' + (bigc ? bigc.cni : '-') + ')');
         const edge_plan = async (label, re) => {
@@ -124,6 +137,22 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
         seen.length = 0;
         await p((cb) => sql.select_cin_side(conn, epi, 'desc', newest ? { ct: newest.ct, ri: newest.ri } : null, 2, cb));
         await edge_plan('숨김 경계 (새 쪽, 열쇠 다음 쪽)', /from `lookup` where/);
+
+        // 컨테이너를 만들 때마다 그 경로의 가장 새 cin 을 본다(trash.hide_old_cins) — 지운 것을 같은 이름으로 다시 만들면 옛 cin 이
+        // 수십만 건 남아 있을 수 있다. 한 칸만 읽어야 한다.
+        seen.length = 0;
+        await p((cb) => sql.select_cin_side(conn, epi, 'desc', null, 1, cb));
+        await edge_plan('컨테이너 만들기: 가장 새 옛 cin', /from `lookup` where/);
+
+        // 휴지통으로 옮기기 전에 자손을 찾는 두 문장(select_subtree) — cin 을 읽지 않아야 한다. 함수가 행을 잠그므로 아무 문장도
+        // 보내지 않는다(answer). 맨 위만 있다고 답해 두 문장의 모양을 얻는다.
+        seen.length = 0;
+        let roots = 0;
+        answer = (s) => (/^\s*explain/i.test(s) ? undefined : (/for update\s*$/i.test(s) && !roots++ ? [{ ri: epi, pi: ae.ri, ty: 3, sri: 'x' }] : []));
+        await p((cb) => sql.select_subtree(conn, epi, cb));
+        answer = null;
+        await explainMatching(/from lookup l.*`l`\.`pi` in/, '휴지통: 자식 찾기 (cin 뺌)', ['l'], ['idx_lookup_pi_notcin'], true);
+        await explainMatching(/from lookup l.*`l`\.`ty` in/, '휴지통: cin 아래의 행', ['l'], ['idx_lookup_ty'], true);
 
         // 정리가 지우기 전에 경계를 한 문장으로 다시 보는 질의 — 경계 이하를 센다. 실제 경계로 돌리면 그만큼 읽으므로
         // 맞는 행이 없는 경계로 문장 모양만 얻어 EXPLAIN 한다.
@@ -263,6 +292,12 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
     await explainMatching(/with recursive skel/i, 'discovery 골격 (AE 아래, 재귀 CTE)', ['lookup', 'l', 'r']);
     console.log('  골격 검색 결과 ' + Object.keys(found2).length + '건');
 
+    // CSEBase 전체에서 찾기 — 부모를 제한하지 않아 휴지통의 행을 값으로 거른다(substr). 그 조건이 계획을 바꾸면 안 된다.
+    const rootri = '/' + global.usecsebase;
+    seen.length = 0;
+    await p((cb) => sql.search_lookup(conn, rootri, { fu: '1', ty: '3', lim: 50 }, 50, [rootri], 0, {}, 0, '0', '2026-01-02 00:00:00', 0, (code) => cb(code === '200' ? null : new Error(code))));
+    await explainMatching(/from lookup r\b/i, 'discovery 전체 (ty=3, lim 50)', ['r', 'lookup'], ['idx_lookup_ty'], true);
+
     // "이 시각 뒤에 생긴 cin"(ty=4 & cra) — 재귀 대신 컨테이너마다 가장 새 cin 한 건만 본다(build_new_cin_parents_sql).
     // 맞는 것이 없는 시각으로 돌려 부모만 찾는다. 안쪽에 filesort 가 붙으면 컨테이너마다 cin 을 전부 읽으므로 BAD.
     seen.length = 0;
@@ -296,6 +331,13 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
         await explainMatching(/from `cnt` inner join `lookup`/, '스윕 — 한도를 넘긴 컨테이너', ['cnt'], ['idx_cnt_over_limit']);
     } else {
         console.log('--  ' + '스윕 — 한도를 넘긴 컨테이너'.padEnd(34) + '027 이 아직 없다 — cnt 를 전수로 읽는다. node tools/migrate.js --apply mysql --only 027-cnt-over-limit-index');
+    }
+
+    // 비울 때가 지난 휴지통 항목 — 주기 작업이 1분마다 묻는다. 항목 표는 작아 통째로 읽어도 된다(ALL 을 허용한다).
+    if (has032) {
+        seen.length = 0;
+        await p((cb) => sql.select_due_trash(conn, '00000000T000000', 100, cb));
+        await explainMatching(/from `trash` where/, '휴지통: 비울 항목', []);
     }
 
     // 관리 콘솔 고아 탐지의 둘째 단계 — lookup 에만 남은 CIN 을 ri 키셋으로 훑는다
@@ -338,7 +380,7 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
             ['idx_lookup_sri_unique', 'idx_lookup_sri'], true);
         seen.length = 0;
         await p((cb) => sql.select_all_ae_rows(conn, cb));
-        await explainMatching(/from `lookup` where `ty` = \?\s*$/, '콘솔: AE 전체 (관리자 목록)', ['lookup'], ['idx_lookup_ty'], true);
+        await explainMatching(/from `lookup` where `ty` = \? and substr/, '콘솔: AE 전체 (관리자 목록)', ['lookup'], ['idx_lookup_ty'], true);
 
         // 생성자 점검(select_creators_under) — 침입자 뿌리(이름에 빗금이 든 형제) 한 질의와 타입 표마다 ri 범위 집계 하나.
         // 뿌리 질의는 `pi in (대상의 앞 경로들) and ri 범위` 다. (pi, ri) 로 읽으면 몇 행이지만, ri 범위(ri_UNIQUE)로 읽으면
@@ -376,7 +418,7 @@ async function explainMatching(re, label, tables, goodKeys, noIndexScan) {
             }
         };
         await creators('콘솔: 생성자 점검 (AE)', ae.ri);
-        const bigcnt = (await raw('select ri from cnt order by cni desc limit 1'))[0];
+        const bigcnt = (await raw("select ri from cnt where substr(ri, 1, 1) <> '~' order by cni desc limit 1"))[0];
         if (bigcnt) { await creators('콘솔: 생성자 점검 (큰 컨테이너)', bigcnt.ri); }
         await creators('콘솔: 생성자 점검 (뿌리 있음)', ae.ri, ae.ri + '/explain-check-root');
         seen.length = 0;

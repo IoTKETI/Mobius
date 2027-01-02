@@ -58,3 +58,16 @@ test('lookup_create 가 이 표로 묻는다 — 사슬이 돌아오지 않는�
     assert.ok(!/request\.ty == 23\) && \(parentObj\.ty/.test(body), '옛 사슬이 남아 있다');
     assert.ok(/'403-2'/.test(body), '허용하지 않는 조합의 403-2 가 사라졌다');
 });
+
+test('children 은 표를 뒤집은 것이다 — allowed 와 전수로 같고, 값이 아니면 빈 목록이다', function () {
+    for (let p = 0; p <= 100; p++) {
+        const want = [];
+        for (let c = 0; c <= 100; c++) { if (child_types.allowed(c, p)) { want.push(c); } }
+        assert.deepStrictEqual(child_types.children(p).sort((a, b) => a - b), want, '부모 ' + p);
+    }
+    // 휴지통(mobius/sql/trash.js 의 select_subtree)이 cin 아래의 타입을 이것으로 찾는다 — 늘어나면 거기도 같이 찾는다
+    assert.deepStrictEqual(child_types.children('4'), [24]);
+    [undefined, null, '', 'abc', {}].forEach((v) => assert.deepStrictEqual(child_types.children(v), []));
+    child_types.children(4).push(99);
+    assert.deepStrictEqual(child_types.children(4), [24], '돌려준 목록을 고쳐도 표는 그대로다');
+});

@@ -451,8 +451,15 @@ exports.insert_sub = function (connection, obj, callback) {
 // test/mysql/counter-triggers-unify). 한 트랜잭션이라 insert 가 실패하면 먼저 올린 것도 되돌려진다.
 exports.create_cin = function (connection, obj, pi, callback) {
     if (global.cin_insert_trigger) { return _this.insert_cin(connection, obj, callback); }
-    _this.update_parent_counters(connection, pi, parseInt(obj.cs, 10), function (err, results) {
-        if (err) { return callback(err, results); }
-        _this.insert_cin(connection, obj, callback);
+    // 부모 lookup 행부터 잠그고, 없으면(그 사이 지워졌다) 쓰지 않는다 — {parent_gone: true}, create_action 이 404-1 로 낸다.
+    // 그대로 가면 update_parent_counters 의 EXISTS 가 지워진 직후의 cnt 행(삭제 표시만 된 것)에 공유 잠금을 잡고, 그런 생성 둘이
+    // 겹치면 트리거의 UPDATE cnt 에서 서로 기다려 교착한다(2027-01-02, counter-triggers-unify — DB 7개 × 3번에 5번).
+    _this.lock_lookup_row(connection, pi, function (lerr, lrows) {
+        if (lerr) { return callback(lerr, lrows); }
+        if (!lrows || !lrows.length) { return callback(true, { parent_gone: true }); }
+        _this.update_parent_counters(connection, pi, parseInt(obj.cs, 10), function (err, results) {
+            if (err) { return callback(err, results); }
+            _this.insert_cin(connection, obj, callback);
+        });
     });
 };

@@ -230,9 +230,10 @@ async function make_cnt(rn) {
 }
 
 // resource._create_action 으로 cin 하나를 만든다. 나간 문장과 트랜잭션 호출 수를 모은다.
-async function create(c, rn) {
+// parent 를 주면 그것을 대상 조회가 읽은 부모로 쓴다(그 사이 지워진 부모를 흉내 낸다)
+async function create(c, rn, parent) {
     seq++;
-    const par = (await raw('select l.ri, l.pi, l.ty, l.st, c.cni, c.cbs, c.mni, c.mbs from lookup l join cnt c on c.ri = l.ri where l.ri = ?', [c]))[0];
+    const par = parent || (await raw('select l.ri, l.pi, l.ty, l.st, c.cni, c.cbs, c.mni, c.mbs from lookup l join cnt c on c.ri = l.ri where l.ri = ?', [c]))[0];
     const request = {
         rootnm: 'cin', ty: '4', db_connection: conn, targetObject: { cnt: par },
         resourceObj: { cin: {
@@ -293,8 +294,13 @@ test('스위치가 꺼지면(026 의 트리거만 있는 DB) 부모 st 를 앱�
         assert.strictEqual(r.code, '200');
         // 부모 lookup 의 st 를 먼저 — 026 의 삽입 트리거가 lookup insert 에서 cnt 를 잠그므로, 그 뒤에 lookup 을 잠그면
         // 컨테이너 삭제(lookup → cnt)와 순서가 거꾸로다(test/mysql/counter-triggers-unify 의 026 교착 시험)
-        assert.deepStrictEqual(kinds(r.seen), ['update lookup', 'insert into lookup', 'insert into cin']);
+        assert.deepStrictEqual(kinds(r.seen), ['select ri', 'update lookup', 'insert into lookup', 'insert into cin']);
         assert.strictEqual(parseInt((await raw('select st from lookup where ri = ?', [c]))[0].st, 10), 1);
+        // 컨테이너가 그 사이 지워졌으면 쓰지 않고 404-1
+        await raw('delete from lookup where ri = ?', [c]);
+        const late = await create(c, 'b', { ri: c, ty: 3, st: 1, mni: '10', mbs: '100' });
+        assert.strictEqual(late.code, '404-1');
+        assert.deepStrictEqual(kinds(late.seen), ['select ri']);
     } finally {
         for (const t of ['lookup_cin_counter_ins', 'lookup_cin_counter_del']) { await raw('drop trigger if exists ' + t); }
         for (const s of require(path.join(ROOT, 'migrations', '029-counter-triggers-unify.js')).statements('sqlite')) { await raw(s); }

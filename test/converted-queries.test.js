@@ -4,7 +4,7 @@
 // SQL/bindings 를 넘기는지 확인한다.
 //
 // delete_lookup_et 는 최종 리뷰(Critical)에서 전환을 되돌렸다 — 상한 없는
-// SELECT 를 미전환 delete_lookup 이 그대로 지워 SQLite 배포에서 휴면 중이던
+// SELECT 를 그때의 미전환 delete_lookup(지금은 없다)이 그대로 지워 SQLite 배포에서 휴면 중이던
 // 파괴적 경로를 깨웠기 때문이다(자세한 이유는 계획 문서 "이번 범위에서
 // 제외한 것" 절 참조). 되돌린 뒤에는 legacy db_action.js(MySQL 전용 pool)를
 // 직접 호출하므로 이 파일의 파사드 어댑터 tap(tapAdapter)으로는 관측할 수
@@ -97,7 +97,7 @@ test('select_sum_cbs 는 집계 컬럼 이름을 보존한 SQL 을 그대로 실
     sql_action.select_sum_cbs(null, function (err) {
         assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
         assert.strictEqual(calls.length, 1, '정확히 1회 실행되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select sum(cbs) from cnt');
+        assert.strictEqual(calls[0].sql, "select sum(cbs) from cnt where substr(ri, 1, 1) <> '~'");
         assert.deepStrictEqual(calls[0].bindings, [], '바인딩할 값이 없어야 한다');
         done();
     });
@@ -108,7 +108,7 @@ test('select_sum_cbs 가 SQLite 모드에서 sqlite 어댑터로 라우팅된다
     sql_action.select_sum_cbs(null, function (err) {
         assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
         assert.strictEqual(calls.length, 1, 'sqlite 어댑터가 정확히 1회 호출되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select sum(cbs) from cnt');
+        assert.strictEqual(calls[0].sql, "select sum(cbs) from cnt where substr(ri, 1, 1) <> '~'");
         assert.deepStrictEqual(calls[0].bindings, [], '바인딩할 값이 없어야 한다');
         done();
     });
@@ -119,7 +119,7 @@ test('select_sum_ae 는 집계 컬럼 이름을 보존한 SQL 을 그대로 실�
     sql_action.select_sum_ae(null, function (err) {
         assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
         assert.strictEqual(calls.length, 1, '정확히 1회 실행되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select count(*) from ae');
+        assert.strictEqual(calls[0].sql, "select count(*) from ae where substr(ri, 1, 1) <> '~'");
         assert.deepStrictEqual(calls[0].bindings, [], '바인딩할 값이 없어야 한다');
         done();
     });
@@ -130,7 +130,7 @@ test('select_sum_ae 가 SQLite 모드에서 sqlite 어댑터로 라우팅된다'
     sql_action.select_sum_ae(null, function (err) {
         assert.ok(!err, '실패하면 안 된다: ' + JSON.stringify(err));
         assert.strictEqual(calls.length, 1, 'sqlite 어댑터가 정확히 1회 호출되어야 한다');
-        assert.strictEqual(calls[0].sql, 'select count(*) from ae');
+        assert.strictEqual(calls[0].sql, "select count(*) from ae where substr(ri, 1, 1) <> '~'");
         assert.deepStrictEqual(calls[0].bindings, [], '바인딩할 값이 없어야 한다');
         done();
     });

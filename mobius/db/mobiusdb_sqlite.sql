@@ -197,9 +197,33 @@ CREATE TABLE IF NOT EXISTS cin (
   con_type TEXT,
   -- contentRef(Release 3, 마이그레이션 024) — JSON
   conr TEXT,
-  CONSTRAINT cin_ri FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE,
-  CONSTRAINT cin_pi FOREIGN KEY (pi) REFERENCES cnt(ri) ON DELETE CASCADE
+  -- pi 에는 외래키를 걸지 않는다(MySQL 과 같다). 컨테이너를 휴지통으로 옮기면 그 경로의 cnt 행이 없어지는데
+  -- 그 아래 cin 은 그 자리에 둔다 — 옛 DB 에서 떼는 것은 마이그레이션 032 다
+  CONSTRAINT cin_ri FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE
 );
+
+-- trash (삭제 휴지통의 항목 — 지운 리소스 하나에 한 행. tid 는 경로의 앞부분이라 다시 쓰지 않는다)
+CREATE TABLE IF NOT EXISTS trash (
+  tid INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL,
+  pi TEXT NOT NULL,
+  ty INTEGER NOT NULL,
+  fr TEXT,
+  dt TEXT NOT NULL,
+  due TEXT NOT NULL,
+  state TEXT NOT NULL,
+  n INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trash_state_due ON trash (state, due);
+
+-- trash_cnt (지운 컨테이너가 두고 간 cin — 원래 경로마다 한 행)
+CREATE TABLE IF NOT EXISTS trash_cnt (
+  ri TEXT PRIMARY KEY,
+  tid INTEGER NOT NULL,
+  cni INTEGER NOT NULL,
+  cbs INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trash_cnt_tid ON trash_cnt (tid);
 
 CREATE TABLE IF NOT EXISTS sub (
   ri VARCHAR(200) NOT NULL,
@@ -585,6 +609,13 @@ INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
           AND name IN ('cin_counter_ins', 'cin_counter_del')) = 2
     AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger'
           AND name IN ('lookup_cin_counter_ins', 'lookup_cin_counter_del'));
+
+-- 032: 휴지통 표 둘은 이 파일이 위에서 만든다. cin 의 외래키 cin_pi 가 없을 때만(migrations/032 의 inspect 와 같은 조건) — 옛 DB 의
+-- cin 표에는 남아 있고, 떼는 것은 마이그레이션이 한다.
+INSERT OR IGNORE INTO schema_migrations (id, applied_at, duration_ms)
+  SELECT '032-trash', '20270102T000000', NULL
+  WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '032-trash')
+    AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cin' AND sql LIKE '%CONSTRAINT cin_pi%');
 
 -- ============================================================================
 -- 유일성 — MySQL 과 같은 두 제약 (2026-12-08)

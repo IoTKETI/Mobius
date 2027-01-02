@@ -6,6 +6,7 @@ var _this = require('../sql_action');
 
 var responder = require('../responder');
 var facade = require('../db');
+var not_trashed = require('./common').not_trashed;
 
 // 에러 술어. 코어가 드라이버 코드를 직접 보지 않게 한다 — 어댑터가 붙인
 // 중립 코드만 여기서 해석한다. resource.js:51 도 같은 모듈을 쓴다.
@@ -334,71 +335,6 @@ exports.size_filter_excludes_all = size_filter_excludes_all;
 // search_lookup_parents 는 여기 있었다. 재귀 CTE 로 옮기면서(340b436)
 // 쓰이지 않게 되어 주석 처리해 둔 것을, 76줄짜리 죽은 주석으로 남길
 // 이유가 없어 지웠다. 필요하면 git 이 갖고 있다.
-
-// 자손 수집이 훑지 않는 타입. 리프(4=cin, 23=sub, 17=req)와
-// 별도 경로로 다루는 것(1=acp, 9=grp)이다.
-const PRESEARCH_SKIP_TY = ['1', '9', '23', '4'];
-
-// 하위(비-리프 타입) 자손을 재귀 CTE 한 번으로 수집.
-//
-// max_levels 를 주면 그 깊이까지만 내려간다. 안 주면 무상한이다 —
-// background subtree 삭제(resource.js 의 delete_descendants_background)가
-// 그렇게 쓴다. 응답 경로에서 무상한으로 쓰면 대형 트리에서 분 단위가 걸린다.
-exports.search_parents_lookup_all = function (connection, pi_list, cur_result_ri, result_ri,
-                                              callback, max_levels) {
-    if (pi_list.length === 0) {
-        callback('200');
-        return;
-    }
-
-    var bounded = (max_levels !== undefined && max_levels !== null);
-    if (bounded && max_levels <= 0) {
-        callback('200');
-        return;
-    }
-
-    // 예전에는 pi 를 `'${id}'` 로 SQL 에 그대로 끼워 넣었다. pi 는 DB 에서 읽은
-    // ri 이고 그 ri 는 클라이언트가 정한 rn 을 담으므로 2차 주입 통로였다.
-    var anchor_marks = pi_list.map(function () { return '?'; }).join(',');
-    var bindings = pi_list.slice();
-
-    // ty 제외 목록도 바인딩으로 넘긴다. 앵커와 재귀 항에 각각 한 벌씩 필요하다.
-    var ty_marks = PRESEARCH_SKIP_TY.map(function () { return '?'; }).join(',');
-    bindings = bindings.concat(PRESEARCH_SKIP_TY);
-
-    var depth_sel = bounded ? ', 1 AS depth' : '';
-    var depth_rec = bounded ? ', p.depth + 1' : '';
-    var depth_lim = '';
-    if (bounded) {
-        depth_lim = ' AND p.depth < ?';
-    }
-
-    var sql =
-        'WITH RECURSIVE hierarchy AS (' +
-        '  SELECT ri, ty, pi' + depth_sel + ' FROM lookup' +
-        '   WHERE pi IN (' + anchor_marks + ') AND ty NOT IN (' + ty_marks + ')' +
-        '  UNION ALL' +
-        '  SELECT l.ri, l.ty, l.pi' + depth_rec + ' FROM lookup l JOIN hierarchy p ON l.pi = p.ri' +
-        '   WHERE l.ty NOT IN (' + ty_marks + ')' + depth_lim +
-        ') SELECT ri, ty, pi FROM hierarchy';
-
-    bindings = bindings.concat(PRESEARCH_SKIP_TY);
-    if (bounded) { bindings.push(max_levels); }
-
-    facade.run(facade.raw(sql, bindings), connection, function (err, rows) {
-        if (err) {
-            console.error('[search_parents_lookup] Error:', rows);
-            callback('500-1');
-            return;
-        }
-        rows = rows || [];
-        for (var i = 0; i < rows.length; i++) {
-            result_ri.push(rows[i]);
-        }
-        callback('200');
-    });
-};
-
 
 // discovery 로 찾은 lookup 행에 타입 테이블(cnt / cin / ae ...)의 속성을 채운다.
 // 타입 테이블에 짝이 없는 행은 응답에서 뺀다 — lookup 에만 남은 고아다
@@ -909,8 +845,9 @@ function build_children_sql(parents, query, search, lim, budget_ms, ofst, count_
     // 절을 빼면 옵티마이저가 남은 조건(ty 등)으로 인덱스를 고른다 —
     // 배포 실측 54초 -> 73~150ms.
     //
+    // 부모를 제한하지 않으면 휴지통에 든 행도 걸린다 — 그것만 뺀다.
     var where_head = (parents === ALL_PARENTS)
-        ? ' where 1 = 1'
+        ? ' where ' + not_trashed('r.ri')
         : ' where r.pi in (' + slots.join(', ') + ')';
 
     var sql = lead + cols + ' from lookup r' + hint + cin_join + '\n' +

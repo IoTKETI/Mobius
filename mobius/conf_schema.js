@@ -99,6 +99,16 @@ var SCHEMA = {
               '컨테이너를 찾아 오래된 자식을 지우는 주기이고, 주기 작업 프로세스 하나에서만 돈다. ' +
               '찾는 질의는 한도를 넘긴 컨테이너만 읽는다(idx_cnt_over_limit).'
     },
+    trashDays: {
+        group: '저장소',
+        type: 'number', integer: true, dflt: 7,
+        valid: function (v) { return v >= 0 && v <= 3650; },
+        validHint: '0~3650 (일)',
+        apply: 'restart',
+        label: '휴지통 보관 기간(일)',
+        help: '지운 리소스를 휴지통에 두는 날 수. 그동안 관리자가 콘솔에서 되돌릴 수 있고, 지나면 주기 작업이 실제로 지운다. ' +
+              '0 이면 다음 주기 작업이 바로 지운다. 바꾼 값은 그 뒤에 지우는 것부터 쓴다.'
+    },
     latchStaleMs: {
         group: '저장소',
         type: 'number', integer: true, dflt: 900000,

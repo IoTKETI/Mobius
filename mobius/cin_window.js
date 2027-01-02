@@ -26,6 +26,9 @@
 // 적용한 것과 같은 덩어리를 낸다 — 보이는 범위는 최신부터 이어지는 한 덩어리라서다. 한도를 모르면(수가 아니면) 그 한도로는
 // 숨기지 않지만 b 이하는 그래도 숨는다.
 //
+// **부모 컨테이너가 없는 cin 은 언제나 숨는다** — 컨테이너를 지우면 cin 은 그 자리에 두고(mobius/trash.js) 경로만 비운다. 부모의
+// lookup 행이 컨테이너로 있는지를 본다. cnt 행만 없는 컨테이너(옛 생성 실패가 남긴 것)의 cin 은 숨기지 않는다.
+//
 // 경계 w = { ct, ri, cni, cbs } — (ct, ri) 가 w 이하인 행이 숨는다. cni · cbs 는 **보이는** 개수와 바이트다. 실제로 쓰는
 // 경계 E 는 b 위에서 구한 경계가 있으면 그것, 없으면 b 다(edge_of). null 이면 숨은 것이 없다(b 가 없고 한도 안 · 한도를
 // 모름 · 카운터가 부풀어 있고 실제는 한도 안).
@@ -80,9 +83,10 @@
 
 var db_sql = require('./sql_action');
 var db = require('./db');
+var cin_purge = require('./cin_purge');
 
 var PAGE = 500;          // 경계를 찾을 때 한 질의에 읽는 행의 상한
-var PURGE_CHUNK = 10;    // 한 조각(트랜잭션)에 지우는 행 — 배포 cin 표에서 행당 약 40ms 라 잠금을 오래 쥐지 않게
+var PURGE_CHUNK = cin_purge.CHUNK;    // 한 조각(트랜잭션)에 지우는 행
 
 function num(v) {
     var x = parseInt(v, 10);
@@ -132,9 +136,13 @@ function over(c) {
     return !!c && (c.cni > c.mni || c.cbs > c.mbs);
 }
 
+// 부모 컨테이너가 없다 — 그 아래 cin 이 모두 숨는 경계
+var GONE = { gone: true };
+
 // 행이 경계 이하인가 — (ct, ri) 순서. ct 는 YYYYMMDDTHHmmss 라 글자 순서가 곧 시간 순서다.
 function hidden(w, row) {
     if (!w || !row) { return false; }
+    if (w.gone) { return true; }
     var ct = String(row.ct);
     return ct < w.ct || (ct === w.ct && String(row.ri) <= w.ri);
 }
@@ -227,9 +235,16 @@ function edge_of(conn, pi, c, opts, cb) {
 }
 
 // 컨테이너 pi 의 실제 경계 — 카운터와 b 를 읽고(cnt · cnt_hide PK 한 행) 넘었으면 행을 읽는다.
+// 카운터가 없을 때만 그 경로에 컨테이너가 있는지 한 번 더 묻는다 — 없으면 GONE 이다.
 function window(conn, pi, cb) {
     db_sql.select_cni_parent(conn, pi, function (err, rows) {
         if (err) { return cb(err, rows); }
+        if (!rows || rows.length === 0) {
+            return db_sql.select_containers_in(conn, [pi], function (e2, found) {
+                if (e2) { return cb(e2, found); }
+                cb(null, found.length ? null : GONE);
+            });
+        }
         edge_of(conn, pi, counters_of(rows && rows[0]), {}, cb);
     });
 }
@@ -368,6 +383,22 @@ function filter_found(conn, found, with_cnt, cb) {
         db_sql.select_cnt_counters_in(conn, missing, function (err, rows) {
             if (err) { return cb(err, rows); }
             (rows || []).forEach(function (r) { counters[r.ri] = counters_of(r); });
+            drop_parentless(next);
+        });
+    }
+
+    // 카운터를 못 읽은 부모는 그 경로에 컨테이너가 있는지 묻고, 없으면 그 cin 을 모두 뺀다
+    function drop_parentless(next) {
+        var unknown = missing.filter(function (ri) { return !counters[ri] && cins[ri]; });
+        if (unknown.length === 0) { return next(); }
+        db_sql.select_containers_in(conn, unknown, function (err, rows) {
+            if (err) { return cb(err, rows); }
+            var there = Object.create(null);
+            rows.forEach(function (r) { there[r.ri] = true; });
+            unknown.forEach(function (ri) {
+                if (there[ri]) { return; }
+                cins[ri].forEach(function (key) { delete found[key]; removed++; });
+            });
             next();
         });
     }
@@ -398,8 +429,9 @@ var HIDDEN = {};
 // 실패는 cb(err, detail) — 아무것도 남지 않는다.
 function freeze(conn, pi, target, act, cb) {
     db.transaction(conn, function (t, finish) {
-        db_sql.lock_lookup_row(t, pi, function (e0, r0) {
-            if (e0) { return finish(true, r0); }
+        db_sql.lock_lookup_row(t, pi, function (e0, box) {
+            if (e0) { return finish(true, box); }
+            if (target && (!box || !box.length)) { return finish(true, HIDDEN); }      // 그 사이 컨테이너가 지워졌다 — cin 도 없는 것이다
             db_sql.select_cni_parent(t, pi, function (e1, rows) {
                 if (e1) { return finish(true, rows); }
                 var c = counters_of(rows && rows[0]);
@@ -450,12 +482,26 @@ function purge(conn, pi, opts, cb) {
         });
     });
 
+    // 조각의 첫 일 — 컨테이너 lookup 행을 잠그고, 지금도 여기 cin 을 지워도 되는지 본다. 고른 뒤에 컨테이너가 지워졌으면(행이 없다)
+    // 그 cin 은 휴지통이 보관할 것이고, 지워졌다 다시 만들어졌으면 그 경계 아래가 모두 그렇다(trash_cnt 에 있다 — mobius/trash.js).
+    // 스윕은 그런 컨테이너를 애초에 고르지 않지만(sql/common.js 의 free_of_trash) 그 뒤는 여기서만 안다.
+    function begin(t, finish, next) {
+        db_sql.lock_lookup_row(t, pi, function (e0, box) {
+            if (e0) { return finish(true, box); }
+            if (!box || !box.length) { return finish(null, { n: 0, stop: true }); }
+            db_sql.select_trash_cnt(t, pi, function (e1, kept) {
+                if (e1) { return finish(true, kept); }
+                if (kept && kept.length) { return finish(null, { n: 0, stop: true }); }
+                next();
+            });
+        });
+    }
+
     // 1단계 — b 이하를 오래된 것부터. b 이하가 남지 않아 경계 행을 지웠으면 next()
     function below(next) {
         (function chunk() {
             db.transaction(conn, function (t, finish) {
-                db_sql.lock_lookup_row(t, pi, function (e0, r0) {
-                    if (e0) { return finish(true, r0); }
+                begin(t, finish, function () {
                     db_sql.select_cnt_hide_in(t, [pi], function (e1, hrows) {
                         if (e1) { return finish(true, hrows); }
                         var h = hide_of_row(hrows && hrows[0]);
@@ -463,7 +509,7 @@ function purge(conn, pi, opts, cb) {
                         db_sql.select_cin_upto(t, pi, { ct: h.ct, ri: h.ri }, PURGE_CHUNK, function (e2, crows) {
                             if (e2) { return finish(true, crows); }
                             crows = crows || [];
-                            remove(t, crows, function (e3, r) {
+                            cin_purge.remove(t, crows, function (e3, r) {
                                 if (e3) { return finish(true, r); }
                                 lower(t, r.n, r.bytes, true, function (e4, r4) {
                                     if (e4) { return finish(true, r4); }
@@ -482,7 +528,7 @@ function purge(conn, pi, opts, cb) {
                 if (err) { return cb(err, res); }
                 deleted += res.n;
                 tick();
-                if (out_of_budget()) { return cb(null, { deleted: deleted, done: false }); }
+                if (res.stop || out_of_budget()) { return cb(null, { deleted: deleted, done: false }); }
                 if (res.last) { return next(); }
                 chunk();
             });
@@ -531,7 +577,8 @@ function purge(conn, pi, opts, cb) {
         })();
     }
 
-    // 2단계의 한 조각 — 트랜잭션 하나. callback(err, { n: 지운 lookup 행 수, full: 조각을 다 채웠는가, stop: 경계가 생겨 멈춘다 })
+    // 2단계의 한 조각 — 트랜잭션 하나. callback(err, { n: 지운 lookup 행 수, full: 조각을 다 채웠는가, stop: 경계가 생겼거나 컨테이너가
+    // 지워져 멈춘다 })
     // 경계가 생겼으면 아무것도 쓰지 않고 커밋한다(되돌릴 것이 없다).
     // 1단계처럼 w 이하를 비잠금 읽기로 골라(select_cin_upto) 한 건씩 지운다 — 두 모드가 같다. 범위 DELETE(경계까지 order by ct, ri
     // limit 한 문장)는 끝을 알려고 w 다음 레코드까지 잠그는데, 같은 초에 생긴 아직 커밋 안 된 cin 의 lookup 행이 거기 끼면
@@ -540,15 +587,14 @@ function purge(conn, pi, opts, cb) {
     // 커밋 안 된 행이 안 보이고 ri 로 지우는 문장은 그 행만 잠근다.
     function take(w, callback) {
         db.transaction(conn, function (t, finish) {
-            db_sql.lock_lookup_row(t, pi, function (e0, r0) {
-                if (e0) { return finish(true, r0); }
+            begin(t, finish, function () {
                 db_sql.select_cnt_hide_in(t, [pi], function (e1, hrows) {
                     if (e1) { return finish(true, hrows); }
                     if (hrows && hrows.length) { return finish(null, { n: 0, stop: true }); }
                     db_sql.select_cin_upto(t, pi, w, PURGE_CHUNK, function (e2, crows) {
                         if (e2) { return finish(true, crows); }
                         crows = crows || [];
-                        remove(t, crows, function (e3, r) {
+                        cin_purge.remove(t, crows, function (e3, r) {
                             if (e3) { return finish(true, r); }
                             lower(t, r.n, r.bytes, false, function (e4, r4) {
                                 if (e4) { return finish(true, r4); }
@@ -559,35 +605,6 @@ function purge(conn, pi, opts, cb) {
                 });
             });
         }, callback);
-    }
-
-    // rows(ri, cs)를 한 건씩 지운다 — callback(err, { rows: 실제로 지운 lookup 행 수, n · bytes: 그 가운데 cin 행이 있던 것의 건수 ·
-    // 바이트 }). 다른 주체가 먼저 지운 행은 affectedRows 가 0 이라 세지 않는다.
-    // 고른 행에는 cin 행 없는 lookup 행(고아 — 옛 실패한 생성이 남긴 것)이 섞일 수 있다. 그것도 지우지만(경계 이하는 숨으니 남길
-    // 까닭이 없다) n · bytes 에는 넣지 않는다 — 카운터 cni · cbs 와 hn · hb 가 cin 행 단위라서다(트리거는 cin 행이 있는 lookup
-    // 행만 빼고, freeze 의 hn 도 cin 개수에서 센다). 넣으면 hn 이 b 이하에 남은 cin 보다 작아져 그 사이의 freeze 가 b 위의 보이는
-    // cin 을 숨기고, 트리거가 없는 서버는 카운터가 실제 cin 보다 작아진다. cin 행이 있는지는 지우기 전에 조각을 한 문장으로 묻는다
-    // (select_cin_ri_in, 비잠금 읽기) — 고른 행은 커밋된 것이라 그 사이에 cin 행이 생기지 않는다(생성은 lookup · cin 을 한
-    // 트랜잭션으로 넣는다).
-    function remove(t, rows, callback) {
-        var out = { rows: 0, n: 0, bytes: 0 };
-        if (rows.length === 0) { return callback(null, out); }
-        db_sql.select_cin_ri_in(t, rows.map(function (r) { return r.ri; }), function (e0, crows) {
-            if (e0) { return callback(e0, crows); }
-            var has = Object.create(null);
-            (crows || []).forEach(function (r) { has[r.ri] = true; });
-            (function one(i) {
-                if (i >= rows.length) { return callback(null, out); }
-                db_sql.delete_cin_one(t, rows[i].ri, function (e1, affected) {
-                    if (e1) { return callback(e1, affected); }
-                    if (affected) {
-                        out.rows++;
-                        if (has[rows[i].ri]) { out.n++; out.bytes += num(rows[i].cs) || 0; }
-                    }
-                    one(i + 1);
-                });
-            })(0);
-        });
     }
 
     // 지운 만큼 내린다 — 트리거가 없으면 cni · cbs 를 먼저(트리거가 있으면 지운 문장 안에서 트리거가 내렸다), b 이하를 지웠으면

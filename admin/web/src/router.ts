@@ -25,6 +25,7 @@ import AdminAesView from './views/AdminAesView.vue'
 import LinkRequestsView from './views/LinkRequestsView.vue'
 import UsersView from './views/UsersView.vue'
 import ConsoleLogView from './views/ConsoleLogView.vue'
+import TrashView from './views/TrashView.vue'
 import { state, refresh, signedIn } from './session'
 
 /** 왼쪽 내비의 묶음. 순서가 곧 화면 순서다. */
@@ -55,6 +56,7 @@ export const NAV: { name: string; group: string; label: string }[] = [
   { name: 'verify-selftest', group: 'verify', label: '종합 테스트' },
   { name: 'ops-aes', group: 'ops', label: 'AE 관리' },
   { name: 'ops-requests', group: 'ops', label: '연결 요청' },
+  { name: 'ops-trash', group: 'ops', label: '휴지통' },
   { name: 'ops-users', group: 'ops', label: '사용자' },
   { name: 'ops-log', group: 'ops', label: '콘솔 기록' },
 ]
@@ -92,6 +94,7 @@ const opsRoutes: RouteRecordRaw[] = [
   { path: '/ops/r/:ri', name: 'ops-r', component: ResourceView, props: (r) => ({ admin: true, ri: ri(r) }) },
   { path: '/ops/cin/:ri', name: 'ops-cin', component: CinView, props: (r) => ({ admin: true, ri: ri(r) }) },
   { path: '/ops/requests', name: 'ops-requests', component: LinkRequestsView },
+  { path: '/ops/trash', name: 'ops-trash', component: TrashView },
   { path: '/ops/users', name: 'ops-users', component: UsersView },
   { path: '/ops/log', name: 'ops-log', component: ConsoleLogView },
 ]

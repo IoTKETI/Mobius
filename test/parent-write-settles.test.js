@@ -62,7 +62,7 @@ test('부모 st/카운터 갱신의 콜백 안에서 응답한다 — 빈 콜백
             bad.push(line + ' ' + m[0] + ' 빈 콜백');
         }
     }
-    assert.ok(n >= 4, 'update_parent_* 호출을 ' + n + '곳만 찾았다 — 이 시험의 전제가 바뀌었다');
+    assert.ok(n >= 2, 'update_parent_* 호출을 ' + n + '곳만 찾았다 — 이 시험의 전제가 바뀌었다');
     assert.deepStrictEqual(bad, [], '응답 뒤 커넥션 위에서 도는 쓰기:\n  ' + bad.join('\n  '));
 });
 

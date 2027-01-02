@@ -57,6 +57,8 @@ const INVARIANTS = [
       re: /remoteaddress|use_ra/, scope: 'runtime' },
     { name: '숨은 cin 정리(cin_window.purge)를 요청 경로에서 부름 — 주기 스윕만 지운다 (2026-12-24, test/cin-hide)',
       re: /cin_window['"]?\)?\.purge\(/, scope: 'runtime', allow: ['mobius/sql/counters.js'] },
+    { name: '경로로 자손을 지우는 배경 정리 (delete_descendants · delete_lookup(conn, pi_list) · search_parents_lookup_all) — 같은 이름으로 다시 만든 것까지 지웠다 (2027-01-02, test/trash-delete)',
+      re: /delete_descendants|\bdelete_lookup\(|delete_lookup_action|search_parents_lookup_all/, scope: 'runtime' },
     { name: '객체의 hasOwnProperty 를 바로 부름 — 보낸 값에 그 이름이 있으면 워커가 죽는다. Object.prototype.hasOwnProperty.call 로 (2026-12-30, test/shadowed-names)',
       re: /\.hasOwnProperty\(/, scope: 'runtime' },
 

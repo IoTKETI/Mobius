@@ -8,12 +8,13 @@
 var _this = require('../sql_action');
 
 var facade = require('../db');
+var not_trashed = require('./common').not_trashed;
 
 var CNT = 3;
 
-// 컨테이너 전부의 ri. idx_lookup_ty 만 읽는다(PK 의 ri 가 인덱스에 들어 있다). callback(err, [ri])
+// 컨테이너 전부의 ri — 휴지통에 든 것은 뺀다. idx_lookup_ty 만 읽는다(PK 의 ri 가 인덱스에 들어 있다). callback(err, [ri])
 exports.select_container_ris = function (connection, callback) {
-    facade.run(facade.k('lookup').select('ri').where('ty', CNT), connection, function (err, rows) {
+    facade.run(facade.k('lookup').select('ri').where('ty', CNT).whereRaw(not_trashed('ri')), connection, function (err, rows) {
         if (err) { return callback(err, rows); }
         callback(null, (rows || []).map(function (r) { return r.ri; }));
     });
@@ -39,5 +40,5 @@ exports.select_containers_last_cin = function (connection, ris, callback) {
 // cin 도 컨테이너도 아닌 행 전부 — CSEBase · AE · 구독 · ACP …. callback(err, [{ ri, pi, ty, ct, lt }])
 exports.select_non_cin_rows = function (connection, callback) {
     var types = _this._non_cin_ty_list().filter(function (t) { return t !== CNT; });
-    facade.run(facade.k('lookup').select('ri', 'pi', 'ty', 'ct', 'lt').whereIn('ty', types), connection, callback);
+    facade.run(facade.k('lookup').select('ri', 'pi', 'ty', 'ct', 'lt').whereIn('ty', types).whereRaw(not_trashed('ri')), connection, callback);
 };

@@ -5,6 +5,7 @@
 var _this = require('../sql_action');
 
 var facade = require('../db');
+var not_trashed = require('./common').not_trashed;      // 이 파일의 질의는 모두 휴지통에 든 것을 뺀다
 
 // 구독 도달성 감사(audit_subscriptions)가 nu 와 poa 를 읽는다.
 var poa_util = require('../poa');
@@ -17,14 +18,14 @@ var poa_util = require('../poa');
 
 exports.select_sum_cbs = function (connection, callback) {
     // 집계 컬럼 이름(sum(cbs))이 응답에 그대로 나가므로 빌더 대신 raw 로 SQL 을 유지한다.
-    facade.run(facade.raw('select sum(cbs) from cnt'), connection, function (err, result_Obj) {
+    facade.run(facade.raw('select sum(cbs) from cnt where ' + not_trashed('ri')), connection, function (err, result_Obj) {
         callback(err, result_Obj);
     });
 };
 
 exports.select_sum_ae = function (connection, callback) {
     // 집계 컬럼 이름(count(*))이 응답에 그대로 나가므로 빌더 대신 raw 로 SQL 을 유지한다.
-    facade.run(facade.raw('select count(*) from ae'), connection, function (err, result_Obj) {
+    facade.run(facade.raw('select count(*) from ae where ' + not_trashed('ri')), connection, function (err, result_Obj) {
         callback(err, result_Obj);
     });
 };
@@ -71,7 +72,7 @@ exports.select_sub_endpoint_rollup = function (connection, opts, callback) {
     }
 
     function step(cursor) {
-        facade.run(facade.k('sub').select('ri', 'nu').where('ri', '>', cursor)
+        facade.run(facade.k('sub').select('ri', 'nu').where('ri', '>', cursor).whereRaw(not_trashed('ri'))
                        .orderBy('ri', 'asc').limit(SUB_ROLLUP_BATCH),
             connection, function (err, rows) {
                 if (err) { return callback(err, rows); }
@@ -106,7 +107,7 @@ exports.select_subs_by_endpoint = function (connection, opts, callback) {
     var scanned = 0;
 
     function step(cursor) {
-        facade.run(facade.k('sub').select('ri', 'pi', 'nu', 'enc', 'cr').where('ri', '>', cursor)
+        facade.run(facade.k('sub').select('ri', 'pi', 'nu', 'enc', 'cr').where('ri', '>', cursor).whereRaw(not_trashed('ri'))
                        .orderBy('ri', 'asc').limit(SUB_ROLLUP_BATCH),
             connection, function (err, rows) {
                 if (err) { return callback(err, rows); }
@@ -160,14 +161,11 @@ exports.select_lookup_only_cin_page = function (connection, opts, callback) {
                 scanned += rows.length;
                 var cins = rows.filter(function (r) { return String(r.ty) === '4'; });
                 var ris = cins.map(function (r) { return r.ri; });
-                var after = function (present) {
-                    var have = {};
-                    (present || []).forEach(function (p) { have[p.ri] = true; });
+                var after = function (hollow) {
                     var more = false;
-                    for (var i = 0; i < cins.length; i++) {
-                        if (have[cins[i].ri]) { continue; }
+                    for (var i = 0; i < hollow.length; i++) {
                         if (out.length >= limit) { more = true; break; }
-                        out.push({ ri: cins[i].ri, pi: cins[i].pi, rn: cins[i].rn, ct: cins[i].ct });
+                        out.push({ ri: hollow[i].ri, pi: hollow[i].pi, rn: hollow[i].rn, ct: hollow[i].ct });
                     }
                     var last = rows[rows.length - 1].ri;
                     if (more) { return callback(null, { rows: out, more: true, nextRi: out[out.length - 1].ri, scanned: scanned, scanCapped: false }); }
@@ -178,7 +176,15 @@ exports.select_lookup_only_cin_page = function (connection, opts, callback) {
                 if (ris.length === 0) { return after([]); }   // 이 조각에 CIN 이 없다 — cin 표를 묻지 않는다
                 facade.run(facade.k('cin').select('ri').whereIn('ri', ris), connection, function (err2, present) {
                     if (err2) { return callback(err2, present); }
-                    after(present);
+                    var have = Object.create(null);
+                    (present || []).forEach(function (p) { have[p.ri] = true; });
+                    var hollow = cins.filter(function (r) { return !have[r.ri]; });
+                    if (!hollow.length) { return after([]); }
+                    // 지운 컨테이너의 것은 뺀다 — cin 은 옮기지 않아 원래 경로에 남아 있다(mobius/trash.js)
+                    _this.select_trash_owned(connection, hollow.map(function (r) { return r.pi; }), function (err3, owned) {
+                        if (err3) { return callback(err3, owned); }
+                        after(hollow.filter(function (r) { return !owned[r.pi]; }));
+                    });
                 });
             });
     }
@@ -522,6 +528,7 @@ exports.audit_subscriptions = function (connection, opts, callback) {
             .select('ri', 'pi', 'rn', 'ct', 'lt', 'et')
             .where({ ty: 23 })
             .andWhere('ri', '>', cursor)
+            .whereRaw(not_trashed('ri'))
             .orderBy('ri', 'asc')
             .limit(batch);
 

@@ -10,6 +10,7 @@ var facade = require('../db');
 
 var common = require('./common');
 var g = common.g;
+var not_trashed = common.not_trashed;
 
 // select_grp_lookup 과 select_grp 은 여기 있었다. 저장소 어디서도 부르지
 // 않아 지웠다 — 그룹 조회는 select_resource_from_url 이 lookup 을 통해 한다.
@@ -158,6 +159,7 @@ exports.select_acp_list = function (connection, opts, callback) {
         .select('ri', 'pi', 'rn', 'ct', 'lt', 'et', 'acpi')
         .where('ty', 1)
         .where('ri', '>', after)
+        .whereRaw(not_trashed('ri'))
         .orderBy('ri', 'asc')
         .limit(limit + 1);          // 한 줄 더 읽어 more 를 판단한다
 
@@ -366,6 +368,7 @@ exports.scan_acpi_refs = function (connection, opts, callback) {
             .select('ri', 'ty', 'pi', 'rn', 'acpi')
             .where('ty', ty_list[ty_at])
             .where('ri', '>', after)
+            .whereRaw(not_trashed('ri'))        // 휴지통에 든 것은 참조로 세지 않는다
             .orderBy('ri', 'asc')
             .limit(batch);
 
@@ -474,7 +477,7 @@ exports.scan_macp_refs = function (connection, opts, callback) {
     if (typeof opts === 'function') { callback = opts; opts = {}; }
     var target = (opts && opts.acpRi) ? fold_acpi_entry(opts.acpRi) : null;
 
-    facade.run(facade.k('grp').select('ri', 'macp'), connection, function (err, rows) {
+    facade.run(facade.k('grp').select('ri', 'macp').whereRaw(not_trashed('ri')), connection, function (err, rows) {
         if (err) { return callback(err, rows); }
         var refs = [];
         var byAcp = {};

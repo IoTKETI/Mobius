@@ -236,6 +236,12 @@ exports.numericExpr = function (expr) {
     return expr;
 };
 
+// 경로의 앞부분을 바꾸는 식 — 자리표시 둘: 새 앞부분, 남길 첫 글자의 위치(1부터).
+exports.swapPrefixExpr = function (col) { return 'concat(?, substr(' + col + ', ?))'; };
+
+// 외래키 검사를 트랜잭션 끝까지 미루는 개념이 없다. 타입 표의 외래키가 ON UPDATE CASCADE 라 lookup.ri 를 바꾸면 따라 바뀐다.
+exports.deferForeignKeys = function (handle, callback) { callback(null, { follows: true }); };
+
 // 서버가 동시 접속을 최소 floor 개까지 받게 한다. **올리기만 한다.**
 //
 // ── 왜 어댑터가 갖는가 ──────────────────────────────────────────────────
@@ -524,7 +530,15 @@ exports.normalizeError = function (err) {
     return err;
 };
 
-exports.begin = function (handle, callback) { handle.beginTransaction(callback); };
+// opts.fresh 면 이 트랜잭션만 READ COMMITTED 다 — SET TRANSACTION(SESSION · GLOBAL 없이)은 다음 트랜잭션 하나에만 걸린다.
+// 갭 잠금도 잡지 않는다. 바이너리 로그 형식이 STATEMENT 인 서버에서는 쓸 수 없다(8.0 기본은 ROW).
+exports.begin = function (handle, callback, opts) {
+    if (!opts || !opts.fresh) { return handle.beginTransaction(callback); }
+    handle.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED', function (err) {
+        if (err) { return callback(err); }
+        handle.beginTransaction(callback);
+    });
+};
 exports.commit = function (handle, callback) { handle.commit(callback); };
 exports.rollback = function (handle, callback) { handle.rollback(callback); };
 

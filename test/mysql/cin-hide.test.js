@@ -81,21 +81,15 @@ async function put_mni(conn, ri, mni) {
         resourceObj: { cnt: Object.assign(row, { mni: String(mni) }) }, pc: { cnt: { mni: mni } } };
     return new Promise((resolve) => resource._update_action(request, resolve));
 }
-// cin DELETE — 지웠으면 예약된 자손 정리(resource.js 의 delete_descendants_background)가 "deleted N resource(s) of <ri>" 한 줄을
-// 남긴다. 그 줄은 아래 콘솔 걸이가 삼키고 센다.
+// cin DELETE
 function del(conn, row) {
-    return new Promise((resolve) => resource._delete_action({ db_connection: conn, resourceObj: { cin: row } }, (code) => {
-        if (code === '200') { cleanup.expected++; }
-        resolve(code);
-    }));
+    return new Promise((resolve) => resource._delete_action({ db_connection: conn, resourceObj: { cin: row } }, resolve));
 }
 
-// ── 콘솔 — 자손 정리의 한 줄은 삼키고 세며, 그 밖은 지나가거나(평소) 모은다(동시 시험) ──
-const cleanup = { expected: 0, seen: 0 };
+// ── 콘솔 — 지나가거나(평소) 모은다(동시 시험) ──
 let collected = null;
 const log0 = console.log, err0 = console.error;
-console.log = function (msg) {
-    if (typeof msg === 'string' && /^deleted \d+ resource\(s\) of /.test(msg)) { cleanup.seen++; return; }
+console.log = function () {
     if (collected) { return collected.push('log: ' + Array.prototype.join.call(arguments, ' ')); }
     return log0.apply(console, arguments);
 };
@@ -103,10 +97,6 @@ console.error = function () {
     if (collected) { return collected.push('error: ' + Array.prototype.join.call(arguments, ' ')); }
     return err0.apply(console, arguments);
 };
-async function cleanups_done() {
-    for (let i = 0; i < 500 && cleanup.seen < cleanup.expected; i++) { await sleep(20); }
-    assert.ok(cleanup.seen >= cleanup.expected, '자손 정리가 끝나지 않았다 ' + cleanup.seen + '/' + cleanup.expected);
-}
 
 // ── 문장마다 드라이버 오류를 기록한다 — 교착을 재시도로 덮지 않고 그 문장을 낸다 ──
 const seen = [];
@@ -220,7 +210,6 @@ test.before(async () => {
     await raw('analyze table lookup, cin, cnt, cnt_hide');
 });
 test.after(async () => {
-    await cleanups_done();
     if (untap) { untap(); }
     console.log = log0; console.error = err0;
     if (f) { await f.close(); }
@@ -611,7 +600,6 @@ test('동시 — 생성 · 보이는 cin 삭제 · 한도 PUT · 스윕 조각 �
                 assert.strictEqual(await hide_row(D), null, 'D' + k + ' 를 지웠는데 경계 행이 남았다');
             }
         });
-        await cleanups_done();
     } finally {
         var out = collected; collected = null;
     }
@@ -736,7 +724,6 @@ test('DELETE /ol 과 cin 생성이 겹쳐도 — 404-1 이면 아무것도 지�
                 assert.strictEqual(Number(shown.cni), Math.min(MNI, above), 'k=' + k + ' 컨테이너의 cni ' + JSON.stringify({ m, h, above }));
             }
         });
-        await cleanups_done();
     } finally {
         var out = collected; collected = null;
     }

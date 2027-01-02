@@ -26,6 +26,7 @@ const shape = require(M('shape.js'));
 
 let calls = [];
 let fail = null;      // 이 이름의 쓰기는 실패로 답한다
+let gone = false;     // 부모 행이 없다고 답한다
 const CONN = { conn: 'request' };
 const FREEZE = { conn: 'freeze' };   // cin_window.freeze 가 연 트랜잭션의 커넥션
 
@@ -46,6 +47,13 @@ const saved = {};
 
 test.before(() => {
     WRITES.forEach((n) => { saved[n] = db_sql[n]; db_sql[n] = recorder(n); });
+    ['select_cin_side', 'select_trash_cnt'].forEach((n) => {      // 새 컨테이너의 경로에 옛 cin 도 그 기록도 없다(mobius/trash.js 의 hide_old_cins)
+        saved[n] = db_sql[n];
+        db_sql[n] = function () { calls.push({ name: n, args: [arguments[0], arguments[1]] }); arguments[arguments.length - 1](null, []); };
+    });
+    // 생성은 부모 행을 먼저 잠근다(cin 은 빼고 — cin 삽입이 부모 st 를 올리며 잠근다)
+    saved.lock_lookup_row = db_sql.lock_lookup_row;
+    db_sql.lock_lookup_row = function (conn, ri, cb) { calls.push({ name: 'lock', args: [conn, ri] }); cb(null, gone ? [] : [{ ri: ri }]); };
     saved.transaction = db.transaction;
     saved.supported = db.supportedResourceTypes;
     db.transaction = function (conn, write, cb) { calls.push({ name: 'transaction', args: [conn] }); write('TX', cb); };
@@ -61,7 +69,7 @@ test.before(() => {
 });
 
 test.after(() => {
-    WRITES.forEach((n) => { db_sql[n] = saved[n]; });
+    WRITES.concat(['select_cin_side', 'select_trash_cnt', 'lock_lookup_row']).forEach((n) => { db_sql[n] = saved[n]; });
     db.transaction = saved.transaction;
     db.supportedResourceTypes = saved.supported;
     cin_window.freeze = saved.freeze; cin_window.present = saved.present;
@@ -75,7 +83,7 @@ function run(action, ty, rootnm, obj, extra) {
         ty: ty, rootnm: rootnm, resourceObj: {}, db_connection: CONN,
         targetObject: { cnt: { ri: '/Mobius/ae/cnt', st: '3', mni: '10', mbs: '100' } }
     }, extra || {});
-    request.resourceObj[rootnm] = Object.assign({ cr: 'Ctest', ri: '/Mobius/ae/x' }, obj || {});
+    request.resourceObj[rootnm] = Object.assign({ cr: 'Ctest', pi: '/Mobius/ae', ri: '/Mobius/ae/x' }, obj || {});
     let code;
     quietly(() => action(request, function (c) { code = c; }));
     return { code: code, names: calls.map((c) => c.name), calls: calls, request: request };
@@ -101,20 +109,33 @@ test('생성 — 한 문장 타입은 그 insert 하나를 트랜잭션의 커�
         const [rootnm, fn] = CREATE_SIMPLE[ty];
         const r = create(ty, rootnm);
         assert.strictEqual(r.code, '200', 'ty ' + ty);
-        assert.deepStrictEqual(r.names, ['transaction', fn], 'ty ' + ty);
-        assert.strictEqual(r.calls[1].args[0], 'TX', 'ty ' + ty + ' 의 쓰기가 트랜잭션 밖이다');
-        assert.strictEqual(r.calls[1].args[1], r.request.resourceObj[rootnm], 'ty ' + ty);
+        assert.deepStrictEqual(r.names, ['transaction', 'lock', fn], 'ty ' + ty);
+        assert.deepStrictEqual(r.calls[1].args, ['TX', '/Mobius/ae'], 'ty ' + ty + ' 가 부모를 잠그지 않는다');
+        assert.strictEqual(r.calls[2].args[0], 'TX', 'ty ' + ty + ' 의 쓰기가 트랜잭션 밖이다');
+        assert.strictEqual(r.calls[2].args[1], r.request.resourceObj[rootnm], 'ty ' + ty);
         // 숫자 ty 도 같은 갈래다
-        assert.deepStrictEqual(create(Number(ty), rootnm).names, ['transaction', fn], 'ty ' + ty + ' (숫자)');
+        assert.deepStrictEqual(create(Number(ty), rootnm).names, ['transaction', 'lock', fn], 'ty ' + ty + ' (숫자)');
     }
 });
 
 test('생성 — cnt 는 insert_cnt 뒤 부모 st 를 같은 트랜잭션에서 올린다', () => {
     const r = create('3', 'cnt');
     assert.strictEqual(r.code, '200');
-    assert.deepStrictEqual(r.names, ['transaction', 'insert_cnt', 'update_parent_st']);
-    assert.strictEqual(r.calls[2].args[0], 'TX');
-    assert.strictEqual(r.calls[2].args[1], r.request.targetObject.cnt);
+    assert.deepStrictEqual(r.names, ['transaction', 'lock', 'insert_cnt', 'select_cin_side', 'select_trash_cnt', 'update_parent_st']);
+    assert.deepStrictEqual(r.calls[3].args, ['TX', '/Mobius/ae/x']);
+    assert.deepStrictEqual(r.calls[4].args, ['TX', '/Mobius/ae/x']);
+    assert.strictEqual(r.calls[5].args[0], 'TX');
+    assert.strictEqual(r.calls[5].args[1], r.request.targetObject.cnt);
+});
+
+test('생성 — 잠그고 보니 부모가 없으면(그 사이 지워졌다) 쓰지 않고 404-1', () => {
+    gone = true;
+    try {
+        for (const ty of Object.keys(CREATE_SIMPLE)) {
+            const r = create(ty, CREATE_SIMPLE[ty][0]);
+            assert.deepStrictEqual([r.code, r.names], ['404-1', ['transaction', 'lock']], 'ty ' + ty);
+        }
+    } finally { gone = false; }
 });
 
 test('생성 — cnt 의 insert 가 실패하면 부모 st 를 올리지 않고 500-4', () => {
@@ -122,7 +143,7 @@ test('생성 — cnt 의 insert 가 실패하면 부모 st 를 올리지 않고 
     try {
         const r = create('3', 'cnt');
         assert.strictEqual(r.code, '500-4');
-        assert.deepStrictEqual(r.names, ['transaction', 'insert_cnt']);
+        assert.deepStrictEqual(r.names, ['transaction', 'lock', 'insert_cnt']);
     } finally { fail = null; }
 });
 
@@ -141,13 +162,13 @@ test('생성 — mgmtObj 는 mgd 로 고르고, 모르는 mgd 는 쓰지 않고 
     for (const mgd of Object.keys(MGD)) {
         const r = create('13', shape.mgoType[mgd], { mgd: Number(mgd) });
         assert.strictEqual(r.code, '200', 'mgd ' + mgd);
-        assert.deepStrictEqual(r.names, ['transaction', MGD[mgd]], 'mgd ' + mgd);
+        assert.deepStrictEqual(r.names, ['transaction', 'lock', MGD[mgd]], 'mgd ' + mgd);
         // 문자열 mgd 도 같다(== 비교)
-        assert.deepStrictEqual(create('13', 'mgo', { mgd: mgd }).names, ['transaction', MGD[mgd]], 'mgd "' + mgd + '"');
+        assert.deepStrictEqual(create('13', 'mgo', { mgd: mgd }).names, ['transaction', 'lock', MGD[mgd]], 'mgd "' + mgd + '"');
     }
     // 느슨한 비교(obj.mgd == 1001) — 앞뒤 공백 · 소수점 표기도 숫자로 맞는다
-    assert.deepStrictEqual(create('13', 'mgo', { mgd: ' 1001' }).names, ['transaction', 'insert_fwr']);
-    assert.deepStrictEqual(create('13', 'mgo', { mgd: '1006.0' }).names, ['transaction', 'insert_bat']);
+    assert.deepStrictEqual(create('13', 'mgo', { mgd: ' 1001' }).names, ['transaction', 'lock', 'insert_fwr']);
+    assert.deepStrictEqual(create('13', 'mgo', { mgd: '1006.0' }).names, ['transaction', 'lock', 'insert_bat']);
     for (const mgd of [1002, 1005, undefined, 'x', '', null]) {
         const r = create('13', 'mgo', { mgd: mgd });
         assert.strictEqual(r.code, '400-53', 'mgd ' + mgd);
@@ -158,10 +179,10 @@ test('생성 — mgmtObj 는 mgd 로 고르고, 모르는 mgd 는 쓰지 않고 
 test('생성 — flexContainer 갈래: fcnt + 기기 cnd 는 insert_fcnt, 짝이 맞는 hd 는 insert_hd_*, 그 밖은 쓰지 않고 405-15', () => {
     for (const ty of FCNT_TY) {
         let r = create(ty, 'fcnt', { cnd: DEVICE_CND });
-        assert.deepStrictEqual([r.code, r.names], ['200', ['transaction', 'insert_fcnt']], 'ty ' + ty + ' fcnt');
+        assert.deepStrictEqual([r.code, r.names], ['200', ['transaction', 'lock', 'insert_fcnt']], 'ty ' + ty + ' fcnt');
         for (const h of HD) {
             r = create(ty, 'hd_' + h.short, { cnd: h.cnd });
-            assert.deepStrictEqual([r.code, r.names], ['200', ['transaction', 'insert_hd_' + h.short]], 'ty ' + ty + ' ' + h.short);
+            assert.deepStrictEqual([r.code, r.names], ['200', ['transaction', 'lock', 'insert_hd_' + h.short]], 'ty ' + ty + ' ' + h.short);
         }
         // 짝이 어긋난 hd, 기기 cnd 가 아닌 fcnt, 모르는 cnd
         r = create(ty, 'hd_bat', { cnd: HD.find((h) => h.short === 'tempe').cnd });

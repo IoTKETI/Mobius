@@ -176,6 +176,9 @@ test('AE 재등록 — 같은 rn 이면 409-5(4105), rn 이 다르면 403-7(4117
     wipe();
     const resource = require(M('resource.js'));
     const { db, conn } = await open_sqlite();
+    // 생성은 부모 행을 먼저 잠그고, 없으면 404-1 이다
+    await new Promise((res, rej) => db.run(db.raw("insert into lookup (ri, pi, ty, ct, st, rn, lt, et, sri) values ('/Mobius', '', 5, '20270102T000000', 0, 'Mobius', '20270102T000000', '20991231T235959', 'cb1')"),
+        conn, (e, r) => (e ? rej(new Error(JSON.stringify(r))) : res())));
     try {
         assert.strictEqual((await create(resource, ae_request(conn, 'a1', 'Sdup'))).code, '200');
 

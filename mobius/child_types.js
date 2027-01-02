@@ -50,16 +50,10 @@ Object.keys(PARENTS).forEach(function (c) {
     });
 });
 
-/**
- * 이 타입 아래 무엇이든 만들 수 있는가 — 삭제가 자손 정리를 예약할지 정한다(resource.js 의 delete_resource_row).
- * 값이 아닌 것은 true 다 — 모르면 자손 정리를 건너뛰지 않는다(정리는 인덱스 질의 한 번이고, 건너뛰면 고아가 남는다).
- * resource.js 가 손으로 적은 목록(1·4·9·23)을 들고 있었고, 표와 달리 ACP · 그룹 · cin 을 자식 없는 타입으로 둬서
- * 그 아래 구독 · semanticDescriptor 가 남았다(2026-12-18, test/delete-subtree-types).
- */
-exports.has_children = function (ty) {
+/** 이 타입 아래에 만들 수 있는 타입 목록(숫자). 없거나 값이 아니면 빈 목록이다. */
+exports.children = function (ty) {
     var t = as_ty(ty);
-    if (t === null) { return true; }
-    return Object.prototype.hasOwnProperty.call(CHILDREN, t);
+    return (t === null) ? [] : (CHILDREN[t] || []).slice();
 };
 
 /**

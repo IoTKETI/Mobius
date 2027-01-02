@@ -9,6 +9,7 @@ var facade = require('../db');
 
 var common = require('./common');
 var keyset = common.keyset;
+var free_of_trash = common.free_of_trash;
 
 // 컨테이너의 현재 cni/cbs/st 를 돌려준다. **읽기만 한다.**
 //
@@ -61,7 +62,7 @@ function upto(qb, w) {
 //
 // 순서: **실측 -> 어긋남 보정 -> 정리.** 저장값(cnt.cni/cbs)으로는 지울지 말지를 정하지 않는다.
 //
-// 저장값은 실제보다 클 수 있다 — 카운터 트리거(026)가 없으면 delete_lookup_et 과 delete_descendants_background 가
+// 저장값은 실제보다 클 수 있다 — 카운터 트리거(026)가 없으면 delete_lookup_et 이
 // lookup 을 지우면서 cnt 를 감산하지 않고, 트리거가 있어도 트리거가 서기 전의 어긋남이 남아 있을 수 있다.
 // 정리(mobius/cin_window.js 의 purge)는 오래된 쪽 경계를 카운터로 세므로, 부풀어 있으면 **보이는 cin 을 숨은 것으로
 // 보고 지운다.** lookup 삭제는 FK(cin_ri ON DELETE CASCADE)라 cin 본문까지 되돌릴 수 없이 사라진다. 그래서 정리 전에
@@ -199,7 +200,6 @@ exports.update_cnt_cni = function (connection, obj, callback) {
 //
 // get_cni_count 가 저장값을 읽게 되면서 "매번 재집계" 라는 안전망이 사라졌다.
 // 카운터 트리거(026)가 없으면 감산하지 않는 경로가 남아 있어 드리프트가 생길 수 있다:
-//   - delete_descendants_background (subtree 배경 삭제)
 //   - delete_lookup_et (만료 스윕)
 //   - 프로세스 중단, 직접 DB 조작
 // 트리거가 있으면 위 삭제도 그 문장 안에서 트리거가 내린다. 남는 원인은 트리거가 서기 전에 쌓인 어긋남과
@@ -269,6 +269,7 @@ exports.reconcile_cnt_counters = function (connection, opts, callback) {
     var batch = facade.k('cnt')
         .select('ri', 'cni', 'cbs')
         .where('ri', '>', cursor)
+        .whereRaw(free_of_trash('cnt.ri'))
         .orderBy('ri', 'asc')
         .limit(limit);
 
@@ -760,6 +761,7 @@ exports.select_over_limit = function (connection, limit, callback) {
                 'cnt.cni as cni', 'cnt.cbs as cbs',
                 'cnt.mni as mni', 'cnt.mbs as mbs')
         .whereRaw(over_limit_expr() + ' = 1')
+        .whereRaw(free_of_trash('cnt.ri'))
         .limit(n), connection, callback);
 };
 
@@ -890,6 +892,21 @@ exports.select_cnt_counters_in = function (connection, ris, callback) {
     })();
 };
 
+// 그 경로에 컨테이너가 있는 것만 — [{ri}]. 카운터(cnt 행)를 못 읽은 부모가 정말 없는지 cin_window 가 묻는다. 타입은 읽은 뒤에
+// 거른다 — 조건에 넣으면 옵티마이저가 타입 인덱스로 컨테이너를 훑는 계획을 고를 수 있다.
+exports.select_containers_in = function (connection, ris, callback) {
+    var list = (ris || []).slice();
+    var out = [];
+    (function next() {
+        if (list.length === 0) { return callback(null, out); }
+        facade.run(facade.k('lookup').select('ri', 'ty').whereIn('ri', list.splice(0, 500)), connection, function (err, rows) {
+            if (err) { return callback(err, rows); }
+            (rows || []).forEach(function (r) { if (parseInt(r.ty, 10) === 3) { out.push({ ri: r.ri }); } });
+            next();
+        });
+    })();
+};
+
 // ── 숨김 경계 cnt_hide (migrations/031) ──────────────────────────────────────
 //
 // 컨테이너마다 한 행 — ri(컨테이너) · ct · cri(경계 cin 의 ct · ri) · hn · hb(경계 이하에 남은 cin 의 건수 · 바이트).
@@ -953,7 +970,8 @@ exports.select_hide_containers = function (connection, callback) {
         .join('lookup', 'lookup.ri', 'cnt_hide.ri')
         .select('cnt_hide.ri as ri', 'lookup.ty as ty',
                 'cnt.cni as cni', 'cnt.cbs as cbs',
-                'cnt.mni as mni', 'cnt.mbs as mbs'), connection, callback);
+                'cnt.mni as mni', 'cnt.mbs as mbs')
+        .whereRaw(free_of_trash('cnt.ri')), connection, callback);
 };
 
 // cin 한 건을 지운다 — lookup 을 지우면 cin 본문은 FK(ON DELETE CASCADE)가 지운다.

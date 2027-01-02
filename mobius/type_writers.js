@@ -17,6 +17,7 @@ var db_errors = require('./db/errors');
 var shape = require('./shape');
 var responder = require('./responder');
 var cin_window = require('./cin_window');
+var trash = require('./trash');
 
 // moduleclass 약칭 → 쓰기 함수 이름. 짝 판정은 shape.hd_short(생성) · shape.cnd_short(갱신).
 var HD_INSERT = {
@@ -59,12 +60,16 @@ var CREATE = {
     // 한다(update_parent_st 의 EXISTS) — 컨테이너 삭제와 같은 순서다(migrations/029 머리말의 규칙).
     // 이 호출은 원래 useCert=='enable' 뒤에 있어 한 번도 실행되지 않았다(mobius.js 가 'disable' 로 하드코딩).
     // 플래그를 걷어내며 되살렸다. 갱신이 **끝난 뒤** 응답한다(남은 일 §4.1).
+    // 그 경로에 지운 컨테이너의 cin 이 남아 있으면 숨긴다 — insert_cnt 뒤여야 한다(mobius/trash.js 의 hide_old_cins).
     '3': function (request, obj) {
         var parent_rootnm = Object.keys(request.targetObject)[0];
         return function (conn, done) {
             db_sql.insert_cnt(conn, obj, function (err, results) {
                 if (err) { return done(err, results); }
-                db_sql.update_parent_st(conn, request.targetObject[parent_rootnm], done);
+                trash.hide_old_cins(conn, obj, function (herr, hres) {
+                    if (herr) { return done(herr, hres); }
+                    db_sql.update_parent_st(conn, request.targetObject[parent_rootnm], done);
+                });
             });
         };
     },

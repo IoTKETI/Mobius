@@ -115,6 +115,11 @@ function apply_conf(conf) {
         ? conf.purgeSweepMs : 10000;
     applied.purgeSweepMs = global.purge_sweep_ms;
 
+    // 지운 리소스를 휴지통에 두는 날 수(mobius/trash.js). 0 이면 다음 주기 작업이 지운다.
+    global.trash_days = (Number.isInteger(conf.trashDays) && conf.trashDays >= 0 && conf.trashDays <= 3650)
+        ? conf.trashDays : 7;
+    applied.trashDays = global.trash_days;
+
     // 주기 작업 래치가 굳었다고 볼 시간(ms). 0 이면 감시를 끈다.
     global.latchStaleMs = (typeof conf.latchStaleMs === 'number' && conf.latchStaleMs >= 0)
         ? conf.latchStaleMs : 900000;

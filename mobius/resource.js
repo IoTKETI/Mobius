@@ -17,7 +17,6 @@
 var log_safe = require('./log_safe');
 var name_limits = require('./name_limits');
 var short_ri = require('./short_ri');
-var url = require('url');
 var http = require('http');
 var https = require('https');
 var moment = require('moment');
@@ -62,6 +61,8 @@ var nu_resolve = require('./nu_resolve');   // 구독 nu 확인 (갱신)
 var child_types = require('./child_types');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
+var trash = require('./trash');
+var trash_path = require('./trash_path');
 var type_writers = require('./type_writers');   // 생성 · 갱신의 타입별 쓰기 표
 
 var _this = this;
@@ -273,23 +274,58 @@ function create_action(request, callback) {
         return;
     }
 
-    db_facade.transaction(request.db_connection, write, function (err, results) {
-        if (!err) {
-            callback('200');
-            return;
-        }
-        if (db_errors.isDuplicateKey(results)) {
-            // AE 의 sri 는 aei 다 — sri UNIQUE(019)가 ae.aei 보다 먼저 막는다. 판정 조회는 되돌린 뒤 트랜잭션 밖에서 한다.
-            if (ty == '2' && (db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results))) {
-                ae_duplicate_code(request.db_connection, obj.ri, callback);
+    // 부모 행을 먼저 잠근다 — 지우는 트랜잭션(mobius/trash.js)도 부모부터 잠그므로 둘 중 하나가 기다린다. 기다린 뒤에 부모가 없으면
+    // 그 사이 지워진 것이라 404 다. 잠그지 않으면 부모 없는 리소스가 남는다. cin 은 잠그지 않는다 — 부모 행은 마지막 문장(삽입
+    // 트리거)이 잠그게 두어야 같은 컨테이너의 동시 생성이 줄을 서지 않고(migrations/028), 부모가 없는 cin 은 어디에도 안 보인다.
+    function write_under_parent(t, done) {
+        if (String(ty) === '4') { return write(t, done); }
+        db_sql.lock_lookup_row(t, obj.pi, function (err, rows) {
+            if (err) { return done(err, rows); }
+            if (!rows || !rows.length) { return done(true, { parent_gone: true }); }
+            write(t, done);
+        });
+    }
+
+    (function attempt(first) {
+        db_facade.transaction(request.db_connection, write_under_parent, function (err, results) {
+            if (!err) {
+                callback('200');
                 return;
             }
-            callback('409-5');
+            if (results && results.parent_gone) {
+                callback('404-1');
+                return;
+            }
+            if (!db_errors.isDuplicateKey(results)) {
+                console.log('[create_action] create resource error ======== ' + (results && results.code));
+                callback('500-4');
+                return;
+            }
+            if (!first) {
+                duplicate(results);
+                return;
+            }
+            // 안 보이는 cin(지운 컨테이너의 것 · 한도 밖)이 그 이름을 갖고 있으면 그것을 지우고 한 번만 다시 쓴다(mobius/trash.js)
+            trash.drop_hidden(request.db_connection, obj.ri, function (derr, dropped) {
+                if (derr) {
+                    console.log('[create_action] 안 보이는 cin 을 치우지 못했다 ri=' + obj.ri + ' : ' + db_errors.text(dropped));
+                    callback('500-4');
+                    return;
+                }
+                if (dropped) { attempt(false); }
+                else { duplicate(results); }
+            });
+        });
+    })(true);
+
+    function duplicate(results) {
+        // AE 의 sri 는 aei 다 — sri UNIQUE(019)가 ae.aei 보다 먼저 막는다. 판정 조회는 되돌린 뒤 트랜잭션 밖에서 한다.
+        if (ty == '2' && (db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results))) {
+            ae_duplicate_code(request.db_connection, obj.ri, callback);
             return;
         }
-        console.log('[create_action] create resource error ======== ' + (results && results.code));
-        callback('500-4');
-    });
+        callback('409-5');
+    }
 }
 
 
@@ -321,7 +357,8 @@ function build_resource(request, callback) {
     else {
         resource_Obj[rootnm].ty = request.ty;
     }
-    resource_Obj[rootnm].pi = url.parse(request.to).pathname;
+    // 대상 조회가 준 ri 를 그대로 쓴다 — url.parse 를 거치면 이름의 공백이 %20 이 되고 ? · # 뒤가 잘려 부모와 이어지지 않는다
+    resource_Obj[rootnm].pi = request.to;
     resource_Obj[rootnm].ri = resource_Obj[rootnm].pi + '/' + resource_Obj[rootnm].rn;
     // 스키마 폭(rn 45 · 경로 200)을 넘으면 여기서 400 — MySQL 의 "Data too long" 500 이 되지 않게
     var too_long = name_limits.check(resource_Obj[rootnm].rn, resource_Obj[rootnm].ri);
@@ -1303,7 +1340,8 @@ global.validate_acpi = function (request, acpi, opts, callback) {
             var found = {};
             for (var k = 0; k < rows.length; k++) { found[rows[k].ri] = true; }
 
-            var missing = normalized.filter(function (r) { return !found[r]; });
+            // 휴지통에 든 ACP 를 그 안의 이름(`~번호`)으로 적어도 없는 것이다
+            var missing = normalized.filter(function (r) { return !found[r] || trash_path.is(r); });
             if (missing.length > 0) {
                 // 어느 것이 없는지는 응답에 못 담는다(msg 가 정적이다). 로그에 남긴다.
                 console.log('[acp] reject 400-63 — 없는 ACP 를 가리킨다: ' + missing.join(', '));
@@ -1779,80 +1817,6 @@ exports.update = function (request, callback) {
 // 으로 이미 부모를 들고 있어서 같은 행을 두 번 읽고 있었다. 호출부에서 직접
 // update_parent_by_delete 를 부르도록 바꾸고 제거했다.
 
-// 자식을 가질 수 없는 타입은 background subtree 삭제가 필요 없다. 어느 타입이 자식을 가질 수 있는지는
-// 부모·자식 타입 표(child_types.has_children)가 정한다 — 손으로 적은 목록(1·4·9·23)이 표와 달리 ACP · 그룹 · cin 을
-// 자식 없는 타입으로 둬서, 그 아래 구독 · semanticDescriptor 의 lookup 행이 남아 경로로 그대로 읽혔다(2026-12-18,
-// ATS 실행마다 4개, test/delete-subtree-types). 배포의 HTTP DELETE 는 30일 236건이라 cin 삭제에 붙는 정리 한 번은 짐이 아니다.
-
-// R4 방식 비동기 subtree 삭제: 응답은 루트 행 삭제 직후 나가고,
-// 자손은 별도 커넥션으로 백그라운드 삭제한다. 도중에 프로세스가 죽어
-// 고아 행이 남으면 자동으로 치우지 않는다 — 관리 콘솔의 "미연결 리소스"(count_orphan_lookup ·
-// select_orphan_page)로 사람이 본다. delete_orphan_lookup 의 주기 실행은 뺐다(app.js 의 같은 자리 주석).
-function delete_descendants_background(root_ri, attempt) {
-    attempt = attempt || 1;
-
-    // 커넥션은 파사드가 준다. 예전에는 SQLite 면 run(null) 로 갔는데, 그것은
-    // 커넥션 원천이 MySQL 풀로 고정되어 있어 SQLite 모드가 그 풀을 안 건드리게
-    // 하려던 우회였다. 원천이 파사드로 옮겨졌으니 그 우회가 필요 없다.
-    {
-        db.getConnection(function (code, connection) {
-            if (code === '200') {
-                run(connection);
-            }
-            else {
-                // 커넥션을 못 빌렸다. 예전에는 5초마다 무한히 다시 시도했고
-                // 로그가 없어, 풀이 고갈된 동안 이 재시도가 몇 개나 돌고 있는지
-                // 알 수 없었다. 횟수를 세어 남기고, 일정 횟수 뒤에는 포기한다 —
-                // 포기해도 고아 정리로 치울 수 있고, 영원히 도는 것보다 낫다.
-                if (attempt >= 12) {          // 5초 x 12 = 1분
-                    console.error('[delete_descendants] ' + root_ri +
-                                  ' 커넥션을 ' + attempt + '번 못 빌려 포기한다. 자손이 고아로 남는다.');
-                    return;
-                }
-                if (attempt === 1) {
-                    console.error('[delete_descendants] ' + root_ri +
-                                  ' 커넥션을 못 빌렸다 — 5초 뒤 재시도 (풀 고갈?)');
-                }
-                setTimeout(delete_descendants_background, 5000, root_ri, attempt + 1);
-            }
-        });
-    }
-
-    function run(connection) {
-        var pi_list = [root_ri];
-        var result_ri = [];
-        db_sql.search_parents_lookup_all(connection, pi_list, [], result_ri, function (code) {
-            if (code !== '200') {
-                // 자손 목록을 못 만들었다. 루트는 이미 지워졌으므로 그 아래가
-                // 통째로 고아가 된다. 예전에는 조용히 return 했다.
-                console.error('[delete_descendants] ' + root_ri +
-                              ' 의 자손 목록을 만들지 못했다 (code=' + code +
-                              '). 자손이 통째로 고아로 남는다.');
-                if (connection) db.release(connection);
-                return;
-            }
-            for (var i = 0; i < result_ri.length; i++) {
-                pi_list.push(result_ri[i].ri);
-            }
-            pi_list.reverse();
-            db_sql.delete_lookup(connection, pi_list, 0, [], 0, function (code) {
-                // 예전에는 이 code 를 아예 보지 않았다. 삭제가 중간에 멈춰도
-                // 흔적이 없어서, 고아가 왜 생기는지 물어도 답할 근거가 없었다.
-                //
-                // 원인 후보는 여럿이다 — 워커 16개가 겹치는 서브트리를 동시에
-                // 지울 때의 InnoDB 데드락, 대형 서브트리의 60초 쿼리 타임아웃,
-                // 커넥션 끊김. 어느 것인지는 로그를 봐야 안다.
-                if (code !== '200') {
-                    console.error('[delete_descendants] ' + root_ri +
-                                  ' subtree 삭제가 끝나지 못했다 (code=' + code +
-                                  ', 대상 ' + pi_list.length + '개). 남은 것은 고아가 된다.');
-                }
-                if (connection) db.release(connection);
-            });
-        });
-    }
-}
-
 function delete_action(request, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(request.resourceObj)[0];
@@ -1874,7 +1838,7 @@ function delete_action(request, callback) {
     // cs 는 지울 cin 행(대상 조회가 준 것)에 있다.
     if (String(obj.ty) === '4' && obj.pi) {
         cin_window.freeze(request.db_connection, obj.pi, { ct: obj.ct, ri: obj.ri }, function (t, done) {
-            db_sql.delete_ri_lookup(t, obj.ri, function (derr, dres) {
+            delete_cin_tree(t, obj.ri, function (derr, dres) {
                 if (derr) { return done(derr, dres); }
                 db_sql.update_parent_by_delete(t, { ri: obj.pi, ty: 3 }, parseInt(obj.cs, 10) || 0, done);
             });
@@ -1888,37 +1852,54 @@ function delete_action(request, callback) {
         });
         return;
     }
-    delete_resource_row(request, callback);
-}
+    // 구독 하나는 바로 지운다. 부모 행을 먼저 잠근다 — 부모를 지우는 트랜잭션과 순서를 맞춘다(mobius/trash.js 의 잠금 순서)
+    if (String(obj.ty) === '23') {
+        db_facade.transaction(request.db_connection, function (t, done) {
+            db_sql.lock_lookup_row(t, obj.pi, function (lerr, lres) {
+                if (lerr) { return done(lerr, lres); }
+                db_sql.delete_ri_lookup(t, obj.ri, function (derr, dres) {
+                    if (derr) { return done(derr, dres); }
+                    db_sql.bump_lookup_st(t, obj.pi, done);
+                });
+            });
+        }, deleted);
+        return;
+    }
+    // 그 밖은 휴지통으로 옮긴다 — 자손까지, 부모의 st 까지 트랜잭션 하나다(mobius/trash.js). 지우는 것은 주기 작업이다.
+    trash.move(request.db_connection, { ri: obj.ri, pi: obj.pi, ty: obj.ty }, { fr: request.fr }, function (err, res) {
+        if (!err && res.gone) { return callback('404-1'); }
+        deleted(err, res);
+    });
 
-function delete_resource_row(request, callback) {
-    var resource_Obj = request.resourceObj;
-    var rootnm = Object.keys(request.resourceObj)[0];
-
-    db_sql.delete_ri_lookup(request.db_connection, resource_Obj[rootnm].ri, function (err) {
+    function deleted(err, res) {
         if (err) {
-            callback('500-1');
-            return;
+            console.log('[delete_action] 삭제 실패 ri=' + obj.ri + ' : ' + db_errors.text(res));
+            return callback('500-1');
         }
         after_row_deleted(request, callback);
+    }
+}
+
+// cin 한 건과 그 아래(semanticDescriptor 와 거기 걸린 구독)를 지운다. cin 은 휴지통에 넣지 않는다 — 하나씩 지우는 일이 잦고,
+// 컨테이너째 지울 때만 그 안의 cin 을 남긴다(mobius/trash.js).
+function delete_cin_tree(t, ri, callback) {
+    db_sql.select_subtree(t, ri, function (err, rows) {
+        if (err) { return callback(err, rows); }
+        db_sql.delete_rows(t, rows.map(function (r) { return r.ri; }), callback);
     });
 }
 
-// 리소스 행을 지운 뒤 — 자손 정리 예약 · 알림이 볼 부모 행(request.targetObject) · 부모 갱신(구독이면 sud 와 st, 그 밖은 st).
-// cin 은 경계를 세우고 행을 지우고 부모를 갱신한 트랜잭션이 커밋된 뒤에 온다(delete_action) — 여기서는 부모 행만 읽는다.
+// 리소스가 지워진 뒤 — 알림이 볼 부모 행(request.targetObject)을 읽고, 구독이면 sud 를 낸다.
+// 부모 갱신(st, 트리거가 없는 서버면 cni · cbs 도)은 지우는 트랜잭션 안에서 끝났다 — 여기서 또 하면 st 가 두 번 오른다.
 function after_row_deleted(request, callback) {
     var resource_Obj = request.resourceObj;
     var rootnm = Object.keys(request.resourceObj)[0];
-
-    if (child_types.has_children(resource_Obj[rootnm].ty)) {
-        setImmediate(delete_descendants_background, resource_Obj[rootnm].ri);
-    }
 
     // for sgn
     db_sql.select_lookup(request.db_connection, resource_Obj[rootnm].pi, function (err, results) {
         if (!err) {
             if (results.length === 0) {
-                // 부모 행이 이미 없음(고아 리소스 삭제 또는 동시 subtree 삭제 경쟁).
+                // 부모 행이 이미 없음(고아 리소스 삭제 또는 동시 삭제 경쟁).
                 // 리소스 자체는 지워졌으므로 부모 갱신만 생략하고 성공 처리.
                 callback('200');
                 return;
@@ -1945,31 +1926,8 @@ function after_row_deleted(request, callback) {
                 // **영구히 알림을 계속 보내는 유령**이 됐다 — 배포의 유령 9,475건.
                 // 원천이 sub 테이블로 옮겨진 뒤로(2026-09-05) 행이 사라지는 것이
                 // 곧 발송 중단이라 할 일이 없다.
-                //
-                // update_lookup 은 st 를 obj.st 그대로 다시 쓴다(대입).
-                // 자식이 지워졌으니 부모 stateTag 는 올라가야 한다.
-                // 갱신이 끝난 뒤 응답한다 — create_action 의 같은 자리 주석 참조 (§4.1).
-                db_sql.update_parent_st(request.db_connection,
-                    request.targetObject[parent_rootnm], function (err) {
-                        if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
-                        callback('200');
-                    });
             }
-            else if (resource_Obj[rootnm].ty == '4') {
-                // 부모 갱신(update_parent_by_delete)은 delete_action 의 freeze 트랜잭션 안에서 이미 했다 — 여기서 또 하면 st 가
-                // 두 번 오르고 앱이 세는 서버는 cni · cbs 를 두 번 내린다. 부모 행은 위에서 알림(sgn.check 의 request.targetObject)
-                // 때문에 읽었다.
-                callback('200');
-            }
-            else {
-                // CIN 외의 자식이 지워져도 부모 stateTag 는 올라가야 한다.
-                // 갱신이 끝난 뒤 응답한다 — create_action 의 같은 자리 주석 참조 (§4.1).
-                db_sql.update_parent_st(request.db_connection,
-                    request.targetObject[parent_rootnm], function (err) {
-                        if (err) { console.log('[delete_action] update_parent_st failed: ' + err); }
-                        callback('200');
-                    });
-            }
+            callback('200');
         }
         else {
             callback('500-1');

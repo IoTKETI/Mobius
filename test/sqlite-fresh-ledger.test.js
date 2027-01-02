@@ -476,3 +476,17 @@ test('어댑터가 연 커넥션의 LIKE 는 대소문자를 구분한다 (MySQL
         assert.strictEqual(row.ci, 0, 'TAG1 이 tag1 에 걸렸다 — ?lbl= 결과가 MySQL 과 갈린다');
     } finally { console.log = quiet; }
 });
+
+// 032 — 옛 DB 의 cin 표에는 외래키 cin_pi 가 남아 있다. 떼는 것은 마이그레이션이라 그 전에는 이력을 적지 않는다.
+test('cin 표에 cin_pi 가 남은 옛 DB 에서는 032 를 적지 않는다 — 기동의 자동 적용이 맡는다', async () => {
+    wipe();
+    await boot();
+    await direct((d) => {
+        d.run("DELETE FROM schema_migrations WHERE id = '032-trash'");
+        d.run('DROP TABLE cin');
+        d.run('CREATE TABLE cin (ri TEXT PRIMARY KEY, pi TEXT NOT NULL, cr TEXT NOT NULL, cnf TEXT NOT NULL, cs TEXT NOT NULL, "or" TEXT NOT NULL, con TEXT NOT NULL, con_type TEXT, conr TEXT, ' +
+            'CONSTRAINT cin_ri FOREIGN KEY (ri) REFERENCES lookup(ri) ON DELETE CASCADE, CONSTRAINT cin_pi FOREIGN KEY (pi) REFERENCES cnt(ri) ON DELETE CASCADE)');
+    });
+    const r = await boot();
+    assert.deepStrictEqual(r.pending, ['032-trash']);
+});

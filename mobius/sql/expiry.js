@@ -5,6 +5,7 @@
 var _this = require('../sql_action');
 
 var facade = require('../db');
+var common = require('./common');
 
 // et 가 지난 리소스를 조회한다. 읽기만 한다 — 관리자 UI 가 목록을 보여 주고
 // 무엇을 지울지, 무엇의 et 를 늘릴지 고르게 하는 용도다.
@@ -16,6 +17,8 @@ exports.select_expired_resources = function (connection, et, limit, callback) {
         .select('ri', 'ty', 'rn', 'pi', 'et')
         .where('et', '<', et)
         .whereNotIn('ty', [2, 3, 5])
+        .whereRaw(common.not_trashed('ri'))             // 휴지통에 든 것은 목록에도 정리 대상에도 넣지 않는다 — 지우면 되돌릴 수 없다
+        .whereRaw(common.not_trash_cin('lookup'))
         .orderBy('et', 'asc')
         .limit(limit);
 
@@ -56,7 +59,9 @@ exports.select_expired_page = function (connection, et, opts, callback) {
         .limit(limit + 1);          // +1 로 "다음 쪽이 있는가" 만 본다
 
     qb = facade.withStatementTimeout(qb, EXPIRED_PAGE_TIMEOUT_MS);
-    qb = qb.whereIn('ty', opts.types && opts.types.length ? opts.types : _this._non_cin_ty_list());
+    var types = opts.types && opts.types.length ? opts.types : _this._non_cin_ty_list();
+    qb = qb.whereIn('ty', types).whereRaw(common.not_trashed('ri'));
+    if (types.some(function (t) { return Number(t) === 4; })) { qb = qb.whereRaw(common.not_trash_cin('lookup')); }
     if (opts.afterEt) {
         // (et, ri) 사전식 비교. knex 에 행 값 비교가 없어 풀어 쓴다.
         qb = qb.andWhere(function () {
@@ -86,7 +91,7 @@ exports.select_expired_page = function (connection, et, opts, callback) {
 // callback(err, { byType: { '<ty>': 개수 }, count })
 exports.count_expired_by_type = function (connection, et, callback) {
     var qb = facade.k('lookup').select('ty').count('* as n')
-        .whereIn('ty', _this._non_cin_ty_list()).where('et', '<', et).groupBy('ty');
+        .whereIn('ty', _this._non_cin_ty_list()).where('et', '<', et).whereRaw(common.not_trashed('ri')).groupBy('ty');
 
     facade.run(facade.withStatementTimeout(qb, EXPIRED_PAGE_TIMEOUT_MS), connection, function (err, rows) {
         if (err) { return callback(err, rows); }

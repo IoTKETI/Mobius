@@ -227,6 +227,8 @@ export interface SessionInfo {
   login: string
   role: 'user' | 'admin'
   mustChange: boolean
+  /** 지운 리소스를 휴지통에 두는 날. 0 이면 두지 않는다 */
+  trashDays?: number
   /** 아래 셋은 관리자(자격 변경을 마친)에게만 온다 */
   backend?: string
   write?: WriteInfo
@@ -582,6 +584,36 @@ export interface ConsoleLogEntry {
   action: string
   target: string
   result: string
+}
+/** 휴지통의 한 항목 — 지우기 한 번이 하나다 */
+export interface TrashEntry {
+  tid: number
+  path: string
+  ty: number
+  /** 지운 Origin. 관리자 권한(관리자 Origin · 수퍼유저)이면 'console' 이다 */
+  fr: string
+  dt: string
+  due: string
+  /** 보관 중 · 비우는 중 · 되돌렸고 주기 작업이 남은 것을 정리하는 중 */
+  state: 'kept' | 'purging' | 'restored'
+  rows: number
+  cins: number
+  bytes: number
+  /** 같은 이름의 리소스가 다시 만들어져 있는가 */
+  exists: boolean
+  /** 부모 리소스가 있는가 — 없으면 되돌릴 수 없다 */
+  parent: boolean
+}
+export interface TrashPage {
+  days: number
+  entries: TrashEntry[]
+  next: number | null
+}
+export interface TrashRestored {
+  ok: boolean
+  restored: number
+  merged: number
+  dropped: number
 }
 export interface ConsoleLogPage {
   entries: ConsoleLogEntry[]

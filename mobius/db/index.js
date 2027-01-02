@@ -243,9 +243,12 @@ exports.execRaw = function (sql, conn, callback, opts) {
 // 안에서 START TRANSACTION 을 받으면 바깥 것을 **조용히 커밋한다.** 생성이 트랜잭션 하나로 묶인 뒤로(resource.js 의
 // create_action) 그 안에서 부르는 함수(update_parent_counters)가 자기 트랜잭션을 또 연다.
 // 열려 있는지는 커넥션 객체로 기억한다(WeakSet — 커넥션에 속성을 붙이지 않는다). 커밋이나 되돌리기가 끝나면 뺀다.
+//
+// opts.fresh — 읽을 때마다 그 순간까지 커밋된 것을 본다(MySQL 의 READ COMMITTED. 기본은 첫 읽기의 모습이 끝까지 간다).
+// 행을 잠가 가며 그 아래를 차례로 읽는 일(mobius/trash.js)이 쓴다. 중첩이면 바깥 트랜잭션의 것을 따른다.
 var open_txns = new WeakSet();
 
-exports.transaction = function (conn, body, callback) {
+exports.transaction = function (conn, body, callback, opts) {
     assertReady();
 
     var capable = adapter.capabilities.transaction;
@@ -309,7 +312,9 @@ exports.transaction = function (conn, body, callback) {
         return;
     }
 
-    adapter.begin(conn, function (beginErr) {
+    adapter.begin(conn, begun, opts);
+
+    function begun(beginErr) {
         if (beginErr) { return settle(true, adapter.normalizeError(beginErr)); }
 
         var track = conn !== null && typeof conn === 'object';
@@ -350,7 +355,7 @@ exports.transaction = function (conn, body, callback) {
         } catch (e) {
             if (!finish(true, adapter.normalizeError(e))) { reportLate(e); }
         }
-    });
+    }
 };
 
 // capabilities 는 어댑터의 **정적 데이터**다. 연결이 필요 없고, 어느 어댑터인지는
@@ -433,6 +438,19 @@ exports.resetSession = function (conn, callback) {
                                       : { code: 'UNKNOWN', message: e.message });
     }
     adapter.resetSession(conn, callback);
+};
+
+// 지금 연 트랜잭션이 끝날 때까지 외래키 검사를 미룬다 — 경로를 바꾸는 트랜잭션이 부른다(mobius/sql/trash.js).
+// 그 개념이 없는 백엔드는 아무것도 하지 않는다. callback(null, {follows}) / callback(true, err)
+// follows — lookup.ri 를 바꾸면 타입 표(ae · cnt …)의 ri 가 외래키(ON UPDATE CASCADE)로 따라 바뀌는가. 아니면 부르는 쪽이 바꾼다.
+exports.deferForeignKeys = function (conn, callback) {
+    try {
+        assertReady();
+    } catch (e) {
+        return callback(true, adapter ? adapter.normalizeError(e)
+                                      : { code: 'UNKNOWN', message: e.message });
+    }
+    adapter.deferForeignKeys(conn, callback);
 };
 
 // 표의 한 컬럼에 그 컬럼 하나짜리 유일 인덱스가 있는가 — callback(null, true|false) / callback(true, err).
@@ -588,6 +606,13 @@ exports.notCinIndexName = function () {
 exports.numericExpr = function (expr) {
     builder();
     return adapter.numericExpr ? adapter.numericExpr(expr) : expr;
+};
+
+// 경로의 앞부분을 바꾸는 식(휴지통으로 옮기고 되돌릴 때, mobius/sql/trash.js). 자리표시 둘을 가진 글이다 — 새 앞부분,
+// 남길 첫 글자의 위치(1부터). 글자를 잇는 표기가 방언이라 어댑터가 갖는다.
+exports.swapPrefixExpr = function (col) {
+    builder();
+    return adapter.swapPrefixExpr(col);
 };
 
 // 지금 고른 백엔드의 이름.

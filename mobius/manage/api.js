@@ -15,6 +15,7 @@ var routes_auth = require('./routes_auth');
 var routes_me = require('./routes_me');
 var routes_admin = require('./routes_admin');
 var routes_read = require('./routes_read');
+var routes_trash = require('./routes_trash');
 var routes_me_write = require('./routes_me_write');
 var attach_check = require('./attach_check');
 var links = require('./links');
@@ -45,6 +46,7 @@ exports.install = function (app, ctx) {
     routes_me.install(app, ctx);
     routes_me_write.install(app, ctx);
     routes_admin.install(app, ctx);
+    routes_trash.install(app, ctx);
     // 조회(tree · resource · cin) — 같은 라우트를 두 접두로. 다른 것은 소유 확인뿐이다.
     routes_read.install(app, ctx, { prefix: '/api/me', authorize: routes_read.user_authorize(ctx) });
     routes_read.install(app, ctx, { prefix: '/api/admin', authorize: routes_read.admin_authorize(ctx) });
@@ -88,13 +90,15 @@ exports.install = function (app, ctx) {
         var me = req.console_session;
         // 사용자 역할과 자격 변경 전의 계정에는 서버 설정(백엔드 · CSE 주소 · ACP 설정)을 내려보내지 않는다
         if (me.role !== 'admin' || me.must_change) {
-            return res.json({ ok: true, login: me.login, role: me.role, mustChange: !!me.must_change });
+            return res.json({ ok: true, login: me.login, role: me.role, mustChange: !!me.must_change, trashDays: global.trash_days });
         }
         res.json({
             ok: true,
             login: me.login,
             role: me.role,
             mustChange: !!me.must_change,
+            // 지운 것을 휴지통에 두는 날(0 이면 두지 않는다) — 지우기 확인 문구가 이것으로 바뀐다. 사용자에게도 보낸다
+            trashDays: global.trash_days,
             // 파사드가 고른 이름을 그대로 준다. 예전에는 global.usesqlite 를
             // 삼항으로 풀었는데, 그러면 백엔드가 하나 늘 때 이 줄이 조용히
             // 틀린 이름을 내려보낸다 — 화면은 그걸 믿는다.
@@ -843,8 +847,13 @@ exports.install = function (app, ctx) {
                     // guard 는 next(reason, category) 로 답한다. category 는 jobs.js 의
                     // SKIP_CATEGORIES — 안 주면 unresolved(다시 봐야 함)로 센다.
                     guard(conn, row, function (reason, category) {
+                        if (reason) { done(); return cb('skipped', reason, category); }
+                        if (String(row.ty) === '4') { return orphan_cin(conn, row, done, cb, send); }
+                        send();
+                    });
+
+                    function send() {
                         done();
-                        if (reason) { return cb('skipped', reason, category); }
                         var addr = require('./cse').address(ri, row.sri);
                         if (addr === null) { return cb('failed', routes_admin.BAD_PATH_MESSAGE); }
                         cse.remove(addr, function (r) {
@@ -852,10 +861,27 @@ exports.install = function (app, ctx) {
                             if (r.status === 404) { return cb('skipped', '이미 없음', 'settled'); }
                             cb('failed', describe(r));
                         });
-                    });
+                    }
                 });
             });
         };
+    }
+
+    // 부모 컨테이너가 없는 cin 이면 여기서 끝내고, 있으면 send() 로 넘긴다. Mobius 는 그런 cin 을 없는 것(404)으로 보므로 DB 에서
+    // 지운다. 휴지통이 갖고 있는 것이면 지우지 않는다 — 되돌릴 데이터다(mobius/trash.js).
+    function orphan_cin(conn, row, done, cb, send) {
+        db_sql.select_lookup(conn, row.pi, function (e, prows) {
+            if (e) { done(); return cb('failed', 'DB 조회 실패: ' + String((prows && prows.message) || e)); }
+            if (prows && prows.length > 0) { return send(); }
+            db_sql.delete_orphan_cin(conn, row, function (derr, what) {
+                done();
+                if (derr) { return cb('failed', 'DB 삭제 실패: ' + String((what && what.message) || derr)); }
+                if (what === 'deleted') { return cb('ok'); }
+                if (what === 'trash') { return cb('skipped', '휴지통에 있는 데이터다 — 보관 기간이 지나면 지워진다', 'excluded'); }
+                if (what === 'parent') { return cb('skipped', '부모가 다시 생김 — 미연결이 아님', 'excluded'); }
+                cb('skipped', '이미 없음', 'settled');
+            });
+        });
     }
 
     function describe(r) {

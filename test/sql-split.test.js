@@ -25,20 +25,20 @@ const NAMES = [
     'build_children_sql', 'build_new_cin_parents_sql', 'build_skeleton_sql', 'count_console_admins', 'count_expired_by_type',
     'count_orphan_lookup', 'counter_drift', 'create_cin', 'decrement_cnt_counters', 'delete_cin_one', 'delete_cnt_hide',
     'delete_console_account', 'delete_console_link', 'delete_console_link_requests_by_aid', 'delete_console_links_by_aid',
-    'delete_lookup', 'delete_lookup_et', 'delete_orphan_lookup', 'delete_ri_lookup', 'descendant_max_lvl', 'discovery_batch_size',
+    'delete_lookup_et', 'delete_orphan_lookup', 'delete_ri_lookup', 'delete_rows', 'descendant_max_lvl', 'discovery_batch_size',
     'fold_acpi_list', 'get_cni_count', 'get_hit_all', 'get_ri_sri_in', 'insert_acp', 'insert_acp_audit', 'insert_ae',
     'insert_bat', 'insert_cb', 'insert_cin', 'insert_cnt', 'insert_console_account', 'insert_console_link',
     'insert_console_link_request', 'insert_console_log', 'insert_csr', 'insert_dvc', 'insert_dvi', 'insert_fcnt', 'insert_fwr',
     'insert_grp', 'insert_hd_bat', 'insert_hd_binSh', 'insert_hd_brigs', 'insert_hd_colSn', 'insert_hd_color', 'insert_hd_dooLk',
     'insert_hd_fauDn', 'insert_hd_tempe', 'insert_lcp', 'insert_lookup', 'insert_mms', 'insert_nod', 'insert_rbo', 'insert_smd',
-    'insert_sub', 'lock_lookup_row', 'measure_cnt_counters', 'needs_cin_join', 'prune_acp_audit', 'purge_sweep', 'reconcile_cnt_counters', 'reduce_cnt_hide',
+    'insert_sub', 'lock_lookup_row', 'measure_cnt_counters', 'needs_cin_join', 'prune_acp_audit', 'purge_sweep', 'reconcile_cnt_counters', 'reduce_cnt_hide', 'reduce_trash_cnt',
     'reject_other_link_requests', 'resolve_acpi_entries', 'sanitize_discovery_query', 'scan_acpi_refs', 'scan_macp_refs',
-    'search_lookup', 'search_parents_lookup_all', 'select_acp', 'select_acp_audit', 'select_acp_cnt', 'select_acp_detail',
+    'search_lookup', 'select_acp', 'select_acp_audit', 'select_acp_cnt', 'select_acp_detail',
     'select_acp_in', 'select_acp_list', 'select_ae', 'select_ae_rows_by_aei', 'select_all_ae_rows', 'select_ancestor_rows', 'select_children_page', 'select_cin_by_ri', 'select_cin_page', 'select_cin_ri_in',
     'select_cin_side', 'select_cin_upto', 'select_cin_upto_stats', 'select_cni_parent', 'select_cnt_counters_in', 'select_cnt_cr', 'select_cnt_disr', 'select_cnt_hide_in',
     'select_console_account', 'select_console_account_by_login', 'select_console_accounts', 'select_console_link',
     'select_console_link_request', 'select_console_link_requests', 'select_console_link_requests_by_aid',
-    'select_console_links_all', 'select_console_links_by_aid', 'select_console_log', 'select_container_ris', 'select_containers_last_cin', 'select_creators_under', 'select_csr', 'select_csr_like',
+    'select_console_links_all', 'select_console_links_by_aid', 'select_console_log', 'select_container_ris', 'select_containers_in', 'select_containers_last_cin', 'select_creators_under', 'select_csr', 'select_csr_like',
     'select_expired_page', 'select_expired_resources', 'select_hide_containers', 'select_in_ri_list', 'select_latest_resource', 'select_lookup',
     'select_lookup_acpi_in', 'select_lookup_only_cin_page', 'select_member_types', 'select_non_cin_rows', 'select_oldest_after', 'select_oldest_resource',
     'select_orphan_page', 'select_over_limit', 'select_resource_from_url', 'select_resources_in', 'select_ri_lookup', 'select_spec_ri',
@@ -48,8 +48,14 @@ const NAMES = [
     'update_console_link_request', 'update_csr', 'update_dvc', 'update_dvi', 'update_fcnt', 'update_fwr', 'update_grp',
     'update_hd_bat', 'update_hd_binSh', 'update_hd_brigs', 'update_hd_colSn', 'update_hd_color', 'update_hd_dooLk', 'update_hd_fauDn',
     'update_hd_tempe', 'update_lcp', 'update_lookup', 'update_mms', 'update_nod', 'update_parent_by_delete', 'update_parent_counters',
-    'update_parent_st', 'update_rbo', 'update_smd', 'update_sub', 'upsert_cnt_hide'
-];
+    'update_parent_st', 'update_rbo', 'update_smd', 'update_sub', 'upsert_cnt_hide',
+    // 휴지통(mobius/sql/trash.js, 2027-01-02)
+    'trash_table_of', 'select_subtree', 'rename_rows', 'set_cin_ct_from', 'set_lookup_pi', 'select_cnt_totals_in', 'insert_trash', 'replace_trash_cnt', 'select_trash_cnt', 'bump_lookup_st',
+    'select_due_trash', 'set_trash_state', 'delete_trash', 'select_trash_cnts', 'delete_trash_cnt', 'select_trash_rows', 'lock_cnt_row',
+    'select_trash_owned', 'select_trash_merged', 'select_trash_passed', 'delete_orphan_cin',
+    'lock_trash', 'select_rows_in', 'select_sri_holders', 'set_lookup_spi', 'zero_cnt_counters',
+    'select_trash', 'select_trash_page', 'expire_trash'
+].sort();
 
 // 영역 파일(모아 내보내는 것) — common.js 는 내보내지 않는 조각이라 뺀다
 function areaFiles() {
@@ -59,7 +65,7 @@ function areaFiles() {
 
 test('모아 내보낸 이름이 정리 뒤 목록과 같다', () => {
     const sa = require('../mobius/sql_action');
-    assert.strictEqual(NAMES.length, 183);
+    assert.strictEqual(NAMES.length, 213);
     assert.deepStrictEqual(Object.keys(sa).sort(), NAMES);
 });
 
@@ -182,15 +188,15 @@ function stubFor(calls, name, err) {
     });
 });
 
-test('create_cin 은 바꿔 끼운 update_parent_counters · insert_cin 을 부른다 — 트리거 스위치 두 갈래', () => {
+test('create_cin 은 바꿔 끼운 lock_lookup_row · update_parent_counters · insert_cin 을 부른다 — 트리거 스위치 두 갈래', () => {
     const sa = require('../mobius/sql_action');
     const saved = global.cin_insert_trigger;
     try {
-        [[false, ['update_parent_counters', 'insert_cin']], [true, ['insert_cin']]].forEach(([sw, want]) => {
+        [[false, ['lock_lookup_row', 'update_parent_counters', 'insert_cin']], [true, ['insert_cin']]].forEach(([sw, want]) => {
             global.cin_insert_trigger = sw;
             const calls = [];
             let got = null;
-            withStubs(sa, { update_parent_counters: stubFor(calls, 'update_parent_counters', null),
+            withStubs(sa, { lock_lookup_row: stubFor(calls, 'lock_lookup_row', null), update_parent_counters: stubFor(calls, 'update_parent_counters', null),
                             insert_cin: stubFor(calls, 'insert_cin', null) }, () => {
                 sa.create_cin({}, { ri: '/M/c/i', cs: '3' }, '/M/c', function (err, res) { got = [err, res]; });
             });

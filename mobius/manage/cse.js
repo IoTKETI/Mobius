@@ -6,8 +6,8 @@
  *
  *   - 구독 알림. 삭제는 부모에 걸린 구독(sgn.check 4)과 지운 리소스·자손에 걸린
  *     구독(sgn.check_deleted)에 알리고, 구독을 지우면 그 구독에 sud 가 나간다(128).
- *   - 하위 트리. 루트 행을 지운 뒤 자손 삭제가 배경 작업으로 이어진다
- *     (resource.js 의 delete_descendants_background).
+ *   - 하위 트리와 휴지통. 지운 리소스를 그 아래와 함께 휴지통으로 옮기고
+ *     보관 기간이 지나면 주기 작업이 지운다(mobius/trash.js).
  *   - 부모 카운터. CIN 삭제는 부모 CNT 의 st 를 올리고, 카운터 트리거(026)가 없는
  *     서버에서는 cni/cbs 도 앱이 되돌린다. 보이는 CIN 을 지우면 숨김 경계를
  *     세운다(cin_window.freeze).

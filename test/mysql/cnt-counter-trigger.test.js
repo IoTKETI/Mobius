@@ -95,7 +95,7 @@ test('3,000 건을 넣는 동안 트리거가 센 값이 실측과 같다', asyn
     assert.deepStrictEqual(await counters('/Mobius/big'), [3000, 6000]);
 });
 
-test('지우는 경로마다 내려간다 — 단건 · 만료 · 배경 subtree(pi 일괄) · 정리의 ri 하나 삭제', async () => {
+test('지우는 경로마다 내려간다 — 단건 · 만료 · 여러 행 · 정리의 ri 하나 삭제', async () => {
     await p((cb) => sql.insert_cnt(f.conn, base('/Mobius/paths', 3, CNT), cb));
     for (let i = 0; i < 6; i++) { await put_cin('/Mobius/paths', 'p' + i, i + 1, { ct: '20261217T12000' + i }); }
     await put_cin('/Mobius/paths', 'old', 10, { et: '20200101T000000', ct: '20261217T120009' });
@@ -110,7 +110,7 @@ test('지우는 경로마다 내려간다 — 단건 · 만료 · 배경 subtree
     }
     assert.deepStrictEqual(await children('/Mobius/paths'), ['p3', 'p4', 'p5']);
     assert.deepStrictEqual(await counters('/Mobius/paths'), [3, 15]);
-    await quietly(() => new Promise((resolve) => sql.delete_lookup(f.conn, ['/Mobius/paths'], 0, {}, 0, resolve)));
+    assert.strictEqual(await p((cb) => sql.delete_rows(f.conn, ['p3', 'p4', 'p5'].map((rn) => '/Mobius/paths/' + rn), cb)), 3);
     assert.deepStrictEqual(await counters('/Mobius/paths'), [0, 0]);
     assert.strictEqual((await raw("select count(*) n from cin where pi = '/Mobius/paths'"))[0].n, 0, 'cin 본문이 남았다');
 });

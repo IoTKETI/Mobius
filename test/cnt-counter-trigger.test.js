@@ -2,7 +2,7 @@
 // 컨테이너 카운터(cni · cbs)를 lookup 트리거가 행과 같은 문장 안에서 바꾼다 (마이그레이션 026, B안, 2026-12-17).
 //
 // 앱이 문장을 따로 쳐서 올리고 내리면 그 사이가 틈이다 — 프로세스가 죽거나, 감산하지 않는 삭제 경로(만료 삭제 ·
-// 배경 subtree 삭제 · 손으로 친 SQL)가 있거나, 실측과 절대값 대입 사이에 다른 요청이 끼면 어긋난다. 트리거는
+// 여러 행 삭제 · 손으로 친 SQL)가 있거나, 실측과 절대값 대입 사이에 다른 요청이 끼면 어긋난다. 트리거는
 // lookup 행이 들어오고 나가는 그 문장 안에서 돈다. 그래서 여기서는 **어느 경로로 지워도** 카운터가 맞는지,
 // 그리고 이력(026)이 켠 스위치에서 앱이 같은 일을 두 번 하지 않는지를 진짜 SQLite DB 로 본다.
 //
@@ -142,7 +142,7 @@ test('cin 삽입이 실패해 lookup 을 되돌리면 카운터도 되돌아간�
     assert.deepStrictEqual(await counters(c), { cni: 1, cbs: 5 });
 });
 
-test('어느 경로로 지워도 내려간다 — 단건 삭제 · 만료 삭제 · 배경 subtree 삭제 · 손으로 친 SQL', async () => {
+test('어느 경로로 지워도 내려간다 — 단건 삭제 · 만료 삭제 · 여러 행 삭제 · 손으로 친 SQL', async () => {
     const c = await make_cnt('paths');
     for (const [rn, cs] of [['a', 1], ['b', 2], ['c', 3], ['d', 4], ['e', 5], ['f', 6]]) { await put_cin(c, rn, cs); }
     await put_cin(c, 'old', 10, '20200101T000000');    // 만료된 cin
@@ -157,7 +157,7 @@ test('어느 경로로 지워도 내려간다 — 단건 삭제 · 만료 삭제
     await raw('delete from lookup where ri = ?', [c + '/b']);                              // 손으로 친 SQL
     assert.deepStrictEqual(await counters(c), { cni: 4, cbs: 18 });
 
-    await quietly(() => new Promise((resolve) => db_sql.delete_lookup(conn, [c], 0, {}, 0, resolve)));   // 배경 subtree 삭제의 문장
+    assert.strictEqual(await p((cb) => db_sql.delete_rows(conn, ['c', 'd', 'e', 'f'].map((rn) => c + '/' + rn), cb)), 4);   // 여러 행을 한 문장으로
     assert.deepStrictEqual(await children(c), []);
     assert.deepStrictEqual(await counters(c), { cni: 0, cbs: 0 });
 });

@@ -586,14 +586,14 @@ function scenarios(mode) {
         const c = await make_cnt('order', 1, BIG);
         await fill(c, names('a', 3));
         const row = await target(c + '/a3');
-        let undo = ['lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_ri_lookup', 'update_parent_by_delete'].map((n) => watch(db_sql, n));
+        let undo = ['lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_rows', 'update_parent_by_delete'].map((n) => watch(db_sql, n));
         undo.push(watch(db, 'transaction'));
         let code;
         try { code = await del(null, row); } finally { undo.forEach((f) => f()); }
         assert.strictEqual(code, '200');
         // 앱이 세는 모드의 update_parent_by_delete 는 안에서 transaction 을 한 번 더 부른다(중첩이라 본문만 돈다) — 앞 여섯만 본다.
         // 트랜잭션 안에 있는지는 위 「커밋 직후 부모 카운터」 시험이 본다
-        assert.deepStrictEqual(order.slice(0, 6), ['transaction', 'lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_ri_lookup',
+        assert.deepStrictEqual(order.slice(0, 6), ['transaction', 'lock_lookup_row', 'select_cni_parent', 'upsert_cnt_hide', 'delete_rows',
             'update_parent_by_delete'], 'DELETE 의 순서');
         assert.strictEqual(order.filter((n) => n === 'update_parent_by_delete').length, 1, '부모 갱신을 두 번 했다');
 
