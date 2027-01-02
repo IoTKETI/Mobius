@@ -62,6 +62,12 @@ exports.has_children = function (ty) {
     return Object.prototype.hasOwnProperty.call(CHILDREN, t);
 };
 
+/** 이 타입 아래에 만들 수 있는 타입 목록(숫자). 없거나 값이 아니면 빈 목록이다. */
+exports.children = function (ty) {
+    var t = as_ty(ty);
+    return (t === null) ? [] : (CHILDREN[t] || []).slice();
+};
+
 /**
  * desc_ty 가 ty 의 자손(몇 단계 아래든) 자리에 올 수 있는가. 삭제의 net 2 구독 조회가 묻는다 — 구독이 올 수 없는
  * 서브트리(cin · sub …)는 읽지 않는다. 값이 아닌 것은 true 다.

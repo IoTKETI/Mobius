@@ -436,7 +436,8 @@ exports.resetSession = function (conn, callback) {
 };
 
 // 지금 연 트랜잭션이 끝날 때까지 외래키 검사를 미룬다 — 경로를 바꾸는 트랜잭션이 부른다(mobius/sql/trash.js).
-// 그 개념이 없는 백엔드는 아무것도 하지 않는다. callback(null) / callback(true, err)
+// 그 개념이 없는 백엔드는 아무것도 하지 않는다. callback(null, {follows}) / callback(true, err)
+// follows — lookup.ri 를 바꾸면 타입 표(ae · cnt …)의 ri 가 외래키(ON UPDATE CASCADE)로 따라 바뀌는가. 아니면 부르는 쪽이 바꾼다.
 exports.deferForeignKeys = function (conn, callback) {
     try {
         assertReady();

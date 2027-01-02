@@ -243,3 +243,14 @@ test('깨진 conf.json 은 봉인 대조 없이 기본값으로 진행한다 —
 test('conf_load 는 opts.file 이면 봉인을 기본으로 보지 않는다 — 시험이 임시 파일을 쓰므로', function (t, done) {
     conf_load({ file: tmpConf('{"dbpass": "x"}') }, function (err) { assert.ifError(err); done(); });
 });
+
+test('trashDays — 0~3650 의 정수만 읽고, 그 밖과 없는 값은 7 이다. CLI 도 같은 범위를 받는다', async function () {
+    const schema = require('../mobius/conf_schema');
+    for (const [v, want] of [[undefined, 7], [0, 0], [1, 1], [3650, 3650], [3651, 7], [-1, 7], [1.5, 7], ['3', 7], [null, 7]]) {
+        const applied = await new Promise((res, rej) => conf_load({ file: tmpConf(JSON.stringify({ trashDays: v })) }, (e, a) => (e ? rej(e) : res(a))));
+        assert.strictEqual(global.trash_days, want, String(v));
+        assert.strictEqual(applied.trashDays, want, String(v));
+    }
+    const ok = (v) => schema.validate('trashDays', v).ok;
+    assert.deepStrictEqual([0, 7, 3650, 3651, -1, 1.5].map(ok), [true, true, true, false, false, false]);
+});

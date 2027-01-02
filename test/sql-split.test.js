@@ -48,8 +48,10 @@ const NAMES = [
     'update_console_link_request', 'update_csr', 'update_dvc', 'update_dvi', 'update_fcnt', 'update_fwr', 'update_grp',
     'update_hd_bat', 'update_hd_binSh', 'update_hd_brigs', 'update_hd_colSn', 'update_hd_color', 'update_hd_dooLk', 'update_hd_fauDn',
     'update_hd_tempe', 'update_lcp', 'update_lookup', 'update_mms', 'update_nod', 'update_parent_by_delete', 'update_parent_counters',
-    'update_parent_st', 'update_rbo', 'update_smd', 'update_sub', 'upsert_cnt_hide'
-];
+    'update_parent_st', 'update_rbo', 'update_smd', 'update_sub', 'upsert_cnt_hide',
+    // 휴지통(mobius/sql/trash.js, 2027-01-02)
+    'trash_table_of', 'select_subtree', 'rename_rows', 'set_lookup_pi', 'select_cnt_totals_in', 'insert_trash', 'replace_trash_cnt', 'select_trash_cnt', 'bump_lookup_st'
+].sort();
 
 // 영역 파일(모아 내보내는 것) — common.js 는 내보내지 않는 조각이라 뺀다
 function areaFiles() {
@@ -59,7 +61,7 @@ function areaFiles() {
 
 test('모아 내보낸 이름이 정리 뒤 목록과 같다', () => {
     const sa = require('../mobius/sql_action');
-    assert.strictEqual(NAMES.length, 183);
+    assert.strictEqual(NAMES.length, 192);
     assert.deepStrictEqual(Object.keys(sa).sort(), NAMES);
 });
 

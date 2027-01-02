@@ -1,0 +1,204 @@
+// trash — 삭제 휴지통의 표(trash · trash_cnt)와 이름 바꾸기.
+// mobius/sql_action.js 의 한 조각이다 — 부르는 쪽은 언제나 sql_action(모아 내보내기)을 require 한다.
+// 같은 모듈의 다른 함수는 _this 로 부른다(sql_action.js 머리 주석). 순서와 규칙은 mobius/trash.js 가 정한다.
+
+var _this = require('../sql_action');
+
+var responder = require('../responder');
+var child_types = require('../child_types');
+var facade = require('../db');
+
+// 한 문장에 넣는 경로의 수
+var CHUNK = 500;
+
+// 타입 → 그 타입의 본문 표. 홈 기기 moduleclass(91~98)는 모두 fcnt 표다.
+function table_of(ty) {
+    var n = parseInt(ty, 10);
+    return (n >= 91 && n <= 98) ? 'fcnt' : responder.typeRsrc[n];
+}
+exports.trash_table_of = table_of;
+
+// list 를 CHUNK 개씩 잘라 step(조각, next) 을 차례로 부른다. next(err, detail) 가 오류면 멈춘다.
+function each_chunk(list, step, callback) {
+    (function next(i) {
+        if (i >= list.length) { return callback(null); }
+        step(list.slice(i, i + CHUNK), function (err, detail) {
+            if (err) { return callback(err, detail); }
+            next(i + CHUNK);
+        });
+    })(0);
+}
+
+/**
+ * 대상 자신과 그 아래 cin 이 아닌 행 전부 — [{ri, pi, ty, sri}]. cin 은 세지 않고 읽지 않는다(수천만 행일 수 있다).
+ *
+ * **잠그며 읽는다.** 트랜잭션 안에서 부르고, 부모를 잠근 뒤에 그 자식을 읽는다. 리소스 생성은 부모 행을 먼저 잠그므로
+ * (resource.js 의 create_action), 여기서 부모를 잠근 뒤에는 그 아래에 새 행이 생기지 않고 그 전에 생긴 것은 이 읽기에 보인다.
+ * SQLite 는 쓰기 트랜잭션이 하나라 잠금이 필요 없다(facade.lockRow 가 아무것도 안 붙인다).
+ *
+ * 한 단계씩 pi 로 내려간다. 경로 범위(`ri like 'root/%'`)로 찾지 않는 것은 이름에 빗금이 든 형제(/Mobius/a 옆의 /Mobius/a/b)가
+ * 섞이기 때문이다. (pi, not_cin) 인덱스를 강제한다 — 안 그러면 옵티마이저가 PK (pi, ri) 로 그 컨테이너의 cin 을 다 읽을 수 있다.
+ *
+ * cin 아래에 올 수 있는 타입(semanticDescriptor)은 타입으로 찾는다 — cin 을 거쳐 내려가지 않는다. 그 부모 cin 이 여기서 모은
+ * 컨테이너의 것일 때만 더한다.
+ */
+exports.select_subtree = function (connection, root_ri, callback) {
+    var out = [];
+    var seen = Object.create(null);
+
+    function add(rows) {
+        var fresh = [];
+        (rows || []).forEach(function (r) {
+            if (seen[r.ri]) { return; }
+            seen[r.ri] = true;
+            out.push(r);
+            fresh.push(r.ri);
+        });
+        return fresh;
+    }
+
+    function down(level, cb) {
+        if (!level.length) { return cb(null); }
+        var below = [];
+        each_chunk(level, function (part, next) {
+            var hint = facade.indexHint(facade.notCinIndexName());
+            facade.run(facade.lockRow(facade.k(facade.raw('lookup l' + hint))
+                .select('l.ri', 'l.pi', 'l.ty', 'l.sri')
+                .whereIn('l.pi', part)
+                .whereRaw(facade.notCinPredicate('l'))), connection, function (err, rows) {
+                if (err) { return next(err, rows); }
+                below = below.concat(add(rows));
+                next(null);
+            });
+        }, function (err, detail) {
+            if (err) { return cb(err, detail); }
+            down(below, cb);
+        });
+    }
+
+    // cin 아래의 행 — 부모 칸(pi = 그 cin 의 경로)이 대상 아래인 것. 컨테이너가 하나도 없으면 cin 도 없다.
+    function under_cins(cb) {
+        var types = child_types.children(4);
+        if (!types.length || !out.some(function (r) { return parseInt(r.ty, 10) === 3; })) { return cb(null); }
+        facade.run(facade.lockRow(facade.k(facade.raw('lookup l' + facade.indexHint('idx_lookup_ty')))
+            .select('l.ri', 'l.pi', 'l.ty', 'l.sri')
+            .whereIn('l.ty', types)
+            .andWhere('l.pi', '>', root_ri + '/').andWhere('l.pi', '<', root_ri + '0')), connection, function (err, rows) {
+            if (err) { return cb(err, rows); }
+            rows = (rows || []).filter(function (r) { return !seen[r.ri]; });
+            if (!rows.length) { return cb(null); }
+
+            var mine = Object.create(null);
+            each_chunk(rows.map(function (r) { return r.pi; }), function (part, next) {
+                facade.run(facade.k('lookup').select('ri', 'pi').whereIn('ri', part).andWhere('ty', 4), connection,
+                    function (perr, prows) {
+                        if (perr) { return next(perr, prows); }
+                        (prows || []).forEach(function (c) { if (seen[c.pi]) { mine[c.ri] = true; } });
+                        next(null);
+                    });
+            }, function (perr, detail) {
+                if (perr) { return cb(perr, detail); }
+                down(add(rows.filter(function (r) { return mine[r.pi]; })), cb);
+            });
+        });
+    }
+
+    facade.run(facade.lockRow(facade.k('lookup').select('ri', 'pi', 'ty', 'sri').where({ ri: root_ri })), connection, function (err, rows) {
+        if (err) { return callback(err, rows); }
+        down(add(rows), function (derr, detail) {
+            if (derr) { return callback(derr, detail); }
+            under_cins(function (uerr, udetail) {
+                if (uerr) { return callback(uerr, udetail); }
+                callback(null, out);
+            });
+        });
+    });
+};
+
+/**
+ * 행들의 경로를 바꾼다. rows 는 지금 경로와 타입 [{ri, ty}] 이고, m 은 앞부분을 어떻게 바꾸는지다.
+ *   head · cut          ri · pi 의 새 앞부분과 남길 첫 글자의 위치(1부터)
+ *   sri_head · sri_cut  sri(와 ae.aei)의 같은 것
+ *   follows             타입 표의 외래키가 lookup.ri 를 따라 바뀌는가(facade.deferForeignKeys 가 알려 준다)
+ * 맨 위 리소스의 pi 는 부르는 쪽이 따로 정한다(set_lookup_pi) — 여기서는 그 pi 도 같은 식으로 바뀌어 뜻이 없는 값이 된다.
+ */
+exports.rename_rows = function (connection, rows, m, callback) {
+    function path_of(col) { return facade.raw(facade.swapPrefixExpr(col), [m.head, m.cut]); }
+    function sri_of(col) { return facade.raw(facade.swapPrefixExpr(col), [m.sri_head, m.sri_cut]); }
+
+    each_chunk(rows, function (part, next) {
+        var ris = part.map(function (r) { return r.ri; });
+        var by_table = {};
+        part.forEach(function (r) {
+            var t = table_of(r.ty);
+            if (t) { (by_table[t] = by_table[t] || []).push(r.ri); }
+        });
+
+        facade.run(facade.k('lookup')
+            .update({ ri: path_of('ri'), pi: path_of('pi'), sri: sri_of('sri') })
+            .whereIn('ri', ris), connection, function (err, res) {
+            if (err) { return next(err, res); }
+
+            // 타입 표 — 외래키가 따라 바꿨으면 ri 는 벌써 새 것이라, 표마다 따로 있는 칸(ae.aei · sub.pi)만 새 경로로 찾아 고친다
+            var tables = Object.keys(by_table);
+            (function each(i) {
+                if (i >= tables.length) { return next(null); }
+                var t = tables[i];
+                var set = {};
+                if (!m.follows) { set.ri = path_of('ri'); }
+                if (t === 'ae') { set.aei = sri_of('aei'); }
+                if (t === 'sub') { set.pi = path_of('pi'); }
+                if (!Object.keys(set).length) { return each(i + 1); }
+                var keys = m.follows ? by_table[t].map(m.to) : by_table[t];
+                facade.run(facade.k(t).update(set).whereIn('ri', keys), connection, function (terr, tres) {
+                    if (terr) { return next(terr, tres); }
+                    each(i + 1);
+                });
+            })(0);
+        });
+    }, callback);
+};
+
+exports.set_lookup_pi = function (connection, ri, pi, callback) {
+    facade.run(facade.k('lookup').update({ pi: pi }).where({ ri: ri }), connection, callback);
+};
+
+// 컨테이너들의 저장된 개수 · 바이트 — cnt 행이 없는 컨테이너는 결과에 없다.
+exports.select_cnt_totals_in = function (connection, ris, callback) {
+    var out = [];
+    each_chunk(ris, function (part, next) {
+        facade.run(facade.k('cnt').select('ri', 'cni', 'cbs').whereIn('ri', part), connection, function (err, rows) {
+            if (err) { return next(err, rows); }
+            out = out.concat(rows || []);
+            next(null);
+        });
+    }, function (err, detail) { callback(err, err ? detail : out); });
+};
+
+// callback(null, tid)
+exports.insert_trash = function (connection, t, callback) {
+    facade.run(facade.k('trash').insert({
+        path: t.path, pi: t.pi, ty: t.ty, fr: t.fr, dt: t.dt, due: t.due, state: 'kept', n: t.n
+    }), connection, function (err, res) {
+        if (err) { return callback(err, res); }
+        callback(null, res.insertId);
+    });
+};
+
+// 옛 cin 을 가진 경로마다 한 행 — 같은 경로가 이미 있으면 나중 항목이 갖는다.
+exports.replace_trash_cnt = function (connection, tid, rows, callback) {
+    each_chunk(rows, function (part, next) {
+        facade.run(facade.k('trash_cnt')
+            .insert(part.map(function (r) { return { ri: r.ri, tid: tid, cni: r.cni, cbs: r.cbs }; }))
+            .onConflict('ri').merge(['tid', 'cni', 'cbs']), connection, next);
+    }, callback);
+};
+
+exports.select_trash_cnt = function (connection, ri, callback) {
+    facade.run(facade.k('trash_cnt').select('ri', 'tid', 'cni', 'cbs').where({ ri: ri }), connection, callback);
+};
+
+// 부모의 stateTag 를 하나 올린다 — 자식이 지워졌다. 부모가 없으면 0행이다.
+exports.bump_lookup_st = function (connection, ri, callback) {
+    facade.run(facade.k('lookup').update({ st: facade.raw('st + 1') }).where({ ri: ri }), connection, callback);
+};

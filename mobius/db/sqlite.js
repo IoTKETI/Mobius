@@ -169,7 +169,7 @@ exports.swapPrefixExpr = function (col) { return '(? || substr(' + col + ', ?))'
 exports.deferForeignKeys = function (handle, callback) {
     exports.execute(handle, 'PRAGMA defer_foreign_keys = ON', [], function (err) {
         if (err) { return callback(true, exports.normalizeError(err)); }
-        callback(null);
+        callback(null, { follows: false });
     });
 };
 
