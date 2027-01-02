@@ -14,6 +14,8 @@ import type {
   AdminUser,
   CinPage,
   ConsoleLogPage,
+  TrashPage,
+  TrashRestored,
   DeviceGuide,
   LinkRequestGroup,
   MyAes,
@@ -515,6 +517,16 @@ export const admin = {
   },
   log(before?: number | null) {
     return get<ConsoleLogPage>(`/api/admin/log${before ? `?before=${before}` : ''}`)
+  },
+  trash(before?: number | null) {
+    return get<TrashPage>(`/api/admin/trash${before ? `?before=${before}` : ''}`)
+  },
+  restoreTrash(tid: number) {
+    return post<TrashRestored>(`/api/admin/trash/${tid}/restore`)
+  },
+  /** 보관 기간을 기다리지 않고 비운다. 지우는 것은 Mobius 의 주기 작업이다. */
+  purgeTrash(tid: number) {
+    return post<{ ok: boolean }>(`/api/admin/trash/${tid}/purge`)
   },
 }
 

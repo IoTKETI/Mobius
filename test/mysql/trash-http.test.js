@@ -335,6 +335,9 @@ test('되돌리면 지우기 전 그대로이고, 다시 만든 컨테이너에�
 
     // 같은 이름의 컨테이너가 다시 만들어졌다 — 새 것을 두고 옛 cin 을 합친다
     const again = await removed(c);
+    const page = await p((cb) => env.sql.select_trash_page(env.conn, { before: null, limit: 1 }, cb));
+    assert.deepStrictEqual(page.rows.map((e) => [e.tid, e.path, e.ty, e.state, e.rows, e.cins, e.bytes, e.exists, e.parent]), [[again, c, 3, 'kept', 4, 3, 30, false, true]]);
+    assert.strictEqual(await p((cb) => env.sql.expire_trash(env.conn, again, page.rows[0].due, cb)), 1);      // 값이 같아도 항목이 있으면 1 이다
     assert.deepStrictEqual(await made(A, 3, { 'm2m:cnt': { rn: 'c', mni: 100 } }), [201, 2001]);
     assert.deepStrictEqual(await made(c, 4, { 'm2m:cin': { rn: 'n1', con: '12345' } }), [201, 2001]);
     r = await back(again);

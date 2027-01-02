@@ -16,6 +16,8 @@ const OFFLINE: WriteInfo = { enabled: false, target: null, superuser: false }
 export const backend = ref('')
 export const write = ref<WriteInfo>(OFFLINE)
 export const acpCfg = ref<AcpConfig | null>(null)
+/** 지운 리소스를 휴지통에 두는 날. 0 이면 되돌릴 수 없다 */
+export const trashDays = ref(0)
 
 export function clear() {
   state.login = ''
@@ -41,6 +43,7 @@ export async function refresh(): Promise<void> {
     state.login = s.login
     state.role = s.role
     state.mustChange = s.mustChange
+    trashDays.value = s.trashDays ?? 0
     backend.value = s.backend ?? ''
     write.value = s.write ?? OFFLINE
     acpCfg.value = s.acp ?? null

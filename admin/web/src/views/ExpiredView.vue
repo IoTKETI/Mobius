@@ -12,6 +12,7 @@ import {
 } from '../api'
 import type { ExpiredRow, ExpiredSummary, ExpiryPolicy, WriteInfo } from '../types'
 import { useJobRunner } from '../job'
+import { trashDays } from '../session'
 import JobPanel from '../components/JobPanel.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 
@@ -369,8 +370,11 @@ onMounted(async () => {
       @confirm="runDelete"
     >
       <p class="dlg">
-        되돌릴 수 없습니다. 삭제 직전에 <code>et</code> 를 다시 확인해서, 그사이 만료가
-        풀린 것은 건너뜁니다.
+        <template v-if="trashDays > 0">
+          구독은 되돌릴 수 없습니다. 그 밖의 리소스는 보관 기간({{ trashDays }}일) 안에 휴지통에서 되돌릴 수 있습니다.
+        </template>
+        <template v-else>되돌릴 수 없습니다.</template>
+        삭제 직전에 <code>et</code> 를 다시 확인해서, 그사이 만료가 풀린 것은 건너뜁니다.
       </p>
       <p v-if="hasSubtree" class="dlg warn">
         선택에 <strong>AE 또는 컨테이너</strong>가 들어 있습니다. 그 아래의 모든 리소스가

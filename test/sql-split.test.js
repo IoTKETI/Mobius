@@ -53,7 +53,8 @@ const NAMES = [
     'trash_table_of', 'select_subtree', 'rename_rows', 'set_cin_ct_from', 'set_lookup_pi', 'select_cnt_totals_in', 'insert_trash', 'replace_trash_cnt', 'select_trash_cnt', 'bump_lookup_st',
     'select_due_trash', 'set_trash_state', 'delete_trash', 'select_trash_cnts', 'delete_trash_cnt', 'select_trash_rows', 'lock_cnt_row',
     'select_trash_owned', 'delete_orphan_cin',
-    'lock_trash', 'select_rows_in', 'select_sri_holders', 'set_lookup_spi', 'zero_cnt_counters'
+    'lock_trash', 'select_rows_in', 'select_sri_holders', 'set_lookup_spi', 'zero_cnt_counters',
+    'select_trash', 'select_trash_page', 'expire_trash'
 ].sort();
 
 // 영역 파일(모아 내보내는 것) — common.js 는 내보내지 않는 조각이라 뺀다
@@ -64,7 +65,7 @@ function areaFiles() {
 
 test('모아 내보낸 이름이 정리 뒤 목록과 같다', () => {
     const sa = require('../mobius/sql_action');
-    assert.strictEqual(NAMES.length, 208);
+    assert.strictEqual(NAMES.length, 211);
     assert.deepStrictEqual(Object.keys(sa).sort(), NAMES);
 });
 

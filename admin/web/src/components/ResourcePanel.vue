@@ -4,6 +4,7 @@ import { useRouter, RouterLink } from 'vue-router'
 import { me, admin as adminApi, errorText, etAfterDays, fmtTime } from '../api'
 import { tyName, parentOf, aeRiOf, stringList, splitList } from '../format'
 import { riParam } from '../router'
+import { trashDays } from '../session'
 import type { AcpPrivileges, EditRule, MyAe, ResourceView, TreeRow } from '../types'
 import AttrTable from './AttrTable.vue'
 import AcpiPanel from './AcpiPanel.vue'
@@ -157,6 +158,11 @@ const delOpen = ref(false)
 const delAei = ref('')
 const delBusy = ref(false)
 const delError = ref('')
+/** cin 과 구독은 휴지통에 두지 않는다 */
+const undoText = computed(() => {
+  if (trashDays.value <= 0 || ty.value === 4 || ty.value === 23) return '되돌릴 수 없습니다.'
+  return `보관 기간(${trashDays.value}일) 안에는 ${props.admin ? '' : '관리자가 '}휴지통에서 되돌릴 수 있습니다.`
+})
 const delReady = computed(() => (ty.value === 2 ? delAei.value === aei.value && aei.value !== '' : true))
 
 async function doDelete() {
@@ -297,10 +303,10 @@ watch(
         </template>
         <template v-else>
           <p v-if="ty === 2">
-            이 AE 와 그 아래의 모든 리소스가 지워집니다. <strong>기기가 다시 등록해야 합니다.</strong>
+            이 AE 와 그 아래의 모든 리소스가 지워집니다. <strong>기기가 다시 등록해야 합니다.</strong> {{ undoText }}
             계속하려면 aei <code class="mono">{{ aei }}</code> 를 다시 입력하세요.
           </p>
-          <p v-else>이 리소스와 그 아래의 모든 리소스가 지워집니다. 되돌릴 수 없습니다.</p>
+          <p v-else>이 리소스와 그 아래의 모든 리소스가 지워집니다. {{ undoText }}</p>
           <div class="pg-row">
             <input v-if="ty === 2" v-model.trim="delAei" class="mono" placeholder="aei 다시 입력" />
             <button class="danger" :disabled="delBusy || !delReady" @click="doDelete">{{ delBusy ? '지우는 중…' : '지우기' }}</button>

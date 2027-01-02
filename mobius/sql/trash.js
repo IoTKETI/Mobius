@@ -332,6 +332,53 @@ exports.zero_cnt_counters = function (connection, ri, callback) {
     facade.run(facade.k('cnt').update({ cni: 0, cbs: 0 }).where({ ri: ri }), connection, callback);
 };
 
+// ── 콘솔의 목록(manage/routes_trash.js) ─────────────────────────────────────
+
+exports.select_trash = function (connection, tid, callback) {
+    facade.run(facade.k('trash').where({ tid: tid }), connection, callback);
+};
+
+/**
+ * 최신부터 한 쪽. o.before 는 이 번호보다 앞의 것만, callback(null, {rows, next}) — next 는 다음 쪽의 before, 없으면 null.
+ * rows 는 [{tid, path, ty, fr, dt, due, state, rows, cins, bytes, exists, parent}] — cins · bytes 는 아직 남은 데이터, exists 는 원래 경로에
+ * 지금 리소스가 있는가, parent 는 부모가 있는가.
+ */
+exports.select_trash_page = function (connection, o, callback) {
+    var qb = facade.k('trash').select('tid', 'path', 'pi', 'ty', 'fr', 'dt', 'due', 'state', 'n').orderBy('tid', 'desc').limit(o.limit + 1);
+    if (o.before) { qb = qb.where('tid', '<', o.before); }
+    facade.run(qb, connection, function (err, list) {
+        if (err) { return callback(err, list); }
+        var more = list.length > o.limit;
+        list = list.slice(0, o.limit);
+        if (!list.length) { return callback(null, { rows: [], next: null }); }
+
+        facade.run(facade.k('trash_cnt').select('tid').sum({ cins: facade.raw(facade.numericExpr('cni')), bytes: facade.raw(facade.numericExpr('cbs')) })
+            .whereIn('tid', list.map(function (e) { return e.tid; })).groupBy('tid'), connection, function (cerr, sums) {
+            if (cerr) { return callback(cerr, sums); }
+            var ris = list.reduce(function (a, e) { return a.concat(e.path, e.pi); }, []);
+            _this.select_rows_in(connection, ris, false, function (lerr, now) {
+                if (lerr) { return callback(lerr, now); }
+                var of = Object.create(null), there = Object.create(null);
+                sums.forEach(function (s) { of[s.tid] = s; });
+                now.forEach(function (r) { there[r.ri] = true; });
+                callback(null, {
+                    rows: list.map(function (e) {
+                        var s = of[e.tid] || {};
+                        return { tid: e.tid, path: e.path, ty: Number(e.ty), fr: e.fr, dt: e.dt, due: e.due, state: e.state, rows: Number(e.n),
+                            cins: Number(s.cins) || 0, bytes: Number(s.bytes) || 0, exists: !!there[e.path], parent: !!there[e.pi] };
+                    }),
+                    next: more ? list[list.length - 1].tid : null
+                });
+            });
+        });
+    });
+};
+
+// 비울 때를 now 로 — 다음 배치가 지운다. 콜백의 둘째 값이 0 이면 그 항목이 없거나 벌써 비우는 중이다.
+exports.expire_trash = function (connection, tid, now, callback) {
+    facade.run(facade.k('trash').update({ due: now }).where({ tid: tid, state: 'kept' }), connection, affected(callback));
+};
+
 function affected(callback) {
     return function (err, res) { callback(err, err ? res : ((res && res.affectedRows) || 0)); };
 }
