@@ -47,24 +47,8 @@ let db = null, conn = null, resource = null, db_sql = null, win = null;
 const p = (fn) => new Promise((res, rej) => fn((e, r) => (e ? rej(r instanceof Error ? r : new Error(JSON.stringify(r))) : res(r))));
 const raw = (s, a) => p((cb) => db.run(db.raw(s, a || []), conn, cb));
 
-// cin DELETE 는 자손 정리를 따로 예약하고(resource.js 의 delete_descendants_background — cin 아래에는 smd 가 올 수 있다) 끝에
-// "deleted N resource(s) of <ri>" 한 줄을 남긴다. 그 줄을 삼키고, del 은 그 줄이 나올 때까지 기다린다 — 다음 연산이 그 정리와
-// 겹치지 않게(연산열이 언제 돌려도 같다).
-const cleanup_waiters = new Map();   // ri → resolve
-let log0 = null;
-function swallow_cleanup_log() {
-    log0 = console.log;
-    console.log = function (msg) {
-        const m = (typeof msg === 'string') && /^deleted \d+ resource\(s\) of (.+)$/.exec(msg);
-        if (!m) { return log0.apply(console, arguments); }
-        const done = cleanup_waiters.get(m[1]);
-        if (done) { cleanup_waiters.delete(m[1]); done(); }
-    };
-}
-
 test.before(async () => {
     wipe();
-    swallow_cleanup_log();
     resource = require(M('resource.js'));
     db_sql = require(M('sql_action.js'));
     db = require(M('db'));
@@ -84,7 +68,6 @@ test.after(async () => {
     try { db.release(conn); } catch (e) { /* */ }
     await new Promise((r) => require(M('db/sqlite.js')).end(r));
     wipe();
-    if (log0) { console.log = log0; }
 });
 
 const SEEDS = [1, 2, 3];
@@ -161,22 +144,10 @@ async function put(c, set) {
     return { code, request };
 }
 
-// cin DELETE — 대상 조회가 준 행으로 지운다. 지웠으면 예약된 자손 정리가 끝날 때까지 기다린다(위 swallow_cleanup_log)
+// cin DELETE — 대상 조회가 준 행으로 지운다
 async function del(ri) {
     const request = { db_connection: conn, resourceObj: { cin: await target(ri) } };
-    let timer = null;
-    const cleaned = new Promise((resolve, reject) => {
-        cleanup_waiters.set(ri, resolve);
-        timer = setTimeout(() => reject(new Error(ri + ' 의 자손 정리가 5초 안에 끝나지 않았다')), 5000);
-    });
-    const code = await new Promise((resolve) => resource._delete_action(request, resolve));
-    try {
-        if (code === '200') { await cleaned; }
-    } finally {
-        clearTimeout(timer);
-        cleanup_waiters.delete(ri);
-    }
-    return code;
+    return new Promise((resolve) => resource._delete_action(request, resolve));
 }
 
 // 스윕 한 바퀴 — budgetMs -1 이라 고른 컨테이너마다 한 조각. 다른 시험이 남긴 컨테이너를 건드리지 않게 두 목록을 ris 로

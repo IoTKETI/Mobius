@@ -1,7 +1,7 @@
 'use strict';
 // 모든 타입의 생성은 쓰기 문장을 트랜잭션 하나로 보낸다 (resource.js 의 create_action, 2026-12-21).
 //
-// 생성은 lookup 행과 타입 표의 행(과 cnt · cin 이면 부모 st · 카운터)을 따로 쓴다. 문장마다 커밋하면 그 사이에 죽었을 때
+// 생성은 (cin 을 빼고) 부모 행을 잠근 뒤 lookup 행과 타입 표의 행(과 cnt · cin 이면 부모 st · 카운터)을 따로 쓴다. 문장마다 커밋하면 그 사이에 죽었을 때
 // 반쪽 리소스가 남고, 디스크 동기화도 문장 수만큼 한다. 그래서 create_action 이 쓰기를 db.transaction 한 번으로 감싼다.
 // 두 백엔드 모두 실제 BEGIN/COMMIT 이다 — SQLite 는 연결 하나에 관문을 둔다(2026-12-22, mobius/db/sqlite.js 머리말).
 //
@@ -48,6 +48,7 @@ test.before(async () => {
             });
         });
         await new Promise((r) => require(M('db_bootstrap.js')).readDataSwitches(r));
+        await raw("insert into lookup (ri, pi, ty, ct, st, rn, lt, et, sri) values ('/Mobius', '', 5, '20261221T000000', 0, 'Mobius', '20261221T000000', '20991231T235959', 'cb1')");
     });
 });
 
@@ -75,7 +76,7 @@ test('create_action 은 db.transaction 을 한 곳에서 부르고, 쓰기 문�
     const strip = (t) => t.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
     const code = strip(body_of(fs.readFileSync(M('resource.js'), 'utf8'), 'create_action'));
     assert.strictEqual((code.match(/db_facade\.transaction\(/g) || []).length, 1, '트랜잭션을 여는 자리가 하나가 아니다');
-    assert.deepStrictEqual(code.match(/db_sql(\.\w+|\[[^\]]+\])\(/g) || [], [], 'create_action 이 표를 거치지 않고 직접 쓴다');
+    assert.deepStrictEqual(code.match(/db_sql(\.\w+|\[[^\]]+\])\([^,)]*/g) || [], ['db_sql.lock_lookup_row(t'], 'create_action 이 표를 거치지 않고 직접 쓴다 — 부모 잠금만 예외다');
     assert.match(code, /type_writers\.create_write\(/);
 
     const tw = fs.readFileSync(M('type_writers.js'), 'utf8');
@@ -130,7 +131,7 @@ test('cnt 생성: lookup · cnt · 옛 cin 이 있는지 · 부모 st 를 트랜
     const r = await observe(() => create('cnt', 3, base(par.ri, 'child', 3, { mni: '10', mbs: '100', mia: '0', cni: 0, cbs: 0, li: '', or: '', disr: 'false' }), { cnt: par }));
     assert.strictEqual(r.code, '200');
     assert.strictEqual(r.outer, 1);
-    assert.deepStrictEqual(r.seen, ['insert into lookup', 'insert into cnt', 'select ri', 'update lookup']);   // select 는 그 경로에 남은 옛 cin 찾기(trash.hide_old_cins)
+    assert.deepStrictEqual(r.seen, ['select ri', 'insert into lookup', 'insert into cnt', 'select ri', 'update lookup']);   // 앞의 select 는 부모 잠금, 뒤는 그 경로에 남은 옛 cin 찾기(trash.hide_old_cins)
     assert.strictEqual(await st_of(par.ri), 1);
 });
 
@@ -154,7 +155,7 @@ test('ae 생성: lookup · ae 두 문장을 트랜잭션 하나로', async () =>
     const r = await observe(() => create('ae', 2, base('/Mobius', 'tx-ae', 2, { apn: 'a', api: 'Nx', aei: 'Ctx-ae', poa: [], or: '', nl: '', rr: 'true', csz: [], srv: ['3'] }), { cb: { ri: '/Mobius', ty: 5, st: 0 } }));
     assert.strictEqual(r.code, '200');
     assert.strictEqual(r.outer, 1);
-    assert.deepStrictEqual(r.seen, ['insert into lookup', 'insert into ae']);
+    assert.deepStrictEqual(r.seen, ['select ri', 'insert into lookup', 'insert into ae']);
 });
 
 test('ae 생성: 같은 AE-ID 는 되돌린 뒤 403-7, 같은 rn 은 409-5 — 판정 조회는 트랜잭션 밖이다', async () => {
@@ -163,8 +164,8 @@ test('ae 생성: 같은 AE-ID 는 되돌린 뒤 403-7, 같은 rn 은 409-5 — �
     assert.strictEqual(again.outer, 1);
     // insert_ae 가 ae 삽입 실패로 자기 lookup 행을 지운 뒤, 안 보이는 cin 이 그 이름을 갖고 있는지(trash.drop_hidden)와 판정
     // 조회(select_ri_lookup)는 트랜잭션 밖이다
-    assert.deepStrictEqual(again.seen.slice(0, 3), ['insert into lookup', 'insert into ae', 'delete from lookup']);
-    assert.deepStrictEqual(again.seen.slice(3).map((s) => /^select .*\(밖\)$/.test(s)), [true, true], again.seen.join(' / '));
+    assert.deepStrictEqual(again.seen.slice(0, 4), ['select ri', 'insert into lookup', 'insert into ae', 'delete from lookup']);
+    assert.deepStrictEqual(again.seen.slice(4).map((s) => /^select .*\(밖\)$/.test(s)), [true, true], again.seen.join(' / '));
     const same_rn = await observe(() => create('ae', 2, base('/Mobius', 'tx-ae', 2, { sri: 'Ctx-other', apn: 'a', api: 'Nx', aei: 'Ctx-other', poa: [], or: '', nl: '', rr: 'true', csz: [], srv: ['3'] }), { cb: { ri: '/Mobius', ty: 5, st: 0 } }));
     assert.strictEqual(same_rn.code, '409-5');
 });

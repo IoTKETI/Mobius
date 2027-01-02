@@ -47,7 +47,7 @@ test('질의 콜백은 드라이버가 두 번 불러도 한 번만 통과한다
     //   mysql2 / 타임아웃 뒤 ERR 패킷   -> cb 2회
     //
     // 두 번째 호출이 어디까지 가는지도 실제 저장소 파일로 추적했다:
-    //   db/mysql.js -> db/index.js -> sql_action.js delete_lookup_action
+    //   db/mysql.js -> db/index.js -> sql_action.js 의 삭제 함수(그때 delete_lookup_action)
     //   -> resource.js -> **db.release(connection) 이 두 번**
     //
     // CLAUDE.md 의 콜백 계약("once() 로 감싸거나 settle 을 쓴다")이 이미

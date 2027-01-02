@@ -32,9 +32,13 @@ function each_chunk(list, step, callback) {
 /**
  * 대상 자신과 그 아래 cin 이 아닌 행 전부 — [{ri, pi, ty, sri}]. cin 은 세지 않고 읽지 않는다(수천만 행일 수 있다).
  *
- * **잠그며 읽는다.** 트랜잭션 안에서 부르고, 부모를 잠근 뒤에 그 자식을 읽는다. 리소스 생성은 부모 행을 먼저 잠그므로
- * (resource.js 의 create_action), 여기서 부모를 잠근 뒤에는 그 아래에 새 행이 생기지 않고 그 전에 생긴 것은 이 읽기에 보인다.
- * SQLite 는 쓰기 트랜잭션이 하나라 잠금이 필요 없다(facade.lockRow 가 아무것도 안 붙인다).
+ * **부모를 잠그고 나서 그 자식을 찾는다.** 리소스 생성은 부모 행을 먼저 잠그므로(resource.js 의 create_action), 부모를 잠근 뒤에는
+ * 그 아래에 새 행이 생기지 않는다. 그 전에 생긴 것이 보이려면 읽을 때마다 그 순간의 것을 봐야 한다 — 트랜잭션을 fresh 로 연다
+ * (facade.transaction). SQLite 는 쓰기 트랜잭션이 하나라 잠금이 필요 없다(facade.lockRow 가 아무것도 안 붙인다).
+ *
+ * **찾는 읽기는 잠그지 않고, 잠그는 것은 언제나 ri 로 한다.** MySQL 은 `for update` 가 탄 인덱스 → 행 순서로 잠근다. pi 인덱스를 타며
+ * 잠그면 행을 쥔 채 ri 인덱스를 기다리는데 ri 로 찾는 다른 문장은 그 반대이고, pi 인덱스에 남는 갭 잠금은 이웃 컨테이너의 생성을
+ * 막는다 — 둘 다 교착이었다(2027-01-02, test/mysql/trash-http).
  *
  * 한 단계씩 pi 로 내려간다. 경로 범위(`ri like 'root/%'`)로 찾지 않는 것은 이름에 빗금이 든 형제(/Mobius/a 옆의 /Mobius/a/b)가
  * 섞이기 때문이다. (pi, not_cin) 인덱스를 강제한다 — 안 그러면 옵티마이저가 PK (pi, ri) 로 그 컨테이너의 cin 을 다 읽을 수 있다.
@@ -57,22 +61,34 @@ exports.select_subtree = function (connection, root_ri, callback) {
         return fresh;
     }
 
+    // ri 로 잠그고 읽는다. 그 사이 없어진 것은 결과에 없다. next(err, 새로 얻은 경로)
+    function take(ris, next) {
+        var fresh = [];
+        each_chunk(ris.filter(function (ri) { return !seen[ri]; }), function (part, step) {
+            facade.run(facade.lockRow(facade.k('lookup').select('ri', 'pi', 'ty', 'sri').whereIn('ri', part)), connection, function (err, rows) {
+                if (err) { return step(err, rows); }
+                fresh = fresh.concat(add(rows));
+                step(null);
+            });
+        }, function (err, detail) { next(err, err ? detail : fresh); });
+    }
+
     function down(level, cb) {
         if (!level.length) { return cb(null); }
         var below = [];
         each_chunk(level, function (part, next) {
             var hint = facade.indexHint(facade.notCinIndexName());
-            facade.run(facade.lockRow(facade.k(facade.raw('lookup l' + hint))
-                .select('l.ri', 'l.pi', 'l.ty', 'l.sri')
+            facade.run(facade.k(facade.raw('lookup l' + hint))
+                .select('l.ri')
                 .whereIn('l.pi', part)
-                .whereRaw(facade.notCinPredicate('l'))), connection, function (err, rows) {
+                .whereRaw(facade.notCinPredicate('l')), connection, function (err, rows) {
                 if (err) { return next(err, rows); }
-                below = below.concat(add(rows));
+                below = below.concat((rows || []).map(function (r) { return r.ri; }));
                 next(null);
             });
         }, function (err, detail) {
             if (err) { return cb(err, detail); }
-            down(below, cb);
+            take(below, function (terr, fresh) { return terr ? cb(terr, fresh) : down(fresh, cb); });
         });
     }
 
@@ -80,10 +96,10 @@ exports.select_subtree = function (connection, root_ri, callback) {
     function under_cins(cb) {
         var types = child_types.children(4);
         if (!types.length || !out.some(function (r) { return parseInt(r.ty, 10) === 3; })) { return cb(null); }
-        facade.run(facade.lockRow(facade.k(facade.raw('lookup l' + facade.indexHint('idx_lookup_ty')))
-            .select('l.ri', 'l.pi', 'l.ty', 'l.sri')
+        facade.run(facade.k(facade.raw('lookup l' + facade.indexHint('idx_lookup_ty')))
+            .select('l.ri', 'l.pi')
             .whereIn('l.ty', types)
-            .andWhere('l.pi', '>', root_ri + '/').andWhere('l.pi', '<', root_ri + '0')), connection, function (err, rows) {
+            .andWhere('l.pi', '>', root_ri + '/').andWhere('l.pi', '<', root_ri + '0'), connection, function (err, rows) {
             if (err) { return cb(err, rows); }
             rows = (rows || []).filter(function (r) { return !seen[r.ri]; });
             if (!rows.length) { return cb(null); }
@@ -98,14 +114,16 @@ exports.select_subtree = function (connection, root_ri, callback) {
                     });
             }, function (perr, detail) {
                 if (perr) { return cb(perr, detail); }
-                down(add(rows.filter(function (r) { return mine[r.pi]; })), cb);
+                take(rows.filter(function (r) { return mine[r.pi]; }).map(function (r) { return r.ri; }), function (terr, fresh) {
+                    return terr ? cb(terr, fresh) : down(fresh, cb);
+                });
             });
         });
     }
 
-    facade.run(facade.lockRow(facade.k('lookup').select('ri', 'pi', 'ty', 'sri').where({ ri: root_ri })), connection, function (err, rows) {
-        if (err) { return callback(err, rows); }
-        down(add(rows), function (derr, detail) {
+    take([root_ri], function (err, root) {
+        if (err) { return callback(err, root); }
+        down(root, function (derr, detail) {
             if (derr) { return callback(derr, detail); }
             under_cins(function (uerr, udetail) {
                 if (uerr) { return callback(uerr, udetail); }
@@ -175,13 +193,13 @@ exports.select_cnt_totals_in = function (connection, ris, callback) {
     }, function (err, detail) { callback(err, err ? detail : out); });
 };
 
-// callback(null, tid)
+// callback(null, tid). t.tid 를 주면 그 번호로 넣는다 — 안 주면 DB 가 정한다.
 exports.insert_trash = function (connection, t, callback) {
-    facade.run(facade.k('trash').insert({
-        path: t.path, pi: t.pi, ty: t.ty, fr: t.fr, dt: t.dt, due: t.due, state: 'kept', n: t.n
-    }), connection, function (err, res) {
+    var row = { path: t.path, pi: t.pi, ty: t.ty, fr: t.fr, dt: t.dt, due: t.due, state: 'kept', n: t.n };
+    if (t.tid) { row.tid = t.tid; }
+    facade.run(facade.k('trash').insert(row), connection, function (err, res) {
         if (err) { return callback(err, res); }
-        callback(null, res.insertId);
+        callback(null, t.tid || res.insertId);
     });
 };
 
@@ -211,7 +229,8 @@ exports.reduce_trash_cnt = function (connection, ri, n, bytes, callback) {
 // 컨테이너 pi 의 cin 가운데 생성 시각이 from 과 같거나 뒤인 것을 to 로 — trash.hide_old_cins 의 같은 초 갈래(보통 몇 건).
 // 골라서 ri 로 바꾼다 — 한 문장으로 쓰면 MySQL 이 바꾸는 칸(ct)이 든 인덱스를 피해 PRIMARY 로 그 컨테이너의 cin 을 모두 훑고 잠근다.
 exports.set_cin_ct_from = function (connection, pi, from, to, callback) {
-    facade.run(facade.k('lookup').select('ri').where({ pi: pi, ty: '4' }).andWhere('ct', '>=', from), connection, function (err, rows) {
+    facade.run(facade.k(facade.raw('lookup' + facade.indexHint('idx_lookup_pi_ty_ct'))).select('ri')
+        .where({ pi: pi, ty: '4' }).andWhere('ct', '>=', from), connection, function (err, rows) {
         if (err) { return callback(err, rows); }
         each_chunk((rows || []).map(function (r) { return r.ri; }), function (part, next) {
             facade.run(facade.k('lookup').update({ ct: to }).whereIn('ri', part), connection, next);

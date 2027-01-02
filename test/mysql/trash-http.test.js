@@ -69,7 +69,7 @@ test('같은 초의 옛 cin 은 1초 앞으로 옮기고, 컨테이너의 cin �
     assert.deepStrictEqual(await shown(c), { cni: 1, cbs: 2 });
     await counted(c);
     const plan_of = async (re) => { const hit = tap.seen.filter((s) => re.test(s.sql)).pop(); return (await all('explain ' + hit.sql, hit.bindings))[0]; };
-    const pick = await plan_of(/^select `ri` from `lookup` where .* and `ct` >= \?/);
+    const pick = await plan_of(/^select `ri` from lookup .* and `ct` >= \?/);
     assert.strictEqual(pick.key, 'idx_lookup_pi_ty_ct', JSON.stringify(pick));
     const write = await plan_of(/^update `lookup` set `ct`/);
     assert.ok(write.type !== 'ALL' && write.key === 'ri_UNIQUE', JSON.stringify(write));
@@ -94,4 +94,80 @@ test('지우는 트랜잭션이 끝나기 전에 온 생성은 기다렸다가 �
     assert.deepStrictEqual(await shown(c), { cni: 0, cbs: 0 });
     assert.strictEqual((await T.one('select hn from cnt_hide where ri = ?', [c])).hn, 2);
     await counted(c);
+});
+
+test('지우는 트랜잭션이 끝나기 전에 온 자식 생성은 기다렸다가 404 이고, 부모 없는 리소스를 남기지 않는다', async () => {
+    const A = '/Mobius/ae1', c = A + '/going';
+    await T.cnt(A, 'going');
+    const other = await new Promise((res, rej) => f.db.getConnection((code, cn) => (code === '200' ? res(cn) : rej(new Error(code)))));
+    let kids = null;
+    try {
+        await p((cb) => f.db.transaction(other, (t, done) => {
+            T.one('select ri, pi, ty from lookup where ri = ?', [c]).then((row) => trash.move(t, row, { fr: 'CAE1' }, (e, r) => {
+                if (e) { return done(e, r); }
+                // 대상 조회와 권한 검사는 아직 커밋하지 않은 옛 행을 보고 지나간다
+                kids = Promise.all([made(c, 3, { 'm2m:cnt': { rn: 'kid' } }), made(c, 23, { 'm2m:sub': { rn: 'ks', nu: ['http://127.0.0.1:1/n'] } })]);
+                setTimeout(() => done(null, r), 300);
+            }));
+        }, cb));
+    } finally { f.db.release(other); }
+    assert.deepStrictEqual(await kids, [[404, 4004], [404, 4004]]);
+    assert.deepStrictEqual(await T.ris("ri like '/Mobius/ae1/going%'"), []);
+});
+
+test('라우트로 지운다 — 자손까지 휴지통에 있고, cin 아래 semanticDescriptor 는 cin 과 함께 지워진다', async () => {
+    await T.ae('/Mobius', 'del', 'CDEL'); await T.cnt('/Mobius/del', 'c'); await T.cin('/Mobius/del/c', 'x'); await T.smd('/Mobius/del/c/x', 'd');
+    await T.cin('/Mobius/del/c', 'y'); await T.smd('/Mobius/del/c/y', 'd'); await T.sub('/Mobius/del/c/y/d', 's');
+    assert.strictEqual((await cse.del('/Mobius/del/c/y')).status, 200);
+    assert.deepStrictEqual(await T.ris("ri like '/Mobius/del/c/y%'"), []);
+    assert.strictEqual((await cse.del('/Mobius/del', 'CDEL')).status, 200);
+    const t = await T.one("select tid, fr, n from trash where path = '/Mobius/del'");
+    assert.deepStrictEqual([t.fr, t.n], ['CDEL', 3]);
+    assert.deepStrictEqual(await T.ris('ri = ? or ri like ?', ['~' + t.tid, '~' + t.tid + '/%']), ['~' + t.tid, '~' + t.tid + '/c', '~' + t.tid + '/c/x/d']);
+    for (const u of ['/Mobius/del', '/CDEL', '/Mobius/del/c/x', '/Mobius/del/c/x/d']) { assert.strictEqual((await cse.get(u)).status, 404, u); }
+});
+
+test('한 AE 를 지우고 다시 만들고 그 아래를 만드는 일이 겹쳐도 교착이 없고, 부모 없는 리소스가 없고, 개수가 맞다', async () => {
+    const A = '/Mobius/hot', C = A + '/c', adapter = M('db/mysql.js');
+    const errors = [], real = adapter.execute;
+    adapter.execute = function (conn, s, b, cb, opts) {
+        return real.call(adapter, conn, s, b, (e, r) => { if (e && e.code !== 'ER_DUP_ENTRY') { errors.push(e.code + ' ' + s.slice(0, 160)); } cb(e, r); }, opts);
+    };
+    let n = 0;
+    const seen = {};
+    const ops = [
+        () => cse.del(A), () => cse.del(C),
+        () => cse.post('/Mobius', 2, { 'm2m:ae': { rn: 'hot', api: 'N1', rr: true } }, 'CHOT'),
+        () => cse.post(A, 3, { 'm2m:cnt': { rn: 'c' } }), () => cse.post(C, 3, { 'm2m:cnt': { rn: 'k' + (n++ % 5) } }),
+        () => cse.post(C, 23, { 'm2m:sub': { rn: 's' + (n++ % 5), nu: ['http://127.0.0.1:1/n'] } }),
+        // 이름이 번호 순이라 같은 초에 만든 것끼리도 나중 것이 뒤다
+        () => cse.post(C, 4, { 'm2m:cin': { rn: 'i' + String(1e6 + n++), con: '0123456789' } }),
+        () => cse.post(C, 4, { 'm2m:cin': { rn: 'i' + String(1e6 + n++), con: '0123456789' } })
+    ];
+    // 지우기가 너무 잦으면 만들기가 모두 404 다 — 지우기는 세 바퀴에 한 번
+    const want = ['0:200', '2:201', '3:201', '4:201', '5:201', '6:201'];
+    const round = () => Promise.all(ops.map(async (op, k) => {
+        for (let i = 0; i < 40; i++) {
+            if (k < 2 && i % 3) { await new Promise((r) => setTimeout(r, 12)); continue; }
+            const r = await op();
+            const key = k + ':' + r.status; seen[key] = (seen[key] || 0) + 1;
+            assert.ok([200, 201, 403, 404, 409].includes(r.status), k + ' ' + r.status + ' ' + JSON.stringify(r.body) + ' ' + errors.join('\n'));
+        }
+    }));
+    // 요구한 결과가 모두 나올 때까지 세 번까지 더 돈다 — 겹치는 순서는 그때그때 다르다
+    try {
+        for (let turn = 0; turn < 3 && want.some((k) => !seen[k]); turn++) { await round(); }
+    } finally { adapter.execute = real; }
+    assert.deepStrictEqual(errors, []);
+    for (const k of want) { assert.ok(seen[k] > 0, k + ' 이 한 번도 없다 ' + JSON.stringify(seen)); }
+
+    // cin 이 아닌 행은 모두 부모가 있다(휴지통 안은 cin 이 옮겨 오지 않아 그 아래 semanticDescriptor 의 부모가 없다)
+    assert.deepStrictEqual(await all("select l.ri from lookup l left join lookup q on q.ri = l.pi where l.ty <> 4 and q.ri is null and l.pi <> '' and l.ri not like '~%'"), []);
+    // 살아 있으면 보이는 개수는 경계 위에 실제로 있는 cin 수다
+    await made('/Mobius', 2, { 'm2m:ae': { rn: 'hot', api: 'N1', rr: true } });
+    await made(A, 3, { 'm2m:cnt': { rn: 'c' } });
+    const h = await T.one('select ct, cri from cnt_hide where ri = ?', [C]) || { ct: '', cri: '' };
+    const real_n = Number((await T.one('select count(*) n from lookup where pi = ? and ty = 4 and (ct > ? or (ct = ? and ri > ?))', [C, h.ct, h.ct, h.cri])).n);
+    assert.strictEqual((await shown(C)).cni, real_n);
+    assert.strictEqual((await cse.get('/Mobius?fu=1&ty=4')).body['m2m:uril'].filter((u) => u.indexOf('Mobius/hot/c/') === 0).length, real_n);
 });

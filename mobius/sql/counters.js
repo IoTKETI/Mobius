@@ -61,7 +61,7 @@ function upto(qb, w) {
 //
 // 순서: **실측 -> 어긋남 보정 -> 정리.** 저장값(cnt.cni/cbs)으로는 지울지 말지를 정하지 않는다.
 //
-// 저장값은 실제보다 클 수 있다 — 카운터 트리거(026)가 없으면 delete_lookup_et 과 delete_descendants_background 가
+// 저장값은 실제보다 클 수 있다 — 카운터 트리거(026)가 없으면 delete_lookup_et 이
 // lookup 을 지우면서 cnt 를 감산하지 않고, 트리거가 있어도 트리거가 서기 전의 어긋남이 남아 있을 수 있다.
 // 정리(mobius/cin_window.js 의 purge)는 오래된 쪽 경계를 카운터로 세므로, 부풀어 있으면 **보이는 cin 을 숨은 것으로
 // 보고 지운다.** lookup 삭제는 FK(cin_ri ON DELETE CASCADE)라 cin 본문까지 되돌릴 수 없이 사라진다. 그래서 정리 전에
@@ -199,7 +199,6 @@ exports.update_cnt_cni = function (connection, obj, callback) {
 //
 // get_cni_count 가 저장값을 읽게 되면서 "매번 재집계" 라는 안전망이 사라졌다.
 // 카운터 트리거(026)가 없으면 감산하지 않는 경로가 남아 있어 드리프트가 생길 수 있다:
-//   - delete_descendants_background (subtree 배경 삭제)
 //   - delete_lookup_et (만료 스윕)
 //   - 프로세스 중단, 직접 DB 조작
 // 트리거가 있으면 위 삭제도 그 문장 안에서 트리거가 내린다. 남는 원인은 트리거가 서기 전에 쌓인 어긋남과

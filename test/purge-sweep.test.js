@@ -216,7 +216,7 @@ test('스윕: 한도 안이면 아무것도 안 한다', function (t, done) {
 // FK(cin_ri ON DELETE CASCADE)라 cin 본문까지 되돌릴 수 없이 사라진다.
 //
 // 부풀 수 있다는 것은 추측이 아니다 — sql_action 이 스스로 적어 두었다:
-// delete_lookup_et 과 delete_descendants_background 가 lookup 을 지우면서
+// 카운터 트리거가 없는 서버에서는 delete_lookup_et 이 lookup 을 지우면서
 // cnt 를 감산하지 않는다.
 //
 // 한때 실측을 삭제 **뒤로** 옮긴 판이 있었고(짧아 보였다), 이 테스트가 없었다.

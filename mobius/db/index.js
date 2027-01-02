@@ -243,9 +243,12 @@ exports.execRaw = function (sql, conn, callback, opts) {
 // 안에서 START TRANSACTION 을 받으면 바깥 것을 **조용히 커밋한다.** 생성이 트랜잭션 하나로 묶인 뒤로(resource.js 의
 // create_action) 그 안에서 부르는 함수(update_parent_counters)가 자기 트랜잭션을 또 연다.
 // 열려 있는지는 커넥션 객체로 기억한다(WeakSet — 커넥션에 속성을 붙이지 않는다). 커밋이나 되돌리기가 끝나면 뺀다.
+//
+// opts.fresh — 읽을 때마다 그 순간까지 커밋된 것을 본다(MySQL 의 READ COMMITTED. 기본은 첫 읽기의 모습이 끝까지 간다).
+// 행을 잠가 가며 그 아래를 차례로 읽는 일(mobius/trash.js)이 쓴다. 중첩이면 바깥 트랜잭션의 것을 따른다.
 var open_txns = new WeakSet();
 
-exports.transaction = function (conn, body, callback) {
+exports.transaction = function (conn, body, callback, opts) {
     assertReady();
 
     var capable = adapter.capabilities.transaction;
@@ -309,7 +312,9 @@ exports.transaction = function (conn, body, callback) {
         return;
     }
 
-    adapter.begin(conn, function (beginErr) {
+    adapter.begin(conn, begun, opts);
+
+    function begun(beginErr) {
         if (beginErr) { return settle(true, adapter.normalizeError(beginErr)); }
 
         var track = conn !== null && typeof conn === 'object';
@@ -350,7 +355,7 @@ exports.transaction = function (conn, body, callback) {
         } catch (e) {
             if (!finish(true, adapter.normalizeError(e))) { reportLate(e); }
         }
-    });
+    }
 };
 
 // capabilities 는 어댑터의 **정적 데이터**다. 연결이 필요 없고, 어느 어댑터인지는

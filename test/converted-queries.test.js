@@ -4,7 +4,7 @@
 // SQL/bindings 를 넘기는지 확인한다.
 //
 // delete_lookup_et 는 최종 리뷰(Critical)에서 전환을 되돌렸다 — 상한 없는
-// SELECT 를 미전환 delete_lookup 이 그대로 지워 SQLite 배포에서 휴면 중이던
+// SELECT 를 그때의 미전환 delete_lookup(지금은 없다)이 그대로 지워 SQLite 배포에서 휴면 중이던
 // 파괴적 경로를 깨웠기 때문이다(자세한 이유는 계획 문서 "이번 범위에서
 // 제외한 것" 절 참조). 되돌린 뒤에는 legacy db_action.js(MySQL 전용 pool)를
 // 직접 호출하므로 이 파일의 파사드 어댑터 tap(tapAdapter)으로는 관측할 수

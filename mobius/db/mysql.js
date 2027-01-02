@@ -530,7 +530,15 @@ exports.normalizeError = function (err) {
     return err;
 };
 
-exports.begin = function (handle, callback) { handle.beginTransaction(callback); };
+// opts.fresh 면 이 트랜잭션만 READ COMMITTED 다 — SET TRANSACTION(SESSION · GLOBAL 없이)은 다음 트랜잭션 하나에만 걸린다.
+// 갭 잠금도 잡지 않는다. 바이너리 로그 형식이 STATEMENT 인 서버에서는 쓸 수 없다(8.0 기본은 ROW).
+exports.begin = function (handle, callback, opts) {
+    if (!opts || !opts.fresh) { return handle.beginTransaction(callback); }
+    handle.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED', function (err) {
+        if (err) { return callback(err); }
+        handle.beginTransaction(callback);
+    });
+};
 exports.commit = function (handle, callback) { handle.commit(callback); };
 exports.rollback = function (handle, callback) { handle.rollback(callback); };
 

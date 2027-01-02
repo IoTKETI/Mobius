@@ -11,7 +11,7 @@
 //
 // ── 잠금 순서 ──────────────────────────────────────────────────────────────
 // 부모 lookup → 지울 리소스 lookup → 자손 lookup(위에서 아래로) → cnt → cnt_hide → trash_cnt. 리소스 생성도 부모 lookup 부터 잠근다.
-// 한 컨테이너의 lookup 과 cnt 를 함께 잠글 때 lookup 이 먼저인 것은 migrations/029 의 규칙이다.
+// 한 컨테이너의 lookup 과 cnt 를 함께 잠글 때 lookup 이 먼저인 것은 migrations/029 의 규칙이다. lookup 행은 언제나 ri 로 찾아 잠근다.
 //
 // ── 같은 이름으로 다시 만들기 ──────────────────────────────────────────────
 // 그 경로의 옛 cin 은 새 컨테이너에서 보이면 안 된다 — 숨김 경계(cnt_hide)를 가장 새 옛 cin 에 세워 모두 그 아래에 둔다(hide_old_cins).
@@ -21,6 +21,7 @@
 var moment = require('moment');
 var db = require('./db');
 var db_sql = require('./sql_action');
+var db_errors = require('./db/errors');
 var cin_window = require('./cin_window');
 var log_safe = require('./log_safe');
 var trash_path = require('./trash_path');
@@ -41,6 +42,19 @@ function is_container(r) { return parseInt(r.ty, 10) === 3; }
  *   cb(true, detail)        실패 — 아무것도 남지 않는다
  */
 exports.move = function (conn, root, meta, cb) {
+    // AE-ID 는 형식을 보지 않는다(사용자 결정 2026-09-06) — `~7~CX` 로 등록한 AE 가 있으면 항목 7 로 옮길 CX 와 sri 가 겹친다.
+    // 그러면 다음 번호로 다시 한다.
+    (function attempt(left, want) {
+        var used = null;
+        move_as(conn, root, meta, want, function (tid) { used = tid; }, function (err, res) {
+            if (err && used !== null && left > 0 && db_errors.isDuplicateKey(res)) { return attempt(left - 1, used + 1); }
+            cb(err, res);
+        });
+    })(20, null);
+};
+
+// 한 번의 옮기기. want 는 쓸 번호(없으면 DB 가 정한다), on_tid 는 그 번호를 쓰기 시작할 때 부른다
+function move_as(conn, root, meta, want, on_tid, cb) {
     var days = (meta && typeof meta.days === 'number') ? meta.days : global.trash_days;
     var now = moment().utc();
 
@@ -69,10 +83,12 @@ exports.move = function (conn, root, meta, cb) {
                     return { ri: ri, cni: parseInt(c.cni, 10) || 0, cbs: parseInt(c.cbs, 10) || 0 };
                 });
 
+                if (want !== null) { on_tid(want); }
                 db_sql.insert_trash(t, {
-                    path: root.ri, pi: root.pi, ty: parseInt(root.ty, 10), fr: log_safe.origin(meta && meta.fr),
+                    tid: want, path: root.ri, pi: root.pi, ty: parseInt(root.ty, 10), fr: log_safe.origin(meta && meta.fr),
                     dt: now.format(STAMP), due: now.clone().add(days, 'days').format(STAMP), n: rows.length
                 }, ok(function (tid) {
+                    on_tid(tid);
                     var head = trash_path.root(tid);
                     db_sql.rename_rows(t, rows, {
                         head: head, cut: chars(root.ri) + 1,
@@ -91,8 +107,8 @@ exports.move = function (conn, root, meta, cb) {
                 }));
             }));
         }
-    }, cb);
-};
+    }, cb, { fresh: true });
+}
 
 /**
  * 새 컨테이너 box = {ri, ct} 의 경로에 남은 옛 cin 을 숨긴다 — 경계를 가장 새 옛 cin 에 세우고, 옛 cin 의 건수와 바이트를
