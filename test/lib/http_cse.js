@@ -50,13 +50,17 @@ exports.serve = async function (env) {
     return cse;
 };
 
-exports.boot = async function (opts) {
-    lib.use_file((opts && opts.name) || 'http-cse');       // conf_load 가 어댑터를 읽는다 — 그 앞에
-    // 전역은 기동과 같은 길(conf_load)로 세운다 — 파일이 없으면 기본값이 아니라 오류라 빈 설정을 적어 준다
+// 전역을 기동과 같은 길(conf_load)로 세운다 — 파일이 없으면 기본값이 아니라 오류라 작은 설정을 적어 준다
+exports.globals = function (conf) {
     const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mobius-http-')), 'conf.json');
-    fs.writeFileSync(file, JSON.stringify(Object.assign({ db: 'sqlite', superUser: 'Sroot' }, (opts && opts.conf) || {})));
-    await new Promise((res, rej) => require(lib.M('conf_load.js'))({ file }, (e, a) => (e ? rej(e) : res(a))));
+    fs.writeFileSync(file, JSON.stringify(Object.assign({ db: 'sqlite', superUser: 'Sroot' }, conf || {})));
+    return new Promise((res, rej) => require(lib.M('conf_load.js'))({ file }, (e, a) => (e ? rej(e) : res(a))));
+};
+
+exports.boot = async function (opts) {
+    lib.use_file((opts && opts.name) || 'http-cse');       // conf_load 가 어댑터를 읽는다 — 그 앞에
+    await exports.globals(opts && opts.conf);
     const env = await lib.open_sqlite((opts && opts.name) || 'http-cse');
     const cse = await exports.serve(env);
     cse.close = async () => { await cse.stop(); await env.close(); };

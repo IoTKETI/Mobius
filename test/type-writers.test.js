@@ -46,6 +46,8 @@ const saved = {};
 
 test.before(() => {
     WRITES.forEach((n) => { saved[n] = db_sql[n]; db_sql[n] = recorder(n); });
+    saved.select_cin_side = db_sql.select_cin_side;   // 새 컨테이너의 경로에 옛 cin 이 없다(mobius/trash.js 의 hide_old_cins)
+    db_sql.select_cin_side = function () { calls.push({ name: 'select_cin_side', args: [arguments[0], arguments[1]] }); arguments[arguments.length - 1](null, []); };
     saved.transaction = db.transaction;
     saved.supported = db.supportedResourceTypes;
     db.transaction = function (conn, write, cb) { calls.push({ name: 'transaction', args: [conn] }); write('TX', cb); };
@@ -61,7 +63,7 @@ test.before(() => {
 });
 
 test.after(() => {
-    WRITES.forEach((n) => { db_sql[n] = saved[n]; });
+    WRITES.concat(['select_cin_side']).forEach((n) => { db_sql[n] = saved[n]; });
     db.transaction = saved.transaction;
     db.supportedResourceTypes = saved.supported;
     cin_window.freeze = saved.freeze; cin_window.present = saved.present;
@@ -112,9 +114,10 @@ test('생성 — 한 문장 타입은 그 insert 하나를 트랜잭션의 커�
 test('생성 — cnt 는 insert_cnt 뒤 부모 st 를 같은 트랜잭션에서 올린다', () => {
     const r = create('3', 'cnt');
     assert.strictEqual(r.code, '200');
-    assert.deepStrictEqual(r.names, ['transaction', 'insert_cnt', 'update_parent_st']);
-    assert.strictEqual(r.calls[2].args[0], 'TX');
-    assert.strictEqual(r.calls[2].args[1], r.request.targetObject.cnt);
+    assert.deepStrictEqual(r.names, ['transaction', 'insert_cnt', 'select_cin_side', 'update_parent_st']);
+    assert.deepStrictEqual(r.calls[2].args, ['TX', '/Mobius/ae/x']);
+    assert.strictEqual(r.calls[3].args[0], 'TX');
+    assert.strictEqual(r.calls[3].args[1], r.request.targetObject.cnt);
 });
 
 test('생성 — cnt 의 insert 가 실패하면 부모 st 를 올리지 않고 500-4', () => {

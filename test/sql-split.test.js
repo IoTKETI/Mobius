@@ -31,7 +31,7 @@ const NAMES = [
     'insert_console_link_request', 'insert_console_log', 'insert_csr', 'insert_dvc', 'insert_dvi', 'insert_fcnt', 'insert_fwr',
     'insert_grp', 'insert_hd_bat', 'insert_hd_binSh', 'insert_hd_brigs', 'insert_hd_colSn', 'insert_hd_color', 'insert_hd_dooLk',
     'insert_hd_fauDn', 'insert_hd_tempe', 'insert_lcp', 'insert_lookup', 'insert_mms', 'insert_nod', 'insert_rbo', 'insert_smd',
-    'insert_sub', 'lock_lookup_row', 'measure_cnt_counters', 'needs_cin_join', 'prune_acp_audit', 'purge_sweep', 'reconcile_cnt_counters', 'reduce_cnt_hide',
+    'insert_sub', 'lock_lookup_row', 'measure_cnt_counters', 'needs_cin_join', 'prune_acp_audit', 'purge_sweep', 'reconcile_cnt_counters', 'reduce_cnt_hide', 'reduce_trash_cnt',
     'reject_other_link_requests', 'resolve_acpi_entries', 'sanitize_discovery_query', 'scan_acpi_refs', 'scan_macp_refs',
     'search_lookup', 'search_parents_lookup_all', 'select_acp', 'select_acp_audit', 'select_acp_cnt', 'select_acp_detail',
     'select_acp_in', 'select_acp_list', 'select_ae', 'select_ae_rows_by_aei', 'select_all_ae_rows', 'select_ancestor_rows', 'select_children_page', 'select_cin_by_ri', 'select_cin_page', 'select_cin_ri_in',
@@ -50,7 +50,7 @@ const NAMES = [
     'update_hd_tempe', 'update_lcp', 'update_lookup', 'update_mms', 'update_nod', 'update_parent_by_delete', 'update_parent_counters',
     'update_parent_st', 'update_rbo', 'update_smd', 'update_sub', 'upsert_cnt_hide',
     // 휴지통(mobius/sql/trash.js, 2027-01-02)
-    'trash_table_of', 'select_subtree', 'rename_rows', 'set_lookup_pi', 'select_cnt_totals_in', 'insert_trash', 'replace_trash_cnt', 'select_trash_cnt', 'bump_lookup_st'
+    'trash_table_of', 'select_subtree', 'rename_rows', 'set_cin_ct_from', 'set_lookup_pi', 'select_cnt_totals_in', 'insert_trash', 'replace_trash_cnt', 'select_trash_cnt', 'bump_lookup_st'
 ].sort();
 
 // 영역 파일(모아 내보내는 것) — common.js 는 내보내지 않는 조각이라 뺀다
@@ -61,7 +61,7 @@ function areaFiles() {
 
 test('모아 내보낸 이름이 정리 뒤 목록과 같다', () => {
     const sa = require('../mobius/sql_action');
-    assert.strictEqual(NAMES.length, 193);
+    assert.strictEqual(NAMES.length, 195);
     assert.deepStrictEqual(Object.keys(sa).sort(), NAMES);
 });
 

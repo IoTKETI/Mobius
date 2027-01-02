@@ -125,12 +125,12 @@ const create = (rootnm, ty, obj, parent) => new Promise((resolve) => resource._c
 }, resolve));
 const st_of = async (ri) => parseInt((await raw('select st from lookup where ri = ?', [ri]))[0].st, 10);
 
-test('cnt 생성: lookup · cnt · 부모 st 세 문장을 트랜잭션 하나로', async () => {
+test('cnt 생성: lookup · cnt · 옛 cin 이 있는지 · 부모 st 를 트랜잭션 하나로', async () => {
     const par = await make_cnt('tx-par');
     const r = await observe(() => create('cnt', 3, base(par.ri, 'child', 3, { mni: '10', mbs: '100', mia: '0', cni: 0, cbs: 0, li: '', or: '', disr: 'false' }), { cnt: par }));
     assert.strictEqual(r.code, '200');
     assert.strictEqual(r.outer, 1);
-    assert.deepStrictEqual(r.seen, ['insert into lookup', 'insert into cnt', 'update lookup']);
+    assert.deepStrictEqual(r.seen, ['insert into lookup', 'insert into cnt', 'select ri', 'update lookup']);   // select 는 그 경로에 남은 옛 cin 찾기(trash.hide_old_cins)
     assert.strictEqual(await st_of(par.ri), 1);
 });
 
@@ -161,8 +161,10 @@ test('ae 생성: 같은 AE-ID 는 되돌린 뒤 403-7, 같은 rn 은 409-5 — �
     const again = await observe(() => create('ae', 2, base('/Mobius', 'tx-ae2', 2, { sri: 'Ctx-ae', apn: 'a', api: 'Nx', aei: 'Ctx-ae', poa: [], or: '', nl: '', rr: 'true', csz: [], srv: ['3'] }), { cb: { ri: '/Mobius', ty: 5, st: 0 } }));
     assert.strictEqual(again.code, '403-7');
     assert.strictEqual(again.outer, 1);
-    // insert_ae 가 ae 삽입 실패로 자기 lookup 행을 지운 뒤, 판정 조회(select_ri_lookup)는 트랜잭션 밖이다
-    assert.deepStrictEqual(again.seen, ['insert into lookup', 'insert into ae', 'delete from lookup', 'select ri (밖)']);
+    // insert_ae 가 ae 삽입 실패로 자기 lookup 행을 지운 뒤, 안 보이는 cin 이 그 이름을 갖고 있는지(trash.drop_hidden)와 판정
+    // 조회(select_ri_lookup)는 트랜잭션 밖이다
+    assert.deepStrictEqual(again.seen.slice(0, 3), ['insert into lookup', 'insert into ae', 'delete from lookup']);
+    assert.deepStrictEqual(again.seen.slice(3).map((s) => /^select .*\(밖\)$/.test(s)), [true, true], again.seen.join(' / '));
     const same_rn = await observe(() => create('ae', 2, base('/Mobius', 'tx-ae', 2, { sri: 'Ctx-other', apn: 'a', api: 'Nx', aei: 'Ctx-other', poa: [], or: '', nl: '', rr: 'true', csz: [], srv: ['3'] }), { cb: { ri: '/Mobius', ty: 5, st: 0 } }));
     assert.strictEqual(same_rn.code, '409-5');
 });

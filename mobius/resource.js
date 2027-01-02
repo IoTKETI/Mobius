@@ -62,6 +62,7 @@ var nu_resolve = require('./nu_resolve');   // 구독 nu 확인 (갱신)
 var child_types = require('./child_types');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
+var trash = require('./trash');
 var trash_path = require('./trash_path');
 var type_writers = require('./type_writers');   // 생성 · 갱신의 타입별 쓰기 표
 
@@ -274,23 +275,42 @@ function create_action(request, callback) {
         return;
     }
 
-    db_facade.transaction(request.db_connection, write, function (err, results) {
-        if (!err) {
-            callback('200');
-            return;
-        }
-        if (db_errors.isDuplicateKey(results)) {
-            // AE 의 sri 는 aei 다 — sri UNIQUE(019)가 ae.aei 보다 먼저 막는다. 판정 조회는 되돌린 뒤 트랜잭션 밖에서 한다.
-            if (ty == '2' && (db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results))) {
-                ae_duplicate_code(request.db_connection, obj.ri, callback);
+    (function attempt(first) {
+        db_facade.transaction(request.db_connection, write, function (err, results) {
+            if (!err) {
+                callback('200');
                 return;
             }
-            callback('409-5');
+            if (!db_errors.isDuplicateKey(results)) {
+                console.log('[create_action] create resource error ======== ' + (results && results.code));
+                callback('500-4');
+                return;
+            }
+            if (!first) {
+                duplicate(results);
+                return;
+            }
+            // 안 보이는 cin(지운 컨테이너의 것 · 한도 밖)이 그 이름을 갖고 있으면 그것을 지우고 한 번만 다시 쓴다(mobius/trash.js)
+            trash.drop_hidden(request.db_connection, obj.ri, function (derr, dropped) {
+                if (derr) {
+                    console.log('[create_action] 안 보이는 cin 을 치우지 못했다 ri=' + obj.ri + ' : ' + db_errors.text(dropped));
+                    callback('500-4');
+                    return;
+                }
+                if (dropped) { attempt(false); }
+                else { duplicate(results); }
+            });
+        });
+    })(true);
+
+    function duplicate(results) {
+        // AE 의 sri 는 aei 다 — sri UNIQUE(019)가 ae.aei 보다 먼저 막는다. 판정 조회는 되돌린 뒤 트랜잭션 밖에서 한다.
+        if (ty == '2' && (db_errors.isAeiDuplicate(results) || db_errors.isSriDuplicate(results))) {
+            ae_duplicate_code(request.db_connection, obj.ri, callback);
             return;
         }
-        console.log('[create_action] create resource error ======== ' + (results && results.code));
-        callback('500-4');
-    });
+        callback('409-5');
+    }
 }
 
 

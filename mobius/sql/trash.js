@@ -198,6 +198,27 @@ exports.select_trash_cnt = function (connection, ri, callback) {
     facade.run(facade.k('trash_cnt').select('ri', 'tid', 'cni', 'cbs').where({ ri: ri }), connection, callback);
 };
 
+// 옛 cin 을 지운 만큼 내린다 — 상대값이고 0 밑으로 가지 않는다. 그 경로의 기록이 없으면 0행이다.
+exports.reduce_trash_cnt = function (connection, ri, n, bytes, callback) {
+    var cni = facade.numericExpr('cni');
+    var cbs = facade.numericExpr('cbs');
+    facade.run(facade.k('trash_cnt').update({
+        cni: facade.raw('case when ' + cni + ' > ? then ' + cni + ' - ? else 0 end', [n, n]),
+        cbs: facade.raw('case when ' + cbs + ' > ? then ' + cbs + ' - ? else 0 end', [bytes, bytes])
+    }).where({ ri: ri }), connection, callback);
+};
+
+// 컨테이너 pi 의 cin 가운데 생성 시각이 from 과 같거나 뒤인 것을 to 로 — trash.hide_old_cins 의 같은 초 갈래(보통 몇 건).
+// 골라서 ri 로 바꾼다 — 한 문장으로 쓰면 MySQL 이 바꾸는 칸(ct)이 든 인덱스를 피해 PRIMARY 로 그 컨테이너의 cin 을 모두 훑고 잠근다.
+exports.set_cin_ct_from = function (connection, pi, from, to, callback) {
+    facade.run(facade.k('lookup').select('ri').where({ pi: pi, ty: '4' }).andWhere('ct', '>=', from), connection, function (err, rows) {
+        if (err) { return callback(err, rows); }
+        each_chunk((rows || []).map(function (r) { return r.ri; }), function (part, next) {
+            facade.run(facade.k('lookup').update({ ct: to }).whereIn('ri', part), connection, next);
+        }, callback);
+    });
+};
+
 // 부모의 stateTag 를 하나 올린다 — 자식이 지워졌다. 부모가 없으면 0행이다.
 exports.bump_lookup_st = function (connection, ri, callback) {
     facade.run(facade.k('lookup').update({ st: facade.raw('st + 1') }).where({ ri: ri }), connection, callback);
