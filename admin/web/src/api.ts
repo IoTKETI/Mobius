@@ -25,7 +25,7 @@ import type {
   HitRow,
   Identity,
   Job,
-  OrphanScanResult,
+  OrphanScanResult, UnusedResult,
   SessionInfo,
   SubsEndpointsPage,
   SubsSamplePage,
@@ -214,8 +214,8 @@ export function etAfterDays(days: number): string {
   )
 }
 
-export function expiredSummary(cap = 5000) {
-  return get<ExpiredSummary>(`/api/expired/summary?cap=${cap}`)
+export function expiredSummary() {
+  return get<ExpiredSummary>('/api/expired/summary')
 }
 
 export function expiredPage(opts: {
@@ -532,6 +532,7 @@ const CODE_TEXT: Record<string, string> = {
   MUST_CHANGE: '먼저 아이디와 비밀번호를 바꿔야 합니다.',
   ADMIN_ONLY: '관리자만 쓸 수 있습니다.',
   BAD_ORIGIN: '다른 출처에서 온 요청입니다. 이 콘솔 주소로 접속하세요.',
+  BAD_HOST: '이 이름으로는 콘솔을 쓸 수 없습니다. IP 주소로 접속하세요.',
   NO_SESSION: '로그인이 필요합니다.',
   NOT_FOUND: '없거나 볼 수 없는 리소스입니다.',
   NOT_VISIBLE: '보관 한도 밖이라 보이지 않는 cin 입니다.',
@@ -568,4 +569,12 @@ export function errorText(e: unknown): string {
     return CODE_TEXT[e.code] ?? e.message
   }
   return e instanceof Error ? e.message : String(e)
+}
+
+/** Finder for resources unused for a long time. months is one of 6, 12, 24, 36. */
+export function startUnusedScan(months: number) {
+  return post<Job>('/api/jobs/unused-scan', { months })
+}
+export function unusedLast() {
+  return get<UnusedResult | { none: true }>('/api/unused/last')
 }

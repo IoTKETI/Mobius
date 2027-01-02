@@ -125,25 +125,13 @@ exports.install = function (app, ctx) {
         });
     });
 
-    /**
-     * Expired resource summary: counts per type, up to a cap.
-     *
-     * No global COUNT(*): the MySQL lookup table has no et index and can be very large. The screen only needs to know that there are many, so the count stops at the cap and reports capped.
-     */
+    /** Expired resource summary: counts per type, contentInstances left out, counted to the end (mobius/sql/expiry.js). */
     app.get('/api/expired/summary', function (req, res) {
-        var cap = Math.min(parseInt(req.query.cap, 10) || 5000, 20000);
         with_connection(res, function (conn, done) {
-            db_sql.count_expired_by_type(conn, now_et(), cap, function (err, result) {
+            db_sql.count_expired_by_type(conn, now_et(), function (err, result) {
                 done();
                 if (err) { return res.status(500).json({ error: String((result && result.message) || err) }); }
-                res.json({
-                    asOf: now_et(),
-                    cap: cap,
-                    capped: result.capped,
-                    counted: result.count,
-                    byType: result.byType,
-                    typeNames: responder.typeRsrc
-                });
+                res.json({ asOf: now_et(), counted: result.count, byType: result.byType, typeNames: responder.typeRsrc });
             });
         });
     });
@@ -151,7 +139,7 @@ exports.install = function (app, ctx) {
     /**
      * Expired resource list, (et, ri) keyset paging.
      *
-     * Without types every type is shown, AE and CNT included: those are the ones that keep piling up because they are not cleaned up automatically, and they are what the administrator wants to see.
+     * Without types, everything but contentInstances is shown, AE and CNT included: those are the ones that keep piling up because they are not cleaned up automatically, and they are what the administrator wants to see.
      */
     app.get('/api/expired', function (req, res) {
         var limit = Math.min(parseInt(req.query.limit, 10) || 50, 500);
@@ -209,6 +197,28 @@ exports.install = function (app, ctx) {
         r.typeNames = responder.typeRsrc;
         res.json(r);
     });
+
+    // ── Resources unused for a long time ──
+    //
+    // The same frame as unlinked resources: a job scans once and leaves the result in admin/data/unused/, and the screen reads only the last result.
+    // It only finds. mobius/manage/unused_scan.js.
+    var unused_scan = require('./unused_scan');
+
+    app.post('/api/jobs/unused-scan', function (req, res) {
+        var months = req.body && req.body.months !== undefined ? req.body.months : 12;
+        if (unused_scan.MONTHS.indexOf(months) < 0) {
+            return res.status(400).json({ error: '기간은 ' + unused_scan.MONTHS.join(' · ') + '개월 가운데 하나입니다.' });
+        }
+        var job = unused_scan.start(ctx, { months: months, by: req.console_session && req.console_session.login });
+        if (!job) {
+            return audit(req, 'job_start', 'unused-scan', 'conflict', function () {
+                res.status(409).json({ error: '이미 도는 작업이 있다. 끝나거나 취소된 뒤에 시작한다.', active: jobs.active().view() });
+            });
+        }
+        audit(req, 'job_start', 'unused-scan', 'ok', function () { res.status(202).json(job.view()); });
+    });
+
+    app.get('/api/unused/last', function (req, res) { res.json(unused_scan.last_result(ctx) || { none: true }); });
 
     // ── No configuration or process control here ──
     //

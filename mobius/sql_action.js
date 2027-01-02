@@ -31,7 +31,7 @@
 
 global.max_lim = 2000;
 
-var PARTS = ['hit', 'ids', 'create', 'read', 'discovery', 'edge', 'acp', 'update', 'counters', 'delete', 'expiry', 'orphan', 'audit', 'console'];
+var PARTS = ['hit', 'ids', 'create', 'read', 'discovery', 'edge', 'acp', 'update', 'counters', 'delete', 'expiry', 'orphan', 'audit', 'console', 'unused'];
 
 ['common'].concat(PARTS).forEach(function (p) {
     delete require.cache[require.resolve('./sql/' + p)];

@@ -34,7 +34,7 @@ const tone = computed(() => {
 const leftover = computed(() => props.job.unresolved + props.job.failed)
 
 /** Jobs that change nothing. Detection scans and keeps samples only; deletion is started separately from the results. Saying "cleanup complete" for it would read as a cleanup that changed nothing when the same database is scanned again. */
-const READONLY_KINDS = ['orphan-scan']
+const READONLY_KINDS = ['orphan-scan', 'unused-scan']
 const readOnly = computed(() => READONLY_KINDS.includes(props.job.kind))
 
 /** Jobs that actually delete resources. The note about child cleanup goes only on these. */
@@ -43,6 +43,10 @@ const deletes = computed(() => DELETE_KINDS.includes(props.job.kind))
 
 const verdict = computed(() => {
   if (props.job.state === 'running') return ''
+  // This finder keeps no result unless it read everything, so the sentence the job recorded is the answer.
+  if (props.job.kind === 'unused-scan' && props.job.ok === 0) {
+    return `${props.job.state === 'cancelled' ? '취소했습니다.' : '실패했습니다.'} ${props.job.summary}`
+  }
   if (props.job.state === 'cancelled') {
     return leftover.value > 0
       ? `취소했습니다. 결과를 모르는 것이 ${leftover.value.toLocaleString()}건 있습니다 — 다시 조회해서 확인하세요.`

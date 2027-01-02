@@ -38,3 +38,12 @@ export function stringList(v: unknown): string[] {
 export function splitList(s: string): string[] {
   return s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)
 }
+
+/** Bytes as KB, MB, GB (units of 1024). Only below 1 KB is the value shown in B. */
+export function bytes(n: number | null): string {
+  if (n === null) return '—'
+  if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + ' GB'
+  if (n >= 1024 ** 2) return (n / 1024 ** 2).toFixed(1) + ' MB'
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB'
+  return n.toLocaleString() + ' B'
+}

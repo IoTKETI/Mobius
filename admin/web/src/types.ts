@@ -19,18 +19,16 @@ export interface ExpiredRow {
 export interface ExpiredPage {
   asOf: string
   rows: ExpiredRow[]
-  /** Whether a next page exists. The total is not counted; the MySQL lookup has no et index. */
+  /** Whether a next page exists. */
   more: boolean
   nextEt: string | null
   nextRi: string | null
   typeNames: Record<string, string>
 }
 
+/** Number of expired resources, contentInstances left out. */
 export interface ExpiredSummary {
   asOf: string
-  /** The counting cap; capped is true when counting stopped here. */
-  cap: number
-  capped: boolean
   counted: number
   byType: Record<string, number>
   typeNames: Record<string, string>
@@ -70,9 +68,36 @@ export interface OrphanScanResult {
   typeNames: Record<string, string>
 }
 
+/** The top of one unused branch. Counts and sizes are the totals of everything below it. */
+export interface UnusedRow {
+  ri: string
+  ct: string
+  /** Last activity: the latest of ct, lt and the last cin of the resource and its descendants */
+  last: string
+  cni: number
+  cbs: number
+  /** Number of containers below */
+  below: number
+}
+
+/** Result file of the unused-resource finder. rows is sorted largest first and may be cut at the cap (count, cni and cbs cover everything). */
+export interface UnusedResult {
+  runId: string
+  startedAt: string
+  endedAt: string
+  months: number
+  cutoff: string
+  checked: { ae: number; cnt: number }
+  /** Number of AEs and containers that could not be checked because their parent row is missing */
+  unreached: number
+  truncated: boolean
+  ae: { count: number; cni: number; cbs: number; rows: UnusedRow[] }
+  cnt: { count: number; cni: number; cbs: number; groups: { pi: string; count: number; cni: number; cbs: number; rows: UnusedRow[] }[] }
+}
+
 // ── Batch jobs ──
 
-export type JobKind = 'expired-delete' | 'expired-extend' | 'orphan-delete' | 'orphan-scan' | 'cin-missing-delete' | 'sub-delete' | 'selftest'
+export type JobKind = 'expired-delete' | 'expired-extend' | 'orphan-delete' | 'orphan-scan' | 'unused-scan' | 'cin-missing-delete' | 'sub-delete' | 'selftest'
 export type JobState = 'running' | 'done' | 'cancelled' | 'failed'
 
 /**

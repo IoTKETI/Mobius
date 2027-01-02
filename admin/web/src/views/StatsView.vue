@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { statsHit, statsTotalAe, statsTotalCbs } from '../api'
+import { bytes } from '../format'
 import type { HitRow } from '../types'
 import BarChart from '../components/BarChart.vue'
 
@@ -26,15 +27,6 @@ const recent = computed(() => {
 })
 
 const table = computed(() => [...rows.value].sort((a, b) => (a.ct < b.ct ? 1 : -1)).slice(0, DAYS))
-
-/** Bytes as KB, MB, GB (units of 1024). Only below 1 KB is the value shown in B. */
-function bytes(n: number | null): string {
-  if (n === null) return '—'
-  if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + ' GB'
-  if (n >= 1024 ** 2) return (n / 1024 ** 2).toFixed(1) + ' MB'
-  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB'
-  return n.toLocaleString() + ' B'
-}
 
 async function load() {
   loading.value = true

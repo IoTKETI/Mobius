@@ -22,16 +22,19 @@ exports.select_expired_resources = function (connection, et, limit, callback) {
 
 // Expiry query for the admin console. Differs from select_expired_resources in two ways:
 //
-//  1. No type is excluded. The delete path excludes AE(2) / CNT(3) / CSEBase(5) as a safety measure for automatic deletion; the administrator must still see them.
+//  1. AE(2) / CNT(3) / CSEBase(5) are included. The delete path excludes them as a safety measure for automatic deletion; the administrator must still see them.
 //  2. Keyset cursor (et, ri): et alone would drop rows sharing the same et at a page boundary.
 //
 // @param opts.limit   page size
-// @param opts.types   ty list to show; empty means all
+// @param opts.types   ty list to show; empty means everything but cin
 // @param opts.afterEt / opts.afterRi  last row of the previous page (absent: from the start)
 //
-// The query has no usable index (the MySQL lookup has no et index), so a time limit is mandatory: the order by requires scanning every qualifying row, and the keyset cursor cannot seek. A proper fix is either a lookup(et) index by migration or dropping the order by in favour of the sibling's cap + capped convention; both are console decisions.
+// **Without types, cin are left out.** The MySQL lookup has no et index, so without a type condition the whole table is read and sorted, and on a large
+// table the list would hit the time limit. With only the other types selected, idx_lookup_ty reads just those rows. cin are deleted together with
+// their container, so they are not picked one by one.
 //
-// On timeout the facade returns STATEMENT_TIMEOUT; the screen must show 'cannot count now', not an empty list.
+// With 4 in types, cin are listed too. That still reads the whole table, so a time limit applies. On timeout the facade returns
+// STATEMENT_TIMEOUT; the screen must show an error, not an empty list.
 var EXPIRED_PAGE_TIMEOUT_MS = 10000;
 
 exports.select_expired_page = function (connection, et, opts, callback) {
@@ -45,12 +48,8 @@ exports.select_expired_page = function (connection, et, opts, callback) {
         .orderBy('ri', 'asc')
         .limit(limit + 1);          // +1 only to know whether a next page exists
 
-    // Without an index the worst case is a full scan plus filesort; the time limit keeps it from evicting the buffer pool and stalling discovery.
     qb = facade.withStatementTimeout(qb, EXPIRED_PAGE_TIMEOUT_MS);
-
-    if (opts.types && opts.types.length) {
-        qb = qb.whereIn('ty', opts.types);
-    }
+    qb = qb.whereIn('ty', opts.types && opts.types.length ? opts.types : _this._non_cin_ty_list());
     if (opts.afterEt) {
         // (et, ri) lexicographic comparison, spelled out because knex has no row-value comparison.
         qb = qb.andWhere(function () {
@@ -76,30 +75,20 @@ exports.select_expired_page = function (connection, et, opts, callback) {
     });
 };
 
-// Counts expired resources by type, with a cap: the MySQL lookup has no et index (only SQLite has idx_lookup_et), so an exact count would be a full scan. The screen only needs 'many', so counting stops at limit and reports capped.
-//
-// Follows count_orphan_lookup's { count, capped } convention.
-exports.count_expired_by_type = function (connection, et, limit, callback) {
-    if (typeof limit === 'function') { callback = limit; limit = 1000; }
-    var cap = limit > 0 ? limit : 1000;
+// Counts expired resources by type. cin are left out (for the same reason as in select_expired_page above) and the rest is counted to the end.
+// callback(err, { byType: { '<ty>': count }, count })
+exports.count_expired_by_type = function (connection, et, callback) {
+    var qb = facade.k('lookup').select('ty').count('* as n')
+        .whereIn('ty', _this._non_cin_ty_list()).where('et', '<', et).groupBy('ty');
 
-    var qb = facade.k('lookup')
-        .select('ty')
-        .where('et', '<', et)
-        .limit(cap + 1);
-
-    facade.run(qb, connection, function (err, rows) {
+    facade.run(facade.withStatementTimeout(qb, EXPIRED_PAGE_TIMEOUT_MS), connection, function (err, rows) {
         if (err) { return callback(err, rows); }
-        rows = rows || [];
-        var capped = rows.length > cap;
-        if (capped) { rows = rows.slice(0, cap); }
-
-        var by_type = {};
-        for (var i = 0; i < rows.length; i++) {
-            var ty = String(rows[i].ty);
-            by_type[ty] = (by_type[ty] || 0) + 1;
-        }
-        callback(null, { byType: by_type, count: rows.length, capped: capped });
+        var out = { byType: {}, count: 0 };
+        (rows || []).forEach(function (r) {
+            out.byType[String(r.ty)] = Number(r.n);
+            out.count += Number(r.n);
+        });
+        callback(null, out);
     });
 };
 
