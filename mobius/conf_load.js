@@ -251,9 +251,10 @@ function first_run(file, opts, callback) {
             return { schema: require('./conf_schema'), needsDbpass: !!db.confSchema().dbpass };
         },
         io: io
-    }, function (err, answers) {
+    }, function (err, answers, admin) {
         if (err) { return callback(err); }
         try {
+            require('./first_admin_file').save(file, admin);   // before conf.json: if this failed afterwards, there would be no way to ask for the administrator again
             require('./conf_write').createExclusive(file, answers);
         }
         catch (e) {

@@ -41,6 +41,7 @@ var backstop = require('./mobius/backstop');
 var EXIT = require('./mobius/exit_codes');
 var manage_child = require('./mobius/manage_child');
 var jobs_child = require('./mobius/jobs_child');
+var console_notice = require('./mobius/console_notice');
 var manage = null;   // admin process handle (set only in the primary): manage.send(msg, cb)
 var port_guard = require('./mobius/port_guard');
 var sgn_man = require('./mobius/sgn_man');
@@ -215,6 +216,10 @@ if (use_clustering) {
             setTimeout(() => { cluster.fork(); }, RESPAWN_DELAY_MS);
         });
 
+        // Prints the console address once more at the end of the start-up log: the line printed by the admin process scrolls away under the worker logs.
+        var notice = console_notice.create({ workers: cpuCount });
+        cluster.on('listening', function () { notice.worker_up(); });
+
         // Collects the hit counts sent by workers and passes them to the admin process every period. While the admin process is not up yet or is restarting, sending fails, the counts stay in primary memory and go again in the next period.
         // Registered before forking so the first worker message is not missed.
         cluster.on('message', function (w, msg) {
@@ -245,7 +250,8 @@ if (use_clustering) {
                         // Same policy as the periodic jobs process: when it dies it is always started again, even right after boot (with a growing interval), and Mobius keeps running if it cannot start. When the primary goes away the IPC channel closes and the child exits too (disconnect in mobius/manage/server.js). No backend is passed: it picks the db from the same conf.json.
                         // Policy and reasons are in mobius/keep_child.js. IPC is sent with `manage.send(msg, cb)`.
                         manage = manage_child.start({
-                            script: require('path').join(__dirname, 'mobius', 'manage', 'server.js')
+                            script: require('path').join(__dirname, 'mobius', 'manage', 'server.js'),
+                            on_message: notice.on_message
                         });
 
                         // The two periodic jobs (retention sweep, counter reconcile) run in one child process, not in the primary and not in a worker. When a job stalls that process ends itself and a new one is started here. It does not wait for the CSEBase (create_cb): the jobs do not use it, and they would never start if that callback did not come. See mobius/jobs_child.js.

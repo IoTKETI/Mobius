@@ -10,8 +10,8 @@
  * **Only one runs at a time.** A new one is started only after the previous one has exited ('exit'). When the master goes away the IPC channel closes and the child
  * ends by itself (each child's disconnect handler); when the master leaves through process.exit, the 'exit' handler here ends it.
  *
- * opts { script, tag, what, fork?, log?, minDelayMs?, maxDelayMs?, healthyMs? }
- *   tag is the log prefix ('[jobs]'), what is the process name used in log messages.
+ * opts { script, tag, what, on_message?, fork?, log?, minDelayMs?, maxDelayMs?, healthyMs? }
+ *   tag is the log prefix ('[jobs]'), what is the process name used in log messages, on_message(msg) receives the IPC messages of the child.
  * fork can be injected: test/jobs-process.test.js, test/manage-process.test.js.
  */
 var cp = require('child_process');
@@ -43,6 +43,7 @@ exports.start = function (opts) {
         // No arguments: the child reads the same conf.json.
         var child = fork(opts.script, [], { stdio: 'inherit', windowsHide: true });
         state.child = child;
+        if (opts.on_message) { child.on('message', opts.on_message); }
         log.log(tag + ' ' + what + '를 띄운다 (pid=' + child.pid + ')');
 
         // Both 'error' (fork failed) and 'exit' may come, or only one of them. The first one counts.

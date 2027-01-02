@@ -16,8 +16,10 @@
  */
 
 var fs = require('fs');
+var os = require('os');
 var path = require('path');
 var express = require('express');
+var net_addr = require('./net_addr');
 
 var ROOT = path.join(__dirname, '..', '..');
 
@@ -51,9 +53,10 @@ function start(conf_file) {
         process.exit(1);
     }
 
-    // The default is loopback. Even read-only, the console shows the production resource tree, so 0.0.0.0 must not be the default; binding externally is an explicit change.
-    var HOST = (typeof conf.adminHost === 'string' && conf.adminHost !== '')
-        ? conf.adminHost : '127.0.0.1';
+    // The default is loopback. Even read-only, the console shows the production resource tree, so 0.0.0.0 must not be the default.
+    // adminLan is what opens it to the same network.
+    var LAN = exports.lan_of(conf);
+    var HOST = net_addr.listen_host(conf.adminHost, LAN);
     var PORT = (typeof conf.adminPort === 'number' && conf.adminPort > 0)
         ? conf.adminPort : 7580;
 
@@ -80,6 +83,9 @@ function start(conf_file) {
     var jobs = require('./jobs');
     var cse_client = require('./cse');
     var hit_sink = require('./hit_sink');
+    var boot_record = require('../boot_record');
+    var conf_schema = require('../conf_schema');
+    var console_notice = require('../console_notice');
 
     var SUPER_USER = global.usesuperuser;
 
@@ -127,6 +133,7 @@ function start(conf_file) {
         cse: cse,
         cseHost: CSE_HOST, csePort: CSE_PORT, cseOrigin: CSE_ORIGIN, superUser: SUPER_USER,
         publicCseUrl: PUBLIC_CSE_URL,
+        lan: LAN,
         dataDir: DATA_DIR
     });
 
@@ -159,7 +166,7 @@ function start(conf_file) {
         hit_sink.install(process, {
             getConnection: db.getConnection, release: db.release, write: db_sql.set_hit_n
         });
-        // When there is no active administrator, the default administrator is created before listening: the account must exist for the first login.
+        // When there is no active administrator, the one chosen in the first-run setup (or the default administrator) is created before listening: the account must exist for the first login.
         // The connection is not held while listening (requests must be able to borrow one even with a small pool).
         db.getConnection(function (code, conn) {
             if (code !== '200') {
@@ -180,13 +187,14 @@ function start(conf_file) {
     });
 
     function ensure_admin_then_listen(conn) {
-        require('./accounts').ensure_default_admin(conn, function (err, created) {
+        require('./first_admin').ensure(conn, conf_file, function (err, r) {
             db.release(conn);
             if (err) {
-                console.error('[manage] 기본 관리자를 확인하지 못했다: ' + ((err && err.message) || err));
+                console.error('[manage] 첫 관리자를 확인하지 못했다: ' + ((err && err.message) || err));
                 process.exit(1);
             }
-            if (created) {
+            r.notes.forEach(function (n) { console.log('[manage] ' + n); });
+            if (r.created === 'default') {
                 var url = exports.local_login_url(HOST, PORT);
                 console.log(url
                     ? '[manage] 기본 관리자 admin/admin 을 만들었다 — 서버에서 ' + url + ' (또는 ssh -L 로 ' + PORT + ' 을 당겨) 로그인해 바꾼다'
@@ -196,13 +204,42 @@ function start(conf_file) {
             app.listen(PORT, HOST, function () {
                 console.log('[admin] 관리 콘솔 ' + HOST + ':' + PORT +
                             ' (backend=' + db.backendName() + ')');
-                if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
-                    console.warn('[admin] 경고: 루프백이 아닌 주소에 바인드했다 — 접근 통제를 확인할 것.');
+                var ifaces = os.networkInterfaces();
+                var urls = net_addr.console_urls(HOST, PORT, LAN, ifaces);
+                urls.forEach(function (u) { console.log('콘솔: ' + u); });
+                // Only when started by the primary: leaves the record that npm run conf and status read, and lets the primary print the addresses once more at the end of the start-up log
+                if (process.send) {
+                    boot_record.write_console({
+                        conf: exports.console_conf(conf, conf_schema), listen: HOST + ':' + PORT, urls: urls
+                    });
+                    process.send({ type: console_notice.MSG, urls: urls }, function () { /* when the primary is gone, this process ends soon as well */ });
+                }
+                if (net_addr.has_public(HOST, ifaces)) {
+                    console.warn('[admin] 경고: 공인 주소에서도 듣는다 — 방화벽에서 ' + PORT +
+                                 ' 를 막을 것. 공인 주소에서 온 HTTP 로그인은 거절한다');
                 }
             });
         });
     }
 }
+
+/** Value in use for every console key; the default of the table when the key is missing or its value is wrong (npm run conf compares it with the file). */
+exports.console_conf = function (conf, schema) {
+    var out = {};
+    schema.console_keys().forEach(function (k) {
+        var given = Object.prototype.hasOwnProperty.call(conf, k) && schema.checkValue(k, conf[k]).ok;
+        out[k] = given ? conf[k] : schema.get(k).dflt;
+    });
+    return out;
+};
+
+/**
+ * Whether HTTP logins from the same network are accepted. Only when the value is exactly 'on': true or "ON" written into conf.json by hand
+ * is not read as permission (npm run conf does not accept those values).
+ */
+exports.lan_of = function (conf) {
+    return conf.adminLan === 'on';
+};
 
 /**
  * Address for changing the default administrator from inside the server. The default password is accepted only from a loopback socket (auth.kind 'local'),

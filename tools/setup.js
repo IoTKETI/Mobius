@@ -3,7 +3,7 @@
 /**
  * First-run setup. `npm run setup`.
  *
- *   npm run setup                 only without conf.json: asks the seven values and creates the file
+ *   npm run setup                 only without conf.json: asks for the eight user keys and the console administrator and creates the files
  *   npm run setup -- --dbpass     re-enters the DB password only (with an existing file)
  *   npm run setup -- --superuser  re-enters the superuser Origin only (with an existing file)
  *
@@ -97,8 +97,11 @@ setup_prompt.run({
         return { schema: require(path.join(ROOT, 'mobius', 'conf_schema')), needsDbpass: !!db.confSchema().dbpass };
     },
     io: io
-}, function (err, answers) {
+}, function (err, answers, admin) {
     if (err) { console.error(err.message); process.exit(1); }
+    // Before conf.json: if this failed afterwards, there would be no way to ask for the administrator again
+    try { require(path.join(ROOT, 'mobius', 'first_admin_file')).save(FILE, admin); }
+    catch (e) { console.error('콘솔 관리자를 적지 못했다: ' + e.message); process.exit(1); }
     var store = new (require('./conf_store').ConfStore)(FILE);   // required after usedb
     var r = store.create(answers);
     if (!r.ok) { console.error(r.errors.join('\n')); process.exit(1); }

@@ -6,7 +6,7 @@
  *   schema      mobius/conf_schema (required after global.usedb is set)
  *   store       ConfStore from tools/conf_store
  *   conf        the parsed conf.json object ({} when the file is absent)
- *   readRecord  () -> boot_record.read() result (null when absent)
+ *   readRecord  () -> boot_record.read() result (null when absent); console is the record of the admin process
  *   alive       (pid) -> boolean
  *   probePort   (port, cb(open))
  *   pm2List     (cb(list|null))  any failure is null: 'no pm2'
@@ -48,9 +48,9 @@ var USAGE = [
     '  npm run conf -- set <키> <값>    변경 (배열은 쉼표로)',
     '  npm run conf -- unset <키>       기본값으로 되돌린다',
     '  npm run conf -- edit             일괄 편집 — 첫 실행처럼 사용자 키를 차례로 묻는다 (Enter 는 그대로)',
-    '  npm run status                   마스터 pid · 포트 · 부팅 기록 · 재기동 대기 건수',
+    '  npm run status                   마스터 pid · 포트 · 부팅 기록 · 콘솔 주소 · 재기동 대기 건수',
     '  옵션  --db=<이름>                백엔드를 강제한다 (키 표가 백엔드를 따라간다)',
-    '  옵션  --all                     고급 키까지 보이고 고친다 (기본은 사용자 키 7개 — 첫 실행이 묻는 것)',
+    '  옵션  --all                     고급 키까지 보이고 고친다 (기본은 사용자 키 8개 — 첫 실행이 묻는 것)',
     '',
     '  비밀 키(dbpass·superUser·adminOrigin)는 조회만 한다.',
     '  dbpass 를 다시 넣으려면 `npm run setup -- --dbpass`, superUser 는 `npm run setup -- --superuser`.'
@@ -93,7 +93,19 @@ exports.liveness = function (rec, alive) {
     return { running: true, master: rec.master };
 };
 
-/** State of one key. Nothing is compared when running is false. record is the master line's conf. */
+// Record of the live admin process (console of boot_record). null when there is none
+function console_of(rec, alive) {
+    return (rec && rec.console && alive(rec.console.pid)) ? rec.console : null;
+}
+
+// Values in use: the master line, plus the console keys that only the admin process reads, taken from its record
+function running_conf(rec, live, alive) {
+    if (!live.running) { return null; }
+    var con = console_of(rec, alive);
+    return Object.assign({}, live.master.conf, con ? con.conf : null);
+}
+
+/** State of one key. Nothing is compared when running is false. record holds the values in use (running_conf). */
 exports.judge = function (schema, key, conf, running, record) {
     var s = schema.get(key);
     var inFile = has(conf, key);
@@ -104,7 +116,8 @@ exports.judge = function (schema, key, conf, running, record) {
     }
     if (!running) { return { state: 'unknown', fileValue: fileValue }; }
     if (!record || !has(record, key)) {
-        return { state: 'na', fileValue: fileValue, note: STATE_LABEL.na + ' (코어가 안 읽는다)' };
+        return { state: 'na', fileValue: fileValue, note: STATE_LABEL.na +
+            (schema.console_keys().indexOf(key) >= 0 ? ' (콘솔이 뜬 기록이 없다)' : ' (코어가 안 읽는다)') };
     }
     var applied = record[key];
     if (typeof s.derivedFrom === 'function') {
@@ -154,7 +167,7 @@ exports.renderList = function (deps) {
     var schema = deps.schema, conf = deps.conf;
     var rec = deps.readRecord();
     var live = exports.liveness(rec, deps.alive);
-    var record = live.running ? live.master.conf : null;
+    var record = running_conf(rec, live, deps.alive);
     var lines = [];
 
     grouped(schema).forEach(function (grp) {
@@ -237,9 +250,9 @@ exports.renderShow = function (key, deps) {
         lines.push('  ' + pad('변경', 12) + 'CLI 로 바꿀 수 없다' + (REENTRY_FLAG[key] ? ' — `npm run setup -- ' + REENTRY_FLAG[key] + '`' : ''));
         return lines;
     }
-    if (d && d.grade === 'gate') { lines.push('  ' + pad('등급', 12) + '관문 — 저장 전에 아래 경고를 보이고 키 이름을 타이핑해야 통과'); lines.push(d.gateWarn.split('\n').map(function (l) { return '    ' + l; }).join('\n')); }
+    if (d && d.grade === 'gate') { lines.push('  ' + pad('등급', 12) + '관문 — ' + (d.gateOnly ? d.gateOnly.join(' · ') + ' 으로 바꿀 때 ' : '저장 전에 ') + '아래 경고를 보이고 키 이름을 타이핑해야 통과'); lines.push(d.gateWarn.split('\n').map(function (l) { return '    ' + l; }).join('\n')); }
     if (s.readOnly) { lines.push('  ' + pad('등급', 12) + '읽기 전용 — CLI 로 바꿀 수 없다'); }
-    var j = exports.judge(schema, key, deps.conf, live.running, live.running ? live.master.conf : null);
+    var j = exports.judge(schema, key, deps.conf, live.running, running_conf(rec, live, deps.alive));
     lines.push('  ' + pad('파일 값', 12) + (has(deps.conf, key) ? norm(deps.conf[key]) : '(없음 — 기본값 사용)'));
     if (has(j, 'applied')) { lines.push('  ' + pad('도는 값', 12) + norm(j.applied)); }
     lines.push('  ' + pad('상태', 12) + (j.note || STATE_LABEL[j.state]) + (!live.running ? ' — ' + live.reason : ''));
@@ -277,9 +290,14 @@ exports.confirmGate = function (key, warn, io, cb) {
     });
 };
 
-function gate(key, deps, cb) {
+// Whether changing to this value goes through the gate. With gateOnly in the table, only for the values listed there.
+function gated(d, value) {
+    return !!d && d.grade === 'gate' && (!d.gateOnly || d.gateOnly.indexOf(value) >= 0);
+}
+
+function gate(key, value, deps, cb) {
     var d = deps.schema.describe()[key];
-    if (!d || d.grade !== 'gate') { return cb(true); }
+    if (!gated(d, value)) { return cb(true); }
     exports.confirmGate(key, d.gateWarn, deps.io, cb);
 }
 
@@ -315,7 +333,7 @@ exports.runSet = function (key, raw, deps, cb) {
     if (raw === undefined) { return cb(null, fail(['값이 없다: set ' + key + ' <값>'])); }
     var a = applyAnswer(key, raw, deps);
     if (!a.ok) { return cb(null, fail([a.stage === 'coerce' ? (key + ': ' + a.reason) : a.reason])); }
-    gate(key, deps, function (pass) {
+    gate(key, a.value, deps, function (pass) {
         if (!pass) { return cb(null, fail(['취소했다 — 파일을 건드리지 않았다'])); }
         var patch = {};
         patch[key] = a.value;
@@ -337,7 +355,7 @@ exports.runUnset = function (key, deps, cb) {
     if (deps.schema.get(key) && !visible(deps, key)) { return cb(null, advanced_fail(key)); }
     var s = deps.schema.get(key);
     if (!s) { return cb(null, fail(['모르는 키다: ' + key])); }
-    gate(key, deps, function (pass) {
+    gate(key, s.dflt, deps, function (pass) {
         if (!pass) { return cb(null, fail(['취소했다 — 파일을 건드리지 않았다'])); }
         var r = deps.store.removeKey(key);
         if (!r.ok) { return cb(null, fail(r.errors)); }
@@ -408,7 +426,7 @@ exports.runEdit = function (deps, cb) {
         if (eof) { io.stdout.write('\n'); return cb(null, fail(['취소했다 — 파일을 건드리지 않았다'])); }
         if (!order.length) { return cb(null, { ok: true, lines: [NOTHING_CHANGED] }); }
         var desc = schema.describe();
-        var gates = order.filter(function (k) { return desc[k] && desc[k].grade === 'gate'; });
+        var gates = order.filter(function (k) { return gated(desc[k], patch[k]); });
         (function nextGate(i) {
             if (i >= gates.length) { return write(); }
             var k = gates[i];
@@ -462,7 +480,11 @@ exports.renderStatus = function (deps, cb) {
         lines.push(pad('기동', 10) + ' ' + fmt_at(m.at) + ' · 워커 ' + m.workers);
         deps.pm2List(function (list) {
             lines.push(pad('감독', 10) + ' ' + pm2_line(m, list));
-            var pending = exports.pendingKeys(deps, m.conf);
+            var con = console_of(rec, deps.alive);
+            lines.push(pad('콘솔', 10) + ' ' + (!con ? '뜬 기록이 없다 — 기동 중이거나 뜨지 못했다. Mobius 로그의 [manage] · [admin] 줄을 본다'
+                : con.urls.length ? con.urls.join(' · ')
+                : con.listen + ' 에서 듣는다 — 이 주소로 바로 로그인할 수 없다. nginx 의 HTTPS 주소로 접속한다'));
+            var pending = exports.pendingKeys(deps, running_conf(rec, live, deps.alive));
             lines.push(pad('설정', 10) + ' ' + (pending.length ? '재기동 대기 ' + pending.length + '건  (' + pending.join(', ') + ')' : '재기동 대기 없음'));
             warns.forEach(function (w) { lines.push(pad('경고', 10) + ' ' + w); });
             cb(null, lines);

@@ -1,26 +1,17 @@
 'use strict';
-// Rules and storage of console accounts: login and password checks, scrypt hashes, the default admin, protection of the last admin.
+// Storage of console accounts: creating accounts, the first administrator, protection of the last administrator. The login and password rules and the hash are in mobius/account_rules.js.
 // The SQL is in mobius/sql/console.js and is called here only through sql_action (the aggregate export).
 
-var crypto = require('crypto');
 var moment = require('moment');
 var db_sql = require('../sql_action');
+var rules = require('../account_rules');
 
 var DEFAULT_LOGIN = 'admin';
 var DEFAULT_PASSWORD = 'admin';
-var LOGIN_RE = /^[a-z0-9_.-]{3,32}$/;
-var PASSWORD_MIN = 8;
 var DEFAULT_QUOTA = 20;
-
-// scrypt cost. It is written into the stored string, so raising it later still verifies old hashes.
-var SCRYPT_N = 16384, SCRYPT_R = 8, SCRYPT_P = 1, KEYLEN = 64, SALT_BYTES = 16;
-// Upper bound on the cost a stored string may demand, so a broken or malicious value cannot eat memory.
-var N_MAX = 65536, R_MAX = 16, P_MAX = 4, MAXMEM = 256 * 1024 * 1024;
 
 exports.DEFAULT_LOGIN = DEFAULT_LOGIN;
 exports.DEFAULT_PASSWORD = DEFAULT_PASSWORD;
-exports.LOGIN_RE = LOGIN_RE;
-exports.PASSWORD_MIN = PASSWORD_MIN;
 exports.DEFAULT_QUOTA = DEFAULT_QUOTA;
 
 function now() { return moment().utc().format('YYYYMMDDTHHmmss'); }
@@ -31,64 +22,67 @@ function coded(code) {
     return e;
 }
 
-exports.check_login = function (login) {
-    return (typeof login === 'string' && LOGIN_RE.test(login)) ? null : 'BAD_LOGIN';
-};
+// The rules and the hash are in a file without SQL because the first-run setup uses them too; they are exported again here under the same names
+exports.LOGIN_RE = rules.LOGIN_RE;
+exports.PASSWORD_MIN = rules.PASSWORD_MIN;
+exports.check_login = rules.check_login;
+exports.check_password = rules.check_password;
+exports.hash_password = rules.hash_password;
+exports.verify_password = rules.verify_password;
 
-exports.check_password = function (pw) {
-    return (typeof pw === 'string' && pw.length >= PASSWORD_MIN) ? null : 'BAD_PASSWORD';
-};
-
-exports.hash_password = function (pw, callback) {
-    var salt = crypto.randomBytes(SALT_BYTES);
-    crypto.scrypt(String(pw), salt, KEYLEN, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P, maxmem: MAXMEM }, function (err, key) {
+// Whether there is any active administrator
+exports.has_admin = function (conn, callback) {
+    db_sql.count_console_admins(conn, {}, function (err, n) {
         if (err) { return callback(err); }
-        callback(null, ['scrypt', SCRYPT_N, SCRYPT_R, SCRYPT_P, salt.toString('base64'), key.toString('base64')].join('$'));
+        callback(null, n > 0);
     });
 };
 
-// Recomputes with the cost in the stored string and compares with timingSafeEqual. A malformed string gives false, not an exception.
-exports.verify_password = function (pw, stored, callback) {
-    var parts = (typeof stored === 'string') ? stored.split('$') : [];
-    if (parts.length !== 6 || parts[0] !== 'scrypt') { return callback(null, false); }
-    var N = Number(parts[1]), r = Number(parts[2]), p = Number(parts[3]);
-    var salt = Buffer.from(parts[4], 'base64');
-    var want = Buffer.from(parts[5], 'base64');
-    if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p) ||
-        N < 2 || N > N_MAX || (N & (N - 1)) !== 0 || r < 1 || r > R_MAX || p < 1 || p > P_MAX ||
-        salt.length === 0 || want.length === 0 || want.length > 128) {
-        return callback(null, false);
-    }
-    var done = false;
-    function finish(ok) { if (!done) { done = true; callback(null, ok); } }
-    try {
-        crypto.scrypt(String(pw), salt, want.length, { N: N, r: r, p: p, maxmem: MAXMEM }, function (err, key) {
-            if (err) { return finish(false); }
-            finish(key.length === want.length && crypto.timingSafeEqual(key, want));
+// Whether there is an active administrator who has chosen a password. Administrators with the default or a temporary password (must_change) do not count.
+exports.has_settled_admin = function (conn, callback) {
+    db_sql.count_console_admins(conn, { settled: true }, function (err, n) {
+        if (err) { return callback(err); }
+        callback(null, n > 0);
+    });
+};
+
+// Number of active administrators who have not changed their password yet.
+exports.count_unsettled_admins = function (conn, callback) {
+    db_sql.count_console_admins(conn, {}, function (err, all) {
+        if (err) { return callback(err); }
+        db_sql.count_console_admins(conn, { settled: true }, function (err2, settled) {
+            if (err2) { return callback(err2); }
+            callback(null, all - settled);
         });
-    }
-    catch (e) { finish(false); }
+    });
+};
+
+// Sets up an administrator, admin: { login, pw_hash, must_change }. When the login already exists, it becomes an active administrator with this hash.
+exports.put_admin = function (conn, admin, callback) {
+    db_sql.select_console_account_by_login(conn, admin.login, function (err, row) {
+        if (err) { return callback(err); }
+        if (row) {
+            return db_sql.update_console_account(conn, row.aid,
+                { role: 'admin', status: 'active', pw_hash: admin.pw_hash, must_change: admin.must_change },
+                function (err2) { callback(err2 || null); });
+        }
+        db_sql.insert_console_account(conn, {
+            login: admin.login, pw_hash: admin.pw_hash, role: 'admin', status: 'active', must_change: admin.must_change,
+            ae_quota: DEFAULT_QUOTA, created_at: now(), last_login: null
+        }, function (err2) { callback(err2 || null); });
+    });
 };
 
 // With no active admin, sets up the default admin (admin/admin, password change forced at first login).
 // If the login admin already exists, that account is restored as an active admin with the default password. true when one was created or restored.
 exports.ensure_default_admin = function (conn, callback) {
-    db_sql.count_console_admins(conn, {}, function (err, n) {
+    exports.has_admin(conn, function (err, has) {
         if (err) { return callback(err); }
-        if (n > 0) { return callback(null, false); }
+        if (has) { return callback(null, false); }
         exports.hash_password(DEFAULT_PASSWORD, function (err2, stored) {
             if (err2) { return callback(err2); }
-            db_sql.select_console_account_by_login(conn, DEFAULT_LOGIN, function (err3, row) {
-                if (err3) { return callback(err3); }
-                if (row) {
-                    return db_sql.update_console_account(conn, row.aid,
-                        { role: 'admin', status: 'active', pw_hash: stored, must_change: 1 },
-                        function (err4) { callback(err4 || null, err4 ? undefined : true); });
-                }
-                db_sql.insert_console_account(conn, {
-                    login: DEFAULT_LOGIN, pw_hash: stored, role: 'admin', status: 'active', must_change: 1,
-                    ae_quota: DEFAULT_QUOTA, created_at: now(), last_login: null
-                }, function (err4) { callback(err4 || null, err4 ? undefined : true); });
+            exports.put_admin(conn, { login: DEFAULT_LOGIN, pw_hash: stored, must_change: 1 }, function (err3) {
+                callback(err3 || null, err3 ? undefined : true);
             });
         });
     });
@@ -155,8 +149,5 @@ exports.guard_last_admin = function (conn, aid, change, callback) {
 
 // Signup opens only when at least one active admin has changed the password; it stays closed while the default password is in place.
 exports.signup_open = function (conn, callback) {
-    db_sql.count_console_admins(conn, { settled: true }, function (err, n) {
-        if (err) { return callback(err); }
-        callback(null, n > 0);
-    });
+    exports.has_settled_admin(conn, callback);
 };

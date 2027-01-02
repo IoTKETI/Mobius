@@ -185,8 +185,8 @@ ConfStore.prototype.removeKey = function (key) {
     return { ok: true, changed: [{ key: key, from: before, to: null }], errors: [] };
 };
 
-/** The seven keys the first-run wizard asks, in order. create() rejects any other key. dbpass is included only when the chosen db backend uses it. */
-var WIZARD_KEYS = ['db', 'dbpass', 'cseBase', 'cseId', 'spId', 'superUser', 'csebaseport'];
+/** The eight keys the first-run wizard asks, in order. create() rejects any other key. dbpass is included only when the chosen db backend uses it. */
+var WIZARD_KEYS = ['db', 'dbpass', 'cseBase', 'cseId', 'spId', 'superUser', 'csebaseport', 'adminLan'];
 
 /**
  * Creates the file only when it does not exist; first-run wizard only. One of the two APIs that bypass update().

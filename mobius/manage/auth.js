@@ -1,11 +1,15 @@
 'use strict';
 // Pure parts of console authentication: connection kind, session store and attempt limits. Knows neither the DB nor express.
 //
-// The management process listens on 127.0.0.1 only; from outside, nginx accepts HTTPS and passes requests on.
+// By default the management process listens on 127.0.0.1 only; from outside, nginx accepts HTTPS and passes requests on.
 // So 'who came from where' is read from the X-Forwarded-* headers nginx adds, only for requests whose
 // socket address is loopback. Headers of requests from a non-loopback address are not trusted.
+// When adminLan in conf is on, HTTP requests that come directly from the same network (a private address) are accepted too.
 
 var crypto = require('crypto');
+var net = require('net');
+var os = require('os');
+var net_addr = require('./net_addr');
 
 var SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 var COOKIE = 'mobius_console';
@@ -23,10 +27,6 @@ function remote_of(req) {
     return (req.socket && req.socket.remoteAddress) || (req.connection && req.connection.remoteAddress) || '';
 }
 
-function is_loopback(addr) {
-    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
-}
-
 function header(req, name) {
     var v = req.headers && req.headers[name];
     if (Array.isArray(v)) { v = v[0]; }
@@ -35,10 +35,16 @@ function header(req, name) {
 
 // 'local'    directly from loopback (no proxy headers): someone logged in to the server over SSH
 // 'https'    the loopback proxy reports that it received the request over https
-// 'insecure' anything else: received over plain http, or from a non-loopback address
-exports.kind = function (req) {
-    if (!is_loopback(remote_of(req))) { return 'insecure'; }
+// 'lan'      directly from the same network (a private address), only when lan is true (adminLan in conf; the routes pass ctx.lan)
+// 'insecure' anything else: received over plain http, or from a public address
+exports.kind = function (req, lan) {
+    var addr = remote_of(req);
     var proto = header(req, 'x-forwarded-proto');
+    if (!net_addr.is_loopback(addr)) {
+        // With proxy headers the request went through a proxy on another computer, so who sent it is unknown
+        var direct = proto === undefined && header(req, 'x-forwarded-for') === undefined;
+        return (lan === true && direct && net_addr.is_private(addr)) ? 'lan' : 'insecure';
+    }
     // 'local' requires that **both** proxy headers are absent: a proxy that omits the Proto line still always adds For (the nginx example in the README),
     // so a loopback request with only For did not come from inside the server. If it counted as 'local', an outside request could log in with the default password.
     if (proto === undefined) { return header(req, 'x-forwarded-for') === undefined ? 'local' : 'insecure'; }
@@ -48,7 +54,7 @@ exports.kind = function (req) {
 // The last value, appended by the proxy, is the most trustworthy (earlier ones may have been written by the client).
 exports.client_ip = function (req) {
     var addr = remote_of(req);
-    if (!is_loopback(addr)) { return addr; }
+    if (!net_addr.is_loopback(addr)) { return addr; }
     var xff = header(req, 'x-forwarded-for');
     if (xff === undefined) { return addr; }
     var parts = xff.split(',');
@@ -63,6 +69,29 @@ exports.same_origin = function (req) {
     var host = header(req, 'host');
     if (host === undefined) { return false; }
     return origin === (exports.kind(req) === 'https' ? 'https' : 'http') + '://' + host;
+};
+
+// Name in the Host header without the port, in lower case. For IPv6, the address without the brackets. '' when it cannot be read.
+function host_name(host) {
+    var m = /^(?:\[([^\]]+)\]|([^:\[\]]+))(?::\d+)?$/.exec(host);
+    if (!m) { return ''; }
+    if (m[1] !== undefined) { return net.isIPv6(m[1]) ? m[1].toLowerCase() : ''; }
+    return m[2].toLowerCase();
+}
+
+/**
+ * Whether the Host of a direct request ('local', 'lan') is an IP address, localhost or the name of this computer.
+ * When an outside web page switches the address of its own name to this computer (DNS rebinding), the browser sends the requests of that page to the console:
+ * the socket address and Origin look normal and only Host is the outside name. The Host of a request through nginx is a domain and is not checked;
+ * if the page adds X-Forwarded-Proto itself, same_origin refuses it (the Origin sent by the browser is http).
+ */
+exports.host_ok = function (req, lan) {
+    var kind = exports.kind(req, lan);
+    if (kind !== 'local' && kind !== 'lan') { return true; }
+    var name = host_name(header(req, 'host') || '');
+    if (net.isIP(name) !== 0 || name === 'localhost') { return true; }
+    var me = os.hostname().toLowerCase();
+    return name !== '' && (name === me || name === me + '.local');
 };
 
 exports.parse_cookie = function (raw) {

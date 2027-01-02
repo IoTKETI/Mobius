@@ -5,7 +5,7 @@
 // do not ask about authentication again. **The gate does not read the DB**; it looks only at the session
 // register (memory). Account state changes (suspension, role change) are the job of whoever drops the sessions.
 //
-// ctx: { db, db_sql, sessions, auth: { login_account, login_ip, signup_ip } }
+// ctx: { db, db_sql, sessions, auth: { login_account, login_ip, signup_ip }, lan (whether HTTP from the same network is accepted) }
 
 var moment = require('moment');
 var auth = require('./auth');
@@ -60,6 +60,9 @@ exports.install = function (app, ctx) {
         if ((method === 'POST' || method === 'PUT' || method === 'DELETE') && !auth.same_origin(req)) {
             return fail(res, 403, 'BAD_ORIGIN', '다른 출처에서 온 요청이다');
         }
+        if (!auth.host_ok(req, ctx.lan)) {
+            return fail(res, 403, 'BAD_HOST', '이 이름으로는 콘솔을 쓸 수 없다. IP 주소로 접속한다');
+        }
         if (PUBLIC[req.path]) { return next(); }
         var s = session_of(req);
         if (!s) { return fail(res, 401, 'NO_SESSION', '로그인이 필요하다'); }
@@ -74,7 +77,7 @@ exports.install = function (app, ctx) {
 
     // ── Login ─────────────────────────────────────────────────────────────
     app.post('/api/login', function (req, res) {
-        var kind = auth.kind(req);
+        var kind = auth.kind(req, ctx.lan);
         if (kind === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
         var ip = auth.client_ip(req);
         if (lim.login_ip.hit(ip) > lim.login_ip.max) {
@@ -156,7 +159,7 @@ exports.install = function (app, ctx) {
     });
 
     app.post('/api/signup', function (req, res) {
-        if (auth.kind(req) === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
+        if (auth.kind(req, ctx.lan) === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
         if (lim.signup_ip.hit(auth.client_ip(req)) > lim.signup_ip.max) {
             return fail(res, 429, 'TOO_MANY', '시도가 너무 많다. 잠시 뒤에 다시 한다');
         }
@@ -191,7 +194,7 @@ exports.install = function (app, ctx) {
     // The session response itself (GET /api/session) is sent by api.js together with the screen settings; login, role and mustChange are added there.
 
     app.post('/api/account/credentials', function (req, res) {
-        if (auth.kind(req) === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
+        if (auth.kind(req, ctx.lan) === 'insecure') { return fail(res, 400, 'INSECURE', 'HTTPS 로 접속해야 한다'); }
         var s = req.console_session;
         var b = req.body || {};
         var key = s.login.slice(0, 64);

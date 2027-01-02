@@ -9,13 +9,19 @@
  *   {"role":"capped","at":…,"pid":…}
  *
  * The primary truncates the file and everyone appends, so the file always holds the current run only. The primary records a line cap; a worker that finds the file at the cap appends a single capped line instead of its own (a re-fork loop signal for the CLI). Recording failures are logged and never stop the boot. Secret keys (conf_schema secret:true) are stripped. supervised is true only under pm2 (process.env.pm_id).
+ *
+ * The console has its own record in the file next to it, log/mobius-console.json. Only the admin process reads the console keys, so the primary line does not have them. The admin process overwrites that file with the values it uses and the addresses to connect to each time it starts listening, and read() returns it as console. It is not a line in this file because every respawn of the admin process would add one and eat into the cap. A record whose master pid or time does not match the current primary belongs to an earlier run and is dropped.
  */
 var fs = require('fs');
 var os = require('os');
 var path = require('path');
+var conf_write = require('./conf_write');
 
 var ROOT = path.join(__dirname, '..');
 var DEFAULT_FILE = path.join(ROOT, 'log', 'mobius-boot.jsonl');
+
+// Console record, in the same folder as the boot record
+function console_file(file) { return path.join(path.dirname(file), 'mobius-console.json'); }
 
 // One line per worker in a normal boot. Three lines per worker allows two respawns; more is a re-fork loop. The minimum keeps tiny machines from hitting the cap after a respawn or two.
 var LINES_PER_WORKER = 3;
@@ -51,13 +57,50 @@ function parse_lines(text) {
     return out;
 }
 
-/** Reads the record. Returns null when the file does not exist; broken lines are counted in broken and skipped. */
+// Record of the admin process started by the current primary. null when it is missing, broken or from an earlier run.
+function read_console(file, master) {
+    var o;
+    try { o = JSON.parse(fs.readFileSync(console_file(file), 'utf8')); }
+    catch (e) { return null; }
+    if (!o || typeof o !== 'object' || !o.conf || !Array.isArray(o.urls)) { return null; }
+    if (!master || o.master !== master.pid || !(o.at >= master.at)) { return null; }
+    return o;
+}
+
+/** Reads the record. Returns null when the file does not exist; broken lines are counted in broken and skipped. console is the record of the admin process, or null. */
 exports.read = function (file) {
     file = file || DEFAULT_FILE;
     var text;
     try { text = fs.readFileSync(file, 'utf8'); }
     catch (e) { return null; }
-    return parse_lines(text);
+    var out = parse_lines(text);
+    out.console = read_console(file, out.master);
+    return out;
+};
+
+/**
+ * Called once the admin process is listening. Never throws. true when written.
+ *
+ *   rec    { conf: { console key: value in use }, listen: 'address:port', urls: [addresses to connect to] }
+ *   opts   file (path of the boot record), master (primary pid), pid, schema, now
+ */
+exports.write_console = function (rec, opts) {
+    opts = opts || {};
+    try {
+        var file = console_file(opts.file || DEFAULT_FILE);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        conf_write.writeAtomic(file, {
+            master: opts.master || process.ppid, pid: opts.pid || process.pid,
+            at: (opts.now || new Date()).toISOString(),
+            listen: rec.listen, urls: rec.urls,
+            conf: strip_secrets(rec.conf, opts.schema || require('./conf_schema'))
+        });
+        return true;
+    }
+    catch (e) {
+        console.error('[boot_record] 콘솔 기록 실패: ' + ((e && e.message) || e) + ' — 콘솔은 계속 뜬다');
+        return false;
+    }
 };
 
 /**
