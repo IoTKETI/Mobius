@@ -11,7 +11,7 @@ var url = require('url');
 var db_sql = require('./sql_action');
 var poa_util = require('./poa');
 
-// ID detection and folding. Returns null for URLs.
+// ID detection and folding. Returns null for URLs. The caller checks first that the value can be read (locate).
 function classify(nu) {
     if (url.parse(nu).protocol != null) { return null; }
     var absolute_url = nu.replace(usespid + usecseid + '/', '/').replace(usecseid + '/', '/');
@@ -20,36 +20,24 @@ function classify(nu) {
     return { absolute_url: absolute_url, seg_raw: seg_raw, sri: seg_raw.split('?')[0] };
 }
 
-/**
- * @param connection  DB handle (unused when there is no ID entry)
- * @param nu_arr      the subscription's nu list
- * @param sub_ri      subscription ri for the log line
- * @param callback    callback(resolved): array of URL strings in the original order; IDs may expand or drop out
- */
-exports.resolve = function (connection, nu_arr, sub_ri, callback) {
-    var items = nu_arr.map(function (nu) { return { nu: nu, id: classify(String(nu)), ri: null, out: null }; });
+// Finds the resource each ID entry of the nu list points to: it.row when found, it.why (the reason) when not. it.id is null for URLs.
+// An entry that cannot be read as an address has only it.why, without it.id: the entry check refuses it (400-89), but stored rows and the X-M2M-RTU header (rt=2) can bring one.
+// Used by both sending (resolve) and the check at subscription create and update (verify). Without an ID entry no query is made.
+function locate(connection, nu_arr, callback) {
+    var items = nu_arr.map(function (nu) {
+        var ok = poa_util.parse_url(String(nu)) !== null;
+        return { nu: nu, id: ok ? classify(String(nu)) : null, ri: null, row: null, why: ok ? null : '주소로 읽을 수 없다' };
+    });
     var ids = items.filter(function (it) { return it.id; });
+    if (ids.length === 0) { callback(items); return; }
 
-    function fail(it, why) {
-        console.error('[noti] fail - sub=' + (sub_ri || '?') + ' nu=' + it.nu + ' (' + why + ')');
-        it.out = [];
+    function fail_all(why) {
+        ids.forEach(function (it) { it.why = why; });
+        callback(items);
     }
-    function finish() {
-        var out = [];
-        items.forEach(function (it) {
-            if (!it.id) { out.push(it.nu); }
-            else if (it.out) { Array.prototype.push.apply(out, it.out); }
-        });
-        callback(out);
-    }
-    if (ids.length === 0) { finish(); return; }
 
     db_sql.get_ri_sri_in(connection, ids.map(function (it) { return it.id.sri; }), function (err, rows) {
-        if (err) {
-            ids.forEach(function (it) { fail(it, 'nu 해석 중 DB 오류'); });
-            finish();
-            return;
-        }
+        if (err) { fail_all('nu 해석 중 DB 오류'); return; }
         var map = {};
         (rows || []).forEach(function (r) { if (!(r.sri in map)) { map[r.sri] = r.ri; } });
         ids.forEach(function (it) {
@@ -64,26 +52,59 @@ exports.resolve = function (connection, nu_arr, sub_ri, callback) {
             ids.map(function (it) { return it.ri; }),
             ids.map(function (it) { return it.id.sri; }),
             function (err2, found) {
-                if (err2) {
-                    ids.forEach(function (it) { fail(it, '받을 리소스 조회 중 DB 오류'); });
-                    finish();
-                    return;
-                }
+                if (err2) { fail_all('받을 리소스 조회 중 DB 오류'); return; }
                 ids.forEach(function (it) {
-                    var row = null;
-                    for (var i = 0; i < found.length && !row; i++) { if (found[i].ri === it.ri) { row = found[i]; } }
-                    for (var j = 0; j < found.length && !row; j++) { if (found[j].sri === it.id.sri) { row = found[j]; } }
-                    if (!row) { fail(it, '받을 리소스가 없다: ' + it.ri); return; }
-
-                    var poa_arr = poa_util.parse(row.poa, '[sgn_action] ' + it.ri);
-                    if (poa_arr === null || poa_arr.length === 0) { fail(it, '받을 리소스에 poa 가 없다: ' + it.ri); return; }
-
-                    it.out = poa_arr.map(function (p) {
-                        if (url.parse(p).protocol == null) { return 'http://localhost:7579' + it.id.absolute_url; }
-                        return (p.charAt(p.length - 1) == '/') ? p.slice(0, -1) : p;
-                    });
+                    for (var i = 0; i < found.length && !it.row; i++) { if (found[i].ri === it.ri) { it.row = found[i]; } }
+                    for (var j = 0; j < found.length && !it.row; j++) { if (found[j].sri === it.id.sri) { it.row = found[j]; } }
+                    if (!it.row) { it.why = '받을 리소스가 없다: ' + it.ri; }
                 });
-                finish();
+                callback(items);
             });
+    });
+}
+
+/**
+ * Checks the nu received by a subscription create or update: whether the resource each ID entry points to exists in this CSE. It is looked up by the
+ * same rules as sending, so a nu that passes also resolves when a notification is sent.
+ * URLs are not checked. An empty poa is fine: the AE may fill it later.
+ *
+ * When no resource has the address, sending also tries the sri of the first segment (Cae1/none goes to the poa of Cae1). The check needs the address itself to exist.
+ *
+ * @param callback    callback(ok), false when any is missing
+ */
+exports.verify = function (connection, nu_arr, callback) {
+    locate(connection, nu_arr, function (items) {
+        var bad = items.filter(function (it) { return it.id ? !(it.row && it.row.ri === it.ri) : it.why; });
+        bad.forEach(function (it) { console.log('[sub] nu 를 받지 않는다 - nu=' + it.nu + ' (' + (it.why || '받을 리소스가 없다: ' + it.ri) + ')'); });
+        callback(bad.length === 0);
+    });
+};
+
+/**
+ * @param connection  DB handle (unused when there is no ID entry)
+ * @param nu_arr      the subscription's nu list
+ * @param sub_ri      subscription ri for the log line
+ * @param callback    callback(resolved): array of URL strings in the original order; IDs may expand or drop out
+ */
+exports.resolve = function (connection, nu_arr, sub_ri, callback) {
+    function fail(it, why) {
+        console.error('[noti] fail - sub=' + (sub_ri || '?') + ' nu=' + it.nu + ' (' + why + ')');
+    }
+
+    locate(connection, nu_arr, function (items) {
+        var out = [];
+        items.forEach(function (it) {
+            if (it.why) { fail(it, it.why); return; }
+            if (!it.id) { out.push(it.nu); return; }
+
+            var poa_arr = poa_util.parse(it.row.poa, '[sgn_action] ' + it.ri);
+            if (poa_arr === null || poa_arr.length === 0) { fail(it, '받을 리소스에 poa 가 없다: ' + it.ri); return; }
+
+            poa_arr.forEach(function (p) {
+                if (url.parse(p).protocol == null) { out.push('http://localhost:7579' + it.id.absolute_url); return; }
+                out.push((p.charAt(p.length - 1) == '/') ? p.slice(0, -1) : p);
+            });
+        });
+        callback(out);
     });
 };

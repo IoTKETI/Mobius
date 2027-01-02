@@ -8,6 +8,7 @@ var facade = require('../db');
 
 var common = require('./common');
 var put_r3 = common.put_r3;
+var rl_text = common.rl_text;
 var ACP_R3 = common.ACP_R3;
 var AE_R3 = common.AE_R3;
 var AE_R3_JSON = common.AE_R3_JSON;
@@ -275,7 +276,7 @@ exports.update_sub = function (connection, obj, callback) {
                 gpi: obj.gpi,
                 nfu: obj.nfu,
                 bn: JSON.stringify(obj.bn),
-                rl: obj.rl,
+                rl: rl_text(obj.rl),
                 pn: obj.pn,
                 nsp: obj.nsp,
                 ln: obj.ln,

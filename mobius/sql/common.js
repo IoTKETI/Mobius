@@ -23,6 +23,15 @@ var ACP_R3 = ['adri', 'apri', 'airi'];
 var AE_R3 = ['esi', 'mei', 'regs', 'trps', 'scp', 'tren', 'ape'];
 var AE_R3_JSON = ['esi', 'scp', 'ape'];
 
+// Subscription rl (rateLimit) is an object, so it is written as a JSON string; bound as it is, it would become "[object Object]" or break the statement.
+// A value that was not sent is an empty string. makeObject in resource.js parses it when read.
+function rl_text(rl) {
+    if (rl === undefined || rl === null || rl === '') {
+        return '';
+    }
+    return (typeof rl === 'string') ? rl : JSON.stringify(rl);
+}
+
 // Key condition in (ct, ri) order: after (asc) or before (desc) the given row. The (pi, ty, ct) index holds the PK ri as well, so it is read as a range. Written out instead of the tuple comparison (ct, ri) > (?, ?) so both backends use the index.
 function keyset(qb, direction, after) {
     if (!after) { return qb; }
@@ -40,6 +49,7 @@ function g(name) {
 }
 
 exports.put_r3 = put_r3;
+exports.rl_text = rl_text;
 exports.ACP_R3 = ACP_R3;
 exports.AE_R3 = AE_R3;
 exports.AE_R3_JSON = AE_R3_JSON;

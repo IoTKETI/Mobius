@@ -100,7 +100,7 @@ function sgn_action_send(nu_arr, req_count, node, short_flag, check_value, ss_cr
     if (sub_nu.query != null) {
         var sub_nu_query_arr = sub_nu.query.split('&');
         for (var prop in sub_nu_query_arr) {
-            if (sub_nu_query_arr.hasOwnProperty(prop)) {
+            if (Object.prototype.hasOwnProperty.call(sub_nu_query_arr, prop)) {
                 // ct= is no longer read; notifications are always JSON.
                 if (sub_nu_query_arr[prop].split('=')[0] == 'rcn') {
                     if (sub_nu_query_arr[prop].split('=')[1] == '9') {
@@ -108,7 +108,7 @@ function sgn_action_send(nu_arr, req_count, node, short_flag, check_value, ss_cr
                         this_node = JSON.parse(JSON.stringify(node));
 
                         for (var index in this_node['m2m:sgn'].nev.rep) {
-                            if (this_node['m2m:sgn'].nev.rep.hasOwnProperty(index)) {
+                            if (Object.prototype.hasOwnProperty.call(this_node['m2m:sgn'].nev.rep, index)) {
                                 if (this_node['m2m:sgn'].nev.rep[index].cr) {
                                     delete this_node['m2m:sgn'].nev.rep[index].cr;
                                 }

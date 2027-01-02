@@ -28,12 +28,6 @@ exports.select_member_types = function (connection, ri_list, callback) {
         .leftJoin('grp', 'grp.ri', 'lookup.ri').whereIn('lookup.ri', ri_list), connection, callback);
 };
 
-exports.get_ri_sri = function (connection, sri, callback) {
-    facade.run(facade.k('lookup').select('ri').where({ sri: sri }), connection, function (err, results) {
-        callback(err, results);
-    });
-};
-
 // function set_sri_sri(connection, ri, sri, callback) {
 //     var sql = util.format('insert into sri (ri, sri) value (\'%s\', \'%s\')', ri, sri);
 //     db.getResult(sql, connection, function (err, results) {

@@ -7,17 +7,22 @@
  *   net   list of notificationEventType. 1 update, 2 delete, 3 child created, 4 child deleted; 5 to 8 are accepted but never happen
  *         (5 retrieve of a container without children, 6 AE trigger, 7 blocking update, 8 missing data: not done by this CSE).
  *         Absent means 1 (7.5.1.2.2 1.0). An update that adds 7 is 400-84 (7.4.8.2.3 Recv-6.4)
+ *         6 and 7 are not combined with another net (400-88). The standard says so for 7, and the nct table below leaves no nct that 6 could
+ *         share with another net
  *   om, md  operationMonitor and missingData are not accepted (501-8)
  *   crb cra ms us exb exa   m2m:timestamp
  *   sts szb  integer of 1 or more; stb sza  integer of 0 or more
  *   atr   list of attribute names; chty  list of child types, 400-85 when a type cannot be a child of the subscribed resource (Recv-6.5)
  *   fo    1 AND (default), 2 OR
- *   nct   1 all attributes (default), 2 modified attributes, 3 ResourceID, 4 Trigger Payload; 4 only when net has 6
- *         (TS-0001 9.6.8). Anything else is 400-86
+ *   nct   1 all attributes, 2 modified attributes, 3 ResourceID, 4 Trigger Payload. The accepted value depends on net
+ *         (TS-0001 V3.22 table 9.6.8-4): only 4 for net 6, only 2 for net 7, anything but 4 for the other net. Otherwise 400-86.
+ *         The table allows 2 only for net 1 and 7, but 2 together with net 2 to 5 is accepted too (nCube subscribes with nct 2 and net 3).
+ *         When it is not sent, the default of the table applies: 4 for net 6, 2 for net 7, 1 for the others (default_nct)
  *
- * A condition that is null counts as absent, and unknown keys are ignored. The entry (parse_body_format in app.js) turns only top-level attributes into strings, so both numbers and numeric strings are accepted here.
+ * A condition that is null counts as absent, and unknown keys are ignored. The entry (parse_body_format in mobius/http/request_body.js) turns only top-level attributes into strings, so both numbers and numeric strings are accepted here.
  */
 
+var attr_defaults = require('./attr_defaults');
 var et_rules = require('./et_rules');
 var child_types = require('./child_types');
 var modified_attrs = require('./modified_attrs');
@@ -28,6 +33,8 @@ var MIN_ZERO = ['stb', 'sza'];       // nonNegativeInteger
 var UNSUPPORTED = ['om', 'md'];
 var NET_MAX = 8;
 var NCT_MAX = 4;
+// net values that accept a single nct, and that value (table 9.6.8-4); they are not combined with another net
+var ONLY_NCT = { 6: 4, 7: 2 };
 
 function is_object(v) {
     return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -70,6 +77,11 @@ function check_list(v, each) {
     return null;
 }
 
+// Whether 6 or 7 is together with another net
+function mixes_alone(net) {
+    return net.some(function (n) { return ONLY_NCT[n] && net.some(function (m) { return m !== n; }); });
+}
+
 /** Shape check at the entry. null when it passes, otherwise the reason key. opts.update means an update. */
 exports.check_enc = function (enc, opts) {
     if (!is_object(enc)) { return '400-82'; }
@@ -86,6 +98,7 @@ exports.check_enc = function (enc, opts) {
             if (n === null || n < 1 || n > NET_MAX) { return '400-83'; }
             if (n === 7 && opts && opts.update) { return '400-84'; }
         }
+        if (mixes_alone(enc.net.map(int_of))) { return '400-88'; }
     }
 
     for (var t = 0; t < TIMESTAMPS.length; t++) {
@@ -134,16 +147,27 @@ exports.net_of = function (enc) {
     return e.net.map(function (x) { return int_of(x); });
 };
 
-/** Whether nct is 1 to 4 and, when it is 4, net has 6. Absent or empty is not checked, because the default (1) fills it. */
+/**
+ * Whether nct is 1 to 4 and allowed for the net: only 4 for 6, only 2 for 7, anything but 4 for the others. Absent or empty is not checked, because
+ * the default (default_nct) fills it. With an enc that cannot be read, only 4 is refused.
+ */
 exports.check_nct = function (nct, enc) {
     if (nct == null || nct === '') { return null; }
     var n = int_of(nct);
     if (n === null || n < 1 || n > NCT_MAX) { return '400-86'; }
-    if (n === 4) {
-        var net = exports.net_of(enc) || [];
-        if (net.indexOf(6) === -1) { return '400-86'; }
-    }
-    return null;
+    var net = exports.net_of(enc) || [];
+    if (n === 4 && !net.length) { return '400-86'; }
+    var fits = net.every(function (e) { return ONLY_NCT[e] ? n === ONLY_NCT[e] : n !== 4; });
+    return fits ? null : '400-86';
+};
+
+/**
+ * Value for a subscription sent without nct: '4' for net 6, '2' for net 7, the value of attr_defaults ('1') for the others. Filling 1 for 6 or 7 would be
+ * a combination made by the CSE that check_nct refuses at the next update.
+ */
+exports.default_nct = function (enc) {
+    var only = ONLY_NCT[(exports.net_of(enc) || [])[0]];
+    return only ? String(only) : attr_defaults.of('sub', 'nct');
 };
 
 // ── Notification decision (TS-0004 7.5.1.2.2 Step 1.0) ──
