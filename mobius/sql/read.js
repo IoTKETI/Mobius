@@ -6,6 +6,7 @@ var _this = require('../sql_action');
 
 var responder = require('../responder');
 var facade = require('../db');
+var trash_path = require('../trash_path');
 
 // 알림 라우팅의 원천. sgn.check 가 쓰기마다 "구독이 붙은 리소스" 의 ri 로 한 번 읽는다
 // (docs/superpowers/specs/2026-09-05-notification-routing-source-design.md).
@@ -196,8 +197,9 @@ exports.select_resources_in = function (connection, ri_list, sri_list, callback)
             callback(err, comm);
             return;
         }
+        comm = (comm || []).filter(function (row) { return !trash_path.is(row.ri); });   // 휴지통에 든 것은 없는 것이다
         var byTable = {};
-        (comm || []).forEach(function (row) {
+        comm.forEach(function (row) {
             var table = responder.typeRsrc[row.ty];
             if (!table) {
                 console.error('[select_resources_in] 지원하지 않는 타입의 행: ty=' + row.ty + ' ' + row.ri);
@@ -209,7 +211,7 @@ exports.select_resources_in = function (connection, ri_list, sri_list, callback)
         var spec = {};
         (function next(i) {
             if (i >= tables.length) {
-                callback(null, (comm || []).map(function (row) {
+                callback(null, comm.map(function (row) {
                     return spec[row.ri] ? Object.assign(row, spec[row.ri]) : row;
                 }));
                 return;

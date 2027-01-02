@@ -26,6 +26,9 @@
 // 적용한 것과 같은 덩어리를 낸다 — 보이는 범위는 최신부터 이어지는 한 덩어리라서다. 한도를 모르면(수가 아니면) 그 한도로는
 // 숨기지 않지만 b 이하는 그래도 숨는다.
 //
+// **부모 컨테이너가 없는 cin 은 언제나 숨는다** — 컨테이너를 지우면 cin 은 그 자리에 두고(mobius/trash.js) 경로만 비운다. 부모의
+// lookup 행이 컨테이너로 있는지를 본다. cnt 행만 없는 컨테이너(옛 생성 실패가 남긴 것)의 cin 은 숨기지 않는다.
+//
 // 경계 w = { ct, ri, cni, cbs } — (ct, ri) 가 w 이하인 행이 숨는다. cni · cbs 는 **보이는** 개수와 바이트다. 실제로 쓰는
 // 경계 E 는 b 위에서 구한 경계가 있으면 그것, 없으면 b 다(edge_of). null 이면 숨은 것이 없다(b 가 없고 한도 안 · 한도를
 // 모름 · 카운터가 부풀어 있고 실제는 한도 안).
@@ -132,9 +135,13 @@ function over(c) {
     return !!c && (c.cni > c.mni || c.cbs > c.mbs);
 }
 
+// 부모 컨테이너가 없다 — 그 아래 cin 이 모두 숨는 경계
+var GONE = { gone: true };
+
 // 행이 경계 이하인가 — (ct, ri) 순서. ct 는 YYYYMMDDTHHmmss 라 글자 순서가 곧 시간 순서다.
 function hidden(w, row) {
     if (!w || !row) { return false; }
+    if (w.gone) { return true; }
     var ct = String(row.ct);
     return ct < w.ct || (ct === w.ct && String(row.ri) <= w.ri);
 }
@@ -227,9 +234,16 @@ function edge_of(conn, pi, c, opts, cb) {
 }
 
 // 컨테이너 pi 의 실제 경계 — 카운터와 b 를 읽고(cnt · cnt_hide PK 한 행) 넘었으면 행을 읽는다.
+// 카운터가 없을 때만 그 경로에 컨테이너가 있는지 한 번 더 묻는다 — 없으면 GONE 이다.
 function window(conn, pi, cb) {
     db_sql.select_cni_parent(conn, pi, function (err, rows) {
         if (err) { return cb(err, rows); }
+        if (!rows || rows.length === 0) {
+            return db_sql.select_containers_in(conn, [pi], function (e2, found) {
+                if (e2) { return cb(e2, found); }
+                cb(null, found.length ? null : GONE);
+            });
+        }
         edge_of(conn, pi, counters_of(rows && rows[0]), {}, cb);
     });
 }
@@ -368,6 +382,22 @@ function filter_found(conn, found, with_cnt, cb) {
         db_sql.select_cnt_counters_in(conn, missing, function (err, rows) {
             if (err) { return cb(err, rows); }
             (rows || []).forEach(function (r) { counters[r.ri] = counters_of(r); });
+            drop_parentless(next);
+        });
+    }
+
+    // 카운터를 못 읽은 부모는 그 경로에 컨테이너가 있는지 묻고, 없으면 그 cin 을 모두 뺀다
+    function drop_parentless(next) {
+        var unknown = missing.filter(function (ri) { return !counters[ri] && cins[ri]; });
+        if (unknown.length === 0) { return next(); }
+        db_sql.select_containers_in(conn, unknown, function (err, rows) {
+            if (err) { return cb(err, rows); }
+            var there = Object.create(null);
+            rows.forEach(function (r) { there[r.ri] = true; });
+            unknown.forEach(function (ri) {
+                if (there[ri]) { return; }
+                cins[ri].forEach(function (key) { delete found[key]; removed++; });
+            });
             next();
         });
     }

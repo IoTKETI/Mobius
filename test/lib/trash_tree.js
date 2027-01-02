@@ -22,9 +22,18 @@ exports.stub_sgn = function () {
     } };
 };
 
+// 쓸 DB 파일을 정한다. 어댑터는 읽히는 순간의 환경 변수를 쓴다 — 이미 읽혔으면 개발 DB(mobius.db)에 쓰게 되므로 던진다
+let db_file = null;
+exports.use_file = function (name) {
+    if (db_file) { return db_file; }
+    if (require.cache[require.resolve(M('db/sqlite.js'))]) { throw new Error('SQLite 어댑터가 먼저 읽혔다 — 시험 파일이 개발 DB 에 쓰게 된다'); }
+    db_file = path.join(os.tmpdir(), 'mobius-' + name + '-' + process.pid + '.db');
+    process.env.MOBIUS_SQLITE_PATH = db_file;
+    return db_file;
+};
+
 exports.open_sqlite = async function (name) {
-    const file = path.join(os.tmpdir(), 'mobius-' + name + '-' + process.pid + '.db');
-    process.env.MOBIUS_SQLITE_PATH = file;
+    const file = exports.use_file(name);
     Object.assign(global, { NOPRINT: 'true', usecsebase: 'Mobius', usecseid: '/Mobius2', usespid: '//sp.test', uservi: '3',
         usecsebaseport: 7579, usedb: 'sqlite', usesuperuser: 'Sroot', trash_days: 7 });
     exports.stub_sgn();

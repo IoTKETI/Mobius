@@ -890,6 +890,21 @@ exports.select_cnt_counters_in = function (connection, ris, callback) {
     })();
 };
 
+// 그 경로에 컨테이너가 있는 것만 — [{ri}]. 카운터(cnt 행)를 못 읽은 부모가 정말 없는지 cin_window 가 묻는다. 타입은 읽은 뒤에
+// 거른다 — 조건에 넣으면 옵티마이저가 타입 인덱스로 컨테이너를 훑는 계획을 고를 수 있다.
+exports.select_containers_in = function (connection, ris, callback) {
+    var list = (ris || []).slice();
+    var out = [];
+    (function next() {
+        if (list.length === 0) { return callback(null, out); }
+        facade.run(facade.k('lookup').select('ri', 'ty').whereIn('ri', list.splice(0, 500)), connection, function (err, rows) {
+            if (err) { return callback(err, rows); }
+            (rows || []).forEach(function (r) { if (parseInt(r.ty, 10) === 3) { out.push({ ri: r.ri }); } });
+            next();
+        });
+    })();
+};
+
 // ── 숨김 경계 cnt_hide (migrations/031) ──────────────────────────────────────
 //
 // 컨테이너마다 한 행 — ri(컨테이너) · ct · cri(경계 cin 의 ct · ri) · hn · hb(경계 이하에 남은 cin 의 건수 · 바이트).

@@ -62,6 +62,7 @@ var nu_resolve = require('./nu_resolve');   // 구독 nu 확인 (갱신)
 var child_types = require('./child_types');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
+var trash_path = require('./trash_path');
 var type_writers = require('./type_writers');   // 생성 · 갱신의 타입별 쓰기 표
 
 var _this = this;
@@ -1303,7 +1304,8 @@ global.validate_acpi = function (request, acpi, opts, callback) {
             var found = {};
             for (var k = 0; k < rows.length; k++) { found[rows[k].ri] = true; }
 
-            var missing = normalized.filter(function (r) { return !found[r]; });
+            // 휴지통에 든 ACP 를 그 안의 이름(`~번호`)으로 적어도 없는 것이다
+            var missing = normalized.filter(function (r) { return !found[r] || trash_path.is(r); });
             if (missing.length > 0) {
                 // 어느 것이 없는지는 응답에 못 담는다(msg 가 정적이다). 로그에 남긴다.
                 console.log('[acp] reject 400-63 — 없는 ACP 를 가리킨다: ' + missing.join(', '));

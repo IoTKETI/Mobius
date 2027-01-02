@@ -6,6 +6,7 @@ var _this = require('../sql_action');
 
 var responder = require('../responder');
 var facade = require('../db');
+var not_trashed = require('./common').not_trashed;
 
 // 에러 술어. 코어가 드라이버 코드를 직접 보지 않게 한다 — 어댑터가 붙인
 // 중립 코드만 여기서 해석한다. resource.js:51 도 같은 모듈을 쓴다.
@@ -909,8 +910,9 @@ function build_children_sql(parents, query, search, lim, budget_ms, ofst, count_
     // 절을 빼면 옵티마이저가 남은 조건(ty 등)으로 인덱스를 고른다 —
     // 배포 실측 54초 -> 73~150ms.
     //
+    // 부모를 제한하지 않으면 휴지통에 든 행도 걸린다 — 그것만 뺀다.
     var where_head = (parents === ALL_PARENTS)
-        ? ' where 1 = 1'
+        ? ' where ' + not_trashed('r.ri')
         : ' where r.pi in (' + slots.join(', ') + ')';
 
     var sql = lead + cols + ' from lookup r' + hint + cin_join + '\n' +

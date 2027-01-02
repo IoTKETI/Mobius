@@ -36,6 +36,12 @@ function rl_text(rl) {
     return (typeof rl === 'string') ? rl : JSON.stringify(rl);
 }
 
+// 휴지통 경로(`~번호…`, mobius/trash_path.js)가 아닌 행 — 부모로 좁히지 않고 표를 훑는 질의에 건다. 값을 계산해 비교하므로 인덱스
+// 조건으로 쓰이지 않는다 — 실행 계획을 바꾸지 않고 읽은 행만 거른다.
+function not_trashed(col) {
+    return 'substr(' + col + ", 1, 1) <> '~'";
+}
+
 // (ct, ri) 순서의 열쇠 조건 — after 보다 뒤(asc) 또는 앞(desc). (pi, ty, ct) 인덱스가 PK ri 까지 담고 있어 범위로 읽는다.
 // 튜플 비교 (ct, ri) > (?, ?) 대신 풀어 쓴다 — 두 백엔드에서 같은 모양으로 인덱스를 탄다.
 function keyset(qb, direction, after) {
@@ -63,4 +69,5 @@ exports.ACP_R3 = ACP_R3;
 exports.AE_R3 = AE_R3;
 exports.AE_R3_JSON = AE_R3_JSON;
 exports.keyset = keyset;
+exports.not_trashed = not_trashed;
 exports.g = g;

@@ -14,6 +14,7 @@ var url = require('url');
 
 var db_sql = require('../sql_action');
 var responder = require('../responder');
+var trash_path = require('../trash_path');
 
 exports.get_target_url = get_target_url;
 
@@ -92,7 +93,8 @@ function check_resource_from_url(connection, ri, sri, sub_col, callback) {
         if (err) {
             callback(null, 500);
         }
-        else if (results.length === 0) {
+        else if (results.length === 0 || trash_path.is(results[0].ri)) {
+            // 휴지통에 든 리소스는 행이 있어도 없는 것이다 — 그 안의 이름(`~번호~원래sri`)은 주소가 아니다
             callback(null, 404);
         }
         else if (!Object.prototype.hasOwnProperty.call(responder.typeRsrc, String(results[0].ty))) {
