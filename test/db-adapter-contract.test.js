@@ -61,6 +61,10 @@ const REQUIRED_FUNCTIONS = [
     // information_schema · SQLite PRAGMA). 관리 프로세스가 기동 때 lookup.sri 를 묻는다(mobius/manage/cse.js).
     'uniqueColumn',
 
+    // 경로의 앞부분을 바꾸는 식과, 그 트랜잭션에서 외래키 검사를 미루는 일(휴지통, mobius/sql/trash.js). 글자를 잇는 표기가
+    // 방언이고, SQLite 의 외래키에는 ON UPDATE 가 없어 검사를 끝으로 미룬다. MySQL 은 미룰 것이 없어 no-op.
+    'swapPrefixExpr', 'deferForeignKeys',
+
     // 힌트 조각들을 SELECT 뒤에 넣을 한 덩어리로 감싼다. 감싸는 표기(`/*+ */`)
     // 자체가 방언이라 어댑터가 갖는다. 힌트가 없는 백엔드는 빈 문자열을 준다.
     'optimizerHintBlock',

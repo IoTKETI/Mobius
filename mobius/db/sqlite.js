@@ -161,6 +161,18 @@ exports.numericExpr = function (expr) {
     return 'CAST(' + expr + ' AS INTEGER)';
 };
 
+// 경로의 앞부분을 바꾸는 식 — 자리표시 둘: 새 앞부분, 남길 첫 글자의 위치(1부터).
+exports.swapPrefixExpr = function (col) { return '(? || substr(' + col + ', ?))'; };
+
+// 이 트랜잭션이 끝날 때까지 외래키 검사를 미룬다. 경로를 바꾸면 부모 행과 자식 행이 서로 다른 문장에서 바뀌는데, SQLite 의 외래키는
+// ON UPDATE 를 적지 않았고 문장이 끝날 때마다 본다. COMMIT · ROLLBACK 이 저절로 끈다.
+exports.deferForeignKeys = function (handle, callback) {
+    exports.execute(handle, 'PRAGMA defer_foreign_keys = ON', [], function (err) {
+        if (err) { return callback(true, exports.normalizeError(err)); }
+        callback(null);
+    });
+};
+
 // SQLite 에는 동시 접속 상한이라는 개념이 없다. 서버가 없고 프로세스가 파일을
 // 직접 여니 "몇 개까지 받는가" 를 물을 대상이 없다. 그래서 아무것도 하지 않는다.
 //

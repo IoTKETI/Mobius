@@ -236,6 +236,12 @@ exports.numericExpr = function (expr) {
     return expr;
 };
 
+// 경로의 앞부분을 바꾸는 식 — 자리표시 둘: 새 앞부분, 남길 첫 글자의 위치(1부터).
+exports.swapPrefixExpr = function (col) { return 'concat(?, substr(' + col + ', ?))'; };
+
+// 외래키 검사를 트랜잭션 끝까지 미루는 개념이 없다. 타입 표의 외래키가 ON UPDATE CASCADE 라 lookup.ri 를 바꾸면 따라 바뀐다.
+exports.deferForeignKeys = function (handle, callback) { callback(null); };
+
 // 서버가 동시 접속을 최소 floor 개까지 받게 한다. **올리기만 한다.**
 //
 // ── 왜 어댑터가 갖는가 ──────────────────────────────────────────────────

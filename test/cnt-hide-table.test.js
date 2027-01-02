@@ -59,5 +59,5 @@ test('마이그레이션 031 은 mysql 전용 · autoApply 이고 SQLite 이력 
     assert.deepStrictEqual(m.backends, ['mysql']);
     assert.strictEqual(m.autoApply, true);
     assert.ok(!/031-cnt-hide/.test(SQLITE_SQL), 'SQLite 는 이력 행이 없다');
-    assert.ok(/\('031-cnt-hide', '20261224T000000', NULL\);/.test(MYSQL_SQL));
+    assert.ok(/\('031-cnt-hide', '20261224T000000', NULL\)[,;]/.test(MYSQL_SQL));
 });

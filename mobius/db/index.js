@@ -435,6 +435,18 @@ exports.resetSession = function (conn, callback) {
     adapter.resetSession(conn, callback);
 };
 
+// 지금 연 트랜잭션이 끝날 때까지 외래키 검사를 미룬다 — 경로를 바꾸는 트랜잭션이 부른다(mobius/sql/trash.js).
+// 그 개념이 없는 백엔드는 아무것도 하지 않는다. callback(null) / callback(true, err)
+exports.deferForeignKeys = function (conn, callback) {
+    try {
+        assertReady();
+    } catch (e) {
+        return callback(true, adapter ? adapter.normalizeError(e)
+                                      : { code: 'UNKNOWN', message: e.message });
+    }
+    adapter.deferForeignKeys(conn, callback);
+};
+
 // 표의 한 컬럼에 그 컬럼 하나짜리 유일 인덱스가 있는가 — callback(null, true|false) / callback(true, err).
 // 인덱스 목록을 읽는 문장이 방언이라 어댑터가 정한다(MySQL information_schema · SQLite PRAGMA). 이름은 식별자 모양만 받는다.
 // 관리 프로세스가 기동 때 lookup.sri 를 묻는다(mobius/manage/cse.js 의 detect_sri_unique).
@@ -588,6 +600,13 @@ exports.notCinIndexName = function () {
 exports.numericExpr = function (expr) {
     builder();
     return adapter.numericExpr ? adapter.numericExpr(expr) : expr;
+};
+
+// 경로의 앞부분을 바꾸는 식(휴지통으로 옮기고 되돌릴 때, mobius/sql/trash.js). 자리표시 둘을 가진 글이다 — 새 앞부분,
+// 남길 첫 글자의 위치(1부터). 글자를 잇는 표기가 방언이라 어댑터가 갖는다.
+exports.swapPrefixExpr = function (col) {
+    builder();
+    return adapter.swapPrefixExpr(col);
 };
 
 // 지금 고른 백엔드의 이름.

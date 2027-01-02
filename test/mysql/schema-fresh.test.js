@@ -25,7 +25,7 @@ const ctx = () => ({ db: f.db, conn: f.conn, backend: 'mysql' });
 const p = (fn) => new Promise((res, rej) => fn((e, r) => (e ? rej(r) : res(r))));
 
 test('스키마 파일이 표를 만든다 — lookup · cin · ae · sub, 그리고 이력 표', () => {
-    ['lookup', 'cin', 'ae', 'cnt', 'sub', 'acp', 'csr', 'hit', 'schema_migrations']
+    ['lookup', 'cin', 'ae', 'cnt', 'sub', 'acp', 'csr', 'hit', 'trash', 'trash_cnt', 'schema_migrations']
         .forEach((t) => assert.ok(tables.indexOf(t) >= 0, t + ' 표가 없다'));
 });
 

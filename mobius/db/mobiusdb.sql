@@ -255,6 +255,42 @@ CREATE TABLE `cnt_hide` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `trash` · `trash_cnt`
+-- (migrations/032-trash.js — 삭제 휴지통. 지운 리소스 하나에 trash 한 행, 그 아래 컨테이너가 두고 간 cin 은 경로마다 trash_cnt 한 행)
+--
+
+DROP TABLE IF EXISTS `trash`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `trash` (
+  `tid` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `path` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  `pi` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  `ty` int unsigned NOT NULL,
+  `fr` text,
+  `dt` varchar(15) NOT NULL,
+  `due` varchar(15) NOT NULL,
+  `state` varchar(8) NOT NULL,
+  `n` int unsigned NOT NULL,
+  PRIMARY KEY (`tid`),
+  KEY `idx_trash_state_due` (`state`,`due`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+DROP TABLE IF EXISTS `trash_cnt`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `trash_cnt` (
+  `ri` varchar(200) CHARACTER SET utf8 COLLATE utf8_bin NOT NULL,
+  `tid` bigint unsigned NOT NULL,
+  `cni` bigint unsigned NOT NULL,
+  `cbs` bigint unsigned NOT NULL,
+  PRIMARY KEY (`ri`),
+  KEY `idx_trash_cnt_tid` (`tid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `csr`
 --
 
@@ -665,7 +701,8 @@ INSERT INTO `schema_migrations` (`id`, `applied_at`, `duration_ms`) VALUES
 ('028-cin-counter-trigger', '20261221T000000', NULL),
 ('029-counter-triggers-unify', '20261221T000000', NULL),
 ('030-console-accounts', '20261223T000000', NULL),
-('031-cnt-hide', '20261224T000000', NULL);
+('031-cnt-hide', '20261224T000000', NULL),
+('032-trash', '20270102T000000', NULL);
 
 --
 -- Table structure for table `smd`
