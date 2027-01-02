@@ -55,6 +55,7 @@ var defaults = require('./defaults');
 var et_rules = require('./et_rules');
 var modified_attrs = require('./modified_attrs');
 var sub_enc = require('./sub_enc');
+var nu_resolve = require('./nu_resolve');   // nu check of a subscription (update)
 var child_types = require('./child_types');
 var attr_defaults = require('./attr_defaults');
 var rid = require('./rid');
@@ -111,7 +112,7 @@ exports.remove_no_value = function (request, resource_Obj) {
     var rootnm = request.rootnm;
 
     for (var index in resource_Obj[rootnm]) {
-        if (resource_Obj[rootnm].hasOwnProperty(index)) {
+        if (Object.prototype.hasOwnProperty.call(resource_Obj[rootnm], index)) {
             if (request.hash) {
                 if (request.hash.split('#')[1] == index) {
 
@@ -148,7 +149,7 @@ exports.remove_no_value = function (request, resource_Obj) {
 
 global.make_cse_relative = function (resource_Obj) {
     for (var index in resource_Obj) {
-        if (resource_Obj.hasOwnProperty(index)) {
+        if (Object.prototype.hasOwnProperty.call(resource_Obj, index)) {
             resource_Obj[index] = resource_Obj[index].replace('/', '');
         }
     }
@@ -156,7 +157,7 @@ global.make_cse_relative = function (resource_Obj) {
 
 global.make_internal_ri = function (resource_Obj) {
     for (var index in resource_Obj) {
-        if (resource_Obj.hasOwnProperty(index)) {
+        if (Object.prototype.hasOwnProperty.call(resource_Obj, index)) {
             // Non-strings are left alone; the value then matches nothing in the later whereIn and is treated as an unknown ACP.
             if (typeof resource_Obj[index] !== 'string') { continue; }
 
@@ -298,7 +299,7 @@ function build_resource(request, callback) {
 
     if (ty_list.includes(request.ty.toString())) {
         // Types in ty_list without an attribute table (cb(5), mgo(13)) are rejected here; otherwise create_np_attr_list[rootnm] would be undefined and .includes would throw inside a DB callback. mgo is abstract; only its concrete types (fwr/bat/dvi/dvc/rbo) have tables.
-        if (!create_np_attr_list.hasOwnProperty(rootnm)) {
+        if (!Object.prototype.hasOwnProperty.call(create_np_attr_list, rootnm)) {
             console.log('[build_resource] 속성표가 없는 리소스 이름이다: ' + rootnm + ' (ty=' + request.ty + ')');
             callback('405-15');
             return;
@@ -308,7 +309,7 @@ function build_resource(request, callback) {
 
         // check Not_Present and check Option and check Mandatory
         for (var attr in body_Obj[rootnm]) {
-            if (body_Obj[rootnm].hasOwnProperty(attr)) {
+            if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) {
                 if (create_np_attr_list[rootnm].includes(attr)) {
                     callback('400-22');
                     return;
@@ -329,7 +330,7 @@ function build_resource(request, callback) {
                                 return;
                             }
                             if(attr === 'pvs') {
-                                if(body_Obj[rootnm][attr].hasOwnProperty('acr')) {
+                                if(Object.prototype.hasOwnProperty.call(body_Obj[rootnm][attr], 'acr')) {
                                     if(body_Obj[rootnm][attr].acr.length == 0) {
                                         callback('400-23');
                                         return;
@@ -483,7 +484,7 @@ exports.create = function (request, callback) {
 
     // Only requests that actually send acpi are validated; without acpi no query is made.
     var body = request.pc && request.pc[rootnm] ? request.pc[rootnm] : {};
-    if (!body.hasOwnProperty('acpi')) {
+    if (!Object.prototype.hasOwnProperty.call(body, 'acpi')) {
         build_and_create();
         return;
     }
@@ -531,11 +532,10 @@ exports.create = function (request, callback) {
                 function after_audit() {
                     _this.remove_no_value(request, request.resourceObj);
 
-                    if(request.ty != 23) {
-                        sgn.check(request, request.resourceObj[rootnm], 3, function (code) {
+                    // Creating a subscription (23) is a child creation too; sub_source leaves out the new subscription itself
+                    sgn.check(request, request.resourceObj[rootnm], 3, function (code) {
 
-                        });
-                    }
+                    });
 
                     // Address of the created resource; the HTTP binding sends it as Content-Location (out_headers in mobius/http/settle.js).
                     // Set only when blocking (rt=3); it is not part of the rt=2 result notification (m2m:rsp).
@@ -709,12 +709,12 @@ global.makeObject = function (obj) {
         }
         Object.defineProperty(obj, MADE, { value: true });
         // cin con: restored to the type recorded when it was stored (con_type). Old rows without a record are read as before (JSON-shaped text becomes an object). con_type is a storage marker and is removed here, since rows are read with select * (mobius/con_value.js).
-        if (obj.hasOwnProperty('con')) {
+        if (Object.prototype.hasOwnProperty.call(obj, 'con')) {
             obj.con = con_value.decode(obj.con, obj.con_type);
         }
         delete obj.con_type;
         for(var attr in obj) {
-            if (obj.hasOwnProperty(attr)) {
+            if (Object.prototype.hasOwnProperty.call(obj, attr)) {
                 if((getType(obj[attr]) == 'object' || getType(obj[attr]) == 'array')) {
                 }
                 else {
@@ -743,6 +743,18 @@ global.makeObject = function (obj) {
                             }
                             catch (e) {
                                 console.log(e.message);
+                            }
+                        }
+                    }
+                    // sub rl (rateLimit) is stored as JSON (sql/create.js, sql/update.js). A row without it is empty and stays so: an update writes
+                    // the row it read back as it is. A value that does not parse ("[object Object]" left by an older PUT) is kept too.
+                    else if (attr == 'rl') {
+                        if (obj.rl) {
+                            try {
+                                var rl = JSON.parse(obj.rl);
+                                if (rl && typeof rl === 'object') { obj.rl = rl; }
+                            }
+                            catch (e) {
                             }
                         }
                     }
@@ -880,7 +892,7 @@ exports.retrieve = function (request, callback) {
                                 var unstructured = (request.query.fu == 1 && request.query.drt == 2);
                                 if (Object.keys(foundObj).length >= 1) {
                                     for (var index in foundObj) {
-                                        if (foundObj.hasOwnProperty(index)) {
+                                        if (Object.prototype.hasOwnProperty.call(foundObj, index)) {
                                             ri_list.push(unstructured ? foundObj[index].sri : foundObj[index].ri);
                                         }
                                     }
@@ -927,7 +939,7 @@ exports.retrieve = function (request, callback) {
 
 global.update_body = function (rootnm, body_Obj, resource_Obj) {
     for (var attr in body_Obj[rootnm]) {
-        if (body_Obj[rootnm].hasOwnProperty(attr)) {
+        if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) {
             if (typeof body_Obj[rootnm][attr] === 'boolean') {
                 resource_Obj[rootnm][attr] = body_Obj[rootnm][attr].toString();
             }
@@ -1135,17 +1147,19 @@ function update_resource(request, callback) {
 
     if (ty_list.includes(request.ty.toString())) {
         // Same guard as in build_resource; UPDATE has no parent-child validation in front of it, so a body naming a type without an attribute table (m2m:cb) would otherwise reach here with an undefined table.
-        if (!update_np_attr_list.hasOwnProperty(rootnm)) {
+        if (!Object.prototype.hasOwnProperty.call(update_np_attr_list, rootnm)) {
             console.log('[update_resource] 속성표가 없는 리소스 이름이다: ' + rootnm + ' (ty=' + request.ty + ')');
             callback('405-15');
             return;
         }
 
         var mandatory_check_count = 0;
+        // nct:null of a subscription: the default to go back to depends on the net after the update, so it is set below
+        var nct_cleared = rootnm === 'sub' && body_Obj[rootnm].nct === null;
 
         // check Not Present and check Option and check Mandatory
         for (var attr in body_Obj[rootnm]) {
-            if (body_Obj[rootnm].hasOwnProperty(attr)) {
+            if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) {
                 if (update_np_attr_list[rootnm].includes(attr)) {
                     callback('400-22');
                     return;
@@ -1189,7 +1203,7 @@ function update_resource(request, callback) {
                     else {
                         if (update_m_attr_list[rootnm].includes(attr)) {
                             if(attr === 'pvs') {
-                                if(body_Obj[rootnm][attr].hasOwnProperty('acr')) {
+                                if(Object.prototype.hasOwnProperty.call(body_Obj[rootnm][attr], 'acr')) {
                                     if(body_Obj[rootnm][attr].acr.length === 0) {
                                         callback('400-23');
                                         return;
@@ -1209,18 +1223,22 @@ function update_resource(request, callback) {
 
         // multimediaSession (46): while the session is ONLINE (sst 2), an update that does not set sst to 1 (OFFLINE) cannot change osd or asd (TS-0004 7.4.56.2.3, 5215). resource_Obj still holds the stored values (update_body runs later). sst: null in the body has already become the default 1 and counts as setting OFFLINE.
         if (rootnm === 'mms' && String(resource_Obj[rootnm].sst) === '2' &&
-            (body_Obj[rootnm].hasOwnProperty('osd') || body_Obj[rootnm].hasOwnProperty('asd')) &&
+            (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'osd') || Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'asd')) &&
             String(body_Obj[rootnm].sst) !== '1') {
             callback('403-8');
             return;
         }
 
-        // Subscription: whether the nct after the update fits the enc after the update (4 only with net 6, 400-86), and whether the chty of the body can be children of the subscribed resource (TS-0004 7.4.8.2.3 Recv-6.5, 400-85). The shape was checked at the entry (mobius/sub_enc.js). The type of the subscribed resource is read only when chty was sent; a missing parent row does not block the update.
+        // Subscription: whether the nct after the update fits the net of the enc after the update (400-86), and whether the chty of the body can be children of the subscribed resource (TS-0004 7.4.8.2.3 Recv-6.5, 400-85). The shape was checked at the entry (mobius/sub_enc.js).
+        // Without enc or nct in the body the combination is not checked: the other attributes of a subscription created before this check must stay changeable.
+        // The type of the subscribed resource is read only when chty was sent; a missing parent row does not block the update.
         if (rootnm === 'sub') {
             var sub_body = body_Obj[rootnm];
-            var enc_after = sub_body.hasOwnProperty('enc') ? sub_body.enc : resource_Obj[rootnm].enc;
-            var nct_after = sub_body.hasOwnProperty('nct') ? sub_body.nct : resource_Obj[rootnm].nct;
-            var nct_code = sub_enc.check_nct(nct_after, enc_after);
+            var enc_after = Object.prototype.hasOwnProperty.call(sub_body, 'enc') ? sub_body.enc : resource_Obj[rootnm].enc;
+            var nct_after = Object.prototype.hasOwnProperty.call(sub_body, 'nct') ? sub_body.nct : resource_Obj[rootnm].nct;
+            if (nct_cleared) { nct_after = sub_body.nct = sub_enc.default_nct(enc_after); }
+            var combined = Object.prototype.hasOwnProperty.call(sub_body, 'enc') || Object.prototype.hasOwnProperty.call(sub_body, 'nct');
+            var nct_code = combined ? sub_enc.check_nct(nct_after, enc_after) : null;
             if (nct_code) {
                 callback(nct_code);
                 return;
@@ -1236,16 +1254,32 @@ function update_resource(request, callback) {
                         callback(chty_code);
                         return;
                     }
-                    check_et();
+                    check_nu();
                 });
                 return;
             }
         }
-        check_et();
+        check_nu();
+
+        // nu of a subscription: the same check as create (sub.build_sub). A nu that points to a missing resource is refused (500-2).
+        // Without it the update would answer 200 and the notifications would simply not arrive.
+        function check_nu() {
+            if (rootnm !== 'sub' || !Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'nu')) {
+                check_et();
+                return;
+            }
+            nu_resolve.verify(request.db_connection, body_Obj[rootnm].nu, function (ok) {
+                if (!ok) {
+                    callback('500-2');
+                    return;
+                }
+                check_et();
+            });
+        }
 
         function check_et() {
         // et: only a past time or a wrong format is rejected; an earlier or later value is taken as sent and children are not considered (mobius/et_rules.js). et: null in the body has already become the default.
-        if (body_Obj[rootnm].hasOwnProperty('et')) {
+        if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'et')) {
             var et_got = et_rules.for_update(body_Obj[rootnm].et, et_rules.now());
             if (et_got.code) {
                 callback(et_got.code);
@@ -1257,7 +1291,7 @@ function update_resource(request, callback) {
 
         function after_et() {
         // macp takes the same path into the access check as acpi (the group fan-out in app.js passes it to security.check), so it is validated the same way.
-        if (body_Obj[rootnm].hasOwnProperty('macp')) {
+        if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'macp')) {
             validate_acpi(request, body_Obj[rootnm].macp, { maxJson: 2000 },
                 function (mcode, mnorm) {
                     if (mcode) { return callback(mcode); }
@@ -1269,7 +1303,7 @@ function update_resource(request, callback) {
         after_macp();
 
         function after_macp() {
-        if (!body_Obj[rootnm].hasOwnProperty('acpi')) {
+        if (!Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'acpi')) {
             run_acp_check([]);
             return;
         }
@@ -1297,9 +1331,9 @@ function update_resource(request, callback) {
                 resource_Obj[rootnm].lt = moment().utc().format('YYYYMMDDTHHmmss');
 
                 // When the mid of a group changes, cnm is counted again and, unless mt is mixed, the types of the new members are checked (TS-0001 10.2.7.4, validate_members in mobius/grp.js). mt and csy cannot be updated, so the stored values apply. With ABANDON_GROUP the update is refused with 400-34 (4110) and the group is unchanged. When the number of members after the update exceeds mnm it is 400-33 (6010 MAX_NUMBER_OF_MEMBER_EXCEEDED, TS-0004 7.4.13.2.3).
-                if (rootnm === 'grp' && (body_Obj[rootnm].hasOwnProperty('mid') || body_Obj[rootnm].hasOwnProperty('mnm'))) {
+                if (rootnm === 'grp' && (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'mid') || Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'mnm'))) {
                     var group = resource_Obj[rootnm];
-                    if (body_Obj[rootnm].hasOwnProperty('mid')) {
+                    if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'mid')) {
                         group.cnm = group.mid.length.toString();
                     }
                     if (parseInt(group.mnm, 10) < parseInt(group.cnm, 10)) {
@@ -1307,7 +1341,7 @@ function update_resource(request, callback) {
                         return;
                     }
                 }
-                if (rootnm === 'grp' && body_Obj[rootnm].hasOwnProperty('mid')) {
+                if (rootnm === 'grp' && Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'mid')) {
                     if (String(group.mt) !== '0') {
                         grp.validate_members(request.db_connection, request.fr, group, function (gcode) {
                             if (gcode !== '200') {
@@ -1569,7 +1603,7 @@ function after_row_deleted(request, callback) {
             makeObject(request.targetObject[parent_rootnm]);
 
             if (resource_Obj[rootnm].ty == '23') {
-                if(resource_Obj[rootnm].hasOwnProperty('su')) {
+                if(Object.prototype.hasOwnProperty.call(resource_Obj[rootnm], 'su')) {
                     if(resource_Obj[rootnm].su != '') {
                         var notiObj = JSON.parse(JSON.stringify(resource_Obj[rootnm]));
                         _this.remove_no_value(request, notiObj);

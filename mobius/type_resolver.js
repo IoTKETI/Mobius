@@ -10,12 +10,12 @@ var ALIAS_OF = {
 };
 
 function canonical(ty) {
-    return ALIAS_OF.hasOwnProperty(ty) ? ALIAS_OF[ty] : ty;
+    return Object.prototype.hasOwnProperty.call(ALIAS_OF, ty) ? ALIAS_OF[ty] : ty;
 }
 
 // The types announced as srt of the CSEBase: a copy of the types that can be created (ty_list) without the internal aliases. The numbers of the aliases are not in the m2m:resourceType enumeration; their standard number (28) stays in the list.
 exports.advertised = function (ty_list) {
-    return ty_list.filter(function (ty) { return !ALIAS_OF.hasOwnProperty(String(ty)); });
+    return ty_list.filter(function (ty) { return !Object.prototype.hasOwnProperty.call(ALIAS_OF, String(ty)); });
 };
 
 // 'm2m:cnt' -> 'cnt', 'hd:dooLk' -> 'hd_dooLk', bare 'cnt' -> 'cnt'.
@@ -43,7 +43,7 @@ exports.resolve = function (root_key, header_ty) {
 
     var ty = null;
     for (var key in responder.typeRsrc) {
-        if (responder.typeRsrc.hasOwnProperty(key)) {
+        if (Object.prototype.hasOwnProperty.call(responder.typeRsrc, key)) {
             if (responder.typeRsrc[key] === rootnm) {
                 ty = String(key);
                 break;

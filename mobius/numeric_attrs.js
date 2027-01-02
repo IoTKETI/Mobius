@@ -77,7 +77,7 @@ function check(rootnm, body) {
         return null;
     }
     for (var attr in body) {
-        if (!body.hasOwnProperty(attr) || !settable(rootnm, attr)) {
+        if (!Object.prototype.hasOwnProperty.call(body, attr) || !settable(rootnm, attr)) {
             continue;
         }
         var numeric = NUMERIC.indexOf(attr) !== -1;

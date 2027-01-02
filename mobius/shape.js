@@ -242,7 +242,7 @@ exports.grouped = function (resourceObj, rootnm, normalize) {
     var res_Obj = {};
 
     for (var prop in resourceObj) {
-        if (!resourceObj.hasOwnProperty(prop)) {
+        if (!Object.prototype.hasOwnProperty.call(resourceObj, prop)) {
             continue;
         }
 

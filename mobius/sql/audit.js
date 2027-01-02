@@ -7,7 +7,6 @@ var _this = require('../sql_action');
 var facade = require('../db');
 
 // Used by the subscription reachability audit (audit_subscriptions) to read nu and poa.
-var url = require('url');
 var poa_util = require('../poa');
 
 
@@ -522,7 +521,11 @@ exports.audit_subscriptions = function (connection, opts, callback) {
                             return;
                         }
                         nu_arr.forEach(function (nu) {
-                            var parsed = url.parse(String(nu));
+                            var parsed = poa_util.parse_url(String(nu));
+                            if (parsed === null) {
+                                note(ri, row.pi, String(nu), SUB_AUDIT_REASON.NU_EMPTY, 'nu 를 주소로 읽을 수 없다');
+                                return;
+                            }
                             if (parsed.protocol === null) {
                                 // ID form: the target resource has to be checked.
                                 var split = split_id_nu(nu);

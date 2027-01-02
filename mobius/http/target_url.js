@@ -7,7 +7,7 @@
 // Hides the cin outside a container's mni/mbs; asked by the target lookup, la and ol
 var cin_window = require('../cin_window');
 
-// Reads the poa column safely as an array.
+// Reads the poa column safely as an array (parse) and reads request addresses without throwing (parse_url)
 var poa_util = require('../poa');
 
 var url = require('url');
@@ -80,7 +80,7 @@ function check_resource_from_url(connection, ri, sri, sub_col, callback) {
         else if (results.length === 0) {
             callback(null, 404);
         }
-        else if (!responder.typeRsrc.hasOwnProperty(String(results[0].ty))) {
+        else if (!Object.prototype.hasOwnProperty.call(responder.typeRsrc, String(results[0].ty))) {
             // A row exists in lookup but its type is not handled by this CSE (a leftover row of a removed type such as req/ty=17): answered as unsupported (501 here, 405-3 at the caller) instead of a broken query.
             console.log('[check_resource_from_url] 지원하지 않는 타입의 행: ty=' +
                         results[0].ty + ' ' + ri);
@@ -178,7 +178,8 @@ function get_resource_from_url(connection, ri, sri, option, sub_col, callback) {
 
 function get_target_url(request, callback) {
     request.url = request.url.replace('%23', '#'); // convert '%23' to '#' of url
-    request.hash = url.parse(request.url).hash;
+    var whole = poa_util.parse_url(request.url); // null when it cannot be read: url.parse throws on '//a@[abc'
+    request.hash = whole && whole.hash;
 
     var absolute_url = request.url.replace('\/_\/', '\/\/').split('#')[0];
     absolute_url = absolute_url.replace(usespid, '/~');
@@ -191,6 +192,16 @@ function get_target_url(request, callback) {
     // POST/PUT already parsed it in check_resource_supported and must not be overwritten (it would be parsed twice).
     if (!request.bodyParsed) {
         request.pc = {};
+    }
+
+    // An address without a path has nothing to find: '*' (no slash), 'http://%23', '//a@b' (a host only, so pathname is null),
+    // '//a@[abc' (unreadable). Without this check, reading the first segment below or the pathname in the 404 branch would throw inside a DB callback,
+    // and a single unauthenticated request would end the worker.
+    var parsed = poa_util.parse_url(absolute_url);
+    var pathname = (parsed && parsed.pathname) || '';
+    if (pathname.indexOf('/') < 0) {
+        callback('404-3');
+        return;
     }
 
     request.option = '';
@@ -271,7 +282,7 @@ function get_target_url(request, callback) {
     get_resource_from_url(request.db_connection, request.ri, request.sri, request.option, sub_col, (targetObject, status, has_sub) => {
         request.target_has_sub = has_sub;
         if (status == 404) {
-            if (url.parse(request.absolute_url).pathname.split('/')[1] == usecsebase) {
+            if (pathname.split('/')[1] == usecsebase) {
                 callback('404-1');
             }
             else {

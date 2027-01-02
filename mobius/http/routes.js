@@ -326,7 +326,7 @@ function lookup_retrieve(request, callback) {
 
         var resultObj = request.targetObject[Object.keys(request.targetObject)[0]];
 
-        if(!resultObj.hasOwnProperty('acpi')) {
+        if(!Object.prototype.hasOwnProperty.call(resultObj, 'acpi')) {
             resultObj.acpi = [];
         }
 
@@ -342,9 +342,9 @@ function lookup_retrieve(request, callback) {
 /** Whether the body changes anything besides acpi. An UPDATE that only changes acpi skips the access check: which ACP applies to the resource is governed by the ACP's selfPrivileges (pvs). */
 function updates_beyond_acpi(bodyObj) {
     for (var rootnm in bodyObj) {
-        if (!bodyObj.hasOwnProperty(rootnm)) { continue; }
+        if (!Object.prototype.hasOwnProperty.call(bodyObj, rootnm)) { continue; }
         for (var attr in bodyObj[rootnm]) {
-            if (bodyObj[rootnm].hasOwnProperty(attr) && attr !== 'acpi') {
+            if (Object.prototype.hasOwnProperty.call(bodyObj[rootnm], attr) && attr !== 'acpi') {
                 return true;
             }
         }
@@ -501,12 +501,32 @@ var DELETE_STEPS = [
 ];
 
 /**
+ * Copy of the query without the names found on Object.prototype (toString, hasOwnProperty, …), at any depth. No query this CSE knows
+ * has such a name.
+ *
+ * The parser of Express turns rcn[toString]=1 into { rcn: { toString: '1' } }. Comparing that value (rcn == 0) or turning it into a string
+ * throws (Cannot convert object to primitive value), and inside a DB callback that ends the worker; this applies to rcn, fu, rt, drt, ty and la.
+ * With the name removed it is { rcn: {} }, an ordinary wrong value that each gate refuses or ignores. Lists (ty=2&ty=3, ty[]=2) are kept.
+ * The parser limits the depth (5 levels).
+ */
+function plain_query(v) {
+    if (v === null || typeof v !== 'object') { return v; }
+    if (Array.isArray(v)) { return v.map(plain_query); }
+    var out = {};
+    Object.keys(v).forEach(function (k) {
+        if (!(k in Object.prototype)) { out[k] = plain_query(v[k]); }
+    });
+    return out;
+}
+
+/**
  * Copies the Express request into the plain object that the steps, the settler and the core receive.
  * Sockets, streams and Express helpers are not carried over; the only thing the core needed from them is the socket address (acip).
  *
  *   method · url · body   as they are. body is the string body.collect gathered
  *   headers · query       copies, changed by the pipeline (X-M2M-RVI filled with 1, the rcn default). The access log (morgan)
- *                         reads the Express request (originalUrl, user-agent …), so the changes do not affect it
+ *                         reads the Express request (originalUrl, user-agent …), so the changes do not affect it. The names
+ *                         in the query are filtered on the way (plain_query)
  *   remote_address        socket address, used by the acip check in security.js. It is never taken from a request header
  *
  * The primitive names the core reads are set where their values are decided: fr, rqi, rtu and nm after the header check
@@ -523,7 +543,7 @@ function plain_request(req) {
         method: req.method,
         url: req.url,
         headers: Object.assign({}, req.headers),
-        query: Object.assign({}, req.query),
+        query: plain_query(req.query),
         body: req.body,
         remote_address: req.socket.remoteAddress
     };

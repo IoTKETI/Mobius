@@ -243,14 +243,22 @@ exports.validate_members = function (connection, origin, group, callback) {
                         next(k + 1);
                         return;
                     }
-                    fetch_member_type(origin, ris[i], poa[cb_name], group.mt, parts[i].fopt, function (v) {
-                        if (v === 'denied') {
-                            callback('403-10');
-                            return;
-                        }
-                        verdicts[i] = v;
+                    try {
+                        fetch_member_type(origin, ris[i], poa[cb_name], group.mt, parts[i].fopt, function (v) {
+                            if (v === 'denied') {
+                                callback('403-10');
+                                return;
+                            }
+                            verdicts[i] = v;
+                            next(k + 1);
+                        });
+                    }
+                    catch (e) {
+                        // Node throws for a request it cannot send (an unencoded Korean name). The member could not be asked.
+                        console.error('[grp member check] 요청을 보낼 수 없다: ' + ris[i] + ' — ' + e.message);
+                        verdicts[i] = 'unknown';
                         next(k + 1);
-                    });
+                    }
                 })(0);
             });
         });
@@ -260,14 +268,14 @@ exports.validate_members = function (connection, origin, group, callback) {
 global.remove_duplicated_mid = function(mid) {
     var temp_mid = {};
     for(var id in mid) {
-        if (mid.hasOwnProperty(id)) {
+        if (Object.prototype.hasOwnProperty.call(mid, id)) {
             temp_mid[mid[id]] = mid[id];
         }
     }
 
     mid = [];
     for(id in temp_mid) {
-        if (temp_mid.hasOwnProperty(id)) {
+        if (Object.prototype.hasOwnProperty.call(temp_mid, id)) {
             mid.push(temp_mid[id]);
         }
     }
@@ -282,7 +290,7 @@ exports.build_grp = function(request, resource_Obj, body_Obj, callback) {
     var rootnm = request.rootnm;
 
     // macp goes through the same access check path as acpi (the group fan-out in app.js passes it to security.check), so it is validated like acpi.
-    if (!body_Obj[rootnm].hasOwnProperty('macp')) {
+    if (!Object.prototype.hasOwnProperty.call(body_Obj[rootnm], 'macp')) {
         return build_rest();
     }
     validate_acpi(request, body_Obj[rootnm].macp, { maxJson: MACP_MAX_JSON },

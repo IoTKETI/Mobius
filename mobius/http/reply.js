@@ -11,10 +11,10 @@
 function apply_headers(request, response, rsc) {
     var h = request.headers || {};
 
-    if (h.hasOwnProperty('x-m2m-ri'))  { response.header('X-M2M-RI',  h['x-m2m-ri']); }
+    if (Object.prototype.hasOwnProperty.call(h, 'x-m2m-ri'))  { response.header('X-M2M-RI',  h['x-m2m-ri']); }
     // rvi is the release version this response follows (TS-0001 8.1.3): the version of this CSE, not the one of the request. The guard is for callers that did not set it (tests): a throw while building a response would also lose the connection release.
     if (global.uservi) { response.header('X-M2M-RVI', global.uservi); }
-    if (h.hasOwnProperty('locale'))    { response.header('Locale',    h['locale']); }
+    if (Object.prototype.hasOwnProperty.call(h, 'locale'))    { response.header('Locale',    h['locale']); }
 
     response.header('Content-Type', 'application/json');
     response.header('X-M2M-RSC', rsc);

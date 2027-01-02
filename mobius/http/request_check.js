@@ -51,7 +51,7 @@ function check_request_query_rt(request, callback) {
 
 function check_xm2m_headers(request, callback) {
     // Check X-M2M-RI Header
-    if (request.headers.hasOwnProperty('x-m2m-ri')) {
+    if (Object.prototype.hasOwnProperty.call(request.headers, 'x-m2m-ri')) {
         if (request.headers['x-m2m-ri'] === '') {
             callback('400-1');
             return;
@@ -63,7 +63,7 @@ function check_xm2m_headers(request, callback) {
     }
 
     // X-M2M-RVI: the receiving CSE fills in 1 when it is missing (TS-0004 7.3.2.1). The value is not checked. The rvi of a response is the version of this CSE whatever was requested (apply_headers in mobius/http/reply.js). The filled value is carried on requests forwarded to a remote CSE and on group member requests.
-    if (!request.headers.hasOwnProperty('x-m2m-rvi')) {
+    if (!Object.prototype.hasOwnProperty.call(request.headers, 'x-m2m-rvi')) {
         request.headers['x-m2m-rvi'] = '1';
     }
 
@@ -77,10 +77,10 @@ function check_xm2m_headers(request, callback) {
     // null means 'not given' and collides with no type value. GET and DELETE have no body and keep null; they read the type from the target row.
     request.ty = null;
 
-    if (request.headers.hasOwnProperty('content-type')) {
+    if (Object.prototype.hasOwnProperty.call(request.headers, 'content-type')) {
         var content_type = request.headers['content-type'].split(';');
         for (var i in content_type) {
-            if (content_type.hasOwnProperty(i)) {
+            if (Object.prototype.hasOwnProperty.call(content_type, i)) {
                 var ty_arr = content_type[i].replace(/ /g, '').split('=');
                 if (ty_arr[0].replace(/ /g, '') == 'ty') {
                     // 'ty' without a value (Content-Type: application/json;ty): ty_arr[1] is undefined; rejected with 400-55.
@@ -114,7 +114,7 @@ function check_xm2m_headers(request, callback) {
 
 
     // Check X-M2M-Origin Header
-    if (request.headers.hasOwnProperty('x-m2m-origin')) {
+    if (Object.prototype.hasOwnProperty.call(request.headers, 'x-m2m-origin')) {
         if (request.headers['x-m2m-origin'] === '') {
             // The body has not been read yet; the decision uses only what the header declared.
             if (request.ty == '2' || request.ty == '16') {
@@ -135,7 +135,7 @@ function check_xm2m_headers(request, callback) {
         return;
     }
 
-    if (!request.query.hasOwnProperty('fu')) {
+    if (!Object.prototype.hasOwnProperty.call(request.query, 'fu')) {
         request.query.fu = 2;
     }
 
@@ -147,11 +147,11 @@ function check_xm2m_headers(request, callback) {
     }
 
     // Without rcn, create, retrieve and update use 1 (attributes) and delete uses 0 (nothing) (TS-0004 7.3.3.12). rcn=1 returns the deleted resource.
-    if (!request.query.hasOwnProperty('rcn')) {
+    if (!Object.prototype.hasOwnProperty.call(request.query, 'rcn')) {
         request.query.rcn = (request.method === 'DELETE') ? 0 : 1;
     }
 
-    if (!request.query.hasOwnProperty('rt')) {
+    if (!Object.prototype.hasOwnProperty.call(request.query, 'rt')) {
         request.query.rt = 3;
     }
 
@@ -159,7 +159,7 @@ function check_xm2m_headers(request, callback) {
     if (allowed_ae_ids.length > 0) {
         allow = 0;
         for (var idx in allowed_ae_ids) {
-            if (allowed_ae_ids.hasOwnProperty(idx)) {
+            if (Object.prototype.hasOwnProperty.call(allowed_ae_ids, idx)) {
                 if (usecseid == request.headers['x-m2m-origin']) {
                     allow = 1;
                     break;
@@ -219,7 +219,7 @@ function check_allowed_app_ids(request, callback) {
         if (allowed_app_ids.length > 0) {
             allow = 0;
             for (var idx in allowed_app_ids) {
-                if (allowed_app_ids.hasOwnProperty(idx)) {
+                if (Object.prototype.hasOwnProperty.call(allowed_app_ids, idx)) {
                     if (allowed_app_ids[idx] == request.pc.ae.api) {
                         allow = 1;
                         break;
@@ -279,7 +279,7 @@ function check_type_delete_resource(request, callback) {
 
 // POST must carry ty in Content-Type (oneM2M HTTP binding CREATE).
 function check_post_content_type(request, callback) {
-    if (!request.headers.hasOwnProperty('content-type')) {
+    if (!Object.prototype.hasOwnProperty.call(request.headers, 'content-type')) {
         callback('400-20');
         return;
     }

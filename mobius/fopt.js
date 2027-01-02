@@ -34,7 +34,11 @@ exports.check = function(request, grp, body_Obj, callback, release_db) {
         }
 
         // Resolve the member list with a single query. lookup.ri is the structured path ('/Mobius/ae/cnt') and lookup.sri the short id ('3-2026…'); a member id may match either the raw value or its folded form, so both are looked up in one whereIn and picked in that order. grp.mid is left untouched; make_internal_ri folds in place.
-        var raw = grp.mid.slice();
+        // Members that are not strings are left out: the entry refuses them (400-77), but a row stored earlier could still hold one, and the split in fanout.route would throw on it.
+        var raw = grp.mid.filter(function (m) { return typeof m === 'string'; });
+        if (raw.length !== grp.mid.length) {
+            console.error('[fopt] 문자열이 아닌 mid ' + (grp.mid.length - raw.length) + '개를 건너뛴다 (' + grp.ri + ')');
+        }
         var folded = raw.slice();
         make_internal_ri(folded);
         var resolved = [];

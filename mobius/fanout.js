@@ -64,17 +64,17 @@ function check_body(res, res_body, callback) {
         retrieve_Obj.fr = res.req.path;
     }
 
-    if(res.headers.hasOwnProperty('x-m2m-rsc')) {
+    if(Object.prototype.hasOwnProperty.call(res.headers, 'x-m2m-rsc')) {
         // The rsc of m2m:rsp is an integer (m2m:responseStatusCode)
         var rsc_num = parseInt(res.headers['x-m2m-rsc'], 10);
         retrieve_Obj.rsc = isNaN(rsc_num) ? res.headers['x-m2m-rsc'] : rsc_num;
     }
 
-    if(res.headers.hasOwnProperty('x-m2m-ri')) {
+    if(Object.prototype.hasOwnProperty.call(res.headers, 'x-m2m-ri')) {
         retrieve_Obj.rqi = res.headers['x-m2m-ri'];
     }
 
-    if(res.headers.hasOwnProperty('x-m2m-rvi')) {
+    if(Object.prototype.hasOwnProperty.call(res.headers, 'x-m2m-rvi')) {
         retrieve_Obj.rvi = res.headers['x-m2m-rvi'];
     }
 
@@ -243,7 +243,14 @@ exports.run = function (request, targets, callback) {
                 continue;
             }
             inflight++;
-            request_to_member(request, target, settle(i));
+            var done = settle(i);
+            try { request_to_member(request, target, done); }
+            catch (e) {
+                // Node throws on the spot for a request it cannot send, such as a member with an unencoded Korean name. This runs inside a DB callback, so the throw
+                // would end the worker. Only that member is left out, as with other failures. Calling it directly would make launch run again inside itself.
+                console.error('[fopt_member] 요청을 보낼 수 없어 결과에서 제외한다: ' + target.ri + ' — ' + e.message);
+                setImmediate(done, null);
+            }
         }
         if (inflight === 0 && next >= targets.length) {
             finish();

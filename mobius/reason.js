@@ -162,8 +162,10 @@ var REASON = {
     // A boolean attribute holds something other than true or false; checked at the entry by numeric_attrs.BOOLEAN.
     '400-76': { code: RSC.BAD_REQUEST,
                 msg: "boolean attribute (" + NUMERIC.BOOLEAN.join(', ') + ") must be true or false" },
-    // An object or array where a string is required: ae/csr nl (nodeLink, one URI), or, mei, egid, aid, nfu, soi, and the entries of string lists such as ae csz (MIME types); checked at the entry (STRING_ATTRS and STRING_LIST_ATTRS in app.js). A csz that is not a list is 400-8.
-    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi, or, mei, egid, aid, nfu) attribute and (csz, osd, asd, daci, scp, dcse, adri, " +
+    // An object or array where a string is required: ae/csr nl (nodeLink, one URI), or, mei, egid, aid, nfu, soi, rn to cnd, and the entries of string lists such as ae csz (MIME types), nu, poa and mid;
+    // checked at the entry (STRING_ATTRS and STRING_LIST_ATTRS in mobius/http/request_body.js). Stored, such a value would throw where it is read as an address, turned into a string or split, and end the worker. A csz that is not a list is 400-8.
+    '400-77': { code: RSC.BAD_REQUEST, msg: "(nl, soi, or, mei, egid, aid, nfu, rn, cnf, gpi, su, gn, api, apn, cb, csi, tri, lou, lot, " +
+                                            "lor, lon, ni, hcl, mgca, dcrp, dsp, soe, cnd) attribute and (nu, poa, mid, csz, osd, asd, daci, scp, dcse, adri, " +
                                             "apri, airi, hael, hsl) entries should be strings" },
     // Something other than an object in a complex attribute (esi, ape, spty, nar, conr); checked at the entry (OBJECT_ATTRS in app.js). The inside is not looked at, because these are stored and returned only.
     '400-79': { code: RSC.BAD_REQUEST, msg: "(esi, ape, spty, nar, conr) attribute should be a json object" },
@@ -182,12 +184,29 @@ var REASON = {
     '400-84': { code: RSC.BAD_REQUEST, msg: "(enc.net) Blocking_Update (7) can not be set by an update" },
     // chty names a type that can not be a child of the subscribed resource (TS-0004 7.4.8.2.1, 7.4.8.2.3 Recv-6.5); the table is mobius/child_types.js.
     '400-85': { code: RSC.BAD_REQUEST, msg: "(enc.chty) contains a type that can not be a child of the subscribed-to resource" },
-    // nct is 1 to 4, and 4 (Trigger Payload) only together with net 6 (TS-0001 9.6.8).
+    // nct is 1 to 4, and the accepted value depends on net (TS-0001 V3.22 table 9.6.8-4).
     '400-86': { code: RSC.BAD_REQUEST,
-                msg: "(nct) must be 1, 2, 3, or 4 — 4 (Trigger Payload) only with notificationEventType 6" },
+                msg: "(nct) must be 1, 2, 3, or 4 and fit (enc.net) — notificationEventType 6 only with 4 (Trigger Payload), " +
+                     "7 only with 2 (modified attributes), 4 only with notificationEventType 6" },
     // Numeric conditions of filterCriteria (TS-0004 6.3.5.8, mobius/filter_criteria.js). ofst 0 is accepted.
     '400-87': { code: RSC.BAD_REQUEST,
                 msg: "filter criteria has an invalid value — sts/szb/lvl integers >= 1, stb/sza/lim/ofst integers >= 0" },
+    // net 6 (AE trigger) and net 7 (Blocking_Update) of a subscription are used alone (TS-0001 V3.22 tables 9.6.8-3 and 9.6.8-4, mobius/sub_enc.js).
+    '400-88': { code: RSC.BAD_REQUEST,
+                msg: "(enc.net) notificationEventType 6 and 7 can not be combined with other values" },
+    // A nu or poa that cannot be read as an address (readable in mobius/poa.js), such as 'http://[abc' or port 99999. Stored, it would throw when a
+    // notification or a forward to a remote CSE reads it, and end the worker.
+    '400-89': { code: RSC.BAD_REQUEST, msg: "(nu, poa) entries should be readable as an address (host, port up to 65535)" },
+    // Shape of ACP acip (acp.validate_privileges). When acip is not an object, has a name other than ipv4 and ipv6, or one of them is null, '' or false
+    // (other values are caught by 400-15 and 400-16 first), the evaluation cannot read it and an ACP meant to lock opens. An entry such as {"toString":1}
+    // throws in the comparison, and retrieving a resource with that ACP is 500.
+    // An unreadable range ('10.0.0.0/33') is refused here too: it would match no address and block those it was meant to allow (mobius/ip_range.js).
+    '400-90': { code: RSC.BAD_REQUEST,
+                msg: "acip must be an object with only ipv4 or ipv6, a list of address strings or ranges such as 10.0.0.0/8" },
+    // An ACP rule or an acco entry has a name that is not in the standard (TS-0004 table 6.3.5.27-1, acp.validate_privileges). The evaluation
+    // reads that condition as absent, so an ACP meant to lock would open.
+    '400-91': { code: RSC.BAD_REQUEST,
+                msg: "acr entries may only have acor, acop, acco, acod, acaf, and acco entries only actw, acip, aclr" },
     // Upstream (remote CSE or AE) returned a non-JSON body. This CSE only emits JSON, so the body is not relayed; detail records the received content type.
     '500-7': { code: RSC.INTERNAL_SERVER_ERROR,
                msg: "upstream returned a body this CSE cannot relay",

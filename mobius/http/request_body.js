@@ -12,6 +12,9 @@ var numeric_attrs = require('../numeric_attrs');
 // Shape check of the subscription enc, called by parse_body_format (400-82 to 84, 501-8)
 var sub_enc = require('../sub_enc');
 
+// Whether nu and poa can be read as addresses; called by parse_body_format (400-89)
+var poa_util = require('../poa');
+
 exports.parse_body_format = parse_body_format;
 exports.parse_to_json = parse_to_json;
 
@@ -36,7 +39,7 @@ function make_short_nametype(body_Obj) {
     delete body_Obj[Object.keys(body_Obj)[0]];
 
     for (var attr in body_Obj[rootnm]) {
-        if (body_Obj[rootnm].hasOwnProperty(attr)) {
+        if (Object.prototype.hasOwnProperty.call(body_Obj[rootnm], attr)) {
             // A cin con keeps the type it was sent with (mobius/con_value.js), but only when cin.con_type exists; otherwise it becomes a string like the other attributes, so the create response matches a later retrieval.
             if (rootnm === 'cin' && attr === 'con' && global.cin_has_con_type) {
             }
@@ -118,10 +121,17 @@ function all_strings(list) {
 }
 
 // List attributes whose entries must be strings: ae csz (MIME types), mms osd/asd (SDP), and the Release 3 lists daci, adri, apri, airi (m2m:listOfURIs), scp (MediaType), dcse, hael, hsl (m2m:listOfM2MID).
-var STRING_LIST_ATTRS = ['csz', 'osd', 'asd', 'daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl'];
+// nu, poa and mid are addresses and resource IDs: a stored number or object would throw when it is read as an address (url.parse, split), which ends the worker.
+// That happens when a subscription is created (nu), whenever a notification is sent to that AE (poa), and when /fopt is called (mid).
+var STRING_LIST_ATTRS = ['nu', 'poa', 'mid', 'csz', 'osd', 'asd', 'daci', 'scp', 'dcse', 'adri', 'apri', 'airi', 'hael', 'hsl'];
 
 // Attributes that are a single string: nl (nodeLink) and or (ontologyRef) are URIs, soi is an m2m:ID, mei, egid and aid are m2m:externalID, sub nfu (notificationForwardingURI) is a URI. A list or object bound to SQL would fail on MySQL.
-var STRING_ATTRS = ['nl', 'soi', 'or', 'mei', 'egid', 'aid', 'nfu'];
+// For the attributes from the second line on, an object such as {"toString":1} throws as soon as it is turned into a string (the duplicate check of rn, the SQL binding of an update),
+// and any object in cnf or cnd throws in split or includes; both end the worker. Every attribute that takes a string must be listed here.
+// The standard defines lcp lou as a list of durations, but its column holds a single string, so a list is not accepted.
+var STRING_ATTRS = ['nl', 'soi', 'or', 'mei', 'egid', 'aid', 'nfu',
+                    'rn', 'cnf', 'gpi', 'su', 'gn', 'api', 'apn', 'cb', 'csi', 'tri', 'lou', 'lot', 'lor', 'lon',
+                    'ni', 'hcl', 'mgca', 'dcrp', 'dsp', 'soe', 'cnd'];
 
 // Complex (object) attributes, stored as JSON without looking inside: esi m2m:e2eSecInfo, ape m2m:activityPatternElements, spty m2m:specializationType, nar m2m:batchNotify, conr m2m:contentRef.
 var OBJECT_ATTRS = ['esi', 'ape', 'spty', 'nar', 'conr'];
@@ -131,7 +141,7 @@ function parse_body_format(request, callback) {
         if (code === '200') {
             var body_Obj = request.pc;
             for (var prop in body_Obj) {
-                if (body_Obj.hasOwnProperty(prop)) {
+                if (Object.prototype.hasOwnProperty.call(body_Obj, prop)) {
                     // Numeric attributes accept only non-negative integers; an empty string becomes null and follows the null path.
                     var bad_number = numeric_attrs.check(prop, body_Obj[prop]);
                     if (bad_number) {
@@ -139,7 +149,7 @@ function parse_body_format(request, callback) {
                         return;
                     }
                     for (var attr in body_Obj[prop]) {
-                        if (body_Obj[prop].hasOwnProperty(attr)) {
+                        if (Object.prototype.hasOwnProperty.call(body_Obj[prop], attr)) {
                             if (attr == 'aa' || attr == 'at' || attr == 'poa' || attr == 'acpi' || attr == 'srt' ||
                                 attr == 'nu' || attr == 'mid' || attr == 'macp' || attr == 'rels' || attr == 'srv' ||
                                 STRING_LIST_ATTRS.indexOf(attr) !== -1) {
@@ -157,6 +167,12 @@ function parse_body_format(request, callback) {
                                 // ae csz is a list of MIME type strings; the osd and asd of mms (46) are lists of SDP strings.
                                 else if (STRING_LIST_ATTRS.indexOf(attr) !== -1 && !all_strings(body_Obj[prop][attr])) {
                                     callback('400-77');
+                                    return;
+                                }
+                                // A value that cannot be read as an address ('http://[abc', port 99999) makes url.parse or http.request throw even though it is a string,
+                                // which ends the worker in the same places.
+                                else if ((attr == 'nu' || attr == 'poa') && !body_Obj[prop][attr].every(poa_util.readable)) {
+                                    callback('400-89');
                                     return;
                                 }
                             }
@@ -196,14 +212,14 @@ function parse_body_format(request, callback) {
                                 }
                             }
                             else if (attr == 'pv' || attr == 'pvs') {
-                                if (body_Obj[prop][attr].hasOwnProperty('acr')) {
+                                if (Object.prototype.hasOwnProperty.call(body_Obj[prop][attr], 'acr')) {
                                     if (!Array.isArray(body_Obj[prop][attr].acr)) {
                                         callback('400-12');
                                         return;
                                     }
                                     var acr = body_Obj[prop][attr].acr;
                                     for (var acr_idx in acr) {
-                                        if (acr.hasOwnProperty(acr_idx)) {
+                                        if (Object.prototype.hasOwnProperty.call(acr, acr_idx)) {
                                             // A null acr or acco entry is rejected with the reason acp.validate_privileges uses for the same case (400-56).
                                             if (acr[acr_idx] == null) {
                                                 callback('400-56');
@@ -221,7 +237,7 @@ function parse_body_format(request, callback) {
                                                     return;
                                                 }
                                                 for (var acco_idx in acr[acr_idx].acco) {
-                                                    if (acr[acr_idx].acco.hasOwnProperty(acco_idx)) {
+                                                    if (Object.prototype.hasOwnProperty.call(acr[acr_idx].acco, acco_idx)) {
                                                         var acco = acr[acr_idx].acco[acco_idx];
                                                         if (acco == null) {
                                                             callback('400-56');
